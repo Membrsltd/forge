@@ -319,6 +319,44 @@ export type OperationsPlan = {
   support?: string[];
 };
 
+export type NumericalTests = {
+  title: string;
+  trials: number;
+  allPassRate: number;
+  /** True for demo mode's built-in sample model. */
+  sample?: boolean;
+  requirements: {
+    label: string;
+    op: ">=" | "<=";
+    target: number;
+    unit?: string;
+    passRate: number;
+    p5: number;
+    median: number;
+    p95: number;
+    mainDriver?: { label: string; influence: number };
+  }[];
+  inputs: { name: string; label: string; unit?: string; low: number; likely: number; high: number; basis?: string }[];
+  outputs: { name: string; label: string; unit?: string; formula: string }[];
+};
+
+export type CriticalReview = {
+  /** Who took part, for example "Sceptical reviewer (OpenAI)" and "Adjudicator (Claude)". */
+  reviewers: string[];
+  objections: {
+    claim: string;
+    severity: "fatal" | "serious" | "minor";
+    /** The adjudicator's ruling on the objection. */
+    ruling: string;
+    stands: boolean;
+  }[];
+  /** Points added to or taken from each score as a result (usually negative). */
+  adjustments: Record<string, number>;
+  conclusion: string;
+  /** What would have to be shown in the real world to overturn the objections that stand. */
+  decisiveTests: string[];
+};
+
 export type ReportPayload = {
   reportVersion: 1;
   generatedAt: string;
@@ -352,6 +390,12 @@ export type ReportPayload = {
     nextSteps: string[];
   };
   scorecard: ReportScorecard;
+  /** A calculation the app actually ran: how often the idea meets its targets across thousands of trials. */
+  numericalTests?: NumericalTests;
+  /** Real properties and hazards of compounds the idea depends on, from PubChem. */
+  compoundChecks?: import("./compound-check.js").CompoundCheck[];
+  /** The independent challenge to the analysis and what it changed. */
+  criticalReview?: CriticalReview;
   /** "ai" = real model output, "demo" = built-in sample data, "offline" = formula fallback with no AI. */
   analysisMode?: "ai" | "demo" | "offline";
   /** The engineering assessment behind the technical score. */

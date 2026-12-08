@@ -32,6 +32,8 @@ export type AppConfig = {
   searchApiKey?: string;
   /** Desktop app: show the research browser window while it works. On unless set to false. */
   researchBrowserVisible?: boolean;
+  /** Let a second saved AI provider act as the independent critic in the critical review. */
+  reviewWithSecondAi?: boolean;
   autoExportFormat?: "zip" | "folder";
   autoExportSkipPdfWhenHeadless?: boolean;
   forceIpv4?: boolean;

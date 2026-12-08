@@ -886,6 +886,39 @@ export const Settings = ({
               </form>
             )}
           </div>
+          <h2 className="settings__subhead">Numerical tests and critical review</h2>
+          <div className="card prose research">
+            <p>
+              Every analysis builds a small numerical model of your idea, runs it through 20,000 calculated trials with
+              realistic ranges, and then has a sceptical reviewer attack the result while an adjudicator decides which
+              objections stand. Scores are lowered when they do.
+            </p>
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={config.reviewWithSecondAi === true}
+                onChange={(event) =>
+                  void run(
+                    "second-ai",
+                    () =>
+                      save(
+                        { reviewWithSecondAi: event.target.checked },
+                        event.target.checked
+                          ? "A second AI will act as the sceptical reviewer when a key for one is saved."
+                          : "The same AI will play both reviewer and adjudicator."
+                      ),
+                    "That setting could not be saved. Try again."
+                  )
+                }
+              />
+              <span>
+                <strong>Use a second AI company as the sceptical reviewer.</strong> If you have saved a key for a
+                different provider than the one doing the analysis (OpenAI and Anthropic), the review is done by that
+                other AI, so one model checks another. Your idea summary is sent to that provider too. Without a second
+                key, the same AI plays both roles.
+              </span>
+            </label>
+          </div>
           <p className="settings__foot">
             Patent search, image generation, 3D and simulation engines can be tuned per project under{" "}
             <strong>Show more detail → Advanced settings</strong>.

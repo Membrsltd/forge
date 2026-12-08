@@ -1351,3 +1351,28 @@ body {
 .research__hits a { color: var(--color-accent-text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
 .research__browser { display: grid; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--color-surface-2, var(--color-surface-1)); border: 1px solid var(--color-stroke); }
 .research__browser p { margin: 0; font-size: 0.875rem; }
+
+/* Numerical tests and critical review */
+.tests__intro { margin: 0 0 14px; font-size: 0.9375rem; color: var(--color-ink-lo); max-width: 70ch; }
+.tests__intro strong { color: var(--color-ink-hi); }
+.tests { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.tests__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.tests__head strong { font-weight: 600; color: var(--color-ink-hi); }
+.tests__bar { height: 8px; margin: 8px 0 6px; border-radius: 999px; background: var(--color-surface-2, var(--color-stroke)); overflow: hidden; }
+.tests__fill { display: block; height: 100%; border-radius: 999px; }
+.tests__fill--go { background: var(--color-good); }
+.tests__fill--hold { background: var(--color-warn); }
+.tests__fill--nogo { background: var(--color-bad); }
+.tests p { margin: 0; font-size: 0.875rem; color: var(--color-ink-lo); }
+.tests__model { margin-top: 16px; font-size: 0.875rem; }
+.tests__model summary { cursor: pointer; color: var(--color-accent-text); font-weight: 600; }
+.tests__model table { width: 100%; margin-top: 12px; border-collapse: collapse; }
+.tests__model th, .tests__model td { padding: 6px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--color-stroke); }
+.tests__model thead th { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-ink-dim); }
+.tests__model tbody th { font-weight: 500; color: var(--color-ink-hi); }
+.tests__model td { color: var(--color-ink-lo); }
+.tests__formulas { margin: 12px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--color-ink-lo); }
+.tests__formulas code { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--color-ink-hi); overflow-wrap: anywhere; }
+.tests__fine { margin: 12px 0 0; color: var(--color-ink-dim); font-size: 0.8125rem; }
+.review__conclusion { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--color-stroke); color: var(--color-ink-hi); max-width: 70ch; }
+.review__sub { margin: 16px 0 8px; font-size: 0.875rem; font-weight: 600; color: var(--color-ink-hi); }

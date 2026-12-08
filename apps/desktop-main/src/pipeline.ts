@@ -8,6 +8,8 @@ import type {
   ReportScorecard,
   SimulationSummary,
 } from "./db.js";
+import type { CriticalReview, NumericalTests } from "./db.js";
+import type { CompoundCheck } from "./compound-check.js";
 import { createAnalysisAgents } from "./analysis-agents.js";
 import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
 
@@ -26,6 +28,11 @@ export type AnalysisStatusPayload = {
 
 type StageResult = {
   message: string;
+  /** The step had nothing to do for this idea; it is shown as skipped, not failed. */
+  skipped?: boolean;
+  numericalTests?: NumericalTests;
+  compoundChecks?: CompoundCheck[];
+  criticalReview?: CriticalReview;
   parsedIdea?: ParsedIdeaInput;
   evidenceHits?: EvidenceHit[];
   simulation?: SimulationSummary;
@@ -47,6 +54,9 @@ type StageContext = {
   noveltyAnalysis: NoveltyAnalysis | null;
   agentScorecard: AgentScorecard | null;
   agentPrototypePlan: string[] | null;
+  numericalTests?: NumericalTests | null;
+  compoundChecks?: CompoundCheck[] | null;
+  criticalReview?: CriticalReview | null;
   analysisMode?: "ai" | "demo" | "offline";
 };
 
@@ -167,11 +177,19 @@ const stages: AnalysisStage[] = [
   { id: "evidence", label: "Evidence retrieval" },
   { id: "technical", label: "Technical reasoning" },
   { id: "novelty", label: "Novelty check" },
+  { id: "modelling", label: "Numerical tests" },
   { id: "scoring", label: "Scoring" },
+  { id: "review", label: "Critical review" },
   { id: "prototype", label: "Prototype plan" },
   { id: "cad", label: "3D generation" },
   { id: "simulation", label: "Simulation" },
 ];
+
+const stageOf = (id: string): AnalysisStage => {
+  const stage = stages.find((item) => item.id === id);
+  if (!stage) throw new Error(`Unknown stage ${id}`);
+  return stage;
+};
 
 const runStage = async (
   execution: PipelineExecution,
@@ -216,6 +234,22 @@ const runStage = async (
     }
     if (result.agentPrototypePlan && result.agentPrototypePlan.length > 0) {
       context.agentPrototypePlan = result.agentPrototypePlan;
+    }
+    if (result.numericalTests) {
+      context.numericalTests = result.numericalTests;
+    }
+    if (result.criticalReview) {
+      context.criticalReview = result.criticalReview;
+    }
+    if (result.compoundChecks) {
+      context.compoundChecks = result.compoundChecks;
+    }
+    if (result.skipped) {
+      execution.updateJobStage(stage.id, "skipped");
+      const skippedLog = createLog(stage.id, "skipped", result.message);
+      const skippedJob = execution.appendJobLog(skippedLog);
+      emit(execution, skippedJob, skippedLog);
+      return;
     }
 
     // Agent helpers return a message so the UI can explain what happened. A
@@ -321,7 +355,7 @@ const runStages = async (
   };
 
   ensureNotCancelled();
-  await runStage(execution, stages[0], context, async () => {
+  await runStage(execution, stageOf("parse"), context, async () => {
     return agents.parse(
       context.draft as DraftRecord,
       context.parsedIdea,
@@ -330,28 +364,35 @@ const runStages = async (
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[1], context, async () => {
+  await runStage(execution, stageOf("evidence"), context, async () => {
     const result = await agents.evidence(context.parsedIdea);
     return { message: result.message, evidenceHits: result.hits };
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[2], context, async () => {
+  await runStage(execution, stageOf("technical"), context, async () => {
     return agents.technical(context.parsedIdea, context.evidenceHits);
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[3], context, async () => {
+  await runStage(execution, stageOf("novelty"), context, async () => {
     return agents.novelty(context.parsedIdea, context.evidenceHits);
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[4], context, async () => {
+  await runStage(execution, stageOf("modelling"), context, async () => {
+    return agents.modelling(context.parsedIdea, context.evidenceHits, context.technicalAnalysis);
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stageOf("scoring"), context, async () => {
     const result = await agents.scoring(
       context.parsedIdea,
       context.evidenceHits,
       context.technicalAnalysis,
-      context.noveltyAnalysis
+      context.noveltyAnalysis,
+      context.numericalTests ?? null,
+      context.compoundChecks ?? null
     );
     // In a real analysis the score must come from the AI. If it could not
     // produce one, stop here instead of presenting a formula-based number as
@@ -365,17 +406,30 @@ const runStages = async (
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[5], context, async () => {
+  await runStage(execution, stageOf("review"), context, async () => {
+    return agents.review(
+      context.parsedIdea,
+      context.evidenceHits,
+      context.technicalAnalysis,
+      context.noveltyAnalysis,
+      context.agentScorecard,
+      context.numericalTests ?? null,
+      context.compoundChecks ?? null
+    );
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stageOf("prototype"), context, async () => {
     return agents.prototype(context.parsedIdea, context.technicalAnalysis);
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[6], context, async () => {
+  await runStage(execution, stageOf("cad"), context, async () => {
     return agents.cad(context.parsedIdea);
   });
 
   ensureNotCancelled();
-  await runStage(execution, stages[7], context, async () => {
+  await runStage(execution, stageOf("simulation"), context, async () => {
     const simulationResult = await agents.simulation(context.parsedIdea);
     if (execution.generateReportImage) {
       const prompts = buildImagePrompts(context.parsedIdea);
@@ -707,6 +761,9 @@ const buildReportPayload = (context: StageContext): ReportPayload => {
     prototypePlan,
     cad: cadSummary,
     simulation: context.simulation ?? undefined,
+    numericalTests: context.numericalTests ?? undefined,
+    compoundChecks: context.compoundChecks?.length ? context.compoundChecks : undefined,
+    criticalReview: context.criticalReview ?? undefined,
   };
 };
 

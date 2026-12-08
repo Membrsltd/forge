@@ -101,6 +101,26 @@ export const resolveLlm = (
 
 export const hasLlm = (config: ConfigShape): boolean => resolveLlm(config) !== null;
 
+/**
+ * A different AI from the one doing the analysis, for an independent critical
+ * review. Only used when the person switched "second opinion" on, and only from
+ * providers they have saved a key for.
+ */
+export const resolveSecondOpinionLlm = (
+  config: ConfigShape & { reviewWithSecondAi?: boolean }
+): LLMResolution | null => {
+  if (!config.reviewWithSecondAi) return null;
+  const primary = resolveLlm(config);
+  if (!primary) return null;
+  const anthropicKey = (config.anthropicApiKey ?? "").trim();
+  const openaiKey = (config.openaiApiKey ?? "").trim();
+  const usesClaude = primary.provider === "anthropic" || primary.provider === "meridian";
+  const usesOpenAi = primary.provider === "openai" || primary.provider === "codex";
+  if (!usesOpenAi && openaiKey) return { provider: "openai", apiKey: openaiKey, model: config.openaiModel };
+  if (!usesClaude && anthropicKey) return { provider: "anthropic", apiKey: anthropicKey, model: config.anthropicModel };
+  return null;
+};
+
 type ClientOptions = OpenAIConfig & AnthropicConfig & {
   provider?: LLMProvider;
 };

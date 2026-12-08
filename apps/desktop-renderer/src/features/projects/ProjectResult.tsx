@@ -84,6 +84,14 @@ const formatDate = (value: string) =>
 
 const safeUrl = (value?: string) => (value && /^https?:\/\//i.test(value) ? value : undefined);
 
+const formatPercent = (value: number) => `${value >= 99.95 ? 100 : value < 10 ? value.toFixed(1) : Math.round(value)}%`;
+const formatNumber = (value: number) =>
+  !Number.isFinite(value)
+    ? "not calculable"
+    : Math.abs(value) >= 10000 || (Math.abs(value) < 0.01 && value !== 0)
+      ? value.toExponential(2)
+      : value.toLocaleString("en-GB", { maximumSignificantDigits: 4 });
+
 export const ProjectResult = ({
   project,
   onBack,
@@ -187,6 +195,50 @@ export const ProjectResult = ({
   }
 
   const payload = report.payload;
+  const tests = (payload as any).numericalTests as
+    | {
+        title: string;
+        trials: number;
+        allPassRate: number;
+        sample?: boolean;
+        requirements: {
+          label: string;
+          op: ">=" | "<=";
+          target: number;
+          unit?: string;
+          passRate: number;
+          p5: number;
+          median: number;
+          p95: number;
+          mainDriver?: { label: string };
+        }[];
+        inputs: { name: string; label: string; unit?: string; low: number; likely: number; high: number; basis?: string }[];
+        outputs: { name: string; label: string; unit?: string; formula: string }[];
+      }
+    | undefined;
+  const compounds = (payload as any).compoundChecks as
+    | {
+        name: string;
+        formula?: string;
+        molecularWeight?: number;
+        logP?: number;
+        hBondDonors?: number;
+        hBondAcceptors?: number;
+        polarSurfaceArea?: number;
+        oralRuleBreaks?: string[];
+        hazards?: string[];
+        url?: string;
+      }[]
+    | undefined;
+  const review = (payload as any).criticalReview as
+    | {
+        reviewers: string[];
+        objections: { claim: string; severity: "fatal" | "serious" | "minor"; ruling: string; stands: boolean }[];
+        adjustments: Record<string, number>;
+        conclusion: string;
+        decisiveTests: string[];
+      }
+    | undefined;
   const score = payload.scorecard?.overall;
   const verdict = resolveVerdict(payload.decision?.verdict, score);
   const confidence = confidenceBand(payload.decision?.confidence);
@@ -194,7 +246,14 @@ export const ProjectResult = ({
   const mode = payload.analysisMode;
   const sources = payload.evidence?.highlights ?? [];
   const sourceCount = payload.evidence?.count ?? 0;
-  const nextSteps = (payload.decision?.nextSteps?.length ? payload.decision.nextSteps : payload.prototypePlan) ?? [];
+  // When the critical review left objections standing, the next step is to settle them, not to start building.
+  const settleFirst = payload.decision?.verdict !== "Go" && (review?.decisiveTests?.length ?? 0) > 0;
+  const nextSteps =
+    (settleFirst
+      ? review!.decisiveTests
+      : payload.decision?.nextSteps?.length
+        ? payload.decision.nextSteps
+        : payload.prototypePlan) ?? [];
   const risks = payload.risks ?? [];
   const weakest = [...DIMENSIONS]
     .map((dimension) => ({ ...dimension, value: payload.scorecard?.[dimension.key] ?? 0 }))
@@ -311,7 +370,7 @@ export const ProjectResult = ({
 
       {nextSteps.length > 0 && (
         <section className="card result__next" aria-labelledby="next-title">
-          <h2 id="next-title">What to do next</h2>
+          <h2 id="next-title">{settleFirst ? "What to settle before building anything" : "What to do next"}</h2>
           <ol className="numbered">
             {nextSteps.slice(0, 4).map((step, index) => (
               <li key={`${step}-${index}`}>{step}</li>
@@ -346,6 +405,165 @@ export const ProjectResult = ({
             })}
           </ul>
         </section>
+
+        {tests && tests.requirements.length > 0 && (
+          <section className="card" aria-labelledby="tests-title">
+            <h2 id="tests-title">Numerical tests</h2>
+            <p className="tests__intro">
+              {tests.sample ? "Sample model shown in demo mode. " : ""}
+              The app ran {tests.trials.toLocaleString("en-GB")} calculated trials, each with different realistic values
+              for the uncertain quantities. All targets were met together in{" "}
+              <strong>{formatPercent(tests.allPassRate)}</strong> of them.
+            </p>
+            <ul className="tests">
+              {tests.requirements.map((item, index) => {
+                const tone = item.passRate >= 80 ? "go" : item.passRate >= 50 ? "hold" : "nogo";
+                return (
+                  <li key={index}>
+                    <div className="tests__head">
+                      <strong>{item.label}</strong>
+                      <span className={`badge badge--${tone === "go" ? "go" : tone === "hold" ? "overlap-medium" : "overlap-high"}`}>
+                        Met in {formatPercent(item.passRate)} of trials
+                      </span>
+                    </div>
+                    <div className="tests__bar" aria-hidden="true">
+                      <span className={`tests__fill tests__fill--${tone}`} style={{ width: `${Math.max(2, item.passRate)}%` }} />
+                    </div>
+                    <p>
+                      Needs {item.op === ">=" ? "at least" : "at most"} {formatNumber(item.target)}
+                      {item.unit ? ` ${item.unit}` : ""}. Typical result {formatNumber(item.median)}
+                      {item.unit ? ` ${item.unit}` : ""}, usually between {formatNumber(item.p5)} and {formatNumber(item.p95)}.
+                      {item.mainDriver ? ` Most sensitive to: ${item.mainDriver.label.toLowerCase()}.` : ""}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+            <details className="tests__model">
+              <summary>See the model: quantities, ranges and formulas</summary>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Uncertain quantity</th>
+                    <th scope="col">Low</th>
+                    <th scope="col">Likely</th>
+                    <th scope="col">High</th>
+                    <th scope="col">Where the range comes from</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tests.inputs.map((input) => (
+                    <tr key={input.name}>
+                      <th scope="row">
+                        {input.label}
+                        {input.unit ? ` (${input.unit})` : ""}
+                      </th>
+                      <td>{formatNumber(input.low)}</td>
+                      <td>{formatNumber(input.likely)}</td>
+                      <td>{formatNumber(input.high)}</td>
+                      <td>{input.basis ?? "Estimate"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <ul className="tests__formulas">
+                {tests.outputs.map((output) => (
+                  <li key={output.name}>
+                    {output.label}
+                    {output.unit ? ` (${output.unit})` : ""} = <code>{output.formula}</code>
+                  </li>
+                ))}
+              </ul>
+              <p className="tests__fine">
+                The AI chose the quantities, ranges and formulas; the app did the arithmetic. A model is only as good as
+                its ranges, so check them against your own measurements.
+              </p>
+            </details>
+          </section>
+        )}
+
+        {compounds && compounds.length > 0 && (
+          <section className="card" aria-labelledby="compounds-title">
+            <h2 id="compounds-title">Compound checks</h2>
+            <p className="tests__intro">
+              Real data from PubChem (US National Institutes of Health) for the compounds this idea depends on. The
+              oral-medicine screen is two standard rules of thumb (Lipinski and Veber). It says whether a molecule is
+              the kind that can be absorbed as a pill, not whether it treats anything.
+            </p>
+            <ul className="overlap-list">
+              {compounds.map((item) => (
+                <li key={item.name}>
+                  <span className={`badge badge--${item.oralRuleBreaks?.length ? "overlap-medium" : "go"}`}>
+                    {item.oralRuleBreaks?.length
+                      ? `Breaks ${item.oralRuleBreaks.length} oral-medicine rule${item.oralRuleBreaks.length === 1 ? "" : "s"}`
+                      : "Passes the oral-medicine screen"}
+                  </span>
+                  <strong>
+                    {item.name}
+                    {item.formula ? ` · ${item.formula}` : ""}
+                  </strong>
+                  <p>
+                    {[
+                      item.molecularWeight !== undefined ? `${item.molecularWeight} g/mol` : "",
+                      item.logP !== undefined ? `logP ${item.logP}` : "",
+                      item.hBondDonors !== undefined ? `${item.hBondDonors} H-bond donors` : "",
+                      item.hBondAcceptors !== undefined ? `${item.hBondAcceptors} acceptors` : "",
+                      item.polarSurfaceArea !== undefined ? `polar surface ${item.polarSurfaceArea} Å²` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  {item.oralRuleBreaks && item.oralRuleBreaks.length > 0 && <p>{item.oralRuleBreaks.join(". ")}.</p>}
+                  {item.hazards && item.hazards.length > 0 && <p>Hazards: {item.hazards.join("; ")}.</p>}
+                  {item.url && (
+                    <a href={item.url} target="_blank" rel="noreferrer">
+                      Open on PubChem
+                    </a>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {review && review.objections.length > 0 && (
+          <section className="card" aria-labelledby="review-title">
+            <h2 id="review-title">Critical review</h2>
+            <p className="tests__intro">
+              {review.reviewers.join(" and ")} challenged this result.{" "}
+              {review.objections.filter((item) => item.stands).length} of {review.objections.length} objections stand
+              {review.adjustments.overall
+                ? `, which changed the overall score by ${review.adjustments.overall > 0 ? "+" : ""}${review.adjustments.overall} points.`
+                : "."}
+            </p>
+            <ul className="overlap-list">
+              {review.objections.map((item, index) => (
+                <li key={index}>
+                  <span
+                    className={`badge badge--${
+                      !item.stands ? "go" : item.severity === "minor" ? "overlap-medium" : "overlap-high"
+                    }`}
+                  >
+                    {!item.stands ? "Answered" : item.severity === "fatal" ? "Fatal if true" : item.severity === "serious" ? "Serious" : "Minor"}
+                  </span>
+                  <strong>{item.claim}</strong>
+                  <p>{item.ruling}</p>
+                </li>
+              ))}
+            </ul>
+            {review.conclusion && <p className="review__conclusion">{review.conclusion}</p>}
+            {review.decisiveTests.length > 0 && (
+              <>
+                <h3 className="review__sub">Real-world tests that would settle it</h3>
+                <ol className="steps">
+                  {review.decisiveTests.map((item, index) => (
+                    <li key={index}>{item}</li>
+                  ))}
+                </ol>
+              </>
+            )}
+          </section>
+        )}
 
         <section className="card" aria-labelledby="risks-title">
           <h2 id="risks-title">Biggest risks</h2>

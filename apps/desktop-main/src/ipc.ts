@@ -1855,6 +1855,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       checkForUpdates: config?.checkForUpdates !== false,
       researchMode: effectiveResearchMode(config ?? {}),
       researchBrowserVisible: config?.researchBrowserVisible !== false,
+      reviewWithSecondAi: config?.reviewWithSecondAi === true,
       searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
