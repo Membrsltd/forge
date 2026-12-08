@@ -21,6 +21,7 @@ type ConfigShape = {
   openaiModel?: string;
   codexModel?: string;
   omnirouteBaseUrl?: string;
+  omnirouteApiKey?: string;
   omnirouteModel?: string;
   simulationModel?: string;
 };
@@ -73,7 +74,7 @@ export const resolveLlm = (
   if (explicit === "omniroute") {
     return {
       provider: "omniroute",
-      apiKey: "omniroute",
+      apiKey: config.omnirouteApiKey?.trim() || "omniroute",
       model: overrides?.model ?? config.omnirouteModel ?? "auto",
       baseUrl: (config.omnirouteBaseUrl?.trim() || "http://127.0.0.1:20128/v1").replace(/\/$/, ""),
     };

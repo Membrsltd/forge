@@ -71,6 +71,8 @@ The app makes outbound connections only as follows:
 | A 3D generation or external simulation service you configure | Prompts, images or parameters for that feature | Only if you configure one |
 | GitHub (api.github.com) | An anonymous request for the latest release number of this app. No account, licence, idea or usage data is included; GitHub sees your IP address, as with any web request | Once each time the app starts, unless you switch off "Tell me when a new version is available" in Settings → Privacy & data. Updates are never downloaded or installed automatically |
 
+Guided setup looks for AI that is already on your computer. It only checks this computer (the local addresses Ollama and LM Studio use, your existing ChatGPT sign-in, and whether an API key is set in your environment) and contacts no outside service. Testing a connection you choose sends one short message ("Reply with the single word: ready") to that AI and nothing else.
+
 These third parties are independent controllers of whatever you send them.
 Their own privacy policies and terms apply. We have no contract with them on
 your behalf and no control over how they handle your content.

@@ -19,6 +19,7 @@ import { Settings, SettingsSection } from "./features/settings/Settings";
 import { Sidebar } from "./features/shell/Sidebar";
 import { DisclaimerDialog } from "./features/shell/DisclaimerDialog";
 import { Toaster } from "./features/shell/Toaster";
+import { GuidedSetup } from "./features/setup/GuidedSetup";
 import { Icon } from "./features/common/Icon";
 import { createDemoProject } from "./features/projects/demoProject";
 import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
@@ -47,7 +48,7 @@ export type ProjectSummary = {
   updatedAt?: string;
 };
 
-type View = "home" | "brief" | "details" | "workshop" | "progress" | "report" | "settings";
+type View = "home" | "brief" | "details" | "workshop" | "progress" | "report" | "settings" | "setup";
 
 type AnalysisOptions = { forceReparse?: boolean; mode?: "analysis" | "simulation" };
 
@@ -172,11 +173,34 @@ export const App = () => {
     }
   }, []);
 
+  const [setupFirstRun, setSetupFirstRun] = useState(false);
   useEffect(() => {
-    void reloadProjects();
-    void reloadConnection();
     void reloadLicense();
-  }, [reloadProjects, reloadConnection, reloadLicense]);
+    // First launch: nothing connected and no ideas yet, so offer the guided setup once.
+    void Promise.all([reloadProjects(), loadConnection().catch(() => null)]).then(([, current]) => {
+      if (current) setConnection(current);
+      let seen = false;
+      try {
+        seen = window.localStorage.getItem("feasibility.setupSeen") === "1";
+      } catch {
+        seen = false;
+      }
+      if (!seen && current?.kind === "none") {
+        setSetupFirstRun(true);
+        setView((view) => (view === "home" ? "setup" : view));
+      }
+    });
+  }, [reloadProjects, reloadLicense]);
+
+  const closeSetup = () => {
+    try {
+      window.localStorage.setItem("feasibility.setupSeen", "1");
+    } catch {
+      // Private browsing: the setup may be offered again next time.
+    }
+    setSetupFirstRun(false);
+    setView("home");
+  };
 
   useEffect(() => {
     const api = window.feasibility;
@@ -217,8 +241,9 @@ export const App = () => {
 
   useEffect(() => {
     const titles: Record<View, string> = {
-      home: "FeasibilityAI",
       settings: "Settings · FeasibilityAI",
+      setup: "Set up your AI · FeasibilityAI",
+      home: "FeasibilityAI",
       brief: `${activeProject?.name ?? "New idea"} · FeasibilityAI`,
       details: `${activeProject?.name ?? "Project"} · FeasibilityAI`,
       workshop: `Workshop · ${activeProject?.name ?? "Project"} · FeasibilityAI`,
@@ -370,7 +395,7 @@ export const App = () => {
         summaries={summaries}
         runningProjectIds={Object.keys(activeRuns)}
         loading={projectsLoading}
-        activeProjectId={view === "home" || view === "settings" ? null : activeProject?.id ?? null}
+        activeProjectId={view === "home" || view === "settings" || view === "setup" ? null : activeProject?.id ?? null}
         view={view}
         connection={connection}
         license={license}
@@ -412,7 +437,21 @@ export const App = () => {
           </div>
         )}
         <div className={`shell__page shell__page--${view}`}>
-          {view === "home" || !activeProject ? (
+          {view === "setup" ? (
+            <GuidedSetup
+              firstRun={setupFirstRun}
+              onConnected={reloadConnection}
+              onUseDemo={async () => {
+                closeSetup();
+                await handleDemo();
+              }}
+              onSkip={closeSetup}
+              onOpenSettings={() => {
+                closeSetup();
+                openSettings("ai");
+              }}
+            />
+          ) : view === "home" || !activeProject ? (
             view === "settings" ? (
               <Settings
                 section={settingsSection}
@@ -422,6 +461,7 @@ export const App = () => {
                 onConnectionChanged={reloadConnection}
                 onLicenseChanged={reloadLicense}
                 onTryDemo={handleDemo}
+                onGuidedSetup={() => navigate(() => setView("setup"))}
               />
             ) : (
               <Home
@@ -447,6 +487,7 @@ export const App = () => {
               onConnectionChanged={reloadConnection}
               onLicenseChanged={reloadLicense}
               onTryDemo={handleDemo}
+              onGuidedSetup={() => navigate(() => setView("setup"))}
             />
           ) : view === "brief" ? (
             <IdeaBrief

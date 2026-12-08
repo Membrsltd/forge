@@ -84,6 +84,7 @@ import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 import { checkForUpdate } from "./updates.js";
+import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 
 export const registerIpcHandlers = (db: Database.Database) => {
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
@@ -1719,6 +1720,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const openaiApiKey = normalizeText(config?.openaiApiKey);
     const openaiModel = normalizeText(config?.openaiModel);
     const codexModel = normalizeText(config?.codexModel);
+    const omnirouteApiKey = normalizeText(config?.omnirouteApiKey);
     const omnirouteBaseUrl = normalizeHttpUrl(
       config?.omnirouteBaseUrl || "http://127.0.0.1:20128/v1",
       "OmniRoute base URL"
@@ -1821,6 +1823,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       openaiApiKey,
       openaiModel,
       codexModel,
+      omnirouteApiKey,
       omnirouteBaseUrl,
       omnirouteModel,
       openaiImageModel,
@@ -1949,6 +1952,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
+    // A key saved for one server must not follow a change of address.
+    if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
+      normalized.omnirouteApiKey = undefined;
+    }
     // normalizeConfig only keeps renderer-editable settings; carry the licence over.
     saveConfig(withLicenseKey(normalized, current.licenseKey));
     const saved = loadConfig();
@@ -1957,6 +1964,48 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("codex:status", () => getCodexAppServer().getStatus());
+
+  // Guided setup: a read-only scan for connections that already exist here.
+  ipcMain.handle("setup:detect", () =>
+    detectConnections({ codexStatus: () => getCodexAppServer().getStatus(), env: process.env })
+  );
+
+  // Test a chosen connection with one real reply, and save it only if asked.
+  // `test: false` saves without testing (the user chose "use it anyway").
+  ipcMain.handle(
+    "setup:connect",
+    async (_event, payload: { candidate: SetupCandidate; test?: boolean; save?: boolean }) => {
+      const candidate = payload?.candidate;
+      if (!candidate || !["codex", "openai", "anthropic", "local"].includes(candidate.kind)) {
+        throw new Error("Choose a connection first.");
+      }
+      const result =
+        payload.test === false
+          ? ({ ok: true, ms: 0, reply: "" } as const)
+          : await testCandidate(candidate, process.env);
+      if (!result.ok || !payload.save) return { ...result, saved: false };
+
+      const resolved = resolveCandidate(candidate, process.env);
+      const current = loadConfig();
+      const next: AppConfig = { ...current, llmProvider: resolved.provider, useMockAgents: false };
+      if (resolved.provider === "openai") {
+        next.openaiApiKey = resolved.apiKey;
+        if (resolved.model) next.openaiModel = resolved.model;
+      } else if (resolved.provider === "anthropic") {
+        next.anthropicApiKey = resolved.apiKey;
+        if (resolved.model) next.anthropicModel = resolved.model;
+      } else if (resolved.provider === "codex") {
+        if (resolved.model) next.codexModel = resolved.model;
+      } else {
+        next.omnirouteBaseUrl = resolved.baseUrl;
+        next.omnirouteModel = resolved.model ?? "auto";
+        // Always replace the stored key so one server's key is never sent to another.
+        next.omnirouteApiKey = resolved.apiKey === "local" ? undefined : resolved.apiKey;
+      }
+      saveConfig(withLicenseKey(normalizeConfig(next), current.licenseKey));
+      return { ...result, saved: true };
+    }
+  );
 
   ipcMain.handle("codex:login", async () => {
     const login = await getCodexAppServer().startChatGptLogin();

@@ -89,6 +89,17 @@ declare global {
         cadProvider?: "primitive" | "text-to-cad" | "trellis-2" | "disabled";
       }>;
       getCodexStatus: () => Promise<CodexStatus>;
+      detectConnections?: () => Promise<
+        { id: string; label: string; detail: string; models?: string[]; baseUrl?: string }[]
+      >;
+      connectAi?: (payload: unknown) => Promise<{
+        ok: boolean;
+        saved?: boolean;
+        ms?: number;
+        reply?: string;
+        message?: string;
+        detail?: string;
+      }>;
       startCodexLogin: () => Promise<{ started: true; authUrl: string }>;
       logoutCodex: () => Promise<CodexStatus>;
       getGpuInfo: () => Promise<{

@@ -13,6 +13,8 @@ export type AppConfig = {
   openaiApiKey?: string;
   openaiModel?: string;
   codexModel?: string;
+  /** Optional key for a hosted OpenAI-compatible server chosen as "Local AI / another server". */
+  omnirouteApiKey?: string;
   openaiImageModel?: string;
   useCheapestImageModel?: boolean;
   imageProvider?: "nano-banana" | "openai" | "local-sd-webui" | "mock";
@@ -63,6 +65,7 @@ const ENCRYPTED_PREFIX = "safe:v1:";
 const SECRET_FIELDS = [
   "anthropicApiKey",
   "openaiApiKey",
+  "omnirouteApiKey",
   "geminiApiKey",
   "patentApiKey",
   "simulationApiKey",

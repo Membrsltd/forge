@@ -10,6 +10,9 @@ describe("AI provider resolution", () => {
   it("keeps the local server address for a local provider", () => {
     const llm = resolveLlm({ llmProvider: "omniroute", omnirouteBaseUrl: "http://127.0.0.1:11434/v1/" });
     expect(llm).toMatchObject({ provider: "omniroute", baseUrl: "http://127.0.0.1:11434/v1" });
+    expect(
+      resolveLlm({ llmProvider: "omniroute", omnirouteBaseUrl: "https://example.test/v1", omnirouteApiKey: " k1 " })
+    ).toMatchObject({ apiKey: "k1" });
   });
 
   it("refuses to build a local client without an address", () => {

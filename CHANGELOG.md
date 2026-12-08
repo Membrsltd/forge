@@ -13,6 +13,8 @@ First public, source-available release.
 
 ### Added
 
+- Guided setup on first launch, and from Settings → AI connection. It scans this computer for AI that is already set up (a ChatGPT sign-in, Ollama, LM Studio, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`), lets you pick one or add another, and sends one test message before saving. A failed test saves nothing and never switches to another AI. You can skip it or start in demo mode.
+- "Another AI server" accepts any OpenAI-compatible address with an optional API key (for example OpenRouter). The key is stored with the other keys and is dropped if the address changes.
 - New home screen: describe an idea in one box, or start from an example.
 - Verdict-first result page: Go / Hold / No-go, the reasoning, next steps, score breakdown, risks and sources on one page.
 - Settings screen with three tabs: AI connection, Licence, and Privacy & data.

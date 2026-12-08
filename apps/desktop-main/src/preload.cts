@@ -87,6 +87,8 @@ contextBridge.exposeInMainWorld("feasibility", {
     cadProvider?: "primitive" | "text-to-cad" | "trellis-2" | "disabled";
   }) => ipcRenderer.invoke("config:save", config),
   getCodexStatus: () => ipcRenderer.invoke("codex:status"),
+  detectConnections: () => ipcRenderer.invoke("setup:detect"),
+  connectAi: (payload: unknown) => invokeWithPlainError("setup:connect", payload),
   startCodexLogin: () => ipcRenderer.invoke("codex:login"),
   logoutCodex: () => ipcRenderer.invoke("codex:logout"),
   listOpenAiModels: () => ipcRenderer.invoke("openai:list-models"),

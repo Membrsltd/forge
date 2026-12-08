@@ -14,6 +14,7 @@ type SettingsProps = {
   onConnectionChanged: () => Promise<void>;
   onLicenseChanged: () => Promise<void>;
   onTryDemo: () => Promise<void>;
+  onGuidedSetup?: () => void;
 };
 
 type CodexStatus = {
@@ -73,6 +74,7 @@ export const Settings = ({
   onConnectionChanged,
   onLicenseChanged,
   onTryDemo,
+  onGuidedSetup,
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
   const [codex, setCodex] = useState<CodexStatus | null>(null);
@@ -364,6 +366,18 @@ export const Settings = ({
               <Icon name="alert" size={16} />
               {error}
             </p>
+          )}
+
+          {onGuidedSetup && (
+            <div className="setup-prompt">
+              <div>
+                <strong>Not sure which to pick?</strong>
+                <p>Guided setup finds AI already on this computer and tests it before saving.</p>
+              </div>
+              <button type="button" className="btn btn--secondary" onClick={onGuidedSetup}>
+                Run guided setup
+              </button>
+            </div>
           )}
 
           <h2 className="settings__subhead">Choose one</h2>
