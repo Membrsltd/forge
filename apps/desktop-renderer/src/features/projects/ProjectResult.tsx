@@ -216,6 +216,7 @@ export const ProjectResult = ({
         outputs: { name: string; label: string; unit?: string; formula: string }[];
       }
     | undefined;
+  const labs = (payload as any).labResults as any;
   const compounds = (payload as any).compoundChecks as
     | {
         name: string;
@@ -479,6 +480,139 @@ export const ProjectResult = ({
                 its ranges, so check them against your own measurements.
               </p>
             </details>
+          </section>
+        )}
+
+        {labs && (labs.compounds.length > 0 || labs.clinicalTrials || labs.diseaseTargets) && (
+          <section className="card" aria-labelledby="labs-title">
+            <h2 id="labs-title">Real-world simulations</h2>
+            <p className="tests__intro">
+              Actual tools and public databases, not AI opinion:
+              {labs.ran.docking && " AutoDock Vina molecular docking,"}
+              {labs.ran.cheminfo && " RDKit cheminformatics,"}
+              {labs.ran.bioactivity && " ChEMBL measured bioactivity,"}
+              {labs.ran.trials && " ClinicalTrials.gov,"}
+              {labs.ran.targets && " Open Targets disease–target evidence."}
+            </p>
+            {labs.compounds.map((compound: any) => (
+              <div key={compound.name} style={{ marginBottom: 18 }}>
+                <h3 className="review__sub">{compound.name}</h3>
+                {compound.docking && compound.docking.length > 0 && compound.docking.map((dock: any) => {
+                  const refGap = dock.referenceAffinity !== undefined ? dock.bestAffinity - dock.referenceAffinity : null;
+                  const tone = dock.bestAffinity <= -8 ? "go" : dock.bestAffinity <= -6 ? "overlap-medium" : "overlap-high";
+                  return (
+                    <div key={dock.targetKey} className="tests__intro" style={{ marginTop: 6 }}>
+                      <span className={`badge badge--${tone}`} style={{ marginRight: 8 }}>
+                        Best binding {dock.bestAffinity} kcal/mol
+                      </span>
+                      <strong>AutoDock Vina against {dock.targetLabel}</strong>
+                      {dock.pdb && <span style={{ color: "var(--color-ink-dim)" }}> · PDB {dock.pdb}</span>}
+                      <p style={{ marginTop: 4 }}>
+                        Five poses: {dock.poses.map((p: number) => p.toFixed(2)).join(", ")} kcal/mol. Vina took {dock.seconds.toFixed(1)} s at exhaustiveness {dock.exhaustiveness}.
+                        {dock.referenceAffinity !== undefined && (
+                          <>
+                            {" "}The known reference ligand {dock.referenceName} docks at {dock.referenceAffinity} kcal/mol —{" "}
+                            {refGap !== null && refGap > 1
+                              ? `this compound binds ~${refGap.toFixed(1)} kcal/mol weaker, roughly ${Math.round(Math.pow(10, refGap / 1.4))}× lower potency if the model were a perfect predictor.`
+                              : "comparable or stronger."}
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  );
+                })}
+                {compound.cheminfo && (
+                  <div className="tests__intro" style={{ marginTop: 6 }}>
+                    <strong>RDKit cheminformatics:</strong> QED {compound.cheminfo.qedDrugLikeness}, logP {compound.cheminfo.logP},
+                    MW {compound.cheminfo.molecularWeight}, PSA {compound.cheminfo.polarSurfaceArea} Å²,
+                    rotatable bonds {compound.cheminfo.rotatableBonds}.
+                    Predicted log BB {compound.cheminfo.predictedLogBb}
+                    {" — "}{compound.cheminfo.likelyCrossesBloodBrainBarrier ? "likely crosses the blood–brain barrier." : "unlikely to cross the blood–brain barrier."}
+                    {compound.cheminfo.structuralAlerts.length > 0 && (
+                      <p style={{ marginTop: 4 }}>
+                        <strong>Structural alerts:</strong>{" "}
+                        {compound.cheminfo.structuralAlerts.map((alert: any, index: number) => (
+                          <span key={index} className="badge badge--overlap-medium" style={{ marginRight: 4, marginBottom: 4 }}>
+                            {alert.catalog} · {alert.name}
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {compound.chembl && (
+                  <div className="tests__intro" style={{ marginTop: 6 }}>
+                    <strong>
+                      <a href={compound.chembl.url} target="_blank" rel="noreferrer">
+                        ChEMBL {compound.chembl.chemblId}
+                      </a>
+                    </strong>
+                    {" "}— {compound.chembl.activityCount} measured bioactivities.
+                    {compound.chembl.topTargets.length > 0 && (
+                      <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                        {compound.chembl.topTargets.slice(0, 5).map((target: any, index: number) => (
+                          <li key={index}>
+                            {target.target} · {target.measurement} = {target.value} {target.units}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+            {labs.clinicalTrials && (
+              <div style={{ marginBottom: 14 }}>
+                <h3 className="review__sub">ClinicalTrials.gov</h3>
+                <p className="tests__intro">
+                  <strong>{labs.clinicalTrials.totalCount}</strong> studies found for{" "}
+                  <em>{labs.clinicalTrials.queryTerms.join(" + ")}</em>.{" "}
+                  <a href={labs.clinicalTrials.queryUrl} target="_blank" rel="noreferrer">Open search</a>
+                </p>
+                <ul className="overlap-list">
+                  {labs.clinicalTrials.trials.slice(0, 5).map((trial: any) => (
+                    <li key={trial.nctId}>
+                      <span className="badge badge--go">{trial.phase}</span>
+                      <strong>
+                        <a href={trial.url} target="_blank" rel="noreferrer">{trial.title}</a>
+                      </strong>
+                      <p>
+                        {trial.nctId} · {trial.status}
+                        {trial.conditions.length > 0 && ` · ${trial.conditions.join(", ")}`}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {labs.diseaseTargets && (
+              <div>
+                <h3 className="review__sub">Open Targets — known biology</h3>
+                <p className="tests__intro">
+                  Human genetics and biology link <strong>{labs.diseaseTargets.targetCount}</strong> proteins to{" "}
+                  <em>{labs.diseaseTargets.diseaseName}</em>. The highest-evidence targets:
+                  {" "}
+                  <a href={labs.diseaseTargets.url} target="_blank" rel="noreferrer">Open full list</a>
+                </p>
+                <ul className="overlap-list">
+                  {labs.diseaseTargets.topTargets.slice(0, 5).map((target: any) => (
+                    <li key={target.symbol}>
+                      <span className="badge badge--go">Evidence {target.score}</span>
+                      <strong>{target.symbol}</strong>
+                      <p>{target.name}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {labs.skipped && labs.skipped.length > 0 && (
+              <details className="tests__model" style={{ marginTop: 14 }}>
+                <summary>What did not run</summary>
+                <ul style={{ paddingLeft: 18, margin: "8px 0 0" }}>
+                  {labs.skipped.map((reason: string, index: number) => (<li key={index}>{reason}</li>))}
+                </ul>
+              </details>
+            )}
           </section>
         )}
 

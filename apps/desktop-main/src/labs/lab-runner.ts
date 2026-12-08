@@ -1,0 +1,304 @@
+// Wrapper around the Python lab runner (tools/lab-runner/runner.py) that does
+// real cheminformatics (RDKit) and real molecular docking (AutoDock Vina).
+//
+// Nothing the model writes is ever eval'd here: the AI only provides SMILES
+// (validated by RDKit) and a receptor_key (allowlisted in runner.py against
+// files inside the app's bundled receptors directory).
+
+import { spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+export type LabCapabilities = {
+  python: string;
+  pythonVersion?: string;
+  rdkit?: string;
+  openbabel?: string;
+  vina?: string;
+  rdkitError?: string;
+  vinaError?: string;
+  openbabelError?: string;
+  canCheminfo: boolean;
+  canDock: boolean;
+  /** How to get the missing bits, written for a non-developer. */
+  installHint?: string;
+};
+
+export type CheminfoResult = {
+  smilesCanonical: string;
+  molecularWeight: number;
+  logP: number;
+  hBondDonors: number;
+  hBondAcceptors: number;
+  polarSurfaceArea: number;
+  rotatableBonds: number;
+  heavyAtoms: number;
+  qedDrugLikeness: number;
+  lipinskiBreaks: string[];
+  veberBreaks: string[];
+  structuralAlerts: { catalog: string; name: string }[];
+  predictedLogBb: number;
+  likelyCrossesBloodBrainBarrier: boolean;
+};
+
+export type DockResult = {
+  target: { key: string; label: string; uniprot?: string; pdb?: string; description?: string };
+  smiles: string;
+  bestAffinity: number;
+  poses: { affinityKcalPerMol: number }[];
+  exhaustiveness: number;
+  seconds: number;
+  reference?: { name: string; smiles: string; bestAffinity: number };
+};
+
+export type TargetSite = {
+  key: string;
+  label: string;
+  description: string;
+  uniprot?: string;
+  pdb?: string;
+  diseaseHints: string[];
+  referenceLigand?: string;
+};
+
+const DEFAULT_TIMEOUT_MS = 300_000;
+
+const guessPython = (configuredPath?: string): string => {
+  if (configuredPath && existsSync(configuredPath)) return configuredPath;
+  const envPath = process.env.FEASIBILITYAI_PYTHON;
+  if (envPath && existsSync(envPath)) return envPath;
+  // Common locations where a user who installed rdkit via pip or conda will
+  // have their Python. We try these in turn and use whichever one answers.
+  const guesses = [
+    `${process.env.HOME}/miniconda3/bin/python3`,
+    `${process.env.HOME}/anaconda3/bin/python3`,
+    "/opt/homebrew/bin/python3",
+    "/usr/local/bin/python3",
+    "/usr/bin/python3",
+    "python3",
+  ];
+  for (const guess of guesses) {
+    if (guess === "python3" || existsSync(guess)) return guess;
+  }
+  return "python3";
+};
+
+/** Where the bundled runner and receptors live, in dev and in packaged app. */
+export const findLabRunner = (overrideRoot?: string) => {
+  const roots = [
+    overrideRoot,
+    process.env.FEASIBILITYAI_LAB_ROOT,
+    // Packaged: files are extracted next to the asar with the same tree
+    (process as any).resourcesPath
+      ? join((process as any).resourcesPath, "app.asar.unpacked", "tools", "lab-runner")
+      : undefined,
+    // Dev: this file lives at apps/desktop-main/dist or /src; walk up
+    resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runner"),
+    resolve(__dirname, "..", "..", "..", "tools", "lab-runner"),
+    resolve(process.cwd(), "tools", "lab-runner"),
+  ].filter(Boolean) as string[];
+  for (const root of roots) {
+    const runner = join(root, "runner.py");
+    const receptors = join(root, "receptors");
+    if (existsSync(runner) && existsSync(receptors)) {
+      return { root, runner, receptors };
+    }
+  }
+  return null;
+};
+
+const runPython = async (
+  python: string,
+  runner: string,
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<Record<string, unknown>> => {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(python, [runner], { cwd: dirname(runner), stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    const abort = () => {
+      child.kill("SIGKILL");
+      reject(new Error("The lab was stopped."));
+    };
+    signal?.addEventListener("abort", abort);
+    const timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`The lab ran out of time after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      out += String(chunk);
+    });
+    child.stderr.on("data", (chunk) => {
+      err += String(chunk);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      if (code !== 0 && !out.trim()) {
+        reject(new Error(`The lab exited with code ${code}: ${err.trim().slice(0, 240) || "no output"}`));
+        return;
+      }
+      // Only the last stdout line is the JSON reply; Vina also writes progress text.
+      const lines = out.split("\n").filter((line) => line.trim().startsWith("{"));
+      const final = lines[lines.length - 1];
+      try {
+        resolve(JSON.parse(final));
+      } catch (error) {
+        reject(new Error(`The lab returned something that is not JSON: ${String(error).slice(0, 120)}`));
+      }
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+};
+
+const INSTALL_HINT =
+  "Install the lab packs by running this once in a terminal (both the free, open-source libraries): " +
+  "`pip install --user rdkit vina openbabel-wheel meeko gemmi`";
+
+export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortSignal; root?: string }): Promise<LabCapabilities> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) {
+    return {
+      python,
+      canCheminfo: false,
+      canDock: false,
+      installHint: "The lab runner files are missing from this build. Reinstall FeasibilityAI.",
+    };
+  }
+  try {
+    const reply = (await runPython(python, runner.runner, { command: "probe" }, options?.signal, 20_000)) as Record<string, unknown>;
+    const capabilities: LabCapabilities = {
+      python: String(reply.python ?? python),
+      pythonVersion: reply.version as string | undefined,
+      rdkit: reply.rdkit as string | undefined,
+      openbabel: reply.openbabel as string | undefined,
+      vina: reply.vina as string | undefined,
+      rdkitError: reply.rdkit_error as string | undefined,
+      openbabelError: reply.openbabel_error as string | undefined,
+      vinaError: reply.vina_error as string | undefined,
+      canCheminfo: reply.can_cheminfo === true,
+      canDock: reply.can_dock === true,
+    };
+    if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
+    return capabilities;
+  } catch (error) {
+    return {
+      python,
+      canCheminfo: false,
+      canDock: false,
+      installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
+    };
+  }
+};
+
+export const listTargets = (root?: string): TargetSite[] => {
+  const runner = findLabRunner(root);
+  if (!runner) return [];
+  const targets: TargetSite[] = [];
+  for (const entry of readdirSync(runner.receptors, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const siteFile = join(runner.receptors, entry.name, "site.json");
+      const site = JSON.parse(readFileSync(siteFile, "utf8"));
+      targets.push({
+        key: String(site.key ?? entry.name),
+        label: String(site.label ?? entry.name),
+        description: String(site.description ?? ""),
+        uniprot: site.uniprot,
+        pdb: site.pdb,
+        diseaseHints: Array.isArray(site.disease_hints) ? site.disease_hints.map(String) : [],
+        referenceLigand: site.reference_ligand,
+      });
+    } catch {
+      // Skip a receptor directory that doesn't parse: it would fail at dock time anyway.
+    }
+  }
+  return targets;
+};
+
+export const runCheminfo = async (
+  smiles: string,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<CheminfoResult> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(python, runner.runner, { command: "cheminfo", args: { smiles } }, options?.signal, 60_000)) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  return {
+    smilesCanonical: String(reply.smiles_canonical ?? smiles),
+    molecularWeight: Number(reply.molecular_weight),
+    logP: Number(reply.logp_crippen),
+    hBondDonors: Number(reply.h_bond_donors),
+    hBondAcceptors: Number(reply.h_bond_acceptors),
+    polarSurfaceArea: Number(reply.polar_surface_area),
+    rotatableBonds: Number(reply.rotatable_bonds),
+    heavyAtoms: Number(reply.heavy_atoms),
+    qedDrugLikeness: Number(reply.qed_drug_likeness),
+    lipinskiBreaks: Array.isArray(reply.lipinski_breaks) ? (reply.lipinski_breaks as string[]) : [],
+    veberBreaks: Array.isArray(reply.veber_breaks) ? (reply.veber_breaks as string[]) : [],
+    structuralAlerts: Array.isArray(reply.structural_alerts) ? (reply.structural_alerts as { catalog: string; name: string }[]) : [],
+    predictedLogBb: Number(reply.predicted_log_bb),
+    likelyCrossesBloodBrainBarrier: reply.likely_crosses_blood_brain_barrier === true,
+  };
+};
+
+export const runDock = async (
+  smiles: string,
+  receptorKey: string,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; exhaustiveness?: number }
+): Promise<DockResult> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(
+    python,
+    runner.runner,
+    {
+      command: "dock",
+      args: {
+        smiles,
+        receptor_key: receptorKey,
+        receptors_dir: runner.receptors,
+        exhaustiveness: options?.exhaustiveness ?? 8,
+      },
+    },
+    options?.signal,
+    300_000
+  )) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const target = reply.target as Record<string, unknown>;
+  const poses = (reply.poses as Record<string, unknown>[]).map((pose) => ({
+    affinityKcalPerMol: Number(pose.affinity_kcal_per_mol),
+  }));
+  const reference = reply.reference as Record<string, unknown> | undefined;
+  return {
+    target: {
+      key: String(target.key),
+      label: String(target.label),
+      uniprot: target.uniprot as string | undefined,
+      pdb: target.pdb as string | undefined,
+      description: target.description as string | undefined,
+    },
+    smiles: String(reply.smiles ?? smiles),
+    bestAffinity: Number(reply.best_affinity_kcal_per_mol),
+    poses,
+    exhaustiveness: Number(reply.exhaustiveness ?? options?.exhaustiveness ?? 8),
+    seconds: Number(reply.seconds ?? 0),
+    reference: reference
+      ? {
+          name: String(reference.name),
+          smiles: String(reference.smiles),
+          bestAffinity: Number(reference.best_affinity_kcal_per_mol),
+        }
+      : undefined,
+  };
+};

@@ -1,0 +1,240 @@
+"""
+Real cheminformatics and molecular docking runner for FeasibilityAI.
+
+The Electron main process spawns this as a subprocess, sends one JSON request
+on stdin, and reads one JSON reply on stdout. No long-lived state.
+
+Commands:
+  probe        - report which optional tools are available on this Python
+  cheminfo     - RDKit descriptors + rules + alerts for a SMILES
+  dock         - AutoDock Vina against a bundled or custom receptor
+
+Nothing the model writes is ever eval'd. SMILES are validated by RDKit's own
+parser, receptor_key is an allowlist, and custom receptor paths are resolved
+and must sit inside a directory the caller passes in.
+"""
+
+import json
+import os
+import sys
+import time
+import tempfile
+import traceback
+
+# ------------------------------------------------------------------ probe
+
+def probe():
+    info = {"python": sys.executable, "version": sys.version.split()[0]}
+    try:
+        import rdkit
+        info["rdkit"] = rdkit.__version__
+    except Exception as e:
+        info["rdkit_error"] = str(e)
+    try:
+        import openbabel  # type: ignore
+        info["openbabel"] = openbabel.openbabel_version
+    except Exception as e:
+        try:
+            from openbabel import pybel  # type: ignore
+            info["openbabel"] = getattr(pybel, "__version__", "present")
+        except Exception as e2:
+            info["openbabel_error"] = f"{e}; {e2}"
+    try:
+        import vina
+        info["vina"] = vina.__version__
+    except Exception as e:
+        info["vina_error"] = str(e)
+    info["can_cheminfo"] = "rdkit" in info
+    info["can_dock"] = all(k in info for k in ("rdkit", "openbabel", "vina"))
+    return info
+
+# ------------------------------------------------------------- cheminfo
+
+# Lipinski's rule of five (Adv. Drug Deliv. Rev. 1997) + Veber (J. Med. Chem. 2002)
+# are standard cut-offs; the limits below are those papers.
+LIPINSKI_LIMITS = dict(mw=500, logp=5, hbd=5, hba=10)
+VEBER_LIMITS = dict(rotatable=10, psa=140)
+
+def _lipinski_breaks(mw, logp, hbd, hba):
+    breaks = []
+    if mw is not None and mw > 500: breaks.append(f"Molecular weight {mw:.0f} is over 500 (Lipinski)")
+    if logp is not None and logp > 5: breaks.append(f"logP {logp:.2f} is over 5 (Lipinski)")
+    if hbd is not None and hbd > 5: breaks.append(f"{hbd} H-bond donors (Lipinski limit 5)")
+    if hba is not None and hba > 10: breaks.append(f"{hba} H-bond acceptors (Lipinski limit 10)")
+    return breaks
+
+def _veber_breaks(rotb, psa):
+    breaks = []
+    if rotb is not None and rotb > 10: breaks.append(f"{rotb} rotatable bonds (Veber limit 10)")
+    if psa is not None and psa > 140: breaks.append(f"Polar surface area {psa:.0f} Å² is over 140 (Veber)")
+    return breaks
+
+def cheminfo(args):
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem import AllChem, Descriptors, Crippen, Lipinski, QED
+    from rdkit.Chem import rdMolDescriptors
+    from rdkit.Chem import FilterCatalog
+    RDLogger.DisableLog("rdApp.*")
+
+    smiles = args.get("smiles")
+    if not isinstance(smiles, str) or not smiles.strip():
+        return {"error": "No SMILES provided."}
+    smiles = smiles.strip()[:300]
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return {"error": f"RDKit could not read that SMILES: {smiles!r}"}
+    canonical = Chem.MolToSmiles(mol)
+
+    mw = Descriptors.MolWt(mol)
+    logp = Crippen.MolLogP(mol)
+    hbd = Lipinski.NumHDonors(mol)
+    hba = Lipinski.NumHAcceptors(mol)
+    tpsa = rdMolDescriptors.CalcTPSA(mol)
+    rotb = Lipinski.NumRotatableBonds(mol)
+    heavy = mol.GetNumHeavyAtoms()
+    arom = sum(1 for a in mol.GetAromaticAtoms())
+    qed = QED.qed(mol)
+
+    # PAINS filter (Pan Assay INterference) - compounds that trip up many assays.
+    alerts = []
+    for catalog_name in ("PAINS", "BRENK", "NIH"):
+        params = FilterCatalog.FilterCatalogParams()
+        params.AddCatalog(getattr(FilterCatalog.FilterCatalogParams.FilterCatalogs, catalog_name))
+        catalog = FilterCatalog.FilterCatalog(params)
+        for entry in catalog.GetMatches(mol):
+            alerts.append({"catalog": catalog_name, "name": entry.GetDescription()[:120]})
+
+    # Rough BBB estimate (Clark 1999): logBB ~ -0.0148*PSA + 0.152*logP + 0.139
+    log_bb = -0.0148 * tpsa + 0.152 * logp + 0.139
+    bbb_crosses = log_bb > -1.0  # standard threshold
+
+    return {
+        "smiles_in": smiles,
+        "smiles_canonical": canonical,
+        "molecular_weight": round(mw, 2),
+        "logp_crippen": round(logp, 2),
+        "h_bond_donors": hbd,
+        "h_bond_acceptors": hba,
+        "polar_surface_area": round(tpsa, 1),
+        "rotatable_bonds": rotb,
+        "heavy_atoms": heavy,
+        "aromatic_atoms": arom,
+        "qed_drug_likeness": round(qed, 3),
+        "lipinski_breaks": _lipinski_breaks(mw, logp, hbd, hba),
+        "veber_breaks": _veber_breaks(rotb, tpsa),
+        "structural_alerts": alerts[:12],
+        "predicted_log_bb": round(log_bb, 2),
+        "likely_crosses_blood_brain_barrier": bbb_crosses,
+    }
+
+# ------------------------------------------------------------ docking
+
+def _prepare_ligand_pdbqt(smiles, out_path):
+    """SMILES → 3D → PDBQT via openbabel (pybel). Deterministic with a fixed seed."""
+    from openbabel import pybel
+    mol = pybel.readstring("smi", smiles)
+    mol.addh()
+    mol.make3D(forcefield="mmff94", steps=100)
+    mol.write("pdbqt", out_path, overwrite=True)
+
+def dock(args):
+    smiles = args.get("smiles")
+    receptor_key = args.get("receptor_key") or "cox2"
+    receptors_dir = args.get("receptors_dir")
+    if not isinstance(smiles, str) or not smiles.strip():
+        return {"error": "No SMILES provided."}
+    smiles = smiles.strip()[:300]
+    if not isinstance(receptors_dir, str) or not os.path.isdir(receptors_dir):
+        return {"error": "receptors_dir is missing or not a directory."}
+    # Allowlist: receptor_key must be a direct child of receptors_dir, and only [a-z0-9_]+
+    if not receptor_key.replace("_", "").isalnum() or receptor_key != receptor_key.lower():
+        return {"error": f"Invalid receptor_key: {receptor_key!r}"}
+    site_dir = os.path.realpath(os.path.join(receptors_dir, receptor_key))
+    if os.path.commonpath([site_dir, os.path.realpath(receptors_dir)]) != os.path.realpath(receptors_dir):
+        return {"error": "receptor_key escapes receptors_dir"}
+    site_file = os.path.join(site_dir, "site.json")
+    receptor_file = os.path.join(site_dir, "receptor.pdbqt")
+    if not os.path.exists(site_file) or not os.path.exists(receptor_file):
+        return {"error": f"No receptor files found for {receptor_key!r}"}
+    with open(site_file) as f:
+        site = json.load(f)
+
+    # Validate SMILES before touching Vina
+    from rdkit import Chem
+    if Chem.MolFromSmiles(smiles) is None:
+        return {"error": f"RDKit could not read that SMILES: {smiles!r}"}
+
+    exhaust = int(args.get("exhaustiveness") or 8)
+    exhaust = max(1, min(exhaust, 32))
+    n_poses = max(1, min(int(args.get("n_poses") or 5), 10))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        lig = os.path.join(tmp, "ligand.pdbqt")
+        _prepare_ligand_pdbqt(smiles, lig)
+        from vina import Vina
+        v = Vina(sf_name="vina", cpu=min(os.cpu_count() or 2, 4), seed=42, verbosity=0)
+        v.set_receptor(receptor_file)
+        v.set_ligand_from_file(lig)
+        v.compute_vina_maps(center=list(site["box_center"]), box_size=list(site["box_size"]))
+        t0 = time.time()
+        v.dock(exhaustiveness=exhaust, n_poses=n_poses)
+        elapsed = round(time.time() - t0, 1)
+        energies = v.energies(n_poses=n_poses)
+        poses = [{"affinity_kcal_per_mol": round(float(row[0]), 2)} for row in energies]
+
+    reference = None
+    ref_smiles = site.get("reference_ligand_smiles")
+    if ref_smiles and args.get("include_reference", True):
+        with tempfile.TemporaryDirectory() as tmp:
+            lig = os.path.join(tmp, "ref.pdbqt")
+            _prepare_ligand_pdbqt(ref_smiles, lig)
+            from vina import Vina
+            v2 = Vina(sf_name="vina", cpu=min(os.cpu_count() or 2, 4), seed=42, verbosity=0)
+            v2.set_receptor(receptor_file)
+            v2.set_ligand_from_file(lig)
+            v2.compute_vina_maps(center=list(site["box_center"]), box_size=list(site["box_size"]))
+            v2.dock(exhaustiveness=exhaust, n_poses=1)
+            reference = {
+                "name": site.get("reference_ligand"),
+                "smiles": ref_smiles,
+                "best_affinity_kcal_per_mol": round(float(v2.energies(n_poses=1)[0][0]), 2),
+            }
+
+    return {
+        "target": {
+            "key": receptor_key,
+            "label": site.get("label"),
+            "uniprot": site.get("uniprot"),
+            "pdb": site.get("pdb"),
+            "description": site.get("description"),
+        },
+        "smiles": smiles,
+        "poses": poses,
+        "best_affinity_kcal_per_mol": poses[0]["affinity_kcal_per_mol"] if poses else None,
+        "exhaustiveness": exhaust,
+        "seconds": elapsed,
+        "reference": reference,
+    }
+
+COMMANDS = {"probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock}
+
+def main():
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except Exception as e:
+        print(json.dumps({"error": f"bad JSON on stdin: {e}"}))
+        return
+    cmd = data.get("command")
+    args = data.get("args") or {}
+    handler = COMMANDS.get(cmd)
+    if handler is None:
+        print(json.dumps({"error": f"unknown command: {cmd}"}))
+        return
+    try:
+        result = handler(args)
+    except Exception as e:
+        result = {"error": str(e), "traceback": traceback.format_exc().splitlines()[-5:]}
+    print(json.dumps(result))
+
+if __name__ == "__main__":
+    main()

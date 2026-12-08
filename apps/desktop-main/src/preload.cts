@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld("feasibility", {
   testResearch: (query: string) => ipcRenderer.invoke("research:test", query),
   openResearchBrowser: () => ipcRenderer.invoke("research:open"),
   getResearchBrowser: () => ipcRenderer.invoke("research:browser"),
+  probeLabs: () => ipcRenderer.invoke("labs:probe"),
   getConfig: () => ipcRenderer.invoke("config:get"),
   saveConfig: (config: {
     llmProvider?: "meridian" | "anthropic" | "openai" | "codex" | "omniroute";

@@ -81,6 +81,7 @@ import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
+import { listTargets as listLabTargets, probeLabs } from "./labs/lab-runner.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
@@ -1856,6 +1857,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       researchMode: effectiveResearchMode(config ?? {}),
       researchBrowserVisible: config?.researchBrowserVisible !== false,
       reviewWithSecondAi: config?.reviewWithSecondAi === true,
+      pythonPath: typeof config?.pythonPath === "string" ? config.pythonPath : undefined,
       searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
@@ -1977,6 +1979,12 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   // Which browser research will use: "desktop" (the app's own), "chrome" (an installed one) or null.
   ipcMain.handle("research:browser", () => researchBrowserKind());
+
+  ipcMain.handle("labs:probe", async () => {
+    const config = loadConfig();
+    const capabilities = await probeLabs({ pythonPath: config.pythonPath });
+    return { capabilities, targets: listLabTargets() };
+  });
 
   ipcMain.handle("app:check-update", () =>
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })

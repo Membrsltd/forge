@@ -10,6 +10,7 @@ import type {
 } from "./db.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import type { CompoundCheck } from "./compound-check.js";
+import type { LabResults } from "./db.js";
 import { createAnalysisAgents } from "./analysis-agents.js";
 import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
 
@@ -32,6 +33,7 @@ type StageResult = {
   skipped?: boolean;
   numericalTests?: NumericalTests;
   compoundChecks?: CompoundCheck[];
+  labResults?: LabResults;
   criticalReview?: CriticalReview;
   parsedIdea?: ParsedIdeaInput;
   evidenceHits?: EvidenceHit[];
@@ -57,6 +59,7 @@ type StageContext = {
   numericalTests?: NumericalTests | null;
   compoundChecks?: CompoundCheck[] | null;
   criticalReview?: CriticalReview | null;
+  labResults?: LabResults | null;
   analysisMode?: "ai" | "demo" | "offline";
 };
 
@@ -178,6 +181,7 @@ const stages: AnalysisStage[] = [
   { id: "technical", label: "Technical reasoning" },
   { id: "novelty", label: "Novelty check" },
   { id: "modelling", label: "Numerical tests" },
+  { id: "realworld", label: "Real-world simulations" },
   { id: "scoring", label: "Scoring" },
   { id: "review", label: "Critical review" },
   { id: "prototype", label: "Prototype plan" },
@@ -243,6 +247,9 @@ const runStage = async (
     }
     if (result.compoundChecks) {
       context.compoundChecks = result.compoundChecks;
+    }
+    if (result.labResults) {
+      context.labResults = result.labResults;
     }
     if (result.skipped) {
       execution.updateJobStage(stage.id, "skipped");
@@ -385,6 +392,11 @@ const runStages = async (
   });
 
   ensureNotCancelled();
+  await runStage(execution, stageOf("realworld"), context, async () => {
+    return agents.realworld(context.parsedIdea, (context.compoundChecks ?? null));
+  });
+
+  ensureNotCancelled();
   await runStage(execution, stageOf("scoring"), context, async () => {
     const result = await agents.scoring(
       context.parsedIdea,
@@ -392,7 +404,8 @@ const runStages = async (
       context.technicalAnalysis,
       context.noveltyAnalysis,
       context.numericalTests ?? null,
-      context.compoundChecks ?? null
+      context.compoundChecks ?? null,
+      context.labResults ?? null
     );
     // In a real analysis the score must come from the AI. If it could not
     // produce one, stop here instead of presenting a formula-based number as
@@ -414,7 +427,8 @@ const runStages = async (
       context.noveltyAnalysis,
       context.agentScorecard,
       context.numericalTests ?? null,
-      context.compoundChecks ?? null
+      context.compoundChecks ?? null,
+      context.labResults ?? null
     );
   });
 
@@ -762,7 +776,8 @@ const buildReportPayload = (context: StageContext): ReportPayload => {
     cad: cadSummary,
     simulation: context.simulation ?? undefined,
     numericalTests: context.numericalTests ?? undefined,
-    compoundChecks: context.compoundChecks?.length ? context.compoundChecks : undefined,
+    compoundChecks: context.compoundChecks && context.compoundChecks.length > 0 ? context.compoundChecks : undefined,
+    labResults: context.labResults ?? undefined,
     criticalReview: context.criticalReview ?? undefined,
   };
 };

@@ -14,8 +14,10 @@ files:
   - node_modules/file-uri-to-path/**
   - build/icon.png
   - package.json
+  - tools/lab-runner/**
 asarUnpack:
   - node_modules/better-sqlite3/**
+  - tools/lab-runner/**
 electronFuses:
   runAsNode: false
   enableCookieEncryption: true

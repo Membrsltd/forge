@@ -66,6 +66,132 @@ const keyProblem = (provider: "openai" | "anthropic", value: string) => {
   return null;
 };
 
+const LabPacksCard = () => {
+  const [state, setState] = React.useState<null | { capabilities: any; targets: any[] }>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => {
+    const run = async () => {
+      setBusy(true);
+      try {
+        const api = (window as any).feasibility;
+        const result = await api?.probeLabs?.();
+        if (!result) throw new Error("This build cannot probe the lab packs.");
+        setState(result);
+      } catch (e: any) {
+        setError(e?.message || String(e));
+      } finally {
+        setBusy(false);
+      }
+    };
+    void run();
+  }, []);
+  const caps = state?.capabilities;
+  const copyCmd = "pip install --user rdkit vina openbabel-wheel meeko gemmi";
+  return (
+    <div className="card prose research">
+      <p>
+        When an idea names a real chemical compound and condition, FeasibilityAI can go beyond AI opinion and run actual
+        tools: look up measured bioactivity on ChEMBL, real clinical trials from ClinicalTrials.gov, the known
+        target proteins for the condition from Open Targets, and (with the lab packs installed) compute the molecule's
+        drug-likeness with RDKit and dock it against a bundled protein target with AutoDock Vina. The three online
+        lookups work out of the box; the heavier tools need a one-time install.
+      </p>
+      {busy && <p className="tests__fine">Checking what is installed…</p>}
+      {error && <p className="tests__fine" style={{ color: "var(--color-bad)" }}>{error}</p>}
+      {caps && (
+        <>
+          <ul className="overlap-list" style={{ marginTop: 10 }}>
+            <li>
+              <span className={`badge badge--${caps.canCheminfo ? "go" : "overlap-high"}`}>
+                {caps.canCheminfo ? `RDKit ${caps.rdkit}` : "RDKit not installed"}
+              </span>
+              <strong>Cheminformatics</strong>
+              <p>Drug-likeness (QED), Lipinski, Veber, PAINS/BRENK alerts, blood–brain barrier estimate.</p>
+            </li>
+            <li>
+              <span className={`badge badge--${caps.canDock ? "go" : "overlap-high"}`}>
+                {caps.canDock ? `AutoDock Vina ${caps.vina}` : "AutoDock Vina not installed"}
+              </span>
+              <strong>Molecular docking</strong>
+              <p>Actual binding energy against bundled receptor targets (COX-2 and others), with a reference ligand as baseline.</p>
+            </li>
+            <li>
+              <span className="badge badge--go">Always on</span>
+              <strong>Online biomedical databases</strong>
+              <p>ChEMBL (measured bioactivity), ClinicalTrials.gov (trial registry), Open Targets (disease to target). Only short named terms are sent.</p>
+            </li>
+          </ul>
+          {!caps.canDock && (
+            <div className="tests__model" style={{ marginTop: 14 }}>
+              <p className="tests__fine" style={{ marginBottom: 6 }}>
+                Install the lab packs once in a terminal (all free, open-source):
+              </p>
+              <pre className="tests__formulas" style={{ overflowX: "auto", margin: 0 }}>
+                <code>{copyCmd}</code>
+              </pre>
+              <p className="tests__fine">Then restart FeasibilityAI. If your Python is not on the default path, put its full path in the box below.</p>
+            </div>
+          )}
+          {state && state.targets && state.targets.length > 0 && (
+            <>
+              <h3 className="review__sub">Bundled receptor targets</h3>
+              <ul className="overlap-list">
+                {state.targets.map((target: any) => (
+                  <li key={target.key}>
+                    <span className="badge badge--go">PDB {target.pdb ?? "?"}</span>
+                    <strong>{target.label}</strong>
+                    <p>{target.description}</p>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <PythonPathEditor />
+        </>
+      )}
+    </div>
+  );
+};
+
+const PythonPathEditor = () => {
+  const [value, setValue] = React.useState("");
+  const [saved, setSaved] = React.useState(false);
+  React.useEffect(() => {
+    (async () => {
+      const api = (window as any).feasibility;
+      const config = await api?.getConfig?.();
+      if (config?.pythonPath) setValue(config.pythonPath);
+    })();
+  }, []);
+  const save = async () => {
+    const api = (window as any).feasibility;
+    await api?.saveConfig?.({ pythonPath: value.trim() || undefined });
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
+  return (
+    <div className="tests__model" style={{ marginTop: 14 }}>
+      <label style={{ display: "block", fontSize: "0.875rem", marginBottom: 4 }}>
+        <strong>Python interpreter path (optional)</strong>
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="/home/you/miniconda3/bin/python3"
+          style={{ flex: 1, padding: "6px 10px", borderRadius: 6, border: "1px solid var(--color-stroke)" }}
+        />
+        <button type="button" className="btn btn--secondary" onClick={() => void save()}>
+          {saved ? "Saved" : "Save"}
+        </button>
+      </div>
+      <p className="tests__fine">Leave blank to use python3 on the system path. A restart may be needed for a change to take effect.</p>
+    </div>
+  );
+};
+
 export const Settings = ({
   section,
   onSectionChange,
@@ -886,6 +1012,9 @@ export const Settings = ({
               </form>
             )}
           </div>
+          <h2 className="settings__subhead">Lab packs (real-world simulations)</h2>
+          <LabPacksCard />
+
           <h2 className="settings__subhead">Numerical tests and critical review</h2>
           <div className="card prose research">
             <p>

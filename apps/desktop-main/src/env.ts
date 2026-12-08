@@ -34,6 +34,8 @@ export type AppConfig = {
   researchBrowserVisible?: boolean;
   /** Let a second saved AI provider act as the independent critic in the critical review. */
   reviewWithSecondAi?: boolean;
+  /** Override the Python interpreter the lab packs (RDKit, Vina) run on. */
+  pythonPath?: string;
   autoExportFormat?: "zip" | "folder";
   autoExportSkipPdfWhenHeadless?: boolean;
   forceIpv4?: boolean;

@@ -23,13 +23,14 @@ export type CompoundCheck = {
   oralRuleBreaks?: string[];
   /** Official hazard statements, for example "H302: Harmful if swallowed". */
   hazards?: string[];
+  smiles?: string;
   url?: string;
 };
 
 type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 const BASE = "https://pubchem.ncbi.nlm.nih.gov/rest";
-const PROPERTIES = "MolecularFormula,MolecularWeight,XLogP,HBondDonorCount,HBondAcceptorCount,TPSA,RotatableBondCount";
+const PROPERTIES = "MolecularFormula,MolecularWeight,XLogP,HBondDonorCount,HBondAcceptorCount,TPSA,RotatableBondCount,IsomericSMILES,CanonicalSMILES";
 
 export const tidyCompoundNames = (raw: unknown): string[] => {
   if (!Array.isArray(raw)) return [];
@@ -113,6 +114,7 @@ export const checkCompounds = async (
         hBondAcceptors: number(row.HBondAcceptorCount),
         polarSurfaceArea: number(row.TPSA),
         rotatableBonds: number(row.RotatableBondCount),
+        smiles: row.IsomericSMILES ? String(row.IsomericSMILES) : row.CanonicalSMILES ? String(row.CanonicalSMILES) : undefined,
         url: `https://pubchem.ncbi.nlm.nih.gov/compound/${cid}`,
       };
       compound.oralRuleBreaks = oralRuleBreaks(compound);

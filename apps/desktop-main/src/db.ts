@@ -340,6 +340,83 @@ export type NumericalTests = {
   outputs: { name: string; label: string; unit?: string; formula: string }[];
 };
 
+export type LabCheminfo = {
+  smilesCanonical: string;
+  molecularWeight: number;
+  logP: number;
+  hBondDonors: number;
+  hBondAcceptors: number;
+  polarSurfaceArea: number;
+  rotatableBonds: number;
+  qedDrugLikeness: number;
+  lipinskiBreaks: string[];
+  veberBreaks: string[];
+  structuralAlerts: { catalog: string; name: string }[];
+  predictedLogBb: number;
+  likelyCrossesBloodBrainBarrier: boolean;
+};
+
+export type LabChemblActivity = {
+  target: string;
+  measurement: string;
+  value: number;
+  units: string;
+};
+
+export type LabDock = {
+  targetKey: string;
+  targetLabel: string;
+  targetDescription?: string;
+  uniprot?: string;
+  pdb?: string;
+  bestAffinity: number;
+  poses: number[];
+  referenceName?: string;
+  referenceAffinity?: number;
+  exhaustiveness: number;
+  seconds: number;
+};
+
+export type LabCompound = {
+  name: string;
+  smiles?: string;
+  pubchemUrl?: string;
+  cheminfo?: LabCheminfo;
+  chembl?: {
+    chemblId: string;
+    activityCount: number;
+    topTargets: LabChemblActivity[];
+    url: string;
+  };
+  docking?: LabDock[];
+};
+
+export type LabClinicalTrials = {
+  queryTerms: string[];
+  totalCount: number;
+  queryUrl: string;
+  trials: { nctId: string; title: string; phase: string; status: string; conditions: string[]; url: string }[];
+};
+
+export type LabDiseaseTargets = {
+  diseaseName: string;
+  efoId: string;
+  url: string;
+  targetCount: number;
+  topTargets: { symbol: string; name: string; score: number }[];
+};
+
+export type LabResults = {
+  disease?: string;
+  /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
+  ran: { bioactivity: boolean; trials: boolean; targets: boolean; cheminfo: boolean; docking: boolean };
+  /** Human-readable reason a step did not run, if it did not. */
+  skipped?: string[];
+  compounds: LabCompound[];
+  clinicalTrials?: LabClinicalTrials;
+  diseaseTargets?: LabDiseaseTargets;
+};
+
 export type CriticalReview = {
   /** Who took part, for example "Sceptical reviewer (OpenAI)" and "Adjudicator (Claude)". */
   reviewers: string[];
@@ -394,6 +471,8 @@ export type ReportPayload = {
   numericalTests?: NumericalTests;
   /** Real properties and hazards of compounds the idea depends on, from PubChem. */
   compoundChecks?: import("./compound-check.js").CompoundCheck[];
+  /** Real biomedical lookups, cheminformatics and molecular docking. */
+  labResults?: LabResults;
   /** The independent challenge to the analysis and what it changed. */
   criticalReview?: CriticalReview;
   /** "ai" = real model output, "demo" = built-in sample data, "offline" = formula fallback with no AI. */

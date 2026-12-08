@@ -1,6 +1,8 @@
 import { normaliseModel, runSimulation as runNumericalModel } from "./quant-sim.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
+import { runLabAgent, describeLabResults } from "./labs/agent.js";
+import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { createLLMClient, resolveLlm, type LLMResolution, resolveSecondOpinionLlm } from "./integrations/llm.js";
@@ -649,7 +651,8 @@ Return JSON only with exactly this structure:
     technicalAnalysis: TechnicalAnalysis | null,
     noveltyAnalysis: NoveltyAnalysis | null,
     numericalTests: NumericalTests | null = null,
-    compoundChecks: CompoundCheck[] | null = null
+    compoundChecks: CompoundCheck[] | null = null,
+    labResults: LabResults | null = null
   ): Promise<{ message: string; agentScorecard?: AgentScorecard }> => {
     if (!parsedIdea) {
       return { message: "Scorecard generation skipped: parsed idea missing." };
@@ -696,6 +699,9 @@ ${describeNumericalTests(numericalTests)}
 
 COMPOUND DATA (looked up on PubChem, real data):
 ${describeCompounds(compoundChecks)}
+
+REAL-WORLD SIMULATIONS (ran against real databases and physical calculations, not AI guesses):
+${describeLabResults(labResults)}
 
 Score the way a sceptical technical reviewer or investor would, not a supporter. Most real projects fail, so:
 - an unverified claim counts against the idea, not for it;
@@ -1009,7 +1015,8 @@ Return only JSON:
     noveltyAnalysis: NoveltyAnalysis | null,
     scorecard: AgentScorecard | null,
     numericalTests: NumericalTests | null,
-    compoundChecks: CompoundCheck[] | null = null
+    compoundChecks: CompoundCheck[] | null = null,
+    labResults: LabResults | null = null
   ): Promise<{ message: string; skipped?: boolean; criticalReview?: CriticalReview; agentScorecard?: AgentScorecard }> => {
     if (!parsedIdea || !scorecard) return { message: "Critical review was not run: there is no assessment to review.", skipped: true };
     const llm = resolveLlm(config);
@@ -1057,6 +1064,9 @@ ${describeNumericalTests(numericalTests)}
 
 COMPOUND DATA (PubChem):
 ${describeCompounds(compoundChecks)}
+
+REAL-WORLD SIMULATIONS (real tools, not opinion):
+${describeLabResults(labResults)}
 
 SOURCES (${evidenceHits.length}):
 ${evidenceHits.slice(0, 8).map((hit) => `- ${hit.title}: ${hit.snippet.slice(0, 300)}`).join("\n") || "none"}${evidenceHits.length ? UNTRUSTED_SOURCES_NOTE : ""}
@@ -1172,6 +1182,31 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
     }
   };
 
+
+  // ------------------------------------------------------------- real-world simulations
+  const realworld = async (
+    parsedIdea: ParsedIdeaInput | null,
+    compoundChecks: CompoundCheck[] | null
+  ): Promise<{ message: string; skipped?: boolean; labResults?: LabResults }> => {
+    if (!parsedIdea) return { message: "Real-world simulations: the idea brief is missing.", skipped: true };
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      return {
+        message: "Real-world simulations are not run in demo or offline mode (they need an AI connection).",
+        skipped: true,
+      };
+    }
+    const client = createLLMClient({ provider: llm.provider, apiKey: llm.apiKey, model: llm.model, baseUrl: llm.baseUrl, signal });
+    const outcome = await runLabAgent({
+      parsedIdea,
+      compoundChecks,
+      client,
+      signal,
+      pythonPath: config.pythonPath,
+    });
+    return outcome;
+  };
+
   return {
     /** How the results were produced, recorded in the report so the UI can be honest about it. */
     mode: (useMock ? "demo" : resolveLlm(config) ? "ai" : "offline") as "demo" | "ai" | "offline",
@@ -1181,6 +1216,7 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
     novelty,
     scoring,
     modelling,
+    realworld,
     review,
     prototype,
     cad,
