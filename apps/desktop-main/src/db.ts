@@ -547,6 +547,7 @@ export type LabResults = {
     math: boolean;
     engineering: boolean;
     europePmc: boolean;
+    explorer: boolean;
   };
   /** Human-readable reason a step did not run, if it did not. */
   skipped?: string[];
@@ -566,6 +567,24 @@ export type LabResults = {
   europePmc?: { total: number; hits: { title: string; type: string; author?: string; year?: number; venue?: string; url: string }[] };
   mathResults?: LabMathResult[];
   engineeringChecks?: LabEngineeringCheck[];
+  explorer?: {
+    rounds: number;
+    attempted: number;
+    message: string;
+    topCandidateId?: string;
+    candidates: {
+      id: string;
+      round: number;
+      parentId?: string;
+      title: string;
+      rationale: string;
+      domain: string;
+      score: number;
+      outcomes: string[];
+      realNumbers: Record<string, unknown>;
+      failures?: string[];
+    }[];
+  };
 };
 
 export type CriticalReview = {

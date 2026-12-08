@@ -148,6 +148,7 @@ Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
       circuit: false, physics: false, fda: false, protein: false, papers: false,
       market: false, unitEconomics: false, secEdgar: false, github: false,
       worldBank: false, math: false, engineering: false, europePmc: false,
+      explorer: false,
     },
     skipped: [],
     compounds: [],

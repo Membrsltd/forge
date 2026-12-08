@@ -505,6 +505,7 @@ export const ProjectResult = ({
               {labs.ran.trials && " ClinicalTrials.gov,"}
               {labs.ran.targets && " Open Targets,"}
               {labs.ran.europePmc && " EuropePMC,"}
+              {labs.ran.explorer && " autonomous candidate exploration,"}
               {labs.ran.papers && " CrossRef/arXiv papers."}
             </p>
 
@@ -686,6 +687,37 @@ export const ProjectResult = ({
                       <span className="badge badge--go">Evidence {target.score}</span>
                       <strong>{target.symbol}</strong>
                       <p>{target.name}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.explorer && labs.explorer.candidates && labs.explorer.candidates.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Autonomous exploration — {labs.explorer.attempted} candidates tried, {labs.explorer.rounds} round{labs.explorer.rounds === 1 ? "" : "s"}</h3>
+                <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
+                  The AI proposed many different concrete approaches; each was then run through the real lab tools
+                  (docking, cheminfo, physics, circuit MNA, business arithmetic, engineering formulas) and scored on
+                  actual numbers, not opinion. Top candidate: <strong>{labs.explorer.candidates[0].title}</strong> at <strong>{labs.explorer.candidates[0].score}/100</strong>.
+                </p>
+                <ul className="overlap-list">
+                  {labs.explorer.candidates.slice(0, 8).map((candidate: any) => (
+                    <li key={candidate.id} style={{ borderLeft: candidate.id === labs.explorer.topCandidateId ? "3px solid var(--color-accent)" : undefined, paddingLeft: candidate.id === labs.explorer.topCandidateId ? 12 : undefined }}>
+                      <span className={candidate.score >= 70 ? "badge badge--go" : candidate.score >= 40 ? "badge" : "badge badge--nogo"}>{candidate.score}/100</span>
+                      <strong>{candidate.title}</strong>
+                      {candidate.id === labs.explorer.topCandidateId && <> <span className="badge badge--go">top</span></>}
+                      <p style={{ margin: "2px 0 0" }}>Round {candidate.round} · {candidate.rationale}</p>
+                      {candidate.outcomes && candidate.outcomes.length > 0 && (
+                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+                          Real-tool outcomes: {candidate.outcomes.join("; ")}
+                        </p>
+                      )}
+                      {candidate.failures && candidate.failures.length > 0 && (
+                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+                          Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>

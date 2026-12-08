@@ -2,6 +2,7 @@ import { normaliseModel, runSimulation as runNumericalModel } from "./quant-sim.
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
 import { runLabAgent, describeLabResults } from "./labs/agent.js";
+import { runAutonomousExplorer } from "./labs/explorer.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -1204,6 +1205,50 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
       signal,
       pythonPath: config.pythonPath,
     });
+
+    // Autonomous exploration: once the realworld labs picked a domain, try
+    // many diverse concrete candidates, run the real lab tools against each,
+    // score them on actual numbers, pick winners, and iterate once.
+    if (outcome.labResults?.domain && outcome.labResults.domain !== "general" && outcome.labResults.domain !== "software") {
+      try {
+        const explorer = await runAutonomousExplorer({
+          parsedIdea,
+          client,
+          domain: outcome.labResults.domain,
+          signal,
+          pythonPath: config.pythonPath,
+          rounds: 2,
+          candidatesPerRound: 6,
+          keepTopPerRound: 2,
+        });
+        if (explorer.candidates.length > 0) {
+          outcome.labResults.explorer = {
+            rounds: explorer.rounds,
+            attempted: explorer.attempted,
+            message: explorer.message,
+            topCandidateId: explorer.topCandidate?.id,
+            candidates: explorer.candidates.map((candidate) => ({
+              id: candidate.id,
+              round: candidate.round,
+              parentId: candidate.parentId,
+              title: candidate.title,
+              rationale: candidate.rationale,
+              domain: String(candidate.domain ?? "general"),
+              score: candidate.score,
+              outcomes: candidate.outcomes,
+              realNumbers: candidate.realNumbers,
+              failures: candidate.failures,
+            })),
+          };
+          outcome.labResults.ran.explorer = true;
+          outcome.message = `${outcome.message} ${explorer.message}`;
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";
+        outcome.labResults.skipped = [...(outcome.labResults.skipped ?? []), `Autonomous exploration: ${reason}`];
+      }
+    }
+
     return outcome;
   };
 

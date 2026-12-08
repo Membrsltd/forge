@@ -1,0 +1,475 @@
+// Autonomous candidate explorer. Given an idea and the domain picked by the
+// realworld stage, this asks the AI to propose many diverse candidate
+// approaches (up to ~8 per round), then runs REAL lab tools against each
+// candidate individually (not AI opinion), scores them on actual tool output,
+// picks the top performers, and asks the AI to generate refined variants of
+// those for a second round. The point is to explore the solution space the
+// way a lab would — simulate a lot of things and surface what actually works
+// — rather than relying on a single AI narrative.
+
+import type { ParsedIdeaInput, LabResults } from "../db.js";
+import { fetchChemblBioactivity, fetchClinicalTrials } from "./biomed.js";
+import { fetchOpenFda } from "./external-data.js";
+import {
+  listTargets,
+  probeLabs,
+  runBeamBending,
+  runCheminfo,
+  runCircuit,
+  runColumnBuckling,
+  runDock,
+  runHeatConduction,
+  runMarketSize,
+  runMathSolve,
+  runPhysicsCheck,
+  runUnitEconomics,
+  type TargetSite,
+} from "./lab-runner.js";
+
+type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
+
+export type ExplorerCandidate = {
+  id: string;
+  round: number;
+  parentId?: string;
+  title: string;
+  rationale: string;
+  domain: LabResults["domain"];
+  score: number;
+  outcomes: string[];
+  realNumbers: Record<string, unknown>;
+  failures?: string[];
+};
+
+export type ExplorerReport = {
+  message: string;
+  rounds: number;
+  attempted: number;
+  candidates: ExplorerCandidate[];
+  topCandidate?: ExplorerCandidate;
+};
+
+const parseJsonLoose = <T>(reply: string): T => {
+  const match = reply.match(/\{[\s\S]*\}/);
+  if (!match) throw new Error("No JSON in reply");
+  return JSON.parse(match[0]) as T;
+};
+
+const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+
+const idOf = (round: number, index: number) => `r${round}c${index + 1}`;
+
+// --------------- scoring per domain
+
+const scoreDrug = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 40;
+  const dock = Number(realNumbers.bestAffinityKcalPerMol);
+  if (Number.isFinite(dock)) {
+    // -9 kcal/mol is strong, -6 is mediocre, -4 is weak.
+    if (dock <= -9) score += 30;
+    else if (dock <= -7) score += 20;
+    else if (dock <= -5) score += 10;
+    outcomes.push(`Vina best affinity ${dock} kcal/mol`);
+  }
+  const qed = Number(realNumbers.qed);
+  if (Number.isFinite(qed)) {
+    score += qed >= 0.67 ? 15 : qed >= 0.4 ? 8 : 0;
+    outcomes.push(`QED ${qed}`);
+  }
+  const lipinskiBreaks = Number(realNumbers.lipinskiBreaks ?? 0);
+  if (lipinskiBreaks > 1) score -= 10;
+  const chemblActivities = Number(realNumbers.chemblActivities);
+  if (Number.isFinite(chemblActivities) && chemblActivities > 0) {
+    score += 10;
+    outcomes.push(`${chemblActivities} measured bioactivities in ChEMBL`);
+  }
+  const faers = Number(realNumbers.faersReports);
+  if (Number.isFinite(faers) && faers > 0) {
+    score += 5;
+    outcomes.push(`${faers.toLocaleString("en-GB")} FAERS reports (post-market real-world data)`);
+  }
+  const trials = Number(realNumbers.trials);
+  if (Number.isFinite(trials) && trials > 0) outcomes.push(`${trials} trials on ClinicalTrials.gov`);
+  return clampScore(score);
+};
+
+const scorePhysics = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 40;
+  const dimsOk = Boolean(realNumbers.dimensionsMatch);
+  const ratio = Number(realNumbers.ratioActualOverTarget);
+  if (dimsOk) score += 20;
+  else score -= 20;
+  if (Number.isFinite(ratio)) {
+    const deviation = Math.abs(ratio - 1);
+    if (deviation < 0.1) { score += 30; outcomes.push("formula matches target within 10%"); }
+    else if (deviation < 0.5) { score += 15; outcomes.push(`formula within 2× of target (ratio ${ratio})`); }
+    else { score -= 15; outcomes.push(`formula off by ${ratio}× — real-world won't match target`); }
+  }
+  return clampScore(score);
+};
+
+const scoreCircuit = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 50;
+  const vout = Number(realNumbers.vout);
+  const target = Number(realNumbers.targetVoltage);
+  if (Number.isFinite(vout) && Number.isFinite(target)) {
+    const err = Math.abs(vout - target) / Math.max(Math.abs(target), 0.1);
+    if (err < 0.05) { score += 30; outcomes.push(`Vout within 5% of ${target}V (${vout}V)`); }
+    else if (err < 0.2) { score += 10; outcomes.push(`Vout within 20% of target`); }
+    else { score -= 15; outcomes.push(`Vout off target (${vout}V vs ${target}V)`); }
+  }
+  const power = Number(realNumbers.totalPowerW);
+  if (Number.isFinite(power) && power > 500) { score -= 25; outcomes.push(`unrealistic total power ${power}W — likely bad netlist`); }
+  return clampScore(score);
+};
+
+const scoreBusiness = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 40;
+  const ratio = Number(realNumbers.ltvToCac);
+  if (Number.isFinite(ratio)) {
+    if (ratio >= 3) { score += 30; outcomes.push(`LTV/CAC ${ratio} (healthy)`); }
+    else if (ratio >= 1.5) { score += 10; outcomes.push(`LTV/CAC ${ratio} (risky)`); }
+    else { score -= 20; outcomes.push(`LTV/CAC ${ratio} (underwater)`); }
+  }
+  const payback = Number(realNumbers.paybackMonths);
+  if (Number.isFinite(payback)) {
+    if (payback <= 12) score += 15;
+    else if (payback <= 24) score += 5;
+    else score -= 10;
+    outcomes.push(`payback ${payback} months`);
+  }
+  const somMedian = Number(realNumbers.somMedian);
+  if (Number.isFinite(somMedian) && somMedian > 0) outcomes.push(`SOM median ${somMedian.toLocaleString("en-GB")}`);
+  return clampScore(score);
+};
+
+const scoreMath = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 50;
+  if (realNumbers.solved === true) { score += 30; outcomes.push("equation solved analytically"); }
+  const n = Number(realNumbers.sampleSizePerArm);
+  if (Number.isFinite(n)) {
+    if (n <= 100) { score += 20; outcomes.push(`feasible trial: n=${n} per arm`); }
+    else if (n <= 500) { score += 5; outcomes.push(`moderate trial: n=${n} per arm`); }
+    else { score -= 10; outcomes.push(`very large trial needed: n=${n} per arm`); }
+  }
+  return clampScore(score);
+};
+
+const scoreEngineering = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 40;
+  const safety = Number(realNumbers.safetyFactor);
+  if (Number.isFinite(safety)) {
+    if (safety >= 2) { score += 30; outcomes.push(`safety factor ${safety} (safe)`); }
+    else if (safety >= 1.3) { score += 10; outcomes.push(`safety factor ${safety} (marginal)`); }
+    else { score -= 25; outcomes.push(`safety factor ${safety} (fails)`); }
+  }
+  const deflection = Number(realNumbers.deflectionMm);
+  if (Number.isFinite(deflection) && deflection < 20) score += 10;
+  return clampScore(score);
+};
+
+// --------------- run lab tools for one candidate
+
+const runLabsForCandidate = async (
+  candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[] },
+  options: { pythonPath?: string; signal?: AbortSignal }
+): Promise<{ real: Record<string, unknown>; failures: string[] }> => {
+  const real: Record<string, unknown> = {};
+  const failures: string[] = [];
+
+  if (candidate.domain === "drug") {
+    const smiles = String(candidate.data?.smiles ?? "").trim();
+    const name = String(candidate.data?.name ?? "").trim();
+    const receptorKey = String(candidate.data?.receptor_key ?? "").trim();
+    if (smiles) {
+      try {
+        const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
+        real.qed = cheminfo.qedDrugLikeness;
+        real.logP = cheminfo.logP;
+        real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
+      } catch (error) {
+        failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+      if (receptorKey && candidate.targets.some((target) => target.key === receptorKey)) {
+        try {
+          const dock = await runDock(smiles.split(".").sort((a, b) => b.length - a.length)[0], receptorKey, { pythonPath: options.pythonPath, signal: options.signal });
+          real.bestAffinityKcalPerMol = dock.bestAffinity;
+          real.receptorLabel = dock.target.label;
+        } catch (error) {
+          failures.push(`dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+    }
+    if (name) {
+      try {
+        const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
+        if (chembl) real.chemblActivities = chembl.activityCount;
+      } catch {}
+      try {
+        const fda = await fetchOpenFda(name, { signal: options.signal });
+        if (fda?.adverse?.totalReports !== undefined) real.faersReports = fda.adverse.totalReports;
+      } catch {}
+      try {
+        const disease = String(candidate.data?.disease ?? "").trim();
+        if (disease) {
+          const trials = await fetchClinicalTrials([name, disease], { signal: options.signal, limit: 1 });
+          if (trials?.totalCount !== undefined) real.trials = trials.totalCount;
+        }
+      } catch {}
+    }
+  } else if (candidate.domain === "physics") {
+    try {
+      const check = await runPhysicsCheck({
+        formula: String(candidate.data.formula ?? ""),
+        substitutions: (candidate.data.substitutions ?? {}) as Record<string, string>,
+        target: candidate.data.target,
+        tolerancePct: 5,
+      }, { pythonPath: options.pythonPath, signal: options.signal });
+      real.dimensionsMatch = check.dimensionsMatch;
+      real.ratioActualOverTarget = check.ratioActualOverTarget;
+      real.siValue = check.siValue;
+      real.withinTolerance = check.withinTolerance;
+    } catch (error) {
+      failures.push(`physics_check: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+    }
+  } else if (candidate.domain === "circuit") {
+    try {
+      const circuit = await runCircuit(candidate.data.netlist ?? [], { pythonPath: options.pythonPath, signal: options.signal });
+      real.nodeVoltages = circuit.nodeVoltages;
+      real.totalPowerW = circuit.totalResistorPowerW;
+      const voutNode = String(candidate.data.vout_node ?? "vout");
+      if (circuit.nodeVoltages[voutNode] !== undefined) real.vout = circuit.nodeVoltages[voutNode];
+      if (candidate.data.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
+    } catch (error) {
+      failures.push(`circuit: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+    }
+  } else if (candidate.domain === "business") {
+    const market = candidate.data?.market;
+    if (market?.population) {
+      try {
+        const out = await runMarketSize({
+          population: market.population,
+          addressableShare: market.addressable_share ?? { low: 0.01, likely: 0.05, high: 0.2 },
+          spendPerUserPerYear: market.spend_per_user_per_year ?? { low: 10, likely: 50, high: 200 },
+          samShare: market.sam_share ?? { low: 0.1, likely: 0.2, high: 0.4 },
+          somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
+          currency: String(market.currency ?? "GBP"),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.somMedian = (out.som as any)?.median;
+        real.tamMedian = (out.tam as any)?.median;
+        real.currency = out.currency;
+      } catch (error) {
+        failures.push(`market_size: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const econ = candidate.data?.unit_economics;
+    if (econ?.arpu_per_month) {
+      try {
+        const out = await runUnitEconomics({
+          arpuPerMonth: Number(econ.arpu_per_month),
+          grossMarginPct: Number(econ.gross_margin_pct ?? 70),
+          churnPerMonth: Number(econ.churn_per_month ?? 0.03),
+          cac: Number(econ.cac ?? 100),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.ltvToCac = out.ltv_to_cac;
+        real.paybackMonths = out.payback_months;
+        real.verdict = out.verdict;
+      } catch (error) {
+        failures.push(`unit_economics: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+  } else if (candidate.domain === "math") {
+    const solve = candidate.data?.solve;
+    if (solve?.equation) {
+      try {
+        const out = await runMathSolve({ equation: String(solve.equation), unknown: String(solve.unknown ?? "x") }, { pythonPath: options.pythonPath, signal: options.signal });
+        const solutions = (out.solutions as any[]) ?? [];
+        real.solved = solutions.length > 0;
+        real.solutions = solutions.map((item) => item.numeric ?? item.exact);
+      } catch (error) {
+        failures.push(`math_solve: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const n = candidate.data?.sample_size_per_arm;
+    if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
+  } else if (candidate.domain === "engineering") {
+    const beam = candidate.data?.beam;
+    if (beam?.length_m) {
+      try {
+        const out = await runBeamBending({
+          length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
+          load_N_per_m: Number(beam.load_N_per_m),
+          youngs_modulus_Pa: Number(beam.youngs_modulus_Pa ?? 200e9),
+          yield_strength_Pa: Number(beam.yield_strength_Pa ?? 250e6),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.safetyFactor = out.safety_factor;
+        real.deflectionMm = out.max_deflection_mm;
+        real.stressMPa = out.max_bending_stress_MPa;
+      } catch (error) {
+        failures.push(`beam: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const col = candidate.data?.column;
+    if (col?.length_m) {
+      try {
+        const out = await runColumnBuckling({
+          length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
+          youngs_modulus_Pa: Number(col.youngs_modulus_Pa ?? 200e9),
+          end_conditions: String(col.end_conditions ?? "pin-pin"),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.eulerCriticalLoadKN = out.euler_critical_load_kN;
+      } catch (error) {
+        failures.push(`column: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const heat = candidate.data?.heat;
+    if (heat?.thermal_conductivity_W_per_mK) {
+      try {
+        const out = await runHeatConduction({
+          thermal_conductivity_W_per_mK: Number(heat.thermal_conductivity_W_per_mK),
+          area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.heatFlowW = out.heat_flow_W;
+      } catch (error) {
+        failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+  }
+  return { real, failures };
+};
+
+const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unknown>, outcomes: string[]): number => {
+  switch (domain) {
+    case "drug": return scoreDrug(real, outcomes);
+    case "physics": return scorePhysics(real, outcomes);
+    case "circuit": return scoreCircuit(real, outcomes);
+    case "business": return scoreBusiness(real, outcomes);
+    case "math": return scoreMath(real, outcomes);
+    case "engineering": return scoreEngineering(real, outcomes);
+    default: return 50;
+  }
+};
+
+const dedupeByTitle = (candidates: ExplorerCandidate[]): ExplorerCandidate[] => {
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    const key = candidate.title.toLowerCase().trim();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+// --------------- main entry
+
+export type ExplorerInputs = {
+  parsedIdea: ParsedIdeaInput;
+  client: LLMClient | null;
+  domain: LabResults["domain"];
+  signal?: AbortSignal;
+  pythonPath?: string;
+  rounds?: number;
+  candidatesPerRound?: number;
+  keepTopPerRound?: number;
+  logger?: (message: string) => void;
+};
+
+export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
+  const rounds = Math.max(1, Math.min(inputs.rounds ?? 2, 3));
+  const candidatesPerRound = Math.max(2, Math.min(inputs.candidatesPerRound ?? 6, 10));
+  const keepTopPerRound = Math.max(1, Math.min(inputs.keepTopPerRound ?? 2, 4));
+  const log = inputs.logger ?? (() => {});
+
+  if (!inputs.client) return { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] };
+  const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
+  const targets = listTargets();
+
+  const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
+  const domainSchemas: Record<string, string> = {
+    drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}]","disease":"short condition term"}`,
+    physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
+    circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number}],"vout_node":"name of output node","target_voltage":number}`,
+    business: `{"title":"short label","rationale":"...","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
+    math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"sample_size_per_arm":optional integer}`,
+    engineering: `{"title":"short label","rationale":"...","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"thermal_conductivity_W_per_mK":n,"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
+  };
+  const schema = inputs.domain ? domainSchemas[inputs.domain] ?? null : null;
+  if (!schema) {
+    return { message: `Autonomous exploration does not yet have a domain schema for '${inputs.domain}'.`, rounds: 0, attempted: 0, candidates: [] };
+  }
+
+  const allCandidates: ExplorerCandidate[] = [];
+  let seeds: ExplorerCandidate[] = [];
+
+  for (let round = 0; round < rounds; round += 1) {
+    log(`Round ${round + 1}: asking AI for ${candidatesPerRound} diverse candidates.`);
+    const basePrompt = round === 0
+      ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${inputs.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real compounds, real receptors from the allowlist, real numbers, real formulas), not placeholders.`
+      : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
+    const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
+
+    let proposals: any[] = [];
+    try {
+      const reply = await inputs.client.chat(
+        [
+          { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
+          { role: "user", content: prompt },
+        ],
+        { signal: inputs.signal, maxTokens: 3500 }
+      );
+      const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
+    } catch (error) {
+      log(`Round ${round + 1} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
+      break;
+    }
+    if (proposals.length === 0) {
+      log(`Round ${round + 1} produced no proposals.`);
+      break;
+    }
+
+    const roundCandidates: ExplorerCandidate[] = [];
+    for (let i = 0; i < proposals.length; i += 1) {
+      const proposal = proposals[i];
+      const outcomes: string[] = [];
+      let real: Record<string, unknown> = {};
+      let failures: string[] = [];
+      try {
+        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        real = run.real;
+        failures = run.failures;
+      } catch (error) {
+        failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+      }
+      const score = scoreForDomain(inputs.domain, real, outcomes);
+      const candidate: ExplorerCandidate = {
+        id: idOf(round, i),
+        round: round + 1,
+        parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
+        title: String(proposal.title ?? `Candidate ${i + 1}`).slice(0, 120),
+        rationale: String(proposal.rationale ?? "").slice(0, 240),
+        domain: inputs.domain,
+        score,
+        outcomes,
+        realNumbers: real,
+        failures: failures.length ? failures : undefined,
+      };
+      roundCandidates.push(candidate);
+      allCandidates.push(candidate);
+      log(`Round ${round + 1} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+      if (inputs.signal?.aborted) break;
+    }
+
+    const sorted = dedupeByTitle([...roundCandidates]).sort((a, b) => b.score - a.score);
+    seeds = sorted.slice(0, keepTopPerRound);
+    if (inputs.signal?.aborted) break;
+    if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
+  }
+
+  const sortedAll = dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score);
+  const top = sortedAll[0];
+  const message = top
+    ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.`
+    : `Autonomous exploration did not produce any candidates.`;
+  return { message, rounds: seeds.length ? seeds[0].round : 0, attempted: allCandidates.length, candidates: sortedAll, topCandidate: top };
+};
