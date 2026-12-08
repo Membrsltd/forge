@@ -1837,6 +1837,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       geminiApiKey,
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
+      researchMode:
+        config?.researchMode === "basic" || config?.researchMode === "web" ? config.researchMode : "off",
+      searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
       autoExportSkipPdfWhenHeadless: Boolean(config?.autoExportSkipPdfWhenHeadless),

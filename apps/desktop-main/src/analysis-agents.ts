@@ -1,3 +1,4 @@
+import { researchOnline, tidyQueries } from "./research.js";
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { createPatentSearchClient } from "./integrations/patentSearch.js";
 import type { DraftRecord, ParsedIdeaInput } from "./db.js";
@@ -294,6 +295,39 @@ export const createAnalysisAgents = (options?: {
     };
   };
 
+  // Short search phrases for online research. Only these leave the computer, not the idea text.
+  const researchQueries = async (parsedIdea: ParsedIdeaInput): Promise<string[]> => {
+    const fallback = [parsedIdea.title || parsedIdea.summary.split(/[.!?]/)[0]];
+    const llm = resolveLlm(config);
+    if (!llm) return fallback;
+    try {
+      const client = createLLMClient({
+        provider: llm.provider,
+        apiKey: llm.apiKey,
+        model: llm.model,
+        baseUrl: llm.baseUrl,
+        signal,
+      });
+      const reply = await client.chat(
+        [
+          {
+            role: "user",
+            content: `Write three short web search phrases (3 to 7 words each, no quotes, no names of people) to find what already exists for this invention: 1) competing products on sale, 2) the underlying technology, 3) published research. Return only JSON: {"queries": ["...", "...", "..."]}
+
+INVENTION: ${parsedIdea.title}
+${parsedIdea.summary}`,
+          },
+        ],
+        { maxTokens: 400 }
+      );
+      const parsed = parseJsonFromResponse<{ queries?: unknown }>(String(reply));
+      const queries = tidyQueries(Array.isArray(parsed.queries) ? parsed.queries.map(String) : []);
+      return queries.length > 0 ? queries : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
   const evidence = async (parsedIdea: ParsedIdeaInput | null) => {
     if (!parsedIdea) {
       throw new Error("Parsed idea missing.");
@@ -310,7 +344,24 @@ export const createAnalysisAgents = (options?: {
       }
     }
     if (!config.patentApiKey || !config.patentBaseUrl) {
-      return { hits: [], message: "Patent API not configured. Skipping evidence." };
+      const mode = config.researchMode ?? "off";
+      if (mode === "off") {
+        return { hits: [], message: "Patent API not configured. Skipping evidence." };
+      }
+      const queries = await researchQueries(parsedIdea);
+      const found = await researchOnline({ queries, mode, searchApiKey: config.searchApiKey, signal });
+      if (found.hits.length > 0 && cache?.set) {
+        cache.set(query, found.hits);
+      }
+      const from = found.sources.length > 0 ? ` from ${found.sources.join(", ")}` : "";
+      const trouble = found.problems.length > 0 ? ` ${found.problems.join(" ")}` : "";
+      return {
+        hits: found.hits,
+        message:
+          found.hits.length > 0
+            ? `Found ${found.hits.length} online sources${from}.${trouble}`
+            : `Online research found nothing relevant.${trouble}`,
+      };
     }
     try {
       const hits = await fetchEvidence(

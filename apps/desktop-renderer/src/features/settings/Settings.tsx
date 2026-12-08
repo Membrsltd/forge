@@ -77,6 +77,8 @@ export const Settings = ({
   onGuidedSetup,
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
+  const [searchKey, setSearchKey] = useState("");
+  const researchMode = config.researchMode === "basic" || config.researchMode === "web" ? config.researchMode : "off";
   const [codex, setCodex] = useState<CodexStatus | null>(null);
   const [codexChecking, setCodexChecking] = useState(false);
   const [loginPending, setLoginPending] = useState(false);
@@ -679,6 +681,85 @@ export const Settings = ({
             </li>
           </ul>
 
+          <h2 className="settings__subhead">Online research</h2>
+          <div className="card prose research">
+            <p>
+              Let the analysis look up what already exists, so the originality score rests on real sources and not
+              only on what the AI remembers. Only short search phrases are sent, never your full idea.
+            </p>
+            <div className="research__options" role="radiogroup" aria-label="Online research">
+              {(
+                [
+                  ["off", "Off", "Nothing is looked up. The AI relies on its own knowledge."],
+                  ["basic", "Free sources", "Wikipedia and published research (Crossref). No account needed."],
+                  ["web", "Full web search", "Adds live web results for products and competitors. Needs your own Tavily key."],
+                ] as const
+              ).map(([value, label, detail]) => (
+                <label key={value} className={`setup-option ${researchMode === value ? "is-selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="research-mode"
+                    checked={researchMode === value}
+                    onChange={() =>
+                      void run(
+                        "research",
+                        () => save({ researchMode: value }, `Online research: ${label.toLowerCase()}.`),
+                        "That setting could not be saved. Try again."
+                      )
+                    }
+                  />
+                  <span className="setup-option__text">
+                    <strong>{label}</strong>
+                    <small>{detail}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {researchMode === "web" && (
+              <form
+                className="research__key"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = searchKey.trim();
+                  if (!value) return;
+                  void run(
+                    "search-key",
+                    async () => {
+                      await save({ searchApiKey: value }, "Search key saved.");
+                      setSearchKey("");
+                    },
+                    "The key could not be saved. Try again."
+                  );
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="search-key">Tavily search key</label>
+                  <p className="field__hint">
+                    {config.searchApiKey
+                      ? "A key is saved. Paste a new one to replace it."
+                      : "Without a key, only the free sources are used."}{" "}
+                    Get a key at{" "}
+                    <a href="https://tavily.com" target="_blank" rel="noreferrer">
+                      tavily.com
+                    </a>
+                    .
+                  </p>
+                  <input
+                    id="search-key"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={searchKey}
+                    onChange={(event) => setSearchKey(event.target.value)}
+                    placeholder="tvly-…"
+                  />
+                </div>
+                <button type="submit" className="btn btn--secondary" disabled={!searchKey.trim() || busy === "search-key"}>
+                  Save key
+                </button>
+              </form>
+            )}
+          </div>
           <p className="settings__foot">
             Patent search, image generation, 3D and simulation engines can be tuned per project under{" "}
             <strong>Show more detail → Advanced settings</strong>.

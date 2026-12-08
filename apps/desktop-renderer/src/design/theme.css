@@ -1341,3 +1341,7 @@ body {
 .setup-steps li.is-done { color: var(--color-good); }
 .setup-steps li.is-done::after { content: " — done"; font-weight: 600; }
 .setup-steps code { font-family: var(--font-mono); font-size: 0.8125rem; padding: 1px 5px; border-radius: 4px; background: var(--color-surface-2, var(--color-surface-1)); border: 1px solid var(--color-stroke); color: var(--color-ink-hi); overflow-wrap: anywhere; }
+.research { display: grid; gap: 14px; }
+.research__options { display: grid; gap: 10px; }
+.research__key { display: grid; gap: 10px; justify-items: start; max-width: 460px; }
+.research__key .field { width: 100%; }

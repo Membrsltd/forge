@@ -295,6 +295,11 @@ export const ProjectResult = ({
                   ? `${sourceCount} external ${sourceCount === 1 ? "source" : "sources"} checked`
                   : "No external sources checked"}
             </span>
+            {mode !== "demo" && sourceCount === 0 && (
+              <button type="button" className="link-button" onClick={onOpenSettings}>
+                Turn on online research
+              </button>
+            )}
           </p>
         </div>
         <div className="verdict__score" aria-label={`Overall score ${score ?? "unknown"} out of 100`}>

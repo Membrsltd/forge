@@ -67,6 +67,8 @@ The app makes outbound connections only as follows:
 | --- | --- | --- |
 | The AI provider you select (for example OpenAI or Anthropic), or a local model gateway on your own machine | Your idea text, the structured brief, and analysis prompts | When you run an analysis or use an AI-assisted feature |
 | A patent search service you configure | A summary of your idea, used as the search query | Only if you enter a patent search API key and address |
+| Wikipedia and Crossref (free online research) | Up to three short search phrases the AI writes about your idea (for example "bicycle tyre pressure sensor"). Never the full idea text. They see your IP address, as with any web request | Only if you set Online research to "Free sources" or "Full web search" in Settings → AI connection. It is off by default |
+| Tavily (tavily.com), a web search service | The same short search phrases, with your own Tavily key | Only if you set Online research to "Full web search" and save a Tavily key |
 | An image generation service you configure | Image prompts derived from your idea | Only if you enable AI concept images |
 | A 3D generation or external simulation service you configure | Prompts, images or parameters for that feature | Only if you configure one |
 | GitHub (api.github.com) | An anonymous request for the latest release number of this app. No account, licence, idea or usage data is included; GitHub sees your IP address, as with any web request | Once each time the app starts, unless you switch off "Tell me when a new version is available" in Settings → Privacy & data. Updates are never downloaded or installed automatically |
