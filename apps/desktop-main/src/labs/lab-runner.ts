@@ -43,6 +43,10 @@ export type LabCapabilities = {
   canDock: boolean;
   canCircuit: boolean;
   canPhysics: boolean;
+  canMath: boolean;
+  canStats: boolean;
+  canBusiness: boolean;
+  canEngineering: boolean;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -195,6 +199,10 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canDock: false,
       canCircuit: false,
       canPhysics: false,
+      canMath: false,
+      canStats: false,
+      canBusiness: false,
+      canEngineering: false,
       installHint: "The lab runner files are missing from this build. Reinstall FeasibilityAI.",
     };
   }
@@ -217,6 +225,10 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canDock: reply.can_dock === true,
       canCircuit: reply.can_circuit === true,
       canPhysics: reply.can_physics === true,
+      canMath: reply.can_math === true,
+      canStats: reply.can_stats === true,
+      canBusiness: reply.can_business === true,
+      canEngineering: reply.can_engineering === true,
     };
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
@@ -227,6 +239,10 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canDock: false,
       canCircuit: false,
       canPhysics: false,
+      canMath: false,
+      canStats: false,
+      canBusiness: false,
+      canEngineering: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -423,3 +439,58 @@ export const runPhysicsCheck = async (
     error: reply.error as string | undefined,
   };
 };
+
+// -------- Simple one-shot wrappers for the smaller Python commands
+
+const runOneShot = async (
+  command: string,
+  args: Record<string, unknown>,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; timeoutMs?: number }
+): Promise<Record<string, unknown>> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(python, runner.runner, { command, args }, options?.signal, options?.timeoutMs ?? 60_000)) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  return reply;
+};
+
+export const runMathSolve = (args: { equation: string; unknown?: string; numericOnly?: boolean }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("math_solve", { equation: args.equation, unknown: args.unknown ?? "x", numeric_only: args.numericOnly ?? false }, options);
+
+export const runMathCalc = (args: { operation: "integrate" | "differentiate" | "limit" | "simplify"; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("math_calc", { operation: args.operation, expression: args.expression, variable: args.variable ?? "x", point: args.point }, options);
+
+export const runStatsPower = (args: { kind: "t_test" | "proportion"; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("stats_power", { kind: args.kind, effect_size: args.effectSize, p1: args.p1, p2: args.p2, alpha: args.alpha, power: args.power }, options);
+
+export const runMarketSize = (args: {
+  population: { low: number; likely: number; high: number };
+  addressableShare: { low: number; likely: number; high: number };
+  spendPerUserPerYear: { low: number; likely: number; high: number };
+  samShare: { low: number; likely: number; high: number };
+  somShare: { low: number; likely: number; high: number };
+  currency?: string;
+}, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("market_size", {
+    population: args.population,
+    addressable_share: args.addressableShare,
+    spend_per_user_per_year: args.spendPerUserPerYear,
+    sam_share: args.samShare,
+    som_share: args.somShare,
+    currency: args.currency ?? "GBP",
+  }, options);
+
+export const runUnitEconomics = (args: { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("unit_economics", {
+    arpu_per_month: args.arpuPerMonth, gross_margin_pct: args.grossMarginPct, churn_per_month: args.churnPerMonth, cac: args.cac,
+  }, options);
+
+export const runBeamBending = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("beam_bending", args, options);
+
+export const runColumnBuckling = (args: Record<string, unknown>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("column_buckling", args, options);
+
+export const runHeatConduction = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("heat_conduction", args, options);

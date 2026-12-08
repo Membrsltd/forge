@@ -460,10 +460,73 @@ export type LabScholarPaper = {
   source: "crossref" | "arxiv";
 };
 
+export type LabMarketSize = {
+  currency: string;
+  trials: number;
+  tam: { p5: number; median: number; p95: number; mean: number };
+  sam: { p5: number; median: number; p95: number; mean: number };
+  som: { p5: number; median: number; p95: number; mean: number };
+};
+
+export type LabUnitEconomics = {
+  arpuPerMonth: number;
+  grossMarginPct: number;
+  churnPerMonth: number;
+  cac: number;
+  monthlyContributionMargin: number;
+  expectedLifetimeMonths: number;
+  ltv: number;
+  ltvToCac?: number;
+  paybackMonths: number;
+  verdict: "healthy" | "risky" | "underwater";
+};
+
+export type LabWorldBank = {
+  indicatorId: string;
+  indicatorName: string;
+  country: string;
+  year: number;
+  value: number;
+  url: string;
+};
+
+export type LabSecEdgar = {
+  companyName: string;
+  cik?: string;
+  form: string;
+  fileDate: string;
+  url: string;
+};
+
+export type LabGithubRepo = {
+  fullName: string;
+  description?: string;
+  stars: number;
+  language?: string;
+  url: string;
+};
+
+export type LabMathResult = {
+  kind: "solve" | "calc" | "power";
+  description: string;
+  input: string;
+  output: string;
+  details?: Record<string, unknown>;
+};
+
+export type LabEngineeringCheck = {
+  title: string;
+  kind: "beam" | "column" | "heat_conduction";
+  inputs: Record<string, number | string>;
+  outputs: Record<string, number | string>;
+  verdict?: "safe" | "marginal" | "fails" | string;
+  formula?: string;
+};
+
 export type LabResults = {
   disease?: string;
   /** The domain the AI assigned the idea to; drives which labs fire. */
-  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "general";
+  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "business" | "math" | "engineering" | "general";
   /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
   ran: {
     bioactivity: boolean;
@@ -476,6 +539,14 @@ export type LabResults = {
     fda: boolean;
     protein: boolean;
     papers: boolean;
+    market: boolean;
+    unitEconomics: boolean;
+    secEdgar: boolean;
+    github: boolean;
+    worldBank: boolean;
+    math: boolean;
+    engineering: boolean;
+    europePmc: boolean;
   };
   /** Human-readable reason a step did not run, if it did not. */
   skipped?: string[];
@@ -487,6 +558,14 @@ export type LabResults = {
   circuits?: LabCircuitSim[];
   physicsChecks?: LabPhysicsCheck[];
   papers?: LabScholarPaper[];
+  marketSize?: LabMarketSize;
+  unitEconomics?: LabUnitEconomics;
+  worldBank?: LabWorldBank[];
+  secEdgar?: { totalMatches: number; hits: LabSecEdgar[]; queryUrl: string };
+  githubRepos?: { total: number; repos: LabGithubRepo[] };
+  europePmc?: { total: number; hits: { title: string; type: string; author?: string; year?: number; venue?: string; url: string }[] };
+  mathResults?: LabMathResult[];
+  engineeringChecks?: LabEngineeringCheck[];
 };
 
 export type CriticalReview = {

@@ -495,8 +495,16 @@ export const ProjectResult = ({
               {labs.ran.protein && " UniProt,"}
               {labs.ran.circuit && " Modified Nodal Analysis circuit solver,"}
               {labs.ran.physics && " SymPy physics checks,"}
+              {labs.ran.math && " SymPy symbolic math,"}
+              {labs.ran.engineering && " engineering formulas,"}
+              {labs.ran.market && " Monte-Carlo market sizing,"}
+              {labs.ran.unitEconomics && " unit economics,"}
+              {labs.ran.worldBank && " World Bank data,"}
+              {labs.ran.secEdgar && " SEC EDGAR filings,"}
+              {labs.ran.github && " GitHub landscape,"}
               {labs.ran.trials && " ClinicalTrials.gov,"}
               {labs.ran.targets && " Open Targets,"}
+              {labs.ran.europePmc && " EuropePMC,"}
               {labs.ran.papers && " CrossRef/arXiv papers."}
             </p>
 
@@ -678,6 +686,142 @@ export const ProjectResult = ({
                       <span className="badge badge--go">Evidence {target.score}</span>
                       <strong>{target.symbol}</strong>
                       <p>{target.name}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.marketSize && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Market size — Monte-Carlo</h3>
+                <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
+                  {labs.marketSize.trials.toLocaleString("en-GB")} Monte-Carlo simulations with the AI's own uncertainty
+                  ranges. Numbers are {labs.marketSize.currency} per year.
+                </p>
+                <table className="results-table" style={{ width: "100%" }}>
+                  <thead><tr><th>Stage</th><th>p5</th><th>Median</th><th>Mean</th><th>p95</th></tr></thead>
+                  <tbody>
+                    {(["tam","sam","som"] as const).map((key) => (
+                      <tr key={key}>
+                        <td style={{ textTransform: "uppercase" }}>{key}</td>
+                        <td>{labs.marketSize[key].p5.toLocaleString("en-GB")}</td>
+                        <td><strong>{labs.marketSize[key].median.toLocaleString("en-GB")}</strong></td>
+                        <td>{labs.marketSize[key].mean.toLocaleString("en-GB")}</td>
+                        <td>{labs.marketSize[key].p95.toLocaleString("en-GB")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {labs.unitEconomics && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Unit economics</h3>
+                <ul className="overlap-list">
+                  <li><strong>LTV</strong>: {labs.unitEconomics.ltv.toLocaleString("en-GB")} · <strong>CAC</strong>: {labs.unitEconomics.cac.toLocaleString("en-GB")} · <strong>LTV/CAC</strong>: {labs.unitEconomics.ltvToCac ?? "n/a"} <span className={labs.unitEconomics.verdict === "healthy" ? "badge badge--go" : labs.unitEconomics.verdict === "risky" ? "badge" : "badge badge--nogo"}>{labs.unitEconomics.verdict}</span></li>
+                  <li>ARPU {labs.unitEconomics.arpuPerMonth}/mo at {labs.unitEconomics.grossMarginPct}% gross margin, churn {(labs.unitEconomics.churnPerMonth * 100).toFixed(1)}%/mo → average lifetime {labs.unitEconomics.expectedLifetimeMonths} months.</li>
+                  <li>Payback: <strong>{labs.unitEconomics.paybackMonths} months</strong>.</li>
+                </ul>
+              </div>
+            )}
+
+            {labs.worldBank && labs.worldBank.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">World Bank indicators</h3>
+                <ul className="overlap-list">
+                  {labs.worldBank.map((wb: any, index: number) => (
+                    <li key={index}>
+                      <a href={wb.url} target="_blank" rel="noreferrer">{wb.indicatorName}</a> for {wb.country} ({wb.year}): <strong>{wb.value.toLocaleString("en-GB")}</strong>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.secEdgar && labs.secEdgar.hits && labs.secEdgar.hits.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">SEC EDGAR — US public companies</h3>
+                <p style={{ margin: "4px 0 8px", color: "var(--color-ink-muted)" }}>
+                  <strong>{labs.secEdgar.totalMatches.toLocaleString("en-GB")}</strong> filings mention this term.{" "}
+                  <a href={labs.secEdgar.queryUrl} target="_blank" rel="noreferrer">Open full search</a>
+                </p>
+                <ul className="overlap-list">
+                  {labs.secEdgar.hits.slice(0, 5).map((hit: any, index: number) => (
+                    <li key={index}>
+                      <strong><a href={hit.url} target="_blank" rel="noreferrer">{hit.companyName.split("  ")[0]}</a></strong>
+                      {hit.form && <> · {hit.form}</>}
+                      {hit.fileDate && <> · {hit.fileDate}</>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.githubRepos && labs.githubRepos.repos && labs.githubRepos.repos.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">GitHub landscape</h3>
+                <p style={{ margin: "4px 0 8px", color: "var(--color-ink-muted)" }}>
+                  <strong>{labs.githubRepos.total.toLocaleString("en-GB")}</strong> public repositories related to the term.
+                </p>
+                <ul className="overlap-list">
+                  {labs.githubRepos.repos.map((repo: any, index: number) => (
+                    <li key={index}>
+                      <strong><a href={repo.url} target="_blank" rel="noreferrer">{repo.fullName}</a></strong>
+                      {" "}★ {repo.stars.toLocaleString("en-GB")}{repo.language ? ` · ${repo.language}` : ""}
+                      {repo.description && <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{repo.description}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.mathResults && labs.mathResults.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Mathematics (SymPy / SciPy)</h3>
+                <ul className="overlap-list">
+                  {labs.mathResults.map((result: any, index: number) => (
+                    <li key={index}>
+                      <span className="badge badge--go">{result.kind}</span>
+                      <strong>{result.description}</strong>
+                      <p><code>{result.input}</code> → <strong>{result.output}</strong></p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.engineeringChecks && labs.engineeringChecks.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Engineering (closed-form)</h3>
+                <ul className="overlap-list">
+                  {labs.engineeringChecks.map((check: any, index: number) => (
+                    <li key={index}>
+                      <strong>{check.title}</strong> <span className={check.verdict === "safe" ? "badge badge--go" : check.verdict === "fails" ? "badge badge--nogo" : "badge"}>{check.verdict ?? check.kind}</span>
+                      <p>
+                        {Object.entries(check.outputs).map(([key, value]) => (
+                          <span key={key} style={{ marginRight: 12 }}>
+                            <code>{key.replace(/_/g, " ")}</code>: <strong>{String(value)}</strong>
+                          </span>
+                        ))}
+                      </p>
+                      {check.formula && <p style={{ color: "var(--color-ink-muted)", margin: "2px 0 0" }}><code>{check.formula}</code></p>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {labs.europePmc && labs.europePmc.hits && labs.europePmc.hits.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">EuropePMC</h3>
+                <ul className="overlap-list">
+                  {labs.europePmc.hits.slice(0, 4).map((hit: any, index: number) => (
+                    <li key={index}>
+                      <span className="badge">{hit.type}</span>
+                      <strong>{hit.url ? <a href={hit.url} target="_blank" rel="noreferrer">{hit.title}</a> : hit.title}</strong>
+                      <p>{hit.author ?? ""}{hit.year ? ` · ${hit.year}` : ""}{hit.venue ? ` · ${hit.venue}` : ""}</p>
                     </li>
                   ))}
                 </ul>

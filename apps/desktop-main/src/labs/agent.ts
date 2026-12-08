@@ -27,14 +27,30 @@ import type {
   LabScholarPaper,
 } from "../db.js";
 import { fetchChemblBioactivity, fetchClinicalTrials, fetchDiseaseTargets } from "./biomed.js";
-import { fetchOpenFda, fetchScholarlyPapers, fetchUniProtTarget } from "./external-data.js";
+import {
+  fetchEuropePmc,
+  fetchGithubRepos,
+  fetchOpenFda,
+  fetchScholarlyPapers,
+  fetchSecEdgar,
+  fetchUniProtTarget,
+  fetchWorldBankIndicator,
+} from "./external-data.js";
 import {
   listTargets,
   probeLabs,
+  runBeamBending,
   runCheminfo,
   runCircuit,
+  runColumnBuckling,
   runDock,
+  runHeatConduction,
+  runMarketSize,
+  runMathCalc,
+  runMathSolve,
   runPhysicsCheck,
+  runStatsPower,
+  runUnitEconomics,
   type TargetSite,
 } from "./lab-runner.js";
 
@@ -87,6 +103,9 @@ Classify the idea's primary domain for real-world simulation:
 - circuit — an electronic device whose feasibility turns on voltages, currents or circuit behaviour
 - physics — a device or claim whose feasibility turns on a physical law (mechanics, thermodynamics, optics, energy balance)
 - biology — a biological target, protein or pathway without a small molecule
+- business — a product, service, market or venture whose feasibility turns on money, demand or unit economics
+- math — a mathematical claim, equation, optimisation or statistical design (power, sample size, probability)
+- engineering — a mechanical or structural device whose feasibility turns on stress, deflection, buckling, or heat flow
 - software, general — code, apps, services, or anything the above do not fit
 
 Then, for the matching domain, give the inputs to run:
@@ -95,6 +114,9 @@ Then, for the matching domain, give the inputs to run:
 - circuit: {"netlist": [{"kind": "V"|"R"|"I"|"C"|"L"|"OA", "name": "...", "nodes": ["node1","node2",...], "value": number}], "description": "what the circuit does"} using node names (strings, 0 or gnd is ground). Keep to 2-8 components, realistic values.
 - physics: {"checks": [{"claim": "...", "formula": "expression using unit symbols and physical constants", "substitutions": {"var": "value * unit"}, "target": "value * unit", "tolerance_pct": 5}]} with up to 3 checks. Unit names: m,km,cm,mm,um,nm,g,kg,mg,ug,ng,ton,s,ms,us,ns,hr,day,year,A,mA,uA,V_volts,mV,kV,Hz,kHz,MHz,GHz,Ohm,kOhm,MOhm,uF,nF,pF,Farad,mH,uH,Henry,Tesla,Wb,J,kJ,MJ,cal,kcal,eV,kWh,Wh,BTU,W,kW,MW,GW,N,Pa,kPa,MPa,GPa,bar,atm,K,mol,mmol,rad,deg,L,mL,uL,Molar,mM,uM,nM. Constants: c_light, g_earth, G_grav, h_planck, hbar, k_B, N_A, R_gas, q_e, epsilon_0, mu_0, m_e, m_p, sigma_SB, F_faraday.
 - biology: {"disease": "...", "protein_query": "gene or protein name for UniProt, for example 'SCN1A' or 'serotonin receptor'"}
+- business: {"country_iso3": "GBR, USA, …", "market": {"population": {"low":number,"likely":number,"high":number}, "addressable_share": {"low":0.01,"likely":0.05,"high":0.2}, "spend_per_user_per_year": {"low":number,"likely":number,"high":number}, "sam_share": {...}, "som_share": {...}, "currency": "GBP|USD|EUR"}, "unit_economics": {"arpu_per_month": number, "gross_margin_pct": 0-100, "churn_per_month": 0-1, "cac": number}, "competitors_search_term": "short phrase for SEC EDGAR + GitHub"}
+- math: {"solve": [{"description": "...", "equation": "x**2 - 5*x + 6", "unknown": "x"}], "calc": [{"description":"...","operation":"integrate|differentiate|simplify|limit","expression":"sin(x)*x","variable":"x","point":"0"}], "power": [{"description":"...","kind":"t_test|proportion","effect_size":0.5,"p1":0.1,"p2":0.2,"alpha":0.05,"power":0.8}]} with up to 3 items per list.
+- engineering: {"beams": [{"title":"...","length_m":number,"width_m":number,"height_m":number,"load_N_per_m":number,"youngs_modulus_Pa":200e9,"yield_strength_Pa":250e6}], "columns":[{"title":"...","length_m":number,"width_m":number,"height_m":number,"youngs_modulus_Pa":200e9,"end_conditions":"pin-pin|fixed-pin|fixed-fixed|fixed-free"}], "heat":[{"title":"...","thermal_conductivity_W_per_mK":number,"area_m2":number,"thickness_m":number,"delta_T_K":number}]} with up to 2 items per list.
 
 Receptor allowlist:
 ${receptorList || "(none bundled)"}
@@ -112,7 +134,7 @@ Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
       { signal: inputs.signal, maxTokens: 1800 }
     );
     const parsed = parseJson<{ domain?: string; data?: Record<string, any> }>(String(reply));
-    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general"];
+    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering"];
     if (allowedDomains.includes(String(parsed.domain))) domain = parsed.domain as LabResults["domain"];
     data = parsed.data ?? {};
   } catch {
@@ -124,6 +146,8 @@ Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
     ran: {
       bioactivity: false, trials: false, targets: false, cheminfo: false, docking: false,
       circuit: false, physics: false, fda: false, protein: false, papers: false,
+      market: false, unitEconomics: false, secEdgar: false, github: false,
+      worldBank: false, math: false, engineering: false, europePmc: false,
     },
     skipped: [],
     compounds: [],
@@ -328,6 +352,181 @@ Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
     }
   }
 
+  // ------------------------------------------------- BUSINESS DOMAIN
+  if (domain === "business") {
+    const marketInput = data.market as any;
+    if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness) {
+      try {
+        const market = await runMarketSize({
+          population: marketInput.population,
+          addressableShare: marketInput.addressable_share,
+          spendPerUserPerYear: marketInput.spend_per_user_per_year,
+          samShare: marketInput.sam_share,
+          somShare: marketInput.som_share,
+          currency: String(marketInput.currency ?? "GBP"),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.marketSize = {
+          currency: String(market.currency), trials: Number(market.trials),
+          tam: market.tam as any, sam: market.sam as any, som: market.som as any,
+        };
+        results.ran.market = true;
+      } catch (error) {
+        results.skipped!.push(`Market size: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    const econInput = data.unit_economics as any;
+    if (econInput?.arpu_per_month && econInput?.gross_margin_pct && econInput?.churn_per_month != null && econInput?.cac != null && probe.canBusiness) {
+      try {
+        const econ = await runUnitEconomics({
+          arpuPerMonth: Number(econInput.arpu_per_month),
+          grossMarginPct: Number(econInput.gross_margin_pct),
+          churnPerMonth: Number(econInput.churn_per_month),
+          cac: Number(econInput.cac),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.unitEconomics = {
+          arpuPerMonth: Number(econ.arpu_per_month), grossMarginPct: Number(econ.gross_margin_pct),
+          churnPerMonth: Number(econ.churn_per_month), cac: Number(econ.cac),
+          monthlyContributionMargin: Number(econ.monthly_contribution_margin),
+          expectedLifetimeMonths: Number(econ.expected_lifetime_months),
+          ltv: Number(econ.ltv), ltvToCac: econ.ltv_to_cac == null ? undefined : Number(econ.ltv_to_cac),
+          paybackMonths: Number(econ.payback_months), verdict: String(econ.verdict) as any,
+        };
+        results.ran.unitEconomics = true;
+      } catch (error) {
+        results.skipped!.push(`Unit economics: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    const country = String(data.country_iso3 ?? "GBR").trim().toUpperCase().slice(0, 3);
+    if (/^[A-Z]{3}$/.test(country)) {
+      results.worldBank = [];
+      for (const indicator of ["SP.POP.TOTL", "NY.GDP.PCAP.CD"]) {
+        const hit = await fetchWorldBankIndicator(country, indicator, { signal: inputs.signal });
+        if (hit) { results.worldBank.push(hit); results.ran.worldBank = true; }
+      }
+      if (results.worldBank.length === 0) delete results.worldBank;
+    }
+    const term = String(data.competitors_search_term ?? inputs.parsedIdea.title.split(/\s+/).slice(0, 4).join(" ")).trim();
+    if (term) {
+      const sec = await fetchSecEdgar(term, { signal: inputs.signal, limit: 6 });
+      if (sec) { results.secEdgar = sec; results.ran.secEdgar = true; }
+      const github = await fetchGithubRepos(term, { signal: inputs.signal, limit: 5 });
+      if (github) { results.githubRepos = github; results.ran.github = true; }
+    }
+  }
+
+  // ------------------------------------------------- MATH / STATISTICS DOMAIN
+  if (domain === "math" && probe.canMath) {
+    results.mathResults = [];
+    for (const raw of (Array.isArray(data.solve) ? data.solve : []).slice(0, 3) as any[]) {
+      try {
+        const out = await runMathSolve({ equation: String(raw.equation ?? ""), unknown: String(raw.unknown ?? "x") }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        const solutions = (out.solutions as any[] ?? []).map((item) => item.numeric != null ? Number(item.numeric).toPrecision(5) : String(item.exact));
+        results.mathResults.push({ kind: "solve", description: String(raw.description ?? raw.equation ?? ""), input: `${raw.equation} = 0, for ${raw.unknown ?? "x"}`, output: solutions.join(", "), details: out });
+        results.ran.math = true;
+      } catch (error) {
+        results.skipped!.push(`Math solve: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    for (const raw of (Array.isArray(data.calc) ? data.calc : []).slice(0, 3) as any[]) {
+      try {
+        const out = await runMathCalc({
+          operation: raw.operation as any, expression: String(raw.expression ?? ""),
+          variable: String(raw.variable ?? "x"), point: raw.point as any,
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.mathResults.push({ kind: "calc", description: String(raw.description ?? raw.expression ?? ""), input: `${raw.operation} of ${raw.expression}`, output: String(out.result_exact), details: out });
+        results.ran.math = true;
+      } catch (error) {
+        results.skipped!.push(`Math calc: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    for (const raw of (Array.isArray(data.power) ? data.power : []).slice(0, 2) as any[]) {
+      try {
+        const out = await runStatsPower({
+          kind: raw.kind as any, effectSize: raw.effect_size == null ? undefined : Number(raw.effect_size),
+          p1: raw.p1 == null ? undefined : Number(raw.p1), p2: raw.p2 == null ? undefined : Number(raw.p2),
+          alpha: raw.alpha == null ? undefined : Number(raw.alpha), power: raw.power == null ? undefined : Number(raw.power),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.mathResults.push({ kind: "power", description: String(raw.description ?? "Sample size"), input: raw.kind === "proportion" ? `p1=${raw.p1}, p2=${raw.p2}` : `Cohen's d=${raw.effect_size}`, output: `n = ${out.sample_size_per_arm} per arm (${out.total_sample_size} total)`, details: out });
+        results.ran.math = true;
+      } catch (error) {
+        results.skipped!.push(`Stats power: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+  }
+
+  // ------------------------------------------------- ENGINEERING DOMAIN
+  if (domain === "engineering" && probe.canEngineering) {
+    results.engineeringChecks = [];
+    for (const raw of (Array.isArray(data.beams) ? data.beams : []).slice(0, 2) as any[]) {
+      try {
+        const out = await runBeamBending({
+          length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
+          load_N_per_m: Number(raw.load_N_per_m),
+          youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
+          yield_strength_Pa: Number(raw.yield_strength_Pa ?? 250e6),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.engineeringChecks.push({
+          title: String(raw.title ?? "Beam bending"), kind: "beam",
+          inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m) },
+          outputs: {
+            max_bending_stress_MPa: Number((out.max_bending_stress_MPa as number).toFixed(2)),
+            max_deflection_mm: Number((out.max_deflection_mm as number).toFixed(3)),
+            safety_factor: Number((out.safety_factor as number).toFixed(2)),
+          },
+          verdict: String(out.safety_verdict),
+          formula: "σ = M·c/I; δ = 5wL⁴/(384EI)",
+        });
+        results.ran.engineering = true;
+      } catch (error) {
+        results.skipped!.push(`Beam bending: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    for (const raw of (Array.isArray(data.columns) ? data.columns : []).slice(0, 2) as any[]) {
+      try {
+        const out = await runColumnBuckling({
+          length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
+          youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
+          end_conditions: String(raw.end_conditions ?? "pin-pin"),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.engineeringChecks.push({
+          title: String(raw.title ?? "Column buckling"), kind: "column",
+          inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), end_conditions: String(raw.end_conditions ?? "pin-pin") },
+          outputs: { euler_critical_load_kN: Number((out.euler_critical_load_kN as number).toFixed(1)), effective_length_m: Number(out.effective_length_m) },
+          formula: "Pcr = π²·E·I / (K·L)²",
+        });
+        results.ran.engineering = true;
+      } catch (error) {
+        results.skipped!.push(`Column buckling: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+    for (const raw of (Array.isArray(data.heat) ? data.heat : []).slice(0, 2) as any[]) {
+      try {
+        const out = await runHeatConduction({
+          thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK),
+          area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K),
+        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.engineeringChecks.push({
+          title: String(raw.title ?? "Conductive heat flow"), kind: "heat_conduction",
+          inputs: { thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) },
+          outputs: { heat_flow_W: Number((out.heat_flow_W as number).toFixed(2)), thermal_resistance_K_per_W: Number((out.thermal_resistance_K_per_W as number).toFixed(3)) },
+          formula: "q = k·A·ΔT / L",
+        });
+        results.ran.engineering = true;
+      } catch (error) {
+        results.skipped!.push(`Heat conduction: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+  }
+
+  // ------------------------------------------------- EUROPE PMC (biology / drug / software fallback for deeper research)
+  if (domain !== "business" && domain !== "math" && domain !== "engineering") {
+    const term = [inputs.parsedIdea.title.split(/\s+/).slice(0, 5).join(" "), results.disease].filter(Boolean).join(" ").trim();
+    if (term) {
+      const pmc = await fetchEuropePmc(term, { signal: inputs.signal, limit: 4 });
+      if (pmc && pmc.hits.length > 0) { results.europePmc = pmc; results.ran.europePmc = true; }
+    }
+  }
+
   // ------------------------------------------------- SCHOLARLY RESEARCH (every domain)
   try {
     const queryWords = [inputs.parsedIdea.title.split(/\s+/).slice(0, 6).join(" "), results.disease].filter(Boolean).join(" ").slice(0, 120);
@@ -406,5 +605,26 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
     lines.push(`- Open Targets: ${labResults.diseaseTargets.targetCount} known targets for ${labResults.diseaseTargets.diseaseName}; top: ${top}.`);
   }
   if (labResults.papers?.length) lines.push(`- Papers (CrossRef/arXiv): ${labResults.papers.length} found.`);
+  if (labResults.marketSize) {
+    const m = labResults.marketSize;
+    lines.push(`- Market (${m.currency}): TAM ${m.tam.p5.toLocaleString("en-GB")}–${m.tam.p95.toLocaleString("en-GB")} (median ${m.tam.median.toLocaleString("en-GB")}); SOM ${m.som.p5.toLocaleString("en-GB")}–${m.som.p95.toLocaleString("en-GB")}.`);
+  }
+  if (labResults.unitEconomics) {
+    const e = labResults.unitEconomics;
+    lines.push(`- Unit economics: ARPU ${e.arpuPerMonth}/mo @ ${e.grossMarginPct}% GM, churn ${(e.churnPerMonth * 100).toFixed(1)}%/mo → LTV ${e.ltv}, CAC ${e.cac}, LTV/CAC ${e.ltvToCac ?? "n/a"}, payback ${e.paybackMonths} months (${e.verdict}).`);
+  }
+  for (const wb of labResults.worldBank ?? []) {
+    lines.push(`- World Bank ${wb.country} ${wb.year}: ${wb.indicatorName} = ${wb.value.toLocaleString("en-GB")}.`);
+  }
+  if (labResults.secEdgar?.hits?.length) lines.push(`- SEC EDGAR: ${labResults.secEdgar.totalMatches} filings mention the term; top companies include ${labResults.secEdgar.hits.slice(0, 3).map((hit) => hit.companyName.split("  ")[0]).join(", ")}.`);
+  if (labResults.githubRepos?.repos?.length) lines.push(`- GitHub: ${labResults.githubRepos.total} public repos; top ${labResults.githubRepos.repos.slice(0, 3).map((repo) => `${repo.fullName} (★${repo.stars})`).join(", ")}.`);
+  for (const result of labResults.mathResults ?? []) {
+    lines.push(`- Math (${result.kind}): ${result.description} → ${result.output}`);
+  }
+  for (const check of labResults.engineeringChecks ?? []) {
+    const outputs = Object.entries(check.outputs).map(([key, value]) => `${key.replace(/_/g, " ")}: ${value}`).join(", ");
+    lines.push(`- Engineering (${check.kind}): ${check.title} → ${outputs}${check.verdict ? ` (${check.verdict})` : ""}.`);
+  }
+  if (labResults.europePmc?.hits?.length) lines.push(`- EuropePMC: ${labResults.europePmc.hits.length} matches (${labResults.europePmc.total} total hits).`);
   return lines.length ? lines.join("\n") : "Real-world simulations ran but found nothing.";
 };

@@ -55,6 +55,10 @@ def probe():
     info["can_dock"] = all(k in info for k in ("rdkit", "openbabel", "vina"))
     info["can_circuit"] = "numpy" in info
     info["can_physics"] = all(k in info for k in ("sympy", "scipy"))
+    info["can_math"] = "sympy" in info
+    info["can_stats"] = "scipy" in info
+    info["can_business"] = "numpy" in info
+    info["can_engineering"] = True  # pure-Python, always on
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -237,8 +241,50 @@ def _physics(args):
     from physics_check import check
     return check(args)
 
-COMMANDS = {"probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
-            "circuit": _circuit, "physics_check": _physics}
+def _math_solve(args):
+    from math_check import math_solve
+    return math_solve(args)
+
+def _math_calc(args):
+    from math_check import math_calc
+    return math_calc(args)
+
+def _stats_power(args):
+    from math_check import stats_power
+    return stats_power(args)
+
+def _stats_distribution(args):
+    from math_check import stats_distribution
+    return stats_distribution(args)
+
+def _market(args):
+    from business_calc import monte_carlo_tam
+    return monte_carlo_tam(args)
+
+def _unit_econ(args):
+    from business_calc import unit_economics
+    return unit_economics(args)
+
+def _beam(args):
+    from engineering import beam_bending
+    return beam_bending(args)
+
+def _column(args):
+    from engineering import column_buckling
+    return column_buckling(args)
+
+def _conduction(args):
+    from engineering import heat_transfer_conduction
+    return heat_transfer_conduction(args)
+
+COMMANDS = {
+    "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
+    "circuit": _circuit, "physics_check": _physics,
+    "math_solve": _math_solve, "math_calc": _math_calc,
+    "stats_power": _stats_power, "stats_distribution": _stats_distribution,
+    "market_size": _market, "unit_economics": _unit_econ,
+    "beam_bending": _beam, "column_buckling": _column, "heat_conduction": _conduction,
+}
 
 def main():
     try:

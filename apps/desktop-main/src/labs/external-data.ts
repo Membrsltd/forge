@@ -216,3 +216,187 @@ export const fetchScholarlyPapers = async (
   }
   return combined;
 };
+
+
+// -------------------------------------------------------- World Bank
+
+export type WorldBankIndicator = {
+  country: string;
+  indicatorId: string;
+  indicatorName: string;
+  year: number;
+  value: number;
+  url: string;
+};
+
+export const fetchWorldBankIndicator = async (
+  countryIso3: string,
+  indicatorId: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+): Promise<WorldBankIndicator | null> => {
+  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const country = countryIso3.trim().toUpperCase().slice(0, 3);
+  const indicator = indicatorId.trim().toUpperCase().slice(0, 30);
+  if (!/^[A-Z]{2,3}$/.test(country) || !/^[A-Z0-9.]+$/.test(indicator)) return null;
+  const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&per_page=5`;
+  return await safe(
+    async () => {
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) return null;
+      const body = (await response.json()) as unknown;
+      if (!Array.isArray(body) || body.length < 2 || !Array.isArray(body[1])) return null;
+      // Latest non-null value
+      for (const row of (body[1] as any[])) {
+        if (row?.value != null) {
+          return {
+            country: String(row.country?.value ?? country),
+            indicatorId: indicator,
+            indicatorName: String(row.indicator?.value ?? indicator),
+            year: Number(row.date),
+            value: Number(row.value),
+            url: `https://data.worldbank.org/indicator/${indicator}?locations=${country}`,
+          };
+        }
+      }
+      return null;
+    },
+    null
+  );
+};
+
+// -------------------------------------------------------- SEC EDGAR full-text search
+
+export type SecEdgarHit = {
+  companyName: string;
+  cik?: string;
+  form: string;
+  fileDate: string;
+  url: string;
+};
+
+export type SecEdgarSummary = {
+  totalMatches: number;
+  hits: SecEdgarHit[];
+  queryUrl: string;
+};
+
+export const fetchSecEdgar = async (
+  query: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+): Promise<SecEdgarSummary | null> => {
+  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const quoted = `"${query.trim().replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 60)}"`;
+  const limit = Math.min(Math.max(options?.limit ?? 6, 1), 15);
+  const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}`;
+  return await safe(
+    async () => {
+      const response = await fetchImpl(url, {
+        signal: options?.signal,
+        // SEC requires a descriptive, non-identifying User-Agent for programmatic use.
+        headers: { "User-Agent": "FeasibilityAI research tool" },
+      });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { hits?: { total?: { value?: number }; hits?: { _source?: Record<string, unknown>; _id?: string }[] } };
+      const rawHits = body.hits?.hits ?? [];
+      const seenCompany = new Set<string>();
+      const hits: SecEdgarHit[] = [];
+      for (const hit of rawHits) {
+        const source = (hit._source ?? {}) as Record<string, any>;
+        const companyName = String((source.display_names ?? ["?"])[0]).slice(0, 120);
+        if (seenCompany.has(companyName)) continue;
+        seenCompany.add(companyName);
+        const cik = source.ciks ? String((source.ciks as string[])[0]) : undefined;
+        const fileDate = String(source.file_date ?? "");
+        const forms: string[] = Array.isArray(source.root_forms) ? source.root_forms : [];
+        const [accessionAndFile] = String(hit._id ?? "").split(":");
+        const accession = accessionAndFile?.replace(/-/g, "") ?? "";
+        const url =
+          cik && accession
+            ? `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${cik}&type=&dateb=&owner=include&count=40`
+            : `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}`;
+        hits.push({ companyName, cik, form: forms[0] ?? "", fileDate, url });
+        if (hits.length >= limit) break;
+      }
+      return { totalMatches: Number(body.hits?.total?.value ?? 0), hits, queryUrl: `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}` };
+    },
+    null
+  );
+};
+
+// -------------------------------------------------------- GitHub repositories
+
+export type GithubRepo = {
+  fullName: string;
+  description?: string;
+  stars: number;
+  language?: string;
+  url: string;
+};
+
+export const fetchGithubRepos = async (
+  query: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+): Promise<{ total: number; repos: GithubRepo[] } | null> => {
+  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
+  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=${limit}`;
+  return await safe(
+    async () => {
+      const response = await fetchImpl(url, { signal: options?.signal, headers: { Accept: "application/vnd.github+json", "User-Agent": "FeasibilityAI research tool" } });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { total_count?: number; items?: Record<string, unknown>[] };
+      const repos: GithubRepo[] = (body.items ?? []).map((item) => ({
+        fullName: String(item.full_name),
+        description: item.description ? String(item.description).slice(0, 200) : undefined,
+        stars: Number(item.stargazers_count ?? 0),
+        language: item.language ? String(item.language) : undefined,
+        url: String(item.html_url ?? ""),
+      }));
+      return { total: Number(body.total_count ?? 0), repos };
+    },
+    null
+  );
+};
+
+// -------------------------------------------------------- EuropePMC (patents + papers + grants)
+
+export type EuropePmcHit = {
+  title: string;
+  type: string;
+  author?: string;
+  year?: number;
+  venue?: string;
+  url: string;
+};
+
+export const fetchEuropePmc = async (
+  query: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+): Promise<{ total: number; hits: EuropePmcHit[] } | null> => {
+  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
+  const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&resultType=lite&pageSize=${limit}&format=json`;
+  return await safe(
+    async () => {
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { hitCount?: number; resultList?: { result?: Record<string, unknown>[] } };
+      const hits: EuropePmcHit[] = ((body.resultList?.result) ?? []).map((item) => {
+        const pmid = item.pmid as string | undefined;
+        const doi = item.doi as string | undefined;
+        const id = item.id as string | undefined;
+        const src = item.source as string | undefined;
+        return {
+          title: String(item.title ?? "").slice(0, 240),
+          type: String(item.pubType ?? "paper"),
+          author: String(item.authorString ?? "").slice(0, 160) || undefined,
+          year: Number(item.pubYear) || undefined,
+          venue: String(item.journalTitle ?? "").slice(0, 100) || undefined,
+          url: doi ? `https://doi.org/${doi}` : pmid ? `https://europepmc.org/abstract/med/${pmid}` : src && id ? `https://europepmc.org/abstract/${src.toLowerCase()}/${id}` : "",
+        };
+      }).filter((hit) => hit.title);
+      return { total: Number(body.hitCount ?? 0), hits };
+    },
+    null
+  );
+};
