@@ -8,6 +8,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 export type LabCapabilities = {
   python: string;
@@ -93,8 +96,8 @@ export const findLabRunner = (overrideRoot?: string) => {
       ? join((process as any).resourcesPath, "app.asar.unpacked", "tools", "lab-runner")
       : undefined,
     // Dev: this file lives at apps/desktop-main/dist or /src; walk up
-    resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runner"),
-    resolve(__dirname, "..", "..", "..", "tools", "lab-runner"),
+    resolve(MODULE_DIR, "..", "..", "..", "..", "tools", "lab-runner"),
+    resolve(MODULE_DIR, "..", "..", "..", "tools", "lab-runner"),
     resolve(process.cwd(), "tools", "lab-runner"),
   ].filter(Boolean) as string[];
   for (const root of roots) {

@@ -30,7 +30,7 @@ export type CompoundCheck = {
 type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 const BASE = "https://pubchem.ncbi.nlm.nih.gov/rest";
-const PROPERTIES = "MolecularFormula,MolecularWeight,XLogP,HBondDonorCount,HBondAcceptorCount,TPSA,RotatableBondCount,IsomericSMILES,CanonicalSMILES";
+const PROPERTIES = "MolecularFormula,MolecularWeight,XLogP,HBondDonorCount,HBondAcceptorCount,TPSA,RotatableBondCount,SMILES,IsomericSMILES,CanonicalSMILES";
 
 export const tidyCompoundNames = (raw: unknown): string[] => {
   if (!Array.isArray(raw)) return [];
@@ -114,7 +114,7 @@ export const checkCompounds = async (
         hBondAcceptors: number(row.HBondAcceptorCount),
         polarSurfaceArea: number(row.TPSA),
         rotatableBonds: number(row.RotatableBondCount),
-        smiles: row.IsomericSMILES ? String(row.IsomericSMILES) : row.CanonicalSMILES ? String(row.CanonicalSMILES) : undefined,
+        smiles: (row.SMILES ? String(row.SMILES) : row.IsomericSMILES ? String(row.IsomericSMILES) : row.CanonicalSMILES ? String(row.CanonicalSMILES) : undefined),
         url: `https://pubchem.ncbi.nlm.nih.gov/compound/${cid}`,
       };
       compound.oralRuleBreaks = oralRuleBreaks(compound);

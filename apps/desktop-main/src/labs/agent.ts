@@ -127,8 +127,11 @@ Return only JSON: {"disease": "...", "receptor_key": "..."|null}`;
     }
     // Docking: Vina against the matched bundled receptor.
     if (probe.canDock && receptorKey && found.smiles && !inputs.skip?.disableDocking) {
+      // For a salt or co-crystal like ibuprofen lysine (two molecules joined by "."),
+      // dock only the largest fragment: it is the active ingredient.
+      const dockSmiles = (found.smiles.includes(".") ? found.smiles.split(".").sort((a, b) => b.length - a.length)[0] : found.smiles).trim();
       try {
-        const dock = await runDock(found.smiles, receptorKey, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        const dock = await runDock(dockSmiles, receptorKey, { pythonPath: inputs.pythonPath, signal: inputs.signal });
         compound.docking = [
           {
             targetKey: dock.target.key,
