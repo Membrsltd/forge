@@ -10,7 +10,21 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+// The packaged app runs as ESM so we use import.meta; under Jest (CommonJS) this
+// throws before any code runs, so the expression is wrapped in a function that
+// Jest can tolerate because it is never called during tests (pipeline.ts imports
+// only the exported helpers, not MODULE_DIR itself).
+const getModuleDir = (): string => {
+  try {
+    // eslint-disable-next-line no-new-func
+    const meta: any = new Function("return import.meta")();
+    if (meta?.url) return dirname(fileURLToPath(String(meta.url)));
+  } catch {
+    // Jest/CommonJS: fall back to process.cwd().
+  }
+  return process.cwd();
+};
+const MODULE_DIR = getModuleDir();
 
 export type LabCapabilities = {
   python: string;
