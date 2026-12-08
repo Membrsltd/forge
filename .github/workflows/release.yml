@@ -1,0 +1,195 @@
+name: Release
+
+# Push a tag such as v0.2.0 to build installers for Windows, macOS and Linux
+# and attach them to a DRAFT GitHub Release. Review the draft, then publish it
+# by hand.
+#
+# Signing is optional. With no secrets set, every platform builds unsigned.
+#
+#   macOS signing + notarisation (all five needed for a warning-free DMG):
+#     MAC_CSC_LINK                 base64 of the "Developer ID Application" .p12
+#     MAC_CSC_KEY_PASSWORD         password of that .p12
+#     APPLE_ID                     Apple ID email
+#     APPLE_APP_SPECIFIC_PASSWORD  app-specific password for that Apple ID
+#     APPLE_TEAM_ID                10-character team ID
+#
+#   Windows signing (only if your certificate can be exported as a .pfx;
+#   token- or HSM-held certificates need a different signing step):
+#     WIN_CSC_LINK                 base64 of the .pfx
+#     WIN_CSC_KEY_PASSWORD         password of that .pfx
+#
+# The licence vendor private key is NOT a CI secret and must never be added.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: windows-x64
+            os: windows-latest
+          - name: macos-arm64
+            os: macos-latest
+          # Intel Macs: the native SQLite module is built for the runner's own
+          # architecture, so an x64 DMG needs an Intel runner. Uncomment if
+          # GitHub still offers one when you read this.
+          # - name: macos-x64
+          #   os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check tag matches package.json version
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Secrets are exported only when present, so an unset secret never
+      # reaches electron-builder as an empty value.
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$MAC_CSC_LINK" ]; then
+            echo "Signing with the provided Developer ID certificate."
+            {
+              echo "CSC_LINK=$MAC_CSC_LINK"
+              echo "CSC_KEY_PASSWORD=$MAC_CSC_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              echo "Notarisation credentials found."
+              {
+                echo "APPLE_ID=$APPLE_ID"
+                echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+              } >> "$GITHUB_ENV"
+            else
+              echo "::warning::macOS build will be signed but NOT notarised (Apple ID secrets missing)."
+            fi
+          else
+            echo "::warning::No macOS certificate: building an ad-hoc signed DMG. Gatekeeper will warn users."
+            {
+              echo "CSC_IDENTITY_AUTO_DISCOVERY=false"
+              # Flipping Electron fuses invalidates the binary's signature and
+              # Apple silicon refuses to run it; re-apply an ad-hoc signature.
+              echo "BUILDER_EXTRA_ARGS=-c.electronFuses.resetAdHocDarwinSignature=true"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Configure Windows signing
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$WIN_CSC_LINK" ]; then
+            echo "Signing with the provided certificate."
+            {
+              echo "WIN_CSC_LINK=$WIN_CSC_LINK"
+              echo "WIN_CSC_KEY_PASSWORD=$WIN_CSC_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::No Windows certificate: building an unsigned installer. SmartScreen will warn users."
+          fi
+
+      # Linux and macOS package exactly as developers do locally:
+      # `npm run dist` -> scripts/package.mjs (build, rebuild better-sqlite3
+      # for Electron, electron-builder). Extra arguments pass through to
+      # electron-builder.
+      - name: Package (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: npm run dist -- --publish never ${BUILDER_EXTRA_ARGS:-}
+
+      # Windows runs the same three steps directly. scripts/package.mjs calls
+      # npm.cmd and the .cmd shims with spawnSync without `shell: true`, which
+      # current Node releases reject on Windows (EINVAL). Once the script is
+      # fixed, replace these steps with `npm run dist -- --publish never`.
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npm run build
+          electron_version="$(node -p "require('./package.json').devDependencies.electron")"
+          npx --no-install electron-rebuild --version "$electron_version" --module-dir . --only better-sqlite3 --force --sequential
+          npx --no-install electron-builder --config electron-builder.yml --publish never
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+
+  draft-release:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create draft GitHub Release
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --verify-tag \
+            --title "FeasibilityAI ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            ./*

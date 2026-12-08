@@ -1,0 +1,56 @@
+name: Feature request
+description: Suggest an improvement to FeasibilityAI
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Describe the need without revealing a real or unfiled invention.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: The change you have in mind. A rough idea is fine.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Idea intake
+        - Analysis stages
+        - Prior art and novelty
+        - Report and exports
+        - BOM and prototype plan
+        - CAD and 3D
+        - Simulation
+        - AI providers and local models
+        - Privacy and data handling
+        - Licensing and purchase
+        - Installation and packaging
+        - feasibility-rnd skill
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do instead at the moment?
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: This request contains no confidential invention details.
+          required: true

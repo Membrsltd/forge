@@ -1,0 +1,303 @@
+/* =====================================================================
+ * FeasibilityAI design tokens
+ *
+ * Single source of truth for colour, type, spacing, radii, shadows and
+ * motion. Imported first.
+ *
+ * Colour tokens come in two sets:
+ *   - dark  : the default and [data-theme="dark"]. Also re-applied to
+ *             .sim-visual and .mesh-viewer__canvas: both draw on a canvas
+ *             with dark-only colours, so those two panels stay dark even
+ *             on a light page.
+ *   - light : [data-theme="light"]
+ *
+ * lib/theme.ts sets data-theme on <html> from the stored preference
+ * (system | light | dark). Every text/background pair below is chosen to
+ * meet WCAG AA (4.5:1) in its own theme.
+ * ===================================================================== */
+
+:root,
+[data-theme="dark"],
+.sim-visual,
+.mesh-viewer__canvas {
+  color-scheme: dark;
+
+  /* ---------- Surfaces: neutral, slightly cool. No gradients. */
+  --color-bg:            hsl(216 18% 8%);
+  --color-surface-1:     hsl(216 16% 11%);    /* cards, panels */
+  --color-surface-2:     hsl(216 15% 14%);    /* nested cards, hover */
+  --color-surface-3:     hsl(216 14% 18%);    /* badges, tracks, neutral buttons */
+  --color-surface-hover: hsl(216 14% 21%);    /* hover on surface-3 */
+  --color-surface-inset: hsl(216 20% 6.5%);   /* inputs, wells, code */
+  --color-surface-raised: hsl(216 15% 14%);   /* dialogs, toasts */
+  --color-sidebar:        hsl(216 20% 6.5%);
+  --color-sidebar-hover:  hsl(216 16% 11%);
+  --color-sidebar-active: hsl(216 15% 14%);
+  --color-scrim:          hsl(216 30% 4% / 0.72);
+  --color-track:          hsl(214 14% 100% / 0.1);
+
+  /* Translucent overlays */
+  --color-tint-1:        hsl(216 16% 11% / 0.72);
+  --color-tint-2:        hsl(216 16% 11% / 0.55);
+  --color-tint-3:        hsl(216 16% 11% / 0.35);
+
+  /* ---------- Ink (text) */
+  --color-ink-hi:        hsl(210 30% 97%);    /* headings */
+  --color-ink:           hsl(212 20% 88%);    /* body */
+  --color-ink-lo:        hsl(213 14% 70%);    /* secondary */
+  --color-ink-dim:       hsl(213 11% 60%);    /* captions, placeholders */
+  --color-ink-disabled:  hsl(213 12% 38%);
+
+  /* ---------- Strokes */
+  --color-stroke-subtle: hsl(214 14% 100% / 0.07);
+  --color-stroke:        hsl(214 14% 100% / 0.12);
+  --color-stroke-strong: hsl(214 14% 100% / 0.22);
+  --color-field-border:  hsl(214 14% 100% / 0.36);
+
+  /* ---------- Accent (teal) */
+  --color-accent-50:  hsl(186 78% 92%);
+  --color-accent-100: hsl(186 75% 84%);
+  --color-accent-200: hsl(186 72% 70%);
+  --color-accent-300: hsl(186 70% 58%);
+  --color-accent-400: hsl(186 68% 50%);
+  --color-accent-500: hsl(186 70% 44%);
+  --color-accent-600: hsl(187 72% 36%);
+  --color-accent-700: hsl(190 75% 28%);
+  --color-accent-800: hsl(192 80% 20%);
+  --color-accent-900: hsl(194 85% 14%);
+  --color-accent:            var(--color-accent-400);  /* fills: primary button, meters */
+  --color-accent-hover:      var(--color-accent-300);
+  --color-accent-strong:     var(--color-accent-600);
+  --color-accent-soft:       hsl(186 70% 50% / 0.14);
+  --color-accent-border:     hsl(186 70% 50% / 0.45);
+  --color-accent-text:       var(--color-accent-200);  /* accent used as text or icon */
+  --color-accent-text-hover: var(--color-accent-100);
+  --color-on-accent:         hsl(192 100% 6%);
+
+  /* ---------- Status. -ink is for text sitting on the matching -soft fill. */
+  --color-good:        hsl(152 58% 56%);
+  --color-good-soft:   hsl(152 58% 56% / 0.13);
+  --color-good-border: hsl(152 58% 56% / 0.38);
+  --color-good-ink:    hsl(152 60% 78%);
+  --color-warn:        hsl(40 92% 62%);
+  --color-warn-soft:   hsl(40 92% 62% / 0.13);
+  --color-warn-border: hsl(40 92% 62% / 0.32);
+  --color-warn-ink:    hsl(40 90% 78%);
+  --color-bad:         hsl(4 86% 70%);
+  --color-bad-soft:    hsl(4 86% 70% / 0.13);
+  --color-bad-border:  hsl(4 86% 70% / 0.4);
+  --color-bad-ink:     hsl(4 90% 84%);
+  --color-bad-hover:   hsl(4 90% 76%);
+  --color-on-bad:      hsl(4 60% 10%);
+  --color-info:        hsl(212 90% 72%);
+  --color-info-soft:   hsl(212 90% 68% / 0.14);
+  --color-info-border: hsl(212 90% 68% / 0.35);
+
+  /* ---------- Shadows (elevation 1-5) */
+  --shadow-1: 0 1px 2px hsl(212 30% 4% / 0.5);
+  --shadow-2: 0 4px 12px hsl(212 30% 4% / 0.45),
+              0 1px 2px hsl(212 30% 4% / 0.4);
+  --shadow-3: 0 8px 24px hsl(212 35% 4% / 0.5),
+              0 2px 4px hsl(212 30% 4% / 0.4);
+  --shadow-4: 0 16px 40px hsl(212 35% 4% / 0.55),
+              0 4px 8px hsl(212 30% 4% / 0.45);
+  --shadow-5: 0 28px 64px hsl(212 40% 4% / 0.6),
+              0 8px 16px hsl(212 30% 4% / 0.5);
+  --shadow-inset: inset 0 1px 0 hsl(210 30% 100% / 0.04);
+
+  --ring-color: var(--color-accent-200);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --color-bg:            hsl(220 20% 97%);
+  --color-surface-1:     hsl(0 0% 100%);
+  --color-surface-2:     hsl(220 20% 96.5%);
+  --color-surface-3:     hsl(220 16% 92%);
+  --color-surface-hover: hsl(220 15% 87%);
+  --color-surface-inset: hsl(220 25% 98.5%);
+  --color-surface-raised: hsl(0 0% 100%);
+  --color-sidebar:        hsl(220 18% 94%);
+  --color-sidebar-hover:  hsl(220 16% 89.5%);
+  --color-sidebar-active: hsl(0 0% 100%);
+  --color-scrim:          hsl(220 30% 12% / 0.45);
+  --color-track:          hsl(220 20% 20% / 0.12);
+
+  --color-tint-1:        hsl(0 0% 100% / 0.8);
+  --color-tint-2:        hsl(0 0% 100% / 0.6);
+  --color-tint-3:        hsl(0 0% 100% / 0.4);
+
+  --color-ink-hi:        hsl(220 30% 10%);
+  --color-ink:           hsl(220 18% 20%);
+  --color-ink-lo:        hsl(220 10% 34%);
+  --color-ink-dim:       hsl(220 8% 40%);
+  --color-ink-disabled:  hsl(220 8% 60%);
+
+  --color-stroke-subtle: hsl(220 20% 20% / 0.1);
+  --color-stroke:        hsl(220 20% 20% / 0.17);
+  --color-stroke-strong: hsl(220 20% 20% / 0.34);
+  --color-field-border:  hsl(220 14% 20% / 0.52);
+
+  --color-accent:            hsl(188 88% 26%);
+  --color-accent-hover:      hsl(188 90% 21%);
+  --color-accent-strong:     hsl(188 90% 21%);
+  --color-accent-soft:       hsl(188 80% 34% / 0.11);
+  --color-accent-border:     hsl(188 80% 30% / 0.5);
+  --color-accent-text:       hsl(188 90% 23%);
+  --color-accent-text-hover: hsl(188 95% 17%);
+  --color-on-accent:         hsl(0 0% 100%);
+
+  --color-good:        hsl(152 72% 24%);
+  --color-good-soft:   hsl(152 60% 34% / 0.12);
+  --color-good-border: hsl(152 60% 30% / 0.4);
+  --color-good-ink:    hsl(152 75% 18%);
+  --color-warn:        hsl(30 92% 30%);
+  --color-warn-soft:   hsl(38 95% 48% / 0.16);
+  --color-warn-border: hsl(34 90% 38% / 0.42);
+  --color-warn-ink:    hsl(28 90% 22%);
+  --color-bad:         hsl(4 72% 40%);
+  --color-bad-soft:    hsl(4 80% 50% / 0.09);
+  --color-bad-border:  hsl(4 70% 45% / 0.4);
+  --color-bad-ink:     hsl(4 75% 30%);
+  --color-bad-hover:   hsl(4 75% 33%);
+  --color-on-bad:      hsl(0 0% 100%);
+  --color-info:        hsl(214 80% 38%);
+  --color-info-soft:   hsl(214 80% 45% / 0.1);
+  --color-info-border: hsl(214 70% 40% / 0.4);
+
+  --shadow-1: 0 1px 2px hsl(220 30% 20% / 0.08);
+  --shadow-2: 0 4px 12px hsl(220 30% 20% / 0.08),
+              0 1px 2px hsl(220 30% 20% / 0.06);
+  --shadow-3: 0 8px 24px hsl(220 30% 20% / 0.1),
+              0 2px 4px hsl(220 30% 20% / 0.06);
+  --shadow-4: 0 16px 40px hsl(220 30% 20% / 0.14),
+              0 4px 8px hsl(220 30% 20% / 0.06);
+  --shadow-5: 0 28px 64px hsl(220 30% 20% / 0.2),
+              0 8px 16px hsl(220 30% 20% / 0.08);
+  --shadow-inset: inset 0 1px 0 hsl(0 0% 100% / 0.6);
+
+  --ring-color: hsl(188 90% 28%);
+}
+
+:root,
+[data-theme],
+.sim-visual,
+.mesh-viewer__canvas {
+  /* Names the older stylesheets still read. Declared alongside the colour
+     sets so they re-resolve wherever a theme is re-scoped. */
+  --ink: var(--color-ink);
+  --muted: var(--color-ink-lo);
+  --accent: var(--color-accent);
+  --accent-strong: var(--color-accent-strong);
+  --accent-soft: var(--color-accent-soft);
+  --surface: var(--color-surface-1);
+  --surface-muted: var(--color-surface-2);
+  --surface-elevated: var(--color-surface-1);
+  --stroke: var(--color-stroke);
+  --shadow: var(--shadow-2);
+  --focus-ring: 0 0 0 var(--ring-offset) var(--color-bg),
+                0 0 0 calc(var(--ring-offset) + var(--ring-width)) var(--ring-color);
+}
+
+:root {
+  --sidebar-width: 272px;
+  --page-max: 1040px;
+
+  /* ---------- Typography */
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: var(--font-sans);
+
+  /* Type scale — calibrated for desktop dense data */
+  --text-2xs:   0.6875rem;   /* 11 — kicker, badge */
+  --text-xs:    0.75rem;     /* 12 — caption, meta */
+  --text-sm:    0.8125rem;   /* 13 — secondary, dense lists */
+  --text-base:  0.875rem;    /* 14 — body */
+  --text-md:    0.9375rem;   /* 15 — emphasized body */
+  --text-lg:    1rem;        /* 16 — large body */
+  --text-xl:    1.125rem;    /* 18 — h4 */
+  --text-2xl:   1.375rem;    /* 22 — h3 */
+  --text-3xl:   1.75rem;     /* 28 — h2 */
+  --text-4xl:   2.25rem;     /* 36 — h1, hero */
+
+  --leading-tight:   1.15;
+  --leading-snug:    1.3;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.6;
+
+  --weight-regular: 400;
+  --weight-medium:  500;
+  --weight-semi:    600;
+  --weight-bold:    700;
+
+  --tracking-tight:  -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide:    0.02em;
+  --tracking-kicker:  0.12em;
+
+  /* ---------- Spacing — 4-based scale, t-shirt aliases */
+  --space-0:  0;
+  --space-1:  0.25rem;   /* 4 */
+  --space-2:  0.5rem;    /* 8 */
+  --space-3:  0.75rem;   /* 12 */
+  --space-4:  1rem;      /* 16 */
+  --space-5:  1.25rem;   /* 20 */
+  --space-6:  1.5rem;    /* 24 */
+  --space-7:  1.75rem;   /* 28 */
+  --space-8:  2rem;      /* 32 */
+  --space-10: 2.5rem;    /* 40 */
+  --space-12: 3rem;      /* 48 */
+  --space-16: 4rem;      /* 64 */
+  --space-20: 5rem;      /* 80 */
+  --space-24: 6rem;      /* 96 */
+
+  /* ---------- Radii */
+  --radius-xs:  4px;
+  --radius-sm:  6px;
+  --radius-md:  8px;
+  --radius-lg:  12px;
+  --radius-xl:  16px;
+  --radius-2xl: 20px;
+  --radius-3xl: 28px;
+  --radius-full: 9999px;
+
+  --shadow-0: none;
+
+  /* Focus ring */
+  --ring-width: 2px;
+  --ring-offset: 2px;
+
+  /* ---------- Materials (translucent panels — Apple `platterBackground()`) */
+  --material-blur-sm:  blur(8px) saturate(1.4);
+  --material-blur-md:  blur(14px) saturate(1.5);
+  --material-blur-lg:  blur(24px) saturate(1.6);
+
+  /* ---------- Motion */
+  --duration-instant:  0ms;
+  --duration-fast:     120ms;
+  --duration-base:     200ms;
+  --duration-slow:     320ms;
+  --duration-slower:   480ms;
+
+  /* Apple-spirit easing curves */
+  --ease-standard:  cubic-bezier(0.2, 0.0, 0.0, 1.0);
+  --ease-entrance:  cubic-bezier(0.0, 0.0, 0.2, 1.0);
+  --ease-exit:      cubic-bezier(0.4, 0.0, 1.0, 1.0);
+  --ease-spring:    cubic-bezier(0.34, 1.56, 0.64, 1.0);   /* feels physical */
+  --ease-snappy:    cubic-bezier(0.16, 1.0, 0.3, 1.0);
+
+  /* ---------- Z-index scale */
+  --z-base:       0;
+  --z-elevated:  10;
+  --z-sticky:    20;
+  --z-overlay:   40;
+  --z-modal:    100;
+  --z-popover:  200;
+  --z-toast:    300;
+  --z-tooltip:  400;
+
+  /* ---------- Layout */
+  --content-max:    1280px;
+  --content-narrow: 720px;
+}

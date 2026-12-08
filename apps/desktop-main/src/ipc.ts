@@ -1,0 +1,4646 @@
+import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+import dns from "node:dns";
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import Database from "better-sqlite3";
+import {
+  acceptDisclaimer,
+  countRealAnalysesCompleted,
+  recordRealAnalysisCompleted,
+  DraftInput,
+  EvidenceHit,
+  JobLogEntry,
+  ParsedIdeaInput,
+  appendJobLog,
+  completeJob,
+  createProject,
+  createJob,
+  deleteProject,
+  getProjectSettings,
+  getDraft,
+  getJobById,
+  getLatestJob,
+  getParsedIdea,
+  getLatestReport,
+  getReportByJob,
+  listEvidenceSnapshots,
+  listJobs,
+  listProjects,
+  listProjectMedia,
+  listReportMedia,
+  listExportBundles,
+  listSimulationAttempts,
+  listSimulationProviders,
+  getSimulationProvider,
+  listExperiments,
+  saveExperiment,
+  listDecisionLog,
+  addDecisionLogEntry,
+  getPatentCache,
+  renameProject,
+  recordRun,
+  savePatentCache,
+  saveDraft,
+  saveEvidence,
+  saveParsedIdea,
+  saveReportMedia,
+  saveReport,
+  saveExportBundle,
+  saveSimulationAttempts,
+  saveSimulationProvider,
+  deleteSimulationProvider,
+  updateJobStage,
+} from "./db.js";
+import type {
+  AssumptionMapEntry,
+  ReportMediaRecord,
+  SimulationProviderRecord,
+} from "./db.js";
+import { runAnalysisPipeline, type AnalysisStatusPayload } from "./pipeline.js";
+import {
+  LICENSE_PUBLIC_KEY_PEM,
+  buildLicenseStatus,
+  checkAnalysisAllowed,
+  verifyLicenseKey,
+  type LicenseStatus,
+} from "./licensing/index.js";
+import {
+  loadConfig,
+  mergeConfigSecrets,
+  redactConfigSecrets,
+  saveConfig,
+  type AppConfig,
+} from "./env.js";
+import { createOpenAIClient } from "./integrations/openai.js";
+import { createLLMClient, resolveLlm } from "./integrations/llm.js";
+import { getCodexAppServer } from "./integrations/codex.js";
+import { createLocalImageClient } from "./integrations/local-image.js";
+import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
+import { createZipWriter } from "./integrations/zipWriter.js";
+import { checkExternalSimulation } from "./integrations/simulationExternal.js";
+import { requestWithRetry } from "./integrations/http.js";
+import { runSimulation } from "./simulation-manager.js";
+import { buildCadSummary } from "./cad-engine.js";
+import { checkForUpdate } from "./updates.js";
+
+export const registerIpcHandlers = (db: Database.Database) => {
+  const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
+  const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
+    BrowserWindow.getAllWindows().forEach((window) => {
+      window.webContents.send("analysis:status", payload);
+    });
+  };
+
+  const ensureMediaDir = () => {
+    const dir = path.join(app.getPath("userData"), "media");
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+
+  const createLog = (stage: string, status: string, message: string): JobLogEntry => ({
+    timestamp: new Date().toISOString(),
+    stage,
+    status,
+    message,
+  });
+
+  const loadParsedIdeaInput = (projectId: string) => {
+    const parsed = getParsedIdea(db, projectId);
+    if (!parsed) {
+      return null;
+    }
+    const {
+      title,
+      summary,
+      constraints,
+      assumptions,
+      targetUsers,
+      environment,
+      risks,
+    } = parsed;
+    return {
+      title,
+      summary,
+      constraints,
+      assumptions,
+      targetUsers,
+      environment,
+      risks,
+    };
+  };
+
+  const buildAssumptionMapFallback = (
+    assumptions: string[],
+    evidenceHits: EvidenceHit[]
+  ): AssumptionMapEntry[] => {
+    const tokenize = (value: string) =>
+      value
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+    const scoreEvidence = (assumption: string, hit: EvidenceHit) => {
+      const assumptionTokens = new Set(tokenize(assumption));
+      const hitTokens = tokenize(`${hit.title} ${hit.snippet ?? ""}`);
+      let score = 0;
+      hitTokens.forEach((token) => {
+        if (assumptionTokens.has(token)) {
+          score += 1;
+        }
+      });
+      return score;
+    };
+    const classifyImpact = (assumption: string): AssumptionMapEntry["impact"] => {
+      if (/safety|regulatory|compliance|medical|bio|patent|legal/i.test(assumption)) {
+        return "high";
+      }
+      if (/cost|budget|supply|manufactur|material|performance|thermal/i.test(assumption)) {
+        return "medium";
+      }
+      return "low";
+    };
+    return assumptions.slice(0, 6).map((assumption) => {
+      const ranked = [...evidenceHits]
+        .map((hit) => ({ hit, score: scoreEvidence(assumption, hit) }))
+        .sort((a, b) => b.score - a.score)
+        .filter((item) => item.score > 0)
+        .slice(0, 2);
+      const evidenceIds = ranked.map((item) => item.hit.id);
+      const confidence = evidenceIds.length ? Math.min(85, 55 + evidenceIds.length * 12) : 30;
+      return {
+        assumption,
+        impact: classifyImpact(assumption),
+        confidence,
+        evidenceIds,
+        mitigation: `Validate "${assumption}" via targeted experiment and supplier confirmation.`,
+      };
+    });
+  };
+
+  const buildFallbackSvg = (title: string, summary: string) => {
+    const safeTitle = title.replace(/[<>]/g, "");
+    const safeSummary = summary.replace(/[<>]/g, "");
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="768">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f1b2a"/>
+      <stop offset="100%" stop-color="#0c3b35"/>
+    </linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#bg)"/>
+  <circle cx="760" cy="220" r="140" fill="rgba(15, 109, 95, 0.35)"/>
+  <circle cx="240" cy="520" r="180" fill="rgba(38, 110, 201, 0.2)"/>
+  <text x="80" y="140" font-family="Segoe UI, sans-serif" font-size="36" fill="#e7f2ef">
+    ${safeTitle || "FeasibilityAI Concept"}
+  </text>
+  <text x="80" y="200" font-family="Segoe UI, sans-serif" font-size="18" fill="#b7c7d0">
+    ${safeSummary.slice(0, 120)}
+  </text>
+  <text x="80" y="680" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
+    Generated offline fallback visual
+  </text>
+</svg>`;
+  };
+
+  const inferPrimitive = (projectId: string) => {
+    const parsed = getParsedIdea(db, projectId);
+    if (!parsed) {
+      return "box";
+    }
+    const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
+      .join(" ")
+      .toLowerCase();
+    if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
+      return "cylinder";
+    }
+    if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
+      return "sphere";
+    }
+    if (/(panel|plate|sheet|screen|slab)/.test(text)) {
+      return "plate";
+    }
+    return "box";
+  };
+
+  const parseDimensions = (projectId: string) => {
+    const parsed = getParsedIdea(db, projectId);
+    const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
+    if (!parsed) {
+      return fallback;
+    }
+    const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
+    const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
+    const values: number[] = [];
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text))) {
+      const raw = Number.parseFloat(match[1]);
+      const unit = match[2].toLowerCase();
+      if (Number.isNaN(raw)) {
+        continue;
+      }
+      const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
+      values.push(raw * scale);
+    }
+    if (values.length === 0) {
+      return fallback;
+    }
+    const clamp = (value: number) =>
+      Math.max(20, Math.min(500, Math.round(value)));
+    if (values.length === 1) {
+      const size = clamp(values[0]);
+      return { width: size, height: size, depth: size, unit: "mm" };
+    }
+    if (values.length === 2) {
+      const width = clamp(values[0]);
+      const height = clamp(values[1]);
+      const depth = clamp((width + height) / 2);
+      return { width, height, depth, unit: "mm" };
+    }
+    return {
+      width: clamp(values[0]),
+      height: clamp(values[1]),
+      depth: clamp(values[2]),
+      unit: "mm",
+    };
+  };
+
+  const clampBlueprintNumber = (value: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, Math.round(value)));
+
+  const buildBlueprintSpec = (input: {
+    title: string;
+    dimensions: { width: number; height: number; depth: number; unit: string };
+    primitive: string;
+    callouts?: string[];
+    notes?: string[];
+  }) => {
+    const escapeXml = (value: unknown) =>
+      String(value ?? "").replace(/[&<>"']/g, (character) => {
+        if (character === "&") return "&amp;";
+        if (character === "<") return "&lt;";
+        if (character === ">") return "&gt;";
+        if (character === '"') return "&quot;";
+        return "&apos;";
+      });
+    const safeTitle = escapeXml(input.title);
+    const width = clampBlueprintNumber(input.dimensions.width, 20, 800);
+    const height = clampBlueprintNumber(input.dimensions.height, 20, 800);
+    const depth = clampBlueprintNumber(input.dimensions.depth, 20, 800);
+    const unit = "mm";
+    const primitive = ["box", "cylinder", "sphere", "plate"].includes(input.primitive)
+      ? input.primitive
+      : "box";
+    const callouts = (input.callouts ?? [])
+      .filter((value): value is string => typeof value === "string")
+      .slice(0, 6)
+      .map(escapeXml);
+    const notes = (input.notes ?? [])
+      .filter((value): value is string => typeof value === "string")
+      .slice(0, 4)
+      .map(escapeXml);
+    return { title: safeTitle, width, height, depth, unit, primitive, callouts, notes };
+  };
+
+  const buildBlueprintSvg = (spec: ReturnType<typeof buildBlueprintSpec>) => {
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f1b2a"/>
+      <stop offset="100%" stop-color="#0c2a32"/>
+    </linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#bg)"/>
+  <text x="60" y="80" font-family="Segoe UI, sans-serif" font-size="28" fill="#e8f1f6">
+    ${spec.title || "Prototype Blueprint"}
+  </text>
+  <text x="60" y="120" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
+    Dimensions: ${spec.width} x ${spec.height} x ${spec.depth} ${spec.unit}
+  </text>
+  <text x="60" y="148" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Primitive: ${spec.primitive}
+  </text>
+  <g stroke="#4ac1cf" stroke-width="2" fill="none">
+    <rect x="80" y="180" width="360" height="220" rx="8"/>
+    <rect x="520" y="180" width="360" height="180" rx="8"/>
+    <rect x="80" y="460" width="360" height="180" rx="8"/>
+  </g>
+  <g font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
+    <text x="90" y="420">Top view (W x D)</text>
+    <text x="530" y="380">Side view (W x H)</text>
+    <text x="90" y="660">Front view (D x H)</text>
+  </g>
+  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#9fb5c1">
+    <text x="90" y="210">W: ${spec.width} ${spec.unit}</text>
+    <text x="90" y="235">D: ${spec.depth} ${spec.unit}</text>
+    <text x="530" y="210">W: ${spec.width} ${spec.unit}</text>
+    <text x="530" y="235">H: ${spec.height} ${spec.unit}</text>
+    <text x="90" y="490">D: ${spec.depth} ${spec.unit}</text>
+    <text x="90" y="515">H: ${spec.height} ${spec.unit}</text>
+  </g>
+  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">
+    <text x="900" y="220">Callouts</text>
+    ${(spec.callouts.length ? spec.callouts : ["No callouts provided"])
+      .map((item, index) => `<text x="900" y="${250 + index * 20}">${item}</text>`)
+      .join("")}
+  </g>
+  <g font-family="Segoe UI, sans-serif" font-size="12" fill="#9fb5c1">
+    <text x="900" y="380">Notes</text>
+    ${(spec.notes.length ? spec.notes : ["No notes provided"])
+      .map((item, index) => `<text x="900" y="${405 + index * 18}">${item}</text>`)
+      .join("")}
+  </g>
+</svg>`;
+  };
+
+  const wrapText = (text: string, maxLen: number) => {
+    const words = text.split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let current = "";
+    for (const word of words) {
+      if ((current + " " + word).trim().length > maxLen) {
+        if (current) {
+          lines.push(current.trim());
+        }
+        current = word;
+      } else {
+        current = `${current} ${word}`.trim();
+      }
+    }
+    if (current) {
+      lines.push(current.trim());
+    }
+    return lines;
+  };
+
+  const buildSimulationInfographicSvg = (input: {
+    title: string;
+    summary: string;
+    confidence: number;
+    recommendedPath?: string;
+    findings: string[];
+    actionPlan?: string[];
+    parameterSweep?: string[];
+    attempts?: { label: string; viability: number }[];
+  }) => {
+    const sanitize = (value: string) =>
+      value.replace(/[<>]/g, "").replace(/&/g, "and");
+    const summaryLines = wrapText(sanitize(input.summary || ""), 84).slice(0, 5);
+    const findings = (input.findings ?? []).slice(0, 3).map(sanitize);
+    const actionPlan = (input.actionPlan ?? []).slice(0, 5).map(sanitize);
+    const parameterSweep = (input.parameterSweep ?? []).slice(0, 4).map(sanitize);
+    const attempts = (input.attempts ?? []).slice(0, 4).map((item) => ({
+      label: sanitize(item.label),
+      viability: Math.max(0, Math.min(100, Math.round(item.viability))),
+    }));
+    const recommended = input.recommendedPath ? sanitize(input.recommendedPath) : "";
+    const confidence = Math.max(0, Math.min(100, Math.round(input.confidence)));
+    const confidenceWidth = Math.round((880 * confidence) / 100);
+    const summaryText = summaryLines
+      .map((line, index) => `<tspan x="60" dy="${index === 0 ? 0 : 22}">${line}</tspan>`)
+      .join("");
+    const findingsText = findings
+      .map(
+        (line, index) =>
+          `<tspan x="60" dy="${index === 0 ? 0 : 20}">• ${line}</tspan>`
+      )
+      .join("");
+    const actionText = actionPlan
+      .map(
+        (line, index) =>
+          `<tspan x="60" dy="${index === 0 ? 0 : 20}">${index + 1}. ${line}</tspan>`
+      )
+      .join("");
+    const sweepText = parameterSweep
+      .map(
+        (line, index) =>
+          `<tspan x="700" dy="${index === 0 ? 0 : 20}">• ${line}</tspan>`
+      )
+      .join("");
+    const attemptsText = attempts
+      .map((item, index) => {
+        const barWidth = Math.round((240 * item.viability) / 100);
+        const y = 600 + index * 40;
+        return `
+  <text x="700" y="${y + 12}" font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">${item.label}</text>
+  <rect x="700" y="${y + 18}" width="240" height="8" rx="4" fill="rgba(255,255,255,0.08)"/>
+  <rect x="700" y="${y + 18}" width="${barWidth}" height="8" rx="4" fill="#4ac1cf"/>`;
+      })
+      .join("");
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0c1c2a"/>
+      <stop offset="100%" stop-color="#0a2a34"/>
+    </linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#bg)"/>
+  <text x="60" y="70" font-family="Segoe UI, sans-serif" font-size="28" fill="#e8f1f6">
+    Simulation Infographic
+  </text>
+  <text x="60" y="108" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
+    ${sanitize(input.title)}
+  </text>
+
+  <text x="60" y="155" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Summary
+  </text>
+  <text x="60" y="178" font-family="Segoe UI, sans-serif" font-size="15" fill="#c9d5df">
+    ${summaryText}
+  </text>
+
+  <text x="60" y="300" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Confidence
+  </text>
+  <rect x="60" y="316" width="880" height="14" rx="7" fill="rgba(255,255,255,0.08)"/>
+  <rect x="60" y="316" width="${confidenceWidth}" height="14" rx="7" fill="#4ac1cf"/>
+  <text x="960" y="327" font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
+    ${confidence}/100
+  </text>
+
+  <text x="60" y="380" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Key findings
+  </text>
+  <text x="60" y="402" font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
+    ${findingsText || `<tspan x="60" dy="0">• No findings captured.</tspan>`}
+  </text>
+
+  <text x="60" y="500" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Action plan
+  </text>
+  <text x="60" y="522" font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
+    ${actionText || `<tspan x="60" dy="0">1. Define a staged validation plan.</tspan>`}
+  </text>
+
+  <text x="700" y="380" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Parameter sweep
+  </text>
+  <text x="700" y="402" font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">
+    ${sweepText || `<tspan x="700" dy="0">• No parameter sweep captured.</tspan>`}
+  </text>
+
+  <text x="700" y="560" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
+    Top attempts
+  </text>
+  ${attemptsText}
+
+  ${
+    recommended
+      ? `<text x="60" y="720" font-family="Segoe UI, sans-serif" font-size="12" fill="#9fb5c1">Recommended path:</text>
+         <text x="60" y="740" font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">${sanitize(
+           recommended.slice(0, 200)
+         )}</text>`
+      : ""
+  }
+</svg>`;
+  };
+
+  const buildBoxStl = (dims: { width: number; height: number; depth: number }) => {
+    const { width, height, depth } = dims;
+    const x0 = 0;
+    const x1 = width;
+    const y0 = 0;
+    const y1 = depth;
+    const z0 = 0;
+    const z1 = height;
+    const fmt = (value: number) => value.toFixed(2);
+    const v = (x: number, y: number, z: number) =>
+      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
+    const facet = (nx: number, ny: number, nz: number, a: [number, number, number], b: [number, number, number], c: [number, number, number]) =>
+      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(...a)}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
+    return `solid feasibilityai\n${facet(0, 0, -1, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0])}${facet(0, 0, -1, [x0, y0, z0], [x1, y1, z0], [x0, y1, z0])}${facet(0, 0, 1, [x0, y0, z1], [x1, y1, z1], [x1, y0, z1])}${facet(0, 0, 1, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1])}${facet(0, -1, 0, [x0, y0, z0], [x1, y0, z1], [x1, y0, z0])}${facet(0, -1, 0, [x0, y0, z0], [x0, y0, z1], [x1, y0, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z1], [x0, y1, z1])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y1, z1], [x0, y1, z0])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z1], [x1, y0, z1])}endsolid feasibilityai\n`;
+  };
+
+  const buildCylinderStl = (dims: { width: number; height: number; depth: number }) => {
+    const radius = Math.max(10, Math.min(dims.width, dims.depth) / 2);
+    const height = Math.max(10, dims.height);
+    const segments = 32;
+    const lines: string[] = ["solid feasibilityai\n"];
+    const fmt = (value: number) => value.toFixed(4);
+    const v = (x: number, y: number, z: number) =>
+      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
+    const facet = (
+      nx: number,
+      ny: number,
+      nz: number,
+      a: [number, number, number],
+      b: [number, number, number],
+      c: [number, number, number]
+    ) =>
+      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
+        ...a
+      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
+
+    for (let i = 0; i < segments; i += 1) {
+      const a1 = (i / segments) * Math.PI * 2;
+      const a2 = ((i + 1) / segments) * Math.PI * 2;
+      const x1 = radius * Math.cos(a1);
+      const y1 = radius * Math.sin(a1);
+      const x2 = radius * Math.cos(a2);
+      const y2 = radius * Math.sin(a2);
+
+      lines.push(
+        facet(0, 0, -1, [0, 0, 0], [x2, y2, 0], [x1, y1, 0]),
+        facet(0, 0, 1, [0, 0, height], [x1, y1, height], [x2, y2, height]),
+        facet(
+          x1,
+          y1,
+          0,
+          [x1, y1, 0],
+          [x2, y2, height],
+          [x2, y2, 0]
+        ),
+        facet(
+          x1,
+          y1,
+          0,
+          [x1, y1, 0],
+          [x1, y1, height],
+          [x2, y2, height]
+        )
+      );
+    }
+    lines.push("endsolid feasibilityai\n");
+    return lines.join("");
+  };
+
+  const buildSphereStl = (dims: { width: number; height: number; depth: number }) => {
+    const radius = Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2);
+    const latSegments = 12;
+    const lonSegments = 24;
+    const lines: string[] = ["solid feasibilityai\n"];
+    const fmt = (value: number) => value.toFixed(4);
+    const v = (x: number, y: number, z: number) =>
+      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
+    const facet = (
+      nx: number,
+      ny: number,
+      nz: number,
+      a: [number, number, number],
+      b: [number, number, number],
+      c: [number, number, number]
+    ) =>
+      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
+        ...a
+      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
+
+    for (let lat = 0; lat < latSegments; lat += 1) {
+      const theta1 = (lat / latSegments) * Math.PI - Math.PI / 2;
+      const theta2 = ((lat + 1) / latSegments) * Math.PI - Math.PI / 2;
+      for (let lon = 0; lon < lonSegments; lon += 1) {
+        const phi1 = (lon / lonSegments) * Math.PI * 2;
+        const phi2 = ((lon + 1) / lonSegments) * Math.PI * 2;
+        const p1: [number, number, number] = [
+          radius * Math.cos(theta1) * Math.cos(phi1),
+          radius * Math.cos(theta1) * Math.sin(phi1),
+          radius * Math.sin(theta1),
+        ];
+        const p2: [number, number, number] = [
+          radius * Math.cos(theta2) * Math.cos(phi1),
+          radius * Math.cos(theta2) * Math.sin(phi1),
+          radius * Math.sin(theta2),
+        ];
+        const p3: [number, number, number] = [
+          radius * Math.cos(theta2) * Math.cos(phi2),
+          radius * Math.cos(theta2) * Math.sin(phi2),
+          radius * Math.sin(theta2),
+        ];
+        const p4: [number, number, number] = [
+          radius * Math.cos(theta1) * Math.cos(phi2),
+          radius * Math.cos(theta1) * Math.sin(phi2),
+          radius * Math.sin(theta1),
+        ];
+        lines.push(facet(0, 0, 0, p1, p2, p3), facet(0, 0, 0, p1, p3, p4));
+      }
+    }
+    lines.push("endsolid feasibilityai\n");
+    return lines.join("");
+  };
+
+  const buildPrimitiveStl = (
+    primitive: string,
+    dims: { width: number; height: number; depth: number }
+  ) => {
+    if (primitive === "cylinder") {
+      return buildCylinderStl(dims);
+    }
+    if (primitive === "sphere") {
+      return buildSphereStl(dims);
+    }
+    if (primitive === "plate") {
+      return buildBoxStl({
+        width: dims.width,
+        depth: dims.depth,
+        height: Math.max(6, Math.round(dims.height * 0.15)),
+      });
+    }
+    return buildBoxStl(dims);
+  };
+
+  const getOpenScadInfo = () => {
+    const result = spawnSync("openscad", ["--version"], { encoding: "utf8" });
+    if (result.status === 0) {
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+      return { available: true, version: output || "OpenSCAD detected" };
+    }
+    const error =
+      result.error instanceof Error ? result.error.message : (result.stderr ?? "").trim();
+    return { available: false, error: error || "OpenSCAD not found" };
+  };
+
+  const extractJsonBlock = (text: string) => {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start === -1 || end === -1 || end <= start) {
+      return null;
+    }
+    return text.slice(start, end + 1);
+  };
+
+  const generateBlueprintSpecWithAI = async (
+    projectId: string,
+    dims: { width: number; height: number; depth: number; unit: string },
+    primitive: string,
+    context?: {
+      summary?: string;
+      recommendedPath?: string;
+      materials?: string[];
+    }
+  ) => {
+    const parsed = getParsedIdea(db, projectId);
+    const config = loadConfig();
+    const llm = resolveLlm(config);
+    if (!llm || !parsed || freeAiExhausted(config)) {
+      return null;
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+    });
+    const materialText = context?.materials?.length
+      ? `Materials/BOM hints: ${context.materials.join(", ")}`
+      : "";
+    const recommendedPath = context?.recommendedPath
+      ? `Recommended path: ${context.recommendedPath}`
+      : "";
+    const prompt = `You are a mechanical design assistant. Output only strict JSON with this schema:
+{
+  "title": string,
+  "dimensions": {"width": number, "height": number, "depth": number, "unit": "mm"},
+  "primitive": "box" | "cylinder" | "sphere" | "plate",
+  "callouts": string[],
+  "notes": string[]
+}
+Use the idea summary and constraints below. Keep callouts and notes concise.
+Idea title: ${parsed.title}
+Summary: ${context?.summary ?? parsed.summary}
+Constraints: ${(parsed.constraints ?? []).join(", ") || "none"}
+Base dimensions (mm): ${dims.width} x ${dims.height} x ${dims.depth}
+Suggested primitive: ${primitive}
+${recommendedPath}
+${materialText}`;
+    const response = await client.chat([
+      {
+        role: "system",
+        content: "Return JSON only. Do not include markdown or commentary.",
+      },
+      { role: "user", content: prompt },
+    ]);
+    const jsonText = extractJsonBlock(response) ?? response;
+    try {
+      const parsedJson = JSON.parse(jsonText) as {
+        title?: string;
+        dimensions?: { width?: number; height?: number; depth?: number; unit?: string };
+        primitive?: string;
+        callouts?: string[];
+        notes?: string[];
+      };
+      const safe = buildBlueprintSpec({
+        title: parsedJson.title ?? parsed.title,
+        dimensions: {
+          width: parsedJson.dimensions?.width ?? dims.width,
+          height: parsedJson.dimensions?.height ?? dims.height,
+          depth: parsedJson.dimensions?.depth ?? dims.depth,
+          unit: "mm",
+        },
+        primitive: parsedJson.primitive ?? primitive,
+        callouts: parsedJson.callouts ?? [],
+        notes: parsedJson.notes ?? [],
+      });
+      return safe;
+    } catch {
+      return null;
+    }
+  };
+
+  const generateScadWithAI = async (
+    projectId: string,
+    dims: { width: number; height: number; depth: number; unit: string },
+    primitive: string
+  ) => {
+    const parsed = getParsedIdea(db, projectId);
+    const config = loadConfig();
+    const llm = resolveLlm(config);
+    if (!llm || !parsed || freeAiExhausted(config)) {
+      return null;
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+    });
+    const prompt = `You are generating OpenSCAD for a prototype. Return ONLY OpenSCAD code, no markdown.
+Idea: ${parsed.title}
+Summary: ${parsed.summary}
+Constraints: ${(parsed.constraints ?? []).join(", ") || "none"}
+Primitive hint: ${primitive}
+Dimensions (mm): width=${dims.width}, height=${dims.height}, depth=${dims.depth}
+Keep code short and parametric. Use mm units.`;
+    const response = await client.chat([
+      { role: "system", content: "Return only OpenSCAD code." },
+      { role: "user", content: prompt },
+    ]);
+    const cleaned = response
+      .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/i, "").replace(/```$/, ""))
+      .trim();
+    if (!cleaned) {
+      return null;
+    }
+    return cleaned;
+  };
+
+  const escapeHtml = (value: unknown) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const pdfCsp =
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
+
+  const renderPdf = async (html: string) => {
+    const pdfWindow = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+      },
+    });
+    pdfWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    pdfWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+    try {
+      await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      return await pdfWindow.webContents.printToPDF({ printBackground: true });
+    } finally {
+      if (!pdfWindow.isDestroyed()) pdfWindow.close();
+    }
+  };
+
+  const buildJobPdfBuffer = async (jobId: string) => {
+    const job = getJobById(db, jobId);
+    if (!job) {
+      throw new Error("Job not found");
+    }
+
+    const logRows = job.logs
+      .map(
+        (log) =>
+          `<tr><td>${escapeHtml(new Date(log.timestamp).toLocaleString())}</td><td>${escapeHtml(
+            log.stage
+          )}</td><td>${escapeHtml(log.status)}</td><td>${escapeHtml(log.message)}</td></tr>`
+      )
+      .join("");
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta http-equiv="Content-Security-Policy" content="${pdfCsp}" />
+          <style>
+            body { font-family: Arial, sans-serif; margin: 24px; }
+            h1 { font-size: 20px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+            th, td { border: 1px solid #ccc; padding: 6px 8px; font-size: 12px; }
+            th { background: #f2f2f2; text-align: left; }
+          </style>
+        </head>
+        <body>
+          <h1>FeasibilityAI Run ${escapeHtml(job.id.slice(0, 8))}</h1>
+          <p>Status: ${escapeHtml(job.status)}</p>
+          <p>Started: ${escapeHtml(new Date(job.startedAt).toLocaleString())}</p>
+          <p>Ended: ${escapeHtml(
+            job.endedAt ? new Date(job.endedAt).toLocaleString() : "In progress"
+          )}</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Stage</th>
+                <th>Status</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${logRows || "<tr><td colspan=\"4\">No logs recorded.</td></tr>"}
+            </tbody>
+          </table>
+        </body>
+      </html>`;
+
+    return renderPdf(html);
+  };
+
+  const buildExecutivePdfBuffer = async (jobId: string) => {
+    const report = getReportByJob(db, jobId);
+    if (!report) {
+      throw new Error("Report not found");
+    }
+    const payload = report.payload;
+    const verdict =
+      payload.decision?.verdict ??
+      (payload.scorecard.overall >= 75
+        ? "Go"
+        : payload.scorecard.overall >= 55
+          ? "Hold"
+          : "No-go");
+    const confidence =
+      payload.decision?.confidence ?? payload.simulation?.confidence ?? payload.scorecard.overall;
+    const summary = payload.executiveBrief?.verdictSummary ?? payload.summary;
+    const topRisk = payload.risks?.[0] ?? "No major risks flagged.";
+    const nextStep =
+      payload.decision?.nextSteps?.[0] ??
+      payload.prototypePlan?.[0] ??
+      "Define the next validation step.";
+    const evidenceCount = payload.evidence?.count ?? 0;
+    const simConfidence = payload.simulation?.confidence ?? null;
+    const budget = payload.buildBudget;
+    const goToMarket = payload.goToMarket;
+    const pricing = payload.pricingStrategy;
+    const revenue = payload.revenueModel;
+    const operations = payload.operationsPlan;
+    const budgetRange = budget
+      ? `${budget.currency ?? "USD"} ${Math.round(budget.low ?? 0).toLocaleString()} - ${Math.round(
+          budget.high ?? 0
+        ).toLocaleString()}`
+      : "TBD";
+    const timelineRows = (payload.buildTimeline ?? [])
+      .slice(0, 6)
+      .map(
+        (item) =>
+          `<tr><td>${escapeHtml(item.label)}</td><td>${escapeHtml(
+            item.durationWeeks ?? "TBD"
+          )} wk</td><td>${
+            item.critical ? "Critical" : "Standard"
+          }</td></tr>`
+      )
+      .join("");
+    const actionRows = (payload.decision?.nextSteps ?? payload.prototypePlan ?? [])
+      .slice(0, 6)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const goToMarketSegments = (goToMarket?.targetSegments ?? [])
+      .slice(0, 4)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const goToMarketChannels = (goToMarket?.channels ?? [])
+      .slice(0, 4)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const pricingTiers = (pricing?.tiers ?? [])
+      .slice(0, 4)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const revenueStreams = (revenue?.streams ?? [])
+      .slice(0, 4)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const opsManufacturing = (operations?.manufacturing ?? [])
+      .slice(0, 3)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const opsQa = (operations?.qa ?? [])
+      .slice(0, 3)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta http-equiv="Content-Security-Policy" content="${pdfCsp}" />
+          <style>
+            body { font-family: Arial, sans-serif; margin: 28px; color: #111827; }
+            h1 { font-size: 20px; margin: 0 0 8px; }
+            h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.12em; margin: 18px 0 8px; color: #4b5563; }
+            p { margin: 6px 0; font-size: 12px; }
+            .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+            .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; background: #f9fafb; }
+            .card strong { display: block; font-size: 16px; margin-top: 4px; }
+            .muted { color: #6b7280; font-size: 11px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+            th, td { border: 1px solid #e5e7eb; padding: 6px 8px; font-size: 11px; text-align: left; }
+            th { background: #f3f4f6; }
+            ul { margin: 8px 0 0 18px; padding: 0; font-size: 11px; }
+          </style>
+        </head>
+        <body>
+          <h1>FeasibilityAI Executive Brief</h1>
+          <p class="muted">Run ${escapeHtml(report.jobId.slice(0, 8))} • ${escapeHtml(
+            new Date(report.payload.generatedAt).toLocaleString()
+          )}</p>
+          <p><strong>Verdict:</strong> ${escapeHtml(verdict)} • <strong>Confidence:</strong> ${escapeHtml(
+            confidence
+          )}%</p>
+          <p>${escapeHtml(summary)}</p>
+          <div class="grid">
+            <div class="card">
+              <span class="muted">Score</span>
+              <strong>${escapeHtml(payload.scorecard.overall)}/100</strong>
+              <span class="muted">Evidence: ${escapeHtml(evidenceCount)} hits</span>
+            </div>
+            <div class="card">
+              <span class="muted">Top risk</span>
+              <strong>${escapeHtml(topRisk)}</strong>
+              <span class="muted">Simulation: ${escapeHtml(simConfidence ?? "N/A")}%</span>
+            </div>
+            <div class="card">
+              <span class="muted">Next action</span>
+              <strong>${escapeHtml(nextStep)}</strong>
+              <span class="muted">Budget: ${escapeHtml(budgetRange)}</span>
+            </div>
+          </div>
+          <h2>Mission timeline</h2>
+          <table>
+            <thead>
+              <tr><th>Milestone</th><th>Duration</th><th>Priority</th></tr>
+            </thead>
+            <tbody>
+              ${timelineRows || "<tr><td colspan=\"3\">No build timeline available.</td></tr>"}
+            </tbody>
+          </table>
+          <h2>Go-to-market</h2>
+          <div class="grid">
+            <div class="card">
+              <span class="muted">Positioning</span>
+              <p>${escapeHtml(goToMarket?.positioning ?? "TBD")}</p>
+              <span class="muted">Target segments</span>
+              <ul>${goToMarketSegments || "<li>TBD</li>"}</ul>
+            </div>
+            <div class="card">
+              <span class="muted">Channels</span>
+              <ul>${goToMarketChannels || "<li>TBD</li>"}</ul>
+              <span class="muted">Success metrics</span>
+              <ul>${
+                (goToMarket?.successMetrics ?? [])
+                  .slice(0, 3)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("") || "<li>TBD</li>"
+              }</ul>
+            </div>
+          </div>
+          <h2>Pricing & operations</h2>
+          <div class="grid">
+            <div class="card">
+              <span class="muted">Pricing model</span>
+              <p>${escapeHtml(pricing?.model ?? "TBD")}</p>
+              <span class="muted">Pricing tiers</span>
+              <ul>${pricingTiers || "<li>TBD</li>"}</ul>
+              <span class="muted">Revenue streams</span>
+              <ul>${revenueStreams || "<li>TBD</li>"}</ul>
+            </div>
+            <div class="card">
+              <span class="muted">Manufacturing</span>
+              <ul>${opsManufacturing || "<li>TBD</li>"}</ul>
+              <span class="muted">QA</span>
+              <ul>${opsQa || "<li>TBD</li>"}</ul>
+            </div>
+          </div>
+          <h2>Immediate actions</h2>
+          <ul>
+            ${actionRows || "<li>No actions captured.</li>"}
+          </ul>
+        </body>
+      </html>`;
+    return renderPdf(html);
+  };
+
+  const buildPitchPackPdfBuffer = async (jobId: string) => {
+    const report = getReportByJob(db, jobId);
+    if (!report) {
+      throw new Error("Report not found");
+    }
+    const payload = report.payload;
+    const budget = payload.buildBudget;
+    const fundingLow = payload.executiveBrief?.fundingAsk?.low ?? budget?.low ?? 0;
+    const fundingHigh = payload.executiveBrief?.fundingAsk?.high ?? budget?.high ?? 0;
+    const currency = payload.executiveBrief?.fundingAsk?.currency ?? budget?.currency ?? "USD";
+    const timelineRows = (payload.buildTimeline ?? [])
+      .slice(0, 6)
+      .map(
+        (item) =>
+          `<tr><td>${escapeHtml(item.label)}</td><td>${escapeHtml(
+            item.durationWeeks ?? "TBD"
+          )} wk</td><td>${
+            item.critical ? "Critical" : "Standard"
+          }</td></tr>`
+      )
+      .join("");
+    const riskRows = (payload.risks ?? [])
+      .slice(0, 5)
+      .map((risk) => `<li>${escapeHtml(risk)}</li>`)
+      .join("");
+    const complianceRows = (payload.complianceChecklist ?? [])
+      .slice(0, 6)
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join("");
+    const scenario = payload.scenarioAnalysis;
+    const goToMarket = payload.goToMarket;
+    const pricing = payload.pricingStrategy;
+    const revenue = payload.revenueModel;
+    const html = `
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <meta http-equiv="Content-Security-Policy" content="${pdfCsp}" />
+          <style>
+            body { font-family: Arial, sans-serif; margin: 28px; color: #111; }
+            h1, h2 { margin: 0 0 8px; }
+            h2 { margin-top: 20px; font-size: 16px; }
+            .kicker { text-transform: uppercase; letter-spacing: 0.2em; font-size: 10px; color: #666; }
+            .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+            .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+            table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+            th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; }
+            ul { padding-left: 18px; margin: 6px 0 0; }
+          </style>
+        </head>
+        <body>
+          <div class="kicker">FeasibilityAI pitch pack</div>
+          <h1>${escapeHtml(payload.decision?.verdict ?? "Decision pending")} • ${escapeHtml(
+            payload.scorecard.overall
+          )}/100</h1>
+          <p>${escapeHtml(payload.executiveBrief?.verdictSummary ?? payload.summary)}</p>
+          <div class="grid">
+            <div class="card">
+              <h2>Funding ask</h2>
+              <p>${escapeHtml(currency)} ${escapeHtml(
+                Math.round(fundingLow).toLocaleString()
+              )} – ${escapeHtml(Math.round(fundingHigh).toLocaleString())}</p>
+              <p>Prototype plan: ${escapeHtml(
+                payload.prototypePlan?.slice(0, 2).join(" • ") ?? ""
+              )}</p>
+            </div>
+            <div class="card">
+              <h2>Competitive intel</h2>
+              <ul>
+                ${(payload.competitiveIntel?.players ?? [])
+                  .slice(0, 4)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("")}
+              </ul>
+            </div>
+          </div>
+          <div class="grid" style="margin-top:16px;">
+            <div class="card">
+              <h2>Go-to-market</h2>
+              <p>${escapeHtml(goToMarket?.positioning ?? "Positioning TBD")}</p>
+              <ul>
+                ${(goToMarket?.targetSegments ?? [])
+                  .slice(0, 4)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("")}
+              </ul>
+              <ul>
+                ${(goToMarket?.channels ?? [])
+                  .slice(0, 3)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("")}
+              </ul>
+            </div>
+            <div class="card">
+              <h2>Pricing & revenue</h2>
+              <p>${escapeHtml(pricing?.model ?? "Pricing model TBD")}</p>
+              <ul>
+                ${(pricing?.tiers ?? [])
+                  .slice(0, 4)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("")}
+              </ul>
+              <ul>
+                ${(revenue?.streams ?? [])
+                  .slice(0, 3)
+                  .map((item) => `<li>${escapeHtml(item)}</li>`)
+                  .join("")}
+              </ul>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px;">
+            <h2>Milestones</h2>
+            <table>
+              <thead><tr><th>Stage</th><th>Duration</th><th>Critical</th></tr></thead>
+              <tbody>${timelineRows || "<tr><td colspan=\"3\">No timeline yet.</td></tr>"}</tbody>
+            </table>
+          </div>
+          <div class="grid" style="margin-top:16px;">
+            <div class="card">
+              <h2>Risk map</h2>
+              <ul>${riskRows || "<li>No major risks flagged.</li>"}</ul>
+            </div>
+            <div class="card">
+              <h2>Compliance gates</h2>
+              <ul>${complianceRows || "<li>No compliance checklist yet.</li>"}</ul>
+            </div>
+          </div>
+          <div class="card" style="margin-top:16px;">
+            <h2>Scenario analysis</h2>
+            <p><strong>Best:</strong> ${escapeHtml(scenario?.bestCase ?? "TBD")}</p>
+            <p><strong>Expected:</strong> ${escapeHtml(
+              scenario?.expectedCase ?? "TBD"
+            )}</p>
+            <p><strong>Worst:</strong> ${escapeHtml(scenario?.worstCase ?? "TBD")}</p>
+          </div>
+        </body>
+      </html>`;
+    return renderPdf(html);
+  };
+
+  const safeFileName = (value: string, fallback: string) => {
+    const sanitized = value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    return sanitized || fallback;
+  };
+
+  const exportCompliancePackInternal = async (projectId: string, jobId: string) => {
+    const report = getReportByJob(db, jobId);
+    if (!report) {
+      throw new Error("Report not found");
+    }
+    const job = getJobById(db, jobId);
+    const decisions = listDecisionLog(db, projectId, jobId);
+    const experiments = listExperiments(db, projectId, jobId);
+    const evidenceSnapshots = listEvidenceSnapshots(db, projectId);
+    const latestEvidence = evidenceSnapshots[0];
+    const compliancePack = {
+      projectId,
+      jobId,
+      generatedAt: new Date().toISOString(),
+      summary: report.payload.summary,
+      complianceChecklist: report.payload.complianceChecklist ?? [],
+      constraintGates: report.payload.constraintGates ?? [],
+      evidenceCredibility: report.payload.evidenceCredibility ?? null,
+      risks: report.payload.risks ?? [],
+      assumptions: report.payload.assumptions ?? [],
+      assumptionMap: report.payload.assumptionMap ?? [],
+      ipStrategy: report.payload.ipStrategy ?? null,
+      decisions,
+      experiments,
+      evidence: latestEvidence?.hits ?? [],
+      logs: job?.logs ?? [],
+    };
+    const exportDir = path.join(app.getPath("userData"), "exports", "compliance-pack");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const baseName = safeFileName(report.payload.summary, "compliance-pack");
+    const zipPath = path.join(
+      exportDir,
+      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
+    );
+    const zipWriter = createZipWriter();
+    zipWriter.addFile(
+      "compliance-pack.json",
+      Buffer.from(JSON.stringify(compliancePack, null, 2), "utf8")
+    );
+    const pdfBuffer = await buildJobPdfBuffer(jobId);
+    zipWriter.addFile("report.pdf", pdfBuffer);
+    fs.writeFileSync(zipPath, zipWriter.toBuffer());
+    return zipPath;
+  };
+
+  const exportRfqPackInternal = async (
+    projectId: string,
+    jobId: string,
+    costOverrides?: Record<string, number>
+  ) => {
+    const report = getReportByJob(db, jobId);
+    if (!report) {
+      throw new Error("Report not found");
+    }
+    const materials = report.payload.simulation?.materials ?? [];
+    const bom = materials.map((item) => {
+      const unitCost = costOverrides?.[item.item];
+      const quantity = item.quantity ?? "";
+      const numericQty = Number(
+        typeof quantity === "string" ? quantity.replace(/[^0-9.]/g, "") : quantity
+      );
+      const qtyValue = Number.isFinite(numericQty) && numericQty > 0 ? numericQty : undefined;
+      const totalCost =
+        typeof unitCost === "number" && typeof qtyValue === "number"
+          ? unitCost * qtyValue
+          : undefined;
+      return {
+        item: item.item,
+        quantity: item.quantity,
+        criticality: item.criticality ?? "",
+        notes: item.notes ?? "",
+        unitCost: typeof unitCost === "number" ? unitCost : undefined,
+        totalCost,
+      };
+    });
+    const bomCsvHeader = "item,quantity,criticality,notes,unit_cost,total_cost";
+    const bomCsvRows = bom.map((row) => {
+      const values = [
+        row.item,
+        row.quantity ?? "",
+        row.criticality ?? "",
+        row.notes ?? "",
+        row.unitCost ?? "",
+        row.totalCost ?? "",
+      ].map((value) => `"${String(value).replace(/\"/g, '""')}"`);
+      return values.join(",");
+    });
+    const rfqPayload = {
+      projectId,
+      jobId,
+      summary: report.payload.summary,
+      buildPlan: report.payload.buildPlan ?? report.payload.simulation?.actionPlan ?? [],
+      supplierScout: report.payload.supplierScout ?? [],
+      materials: bom,
+      complianceChecklist: report.payload.complianceChecklist ?? [],
+      constraints: report.payload.constraintGates ?? [],
+    };
+    const exportDir = path.join(app.getPath("userData"), "exports", "rfq-pack");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const baseName = safeFileName(report.payload.summary, "rfq-pack");
+    const zipPath = path.join(
+      exportDir,
+      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
+    );
+    const zipWriter = createZipWriter();
+    zipWriter.addFile(
+      "rfq-pack.json",
+      Buffer.from(JSON.stringify(rfqPayload, null, 2), "utf8")
+    );
+    zipWriter.addFile("bom.csv", Buffer.from([bomCsvHeader, ...bomCsvRows].join("\n"), "utf8"));
+    fs.writeFileSync(zipPath, zipWriter.toBuffer());
+    return zipPath;
+  };
+
+  const exportReportBundleInternal = async (
+    database: Database.Database,
+    payload: {
+      projectId: string;
+      jobId: string;
+      format?: "zip" | "folder";
+      destination?: string;
+      includePdf?: boolean;
+    }
+  ) => {
+    const { projectId, jobId } = payload;
+    const report = getReportByJob(database, jobId);
+    if (!report) {
+      throw new Error("Report not found for bundle export.");
+    }
+
+    const exportRoot = path.join(app.getPath("userData"), "exports", "bundles");
+    fs.mkdirSync(exportRoot, { recursive: true });
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const baseName = `bundle-${projectId}-${jobId.slice(0, 6)}-${timestamp}`;
+    const format = payload.format ?? "zip";
+    const includePdf = payload.includePdf ?? true;
+    const media = listReportMedia(database, jobId);
+
+    const reportJson = JSON.stringify(
+      {
+        meta: {
+          projectId,
+          jobId,
+          generatedAt: new Date().toISOString(),
+        },
+        report: report.payload,
+        media: media.map((item, index) => ({
+          id: item.id,
+          label: item.label,
+          mime: item.mime,
+          fileName: `media/${String(index + 1).padStart(2, "0")}-${safeFileName(
+            item.label,
+            "asset"
+          )}${path.extname(item.filePath) || ""}`,
+        })),
+      },
+      null,
+      2
+    );
+    const roadmapSopsJson = report.payload.roadmapSops
+      ? JSON.stringify(report.payload.roadmapSops, null, 2)
+      : null;
+
+    const pdfBuffer = includePdf ? await buildJobPdfBuffer(jobId) : null;
+    const resolveDestination = () => {
+      if (!payload.destination) {
+        return { parentDir: exportRoot, filePath: "" };
+      }
+      const dest = payload.destination;
+      try {
+        const stat = fs.existsSync(dest) ? fs.statSync(dest) : null;
+        if (stat?.isDirectory()) {
+          return { parentDir: dest, filePath: "" };
+        }
+      } catch {
+        // Ignore stat errors and fall through.
+      }
+      return { parentDir: path.dirname(dest), filePath: dest };
+    };
+
+    if (format === "folder") {
+      const { parentDir, filePath } = resolveDestination();
+      const folderPath = filePath ? filePath : path.join(parentDir, baseName);
+      fs.mkdirSync(folderPath, { recursive: true });
+      fs.writeFileSync(path.join(folderPath, "report.json"), reportJson, "utf8");
+      if (roadmapSopsJson) {
+        fs.writeFileSync(path.join(folderPath, "roadmap-sops.json"), roadmapSopsJson, "utf8");
+      }
+      if (pdfBuffer) {
+        fs.writeFileSync(path.join(folderPath, "report.pdf"), pdfBuffer);
+      }
+      if (media.length > 0) {
+        const mediaDir = path.join(folderPath, "media");
+        fs.mkdirSync(mediaDir, { recursive: true });
+        for (const [index, item] of media.entries()) {
+          if (!fs.existsSync(item.filePath)) {
+            continue;
+          }
+          const fileName = `${String(index + 1).padStart(2, "0")}-${safeFileName(
+            item.label,
+            "asset"
+          )}${path.extname(item.filePath) || ""}`;
+          fs.copyFileSync(item.filePath, path.join(mediaDir, fileName));
+        }
+      }
+      const record = saveExportBundle(database, {
+        projectId,
+        jobId,
+        format: "folder",
+        filePath: folderPath,
+      });
+      return { bundlePath: record.filePath, format: "folder" as const };
+    }
+
+    const zipWriter = createZipWriter();
+    zipWriter.addFile("report.json", Buffer.from(reportJson, "utf8"));
+    if (roadmapSopsJson) {
+      zipWriter.addFile("roadmap-sops.json", Buffer.from(roadmapSopsJson, "utf8"));
+    }
+    if (pdfBuffer) {
+      zipWriter.addFile("report.pdf", pdfBuffer);
+    }
+    media.forEach((item, index) => {
+      if (!fs.existsSync(item.filePath)) {
+        return;
+      }
+      const fileName = `media/${String(index + 1).padStart(2, "0")}-${safeFileName(
+        item.label,
+        "asset"
+      )}${path.extname(item.filePath) || ""}`;
+      const data = fs.readFileSync(item.filePath);
+      zipWriter.addFile(fileName, data);
+    });
+
+    const { parentDir, filePath } = resolveDestination();
+    const zipPath = filePath.endsWith(".zip")
+      ? filePath
+      : path.join(parentDir, `${baseName}.zip`);
+    fs.mkdirSync(parentDir, { recursive: true });
+    fs.writeFileSync(zipPath, zipWriter.toBuffer());
+    const record = saveExportBundle(database, {
+      projectId,
+      jobId,
+      format: "zip",
+      filePath: zipPath,
+    });
+    return { bundlePath: record.filePath, format: "zip" as const };
+  };
+
+  const generateReportImageInternal = async (
+    database: Database.Database,
+    payload: { projectId: string; jobId: string; prompt?: string; label?: string },
+    options?: { signal?: AbortSignal }
+  ) => {
+    const report =
+      getReportByJob(database, payload.jobId) ??
+      getLatestReport(database, payload.projectId);
+    const fallbackTitle = report?.payload.summary ?? "Concept render";
+    const prompt =
+      payload.prompt ??
+      `Photorealistic product hero render of: ${fallbackTitle}. Clean studio lighting, real-world materials, 3/4 view, shallow depth of field, no text, no labels, not schematic, not blueprint, not line art.`;
+
+    const config = loadConfig();
+    const imageProvider = config.imageProvider ?? "openai";
+    let filePath = "";
+    let mime = "";
+
+    const writeFallback = () => {
+      const svg = buildFallbackSvg("Concept render", fallbackTitle);
+      const fileName = `concept-${payload.jobId}-${Date.now()}.svg`;
+      filePath = path.join(ensureMediaDir(), fileName);
+      fs.writeFileSync(filePath, svg, "utf8");
+      mime = "image/svg+xml";
+    };
+
+    if (imageProvider === "nano-banana") {
+      try {
+        const image = await generateNanoBananaImage(prompt, {
+          binPath: config.nanoBananaBin,
+          apiKey: config.geminiApiKey,
+          model: config.nanoBananaModel,
+          size: config.nanoBananaSize ?? "1K",
+          signal: options?.signal,
+        });
+        const extension = image.mime.includes("jpeg") ? "jpg" : "png";
+        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
+        filePath = path.join(ensureMediaDir(), fileName);
+        fs.writeFileSync(filePath, image.buffer);
+        mime = image.mime;
+      } catch (error) {
+        console.warn(
+          "[nano-banana] image generation failed, falling back to SVG:",
+          error instanceof Error ? error.message : error
+        );
+        writeFallback();
+      }
+    } else if (imageProvider === "local-sd-webui") {
+      const client = createLocalImageClient({
+        baseUrl: config.imageBaseUrl,
+        signal: options?.signal,
+      });
+      const image = await client.generateImage(prompt, {
+        size: "1024x1024",
+        signal: options?.signal,
+      });
+      const fileName = `concept-${payload.jobId}-${Date.now()}.png`;
+      filePath = path.join(ensureMediaDir(), fileName);
+      fs.writeFileSync(filePath, image.buffer);
+      mime = image.mime;
+    } else if (imageProvider === "openai") {
+      if (!config.openaiApiKey) {
+        writeFallback();
+      } else {
+        const client = createOpenAIClient({
+          apiKey: config.openaiApiKey,
+          model: config.openaiModel,
+          imageModel: config.useCheapestImageModel ? undefined : config.openaiImageModel,
+          signal: options?.signal,
+        });
+        const image = await client.generateImage(prompt, {
+          size: "1024x1024",
+          signal: options?.signal,
+        });
+        const extension = image.mime.includes("jpeg") ? "jpg" : "png";
+        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
+        filePath = path.join(ensureMediaDir(), fileName);
+        fs.writeFileSync(filePath, image.buffer);
+        mime = image.mime;
+      }
+    } else {
+      writeFallback();
+    }
+
+    return saveReportMedia(database, {
+      projectId: payload.projectId,
+      jobId: payload.jobId,
+      kind: "image",
+      label: payload.label ?? "Concept render",
+      mime,
+      filePath,
+    });
+  };
+
+  ipcMain.handle("project:list", () => {
+    return listProjects(db);
+  });
+
+  ipcMain.handle("project:create", (_event, name: string) => {
+    return createProject(db, name);
+  });
+
+  ipcMain.handle("project:delete", (_event, projectId: string) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return deleteProject(db, projectId);
+  });
+
+  ipcMain.handle("project:rename", (_event, projectId: string, name: string) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return renameProject(db, projectId, name);
+  });
+
+  ipcMain.handle("run:record", (_event, projectId: string, status: string) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return recordRun(db, projectId, status);
+  });
+
+  ipcMain.handle("draft:get", (_event, projectId: string) => {
+    if (!projectId) {
+      return null;
+    }
+    return getDraft(db, projectId);
+  });
+
+  ipcMain.handle("draft:save", (_event, projectId: string, draft: DraftInput) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return saveDraft(db, projectId, draft);
+  });
+
+  ipcMain.handle("idea:parse-freetext", async (_event, freetext: string) => {
+    if (!freetext || typeof freetext !== "string" || !freetext.trim()) {
+      throw new Error("Free-text input is required.");
+    }
+    const config = loadConfig();
+    const llm = resolveLlm(config);
+    if (!llm) {
+      throw new Error(
+        "No LLM API key configured. Add an Anthropic or OpenAI key in Settings to use conversational entry."
+      );
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+    });
+    const prompt = `Extract a structured invention description from the following free-form text. Return JSON only.
+
+FREE-TEXT INPUT:
+${freetext.trim()}
+
+Return a JSON object with exactly these keys:
+{
+  "title": "<short invention title, 3-8 words>",
+  "summary": "<1-2 sentence summary of what the invention does>",
+  "description": "<expanded description of how it works, 2-4 sentences>",
+  "constraints": "<comma-separated list of constraints, materials, cost limits, or empty string>",
+  "assumptions": "<comma-separated list of assumptions or unknowns, or empty string>",
+  "targetUsers": "<comma-separated list of target users, or empty string>",
+  "environment": "<comma-separated list of operating environments, or empty string>"
+}
+
+If a field cannot be inferred from the text, use an empty string. Do not invent facts not present in the input.`;
+
+    const response = await client.chat([
+      { role: "system", content: "You are a structured data extractor. Return only valid JSON." },
+      { role: "user", content: prompt },
+    ]);
+
+    const firstBrace = response.indexOf("{");
+    const lastBrace = response.lastIndexOf("}");
+    if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+      throw new Error("Failed to parse idea from free text. Please try again.");
+    }
+    const parsed = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as {
+      title?: string;
+      summary?: string;
+      description?: string;
+      constraints?: string;
+      assumptions?: string;
+      targetUsers?: string;
+      environment?: string;
+    };
+    return {
+      title: parsed.title?.trim() ?? "",
+      summary: parsed.summary?.trim() ?? "",
+      description: parsed.description?.trim() ?? "",
+      constraints: parsed.constraints?.trim() ?? "",
+      assumptions: parsed.assumptions?.trim() ?? "",
+      targetUsers: parsed.targetUsers?.trim() ?? "",
+      environment: parsed.environment?.trim() ?? "",
+    };
+  });
+
+  ipcMain.handle("parsed:get", (_event, projectId: string) => {
+    if (!projectId) {
+      return null;
+    }
+    return getParsedIdea(db, projectId);
+  });
+
+  ipcMain.handle("parsed:save", (_event, projectId: string, parsed: ParsedIdeaInput) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return saveParsedIdea(db, projectId, parsed);
+  });
+
+  ipcMain.handle("settings:get", (_event, projectId: string) => {
+    if (!projectId) {
+      return null;
+    }
+    return getProjectSettings(db, projectId);
+  });
+
+  ipcMain.handle("settings:accept-disclaimer", (_event, projectId: string) => {
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    return acceptDisclaimer(db, projectId);
+  });
+
+  const applyNetworkOverrides = (config?: AppConfig) => {
+    if (config?.forceIpv4) {
+      process.env.NODE_OPTIONS = [
+        process.env.NODE_OPTIONS,
+        "--dns-result-order=ipv4first",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if ("setDefaultResultOrder" in dns) {
+        try {
+          dns.setDefaultResultOrder("ipv4first");
+        } catch {
+          // Ignore DNS override failures.
+        }
+      }
+    }
+  };
+
+  const normalizeText = (value?: string) => {
+    const trimmed = value?.trim();
+    return trimmed ? trimmed : undefined;
+  };
+
+  const normalizeHttpUrl = (value: string, label: string) => {
+    try {
+      const url = new URL(value);
+      if (!/^https?:$/.test(url.protocol)) {
+        throw new Error(`${label} must start with http:// or https://.`);
+      }
+      return url.toString().replace(/\/$/, "");
+    } catch {
+      throw new Error(`${label} is invalid.`);
+    }
+  };
+
+  const clampNumber = (value: unknown, min: number, max: number, fallback: number) => {
+    const numeric = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(numeric)) {
+      return fallback;
+    }
+    return Math.min(max, Math.max(min, Math.round(numeric)));
+  };
+
+  const normalizeConfig = (config?: AppConfig): AppConfig => {
+    const llmProvider =
+      config?.llmProvider === "openai" ||
+      config?.llmProvider === "anthropic" ||
+      config?.llmProvider === "meridian" ||
+      config?.llmProvider === "codex" ||
+      config?.llmProvider === "omniroute"
+        ? config.llmProvider
+        : undefined;
+    const meridianBaseUrl = normalizeText(config?.meridianBaseUrl);
+    const meridianModel = normalizeText(config?.meridianModel);
+    const anthropicApiKey = normalizeText(config?.anthropicApiKey);
+    const anthropicModel = normalizeText(config?.anthropicModel);
+    const openaiApiKey = normalizeText(config?.openaiApiKey);
+    const openaiModel = normalizeText(config?.openaiModel);
+    const codexModel = normalizeText(config?.codexModel);
+    const omnirouteBaseUrl = normalizeHttpUrl(
+      config?.omnirouteBaseUrl || "http://127.0.0.1:20128/v1",
+      "OmniRoute base URL"
+    );
+    const omnirouteModel = normalizeText(config?.omnirouteModel) || "auto";
+    const openaiImageModel = normalizeText(config?.openaiImageModel);
+    const patentApiKey = normalizeText(config?.patentApiKey);
+    const imageProvider =
+      config?.imageProvider &&
+      ["nano-banana", "openai", "local-sd-webui", "mock"].includes(config.imageProvider)
+        ? config.imageProvider
+        : "nano-banana";
+    const nanoBananaBin = normalizeText(config?.nanoBananaBin);
+    const nanoBananaModel = normalizeText(config?.nanoBananaModel);
+    const nanoBananaSize =
+      config?.nanoBananaSize && ["512", "1K", "2K", "4K"].includes(config.nanoBananaSize)
+        ? config.nanoBananaSize
+        : undefined;
+    const geminiApiKey = normalizeText(config?.geminiApiKey);
+    const rawImageBaseUrl = normalizeText(config?.imageBaseUrl);
+    const rawPatentBaseUrl = normalizeText(config?.patentBaseUrl);
+    const rawTrellisBaseUrl = normalizeText(config?.trellisBaseUrl);
+    const imageBaseUrl = rawImageBaseUrl
+      ? normalizeHttpUrl(rawImageBaseUrl, "Local image base URL")
+      : undefined;
+    const patentBaseUrl = rawPatentBaseUrl
+      ? normalizeHttpUrl(rawPatentBaseUrl, "Patent API base URL")
+      : undefined;
+    const trellisBaseUrl = rawTrellisBaseUrl
+      ? normalizeHttpUrl(rawTrellisBaseUrl, "Trellis base URL")
+      : undefined;
+
+    if (imageProvider === "local-sd-webui" && !imageBaseUrl) {
+      throw new Error("Local image base URL is required for the GPU renderer.");
+    }
+    if (patentBaseUrl && !patentApiKey) {
+      throw new Error("Patent API key is required when base URL is set.");
+    }
+    if (patentApiKey && !patentBaseUrl) {
+      throw new Error("Patent API base URL is required when API key is set.");
+    }
+
+    const simulationTimeBudgetMinutes = clampNumber(
+      config?.simulationTimeBudgetMinutes,
+      5,
+      60,
+      10
+    );
+    const simulationEngine =
+      config?.simulationEngine &&
+      ["auto", "openai", "mock", "external", "disabled"].includes(config.simulationEngine)
+        ? config.simulationEngine
+        : "auto";
+    const simulationBaseUrl = normalizeText(config?.simulationBaseUrl);
+    const simulationApiKey = normalizeText(config?.simulationApiKey);
+    const simulationModel = normalizeText(config?.simulationModel);
+    const normalizedSimulationBaseUrl = simulationBaseUrl
+      ? normalizeHttpUrl(simulationBaseUrl, "Simulation engine base URL")
+      : undefined;
+    const simulationTimeoutMs = clampNumber(config?.simulationTimeoutMs, 30000, 180000, 90000);
+    const simulationViabilityThreshold = clampNumber(
+      config?.simulationViabilityThreshold,
+      60,
+      99,
+      90
+    );
+    const simulationAllowFallbackModel = Boolean(config?.simulationAllowFallbackModel);
+    const simulationProfile = config?.simulationProfile &&
+      ["auto", "general", "hardware", "biotech", "energy", "software", "manufacturing", "aerospace"].includes(
+        config.simulationProfile
+      )
+        ? config.simulationProfile
+        : "auto";
+    const simulationParameterFocus = normalizeText(config?.simulationParameterFocus);
+    const simulationParameterRanges = normalizeText(config?.simulationParameterRanges);
+    const simulationExternalProviderId = normalizeText(config?.simulationExternalProviderId);
+    const cadProvider =
+      config?.cadProvider &&
+      ["primitive", "text-to-cad", "trellis-2", "disabled"].includes(config.cadProvider)
+        ? config.cadProvider
+        : "primitive";
+    const trellisMode =
+      config?.trellisMode && ["auto", "cpu", "gpu"].includes(config.trellisMode)
+        ? config.trellisMode
+        : "auto";
+
+    if (simulationEngine === "external" && !normalizedSimulationBaseUrl && !simulationExternalProviderId) {
+      throw new Error("Simulation engine base URL or provider is required for external mode.");
+    }
+    if (cadProvider === "trellis-2" && !trellisBaseUrl) {
+      throw new Error("Trellis base URL is required for Trellis 2.");
+    }
+
+    return {
+      llmProvider,
+      meridianBaseUrl,
+      meridianModel,
+      anthropicApiKey,
+      anthropicModel,
+      openaiApiKey,
+      openaiModel,
+      codexModel,
+      omnirouteBaseUrl,
+      omnirouteModel,
+      openaiImageModel,
+      useCheapestImageModel: Boolean(config?.useCheapestImageModel),
+      imageProvider,
+      imageBaseUrl,
+      nanoBananaBin,
+      nanoBananaModel,
+      nanoBananaSize,
+      geminiApiKey,
+      autoExportOnComplete: Boolean(config?.autoExportOnComplete),
+      checkForUpdates: config?.checkForUpdates !== false,
+      autoExportFormat:
+        config?.autoExportFormat === "folder" ? "folder" : "zip",
+      autoExportSkipPdfWhenHeadless: Boolean(config?.autoExportSkipPdfWhenHeadless),
+      forceIpv4: Boolean(config?.forceIpv4),
+      patentApiKey,
+      patentBaseUrl,
+      useMockAgents: Boolean(config?.useMockAgents),
+      simulationEngine,
+      simulationBaseUrl: normalizedSimulationBaseUrl,
+      simulationApiKey,
+      simulationModel,
+      simulationSearchMode: config?.simulationSearchMode,
+      simulationTimeBudgetMinutes,
+      simulationTimeoutMs,
+      simulationViabilityThreshold,
+      simulationGuaranteeMode: Boolean(config?.simulationGuaranteeMode),
+      simulationAllowFallbackModel,
+      simulationProfile,
+      simulationParameterFocus,
+      simulationParameterRanges,
+      simulationExternalProviderId,
+      trellisBaseUrl,
+      trellisApiKey: normalizeText(config?.trellisApiKey),
+      trellisHfToken: normalizeText(config?.trellisHfToken),
+      trellisModel: normalizeText(config?.trellisModel),
+      trellisMode,
+      cadProvider,
+    };
+  };
+
+  const resolveExternalProvider = (
+    config: AppConfig,
+    providerId?: string
+  ): { baseUrl: string; apiKey?: string; name?: string } | null => {
+    const targetId = providerId || config.simulationExternalProviderId;
+    if (targetId) {
+      const provider = getSimulationProvider(db, targetId);
+      if (!provider) {
+        throw new Error("Simulation provider not found.");
+      }
+      return { baseUrl: provider.baseUrl, apiKey: provider.apiKey, name: provider.name };
+    }
+    return null;
+  };
+
+  const withLicenseKey = (config: AppConfig, licenseKey?: string): AppConfig => {
+    const { licenseKey: _dropped, ...rest } = config;
+    return licenseKey ? { ...rest, licenseKey } : rest;
+  };
+
+  // Real (non-mock) analysis jobs currently running; counted against the free limit.
+  const realAnalysesInFlight = new Set<string>();
+
+  const getLicenseStatus = (config: AppConfig = loadConfig()): LicenseStatus =>
+    buildLicenseStatus({
+      storedKey: config.licenseKey,
+      publicKeyPem: LICENSE_PUBLIC_KEY_PEM,
+      freeAnalysesUsed: countRealAnalysesCompleted(db),
+    });
+
+  /**
+   * Follow-up AI tools (scenarios, build plans, procedures…) stay free while a
+   * free analysis is left, and need a licence after that. Demo mode and runs
+   * with no AI connected are never limited.
+   */
+  const freeAiExhausted = (config: AppConfig): boolean => {
+    if (config.useMockAgents || !resolveLlm(config)) return false;
+    const status = getLicenseStatus(config);
+    return !status.valid && status.freeAnalysesUsed >= status.freeAnalysesLimit;
+  };
+  const assertFollowUpAiAllowed = (config: AppConfig) => {
+    if (freeAiExhausted(config)) {
+      throw new Error(
+        "You have used your free analyses, so AI follow-up tools are paused. Add a licence in Settings to keep using them. Everything you have already made stays available."
+      );
+    }
+  };
+
+  const readManifest = (): { version?: string; repository?: { url?: string } } => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"));
+    } catch {
+      return {};
+    }
+  };
+
+  ipcMain.handle("app:check-update", () =>
+    checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })
+  );
+
+  ipcMain.handle("license:get", () => getLicenseStatus());
+
+  ipcMain.handle("license:activate", (_event, key: string) => {
+    const result = verifyLicenseKey(key, LICENSE_PUBLIC_KEY_PEM);
+    if (result.ok === false) {
+      // Nothing is written on failure, so an already-active licence is untouched.
+      throw new Error(result.message);
+    }
+    saveConfig(withLicenseKey(loadConfig(), result.key));
+    return getLicenseStatus();
+  });
+
+  ipcMain.handle("license:remove", () => {
+    saveConfig(withLicenseKey(loadConfig(), undefined));
+    return getLicenseStatus();
+  });
+
+  ipcMain.handle("config:get", () => {
+    const config = loadConfig();
+    applyNetworkOverrides(config);
+    return redactConfigSecrets(config);
+  });
+
+  ipcMain.handle("config:save", (_event, config: AppConfig) => {
+    const current = loadConfig();
+    const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
+    // normalizeConfig only keeps renderer-editable settings; carry the licence over.
+    saveConfig(withLicenseKey(normalized, current.licenseKey));
+    const saved = loadConfig();
+    applyNetworkOverrides(saved);
+    return redactConfigSecrets(saved);
+  });
+
+  ipcMain.handle("codex:status", () => getCodexAppServer().getStatus());
+
+  ipcMain.handle("codex:login", async () => {
+    const login = await getCodexAppServer().startChatGptLogin();
+    void login.completion.catch(() => undefined);
+    try {
+      await shell.openExternal(login.authUrl);
+    } catch (error) {
+      await getCodexAppServer().cancelLogin(login.loginId);
+      throw error;
+    }
+    return { started: true as const, authUrl: login.authUrl };
+  });
+
+  ipcMain.handle("codex:logout", () => getCodexAppServer().logout());
+
+  const redactSimulationProvider = ({ apiKey, ...provider }: SimulationProviderRecord) => ({
+    ...provider,
+    apiKeyConfigured: Boolean(apiKey),
+  });
+
+  ipcMain.handle("simulation-providers:list", () =>
+    listSimulationProviders(db).map(redactSimulationProvider)
+  );
+
+  ipcMain.handle(
+    "simulation-providers:save",
+    (_event, payload: { id?: string; name?: string; baseUrl?: string; apiKey?: string }) => {
+      const name = payload?.name?.trim() ?? "";
+      if (!name) {
+        throw new Error("Provider name is required.");
+      }
+      const baseUrl = payload?.baseUrl?.trim() ?? "";
+      if (!baseUrl) {
+        throw new Error("Provider base URL is required.");
+      }
+      const normalizedBaseUrl = normalizeHttpUrl(baseUrl, "Simulation provider base URL");
+      return redactSimulationProvider(
+        saveSimulationProvider(db, {
+          id: payload?.id?.trim() || undefined,
+          name,
+          baseUrl: normalizedBaseUrl,
+          apiKey: payload?.apiKey?.trim() || undefined,
+        })
+      );
+    }
+  );
+
+  ipcMain.handle("simulation-providers:delete", (_event, payload: { id?: string }) => {
+    const id = payload?.id?.trim() ?? "";
+    if (!id) {
+      throw new Error("Provider id is required.");
+    }
+    deleteSimulationProvider(db, id);
+    return { ok: true };
+  });
+
+  ipcMain.handle(
+    "simulation:check-external",
+    async (_event, payload?: { providerId?: string }) => {
+      const config = loadConfig();
+      const resolved = resolveExternalProvider(config, payload?.providerId);
+      const baseUrl = resolved?.baseUrl ?? config.simulationBaseUrl;
+      if (!baseUrl) {
+        throw new Error("Simulation engine base URL missing.");
+      }
+      return checkExternalSimulation({
+        baseUrl,
+        apiKey: resolved?.apiKey ?? config.simulationApiKey,
+      });
+    }
+  );
+
+  const showOpenDialog = (options: Electron.OpenDialogOptions) => {
+    const window = BrowserWindow.getFocusedWindow();
+    return window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options);
+  };
+
+  const showSaveDialog = (options: Electron.SaveDialogOptions) => {
+    const window = BrowserWindow.getFocusedWindow();
+    return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options);
+  };
+
+  ipcMain.handle(
+    "dialog:pick-export-destination",
+    async (_event, payload: { format?: "zip" | "folder" }) => {
+      const format = payload?.format ?? "zip";
+      if (format === "folder") {
+        const result = await showOpenDialog({
+          title: "Select export folder",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        if (result.canceled || result.filePaths.length === 0) {
+          return null;
+        }
+        return result.filePaths[0];
+      }
+      const result = await showSaveDialog({
+        title: "Save report bundle",
+        defaultPath: path.join(app.getPath("downloads"), "feasibility-report-bundle.zip"),
+        filters: [{ name: "Zip archive", extensions: ["zip"] }],
+      });
+      if (result.canceled || !result.filePath) {
+        return null;
+      }
+      return result.filePath;
+    }
+  );
+
+  ipcMain.handle("report:list-bundles", async (_event, projectId: string) => {
+    if (!projectId) {
+      throw new Error("Project id is required.");
+    }
+    return listExportBundles(db, projectId);
+  });
+
+  ipcMain.handle("openai:list-models", async () => {
+    const config = loadConfig();
+    if (!config.openaiApiKey) {
+      throw new Error("OpenAI key missing.");
+    }
+    const response = await requestWithRetry(
+      "https://api.openai.com/v1/models",
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${config.openaiApiKey}`,
+        },
+      },
+      { timeoutMs: 20000, retries: 1 }
+    );
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`OpenAI models error: ${response.status} ${errorText}`);
+    }
+    const data = (await response.json()) as { data?: { id?: string }[] };
+    const models = (data.data ?? [])
+      .map((item) => item.id)
+      .filter((id): id is string => Boolean(id))
+      .sort();
+    return models;
+  });
+
+  ipcMain.handle("system:get-openscad", () => {
+    return getOpenScadInfo();
+  });
+
+  ipcMain.handle("system:get-gpu-info", async () => {
+    const info = await app.getGPUInfo("basic");
+    const features = app.getGPUFeatureStatus();
+    return { info, features };
+  });
+
+  ipcMain.handle("analysis:latest", (_event, projectId: string) => {
+    if (!projectId) {
+      return null;
+    }
+    return getLatestJob(db, projectId);
+  });
+
+  ipcMain.handle("analysis:list", (_event, projectId: string) => {
+    if (!projectId) {
+      return [];
+    }
+    return listJobs(db, projectId);
+  });
+
+  ipcMain.handle("analysis:get", (_event, jobId: string) => {
+    if (!jobId) {
+      return null;
+    }
+    return getJobById(db, jobId);
+  });
+
+  ipcMain.handle("analysis:cancel", (_event, jobId: string) => {
+    if (!jobId) {
+      throw new Error("Job id is required");
+    }
+    const state = activeJobs.get(jobId);
+    if (!state) {
+      return { status: "not-running" };
+    }
+    state.cancelled = true;
+    state.controller.abort();
+    const cancelLog: JobLogEntry = {
+      timestamp: new Date().toISOString(),
+      stage: "pipeline",
+      status: "cancelled",
+      message: "Cancellation requested by user.",
+    };
+    const job = appendJobLog(db, jobId, cancelLog);
+    emitAnalysisStatus({
+      jobId: job.id,
+      projectId: job.projectId,
+      jobStatus: job.status,
+      stages: job.stages,
+      log: cancelLog,
+    });
+    return { status: "cancelling" };
+  });
+
+  ipcMain.handle("evidence:list", (_event, projectId: string) => {
+    if (!projectId) {
+      return [];
+    }
+    return listEvidenceSnapshots(db, projectId);
+  });
+
+  ipcMain.handle("report:latest", (_event, projectId: string) => {
+    if (!projectId) {
+      return null;
+    }
+    return getLatestReport(db, projectId);
+  });
+
+  ipcMain.handle("report:by-job", (_event, jobId: string) => {
+    if (!jobId) {
+      return null;
+    }
+    return getReportByJob(db, jobId);
+  });
+
+  ipcMain.handle("media:list", (_event, jobId: string) => {
+    if (!jobId) {
+      return [];
+    }
+    return listReportMedia(db, jobId);
+  });
+
+  ipcMain.handle("media:list-by-project", (_event, projectId: string) => {
+    if (!projectId) {
+      return [];
+    }
+    return listProjectMedia(db, projectId);
+  });
+
+  ipcMain.handle(
+    "media:load-model",
+    (_event, payload: { filePath: string }) => {
+      const filePath = payload?.filePath ?? "";
+      if (!filePath) {
+        throw new Error("Model path is required.");
+      }
+      const resolvedPath = path.resolve(filePath);
+      const userDataRoot = path.resolve(app.getPath("userData"));
+      const comparePath =
+        process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+      const compareRoot =
+        process.platform === "win32" ? userDataRoot.toLowerCase() : userDataRoot;
+      if (!comparePath.startsWith(compareRoot)) {
+        throw new Error("Model path is outside the app data directory.");
+      }
+      if (!fs.existsSync(resolvedPath)) {
+        throw new Error("Model file not found.");
+      }
+      const extension = path.extname(resolvedPath).toLowerCase();
+      if (extension !== ".obj" && extension !== ".stl") {
+        throw new Error("Only OBJ or ASCII STL models are supported.");
+      }
+      const raw = fs.readFileSync(resolvedPath, "utf8");
+      if (extension === ".stl" && !raw.trimStart().toLowerCase().startsWith("solid")) {
+        throw new Error("Binary STL not supported.");
+      }
+      return { format: extension.slice(1), data: raw };
+    }
+  );
+
+  ipcMain.handle(
+    "media:generate-image",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; prompt?: string; label?: string }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+
+      return generateReportImageInternal(db, {
+        projectId,
+        jobId,
+        prompt: payload?.prompt,
+        label: payload?.label,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "media:save-video",
+    async (
+      _event,
+      payload: {
+        projectId: string;
+        jobId: string;
+        label?: string;
+        mime?: string;
+        data: ArrayBuffer;
+      }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      const data = payload?.data;
+      if (!data) {
+        throw new Error("Missing video payload.");
+      }
+
+      const mime = payload?.mime ?? "video/webm";
+      const buffer = Buffer.from(new Uint8Array(data));
+      const fileName = `simulation-${jobId}-${Date.now()}.webm`;
+      const filePath = path.join(ensureMediaDir(), fileName);
+      fs.writeFileSync(filePath, buffer);
+
+      return saveReportMedia(db, {
+        projectId,
+        jobId,
+        kind: "video",
+        label: payload?.label ?? "Simulation timelapse",
+        mime,
+        filePath,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "simulation:generate-infographic",
+    async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      return generateSimulationInfographicMedia(projectId, jobId, payload?.label);
+    }
+  );
+
+  ipcMain.handle(
+    "simulation:export-bom",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; format?: "csv" | "json" }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      const report =
+        getReportByJob(db, jobId) ??
+        getLatestReport(db, projectId);
+      const materials = report?.payload.simulation?.materials ?? [];
+      if (!materials.length) {
+        throw new Error("No BOM materials available for export.");
+      }
+      const exportDir = path.join(app.getPath("userData"), "exports");
+      fs.mkdirSync(exportDir, { recursive: true });
+      const format = payload?.format === "json" ? "json" : "csv";
+      const filePath = path.join(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
+      if (format === "json") {
+        fs.writeFileSync(
+          filePath,
+          JSON.stringify({ materials }, null, 2),
+          "utf8"
+        );
+      } else {
+        const header = "item,quantity,criticality,notes";
+        const rows = materials.map((item) => {
+          const values = [
+            item.item,
+            item.quantity,
+            item.criticality ?? "",
+            item.notes ?? "",
+          ].map((value) => `"${String(value).replace(/\"/g, '""')}"`);
+          return values.join(",");
+        });
+        fs.writeFileSync(filePath, [header, ...rows].join("\n"), "utf8");
+      }
+      return filePath;
+    }
+  );
+
+  ipcMain.handle(
+    "simulation:generate-build-plan",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      const report =
+        getReportByJob(db, jobId) ??
+        getLatestReport(db, projectId);
+      const parsed = getParsedIdea(db, projectId);
+      if (!report || !parsed) {
+        throw new Error("Report or parsed idea missing.");
+      }
+      const config = loadConfig();
+      assertFollowUpAiAllowed(config);
+      const llm = resolveLlm(config, { model: config.simulationModel });
+      const shouldUseAi = Boolean(llm) && !config.useMockAgents;
+      const client = shouldUseAi && llm
+        ? createLLMClient({
+            provider: llm.provider,
+            apiKey: llm.apiKey,
+            model: llm.model,
+            baseUrl: llm.baseUrl,
+          })
+        : null;
+      const simulation = report.payload.simulation;
+      const materialText = simulation?.materials?.map(
+        (item) => `${item.item} (${item.quantity})`
+      );
+      const prompt = `You are creating a build brief for a civilian invention. Return JSON only:
+{
+  "steps": string[],
+  "timeline": { "label": string, "duration_weeks": number, "critical": boolean, "deliverable": string, "depends_on": string[] }[],
+  "budget": { "currency": "USD", "low": number, "medium": number, "high": number, "notes": string[] },
+  "compliance": string[],
+  "risk_burndown": { "stage": string, "risk_remaining": number, "note": string }[],
+  "supplier_scout": { "category": string, "lead_time_weeks": number, "notes": string, "vendors": string[] }[],
+  "executive_brief": {
+    "verdict_summary": string,
+    "funding_ask_low": number,
+    "funding_ask_high": number,
+    "currency": "USD",
+    "risk_map": { "category": string, "severity": "low|medium|high", "note": string }[],
+    "slide_deck": { "title": string, "bullets": string[] }[]
+  },
+  "competitive_intel": { "players": string[], "differentiators": string[], "price_bands": string[] },
+  "hiring_plan": { "phase": string, "roles": string[], "headcount": number }[],
+  "budget_burn": { "phase": string, "monthly_burn": number, "notes": string }[],
+  "scenario_analysis": { "best_case": string, "expected_case": string, "worst_case": string, "sensitivities": string[] },
+  "go_to_market": {
+    "positioning": string,
+    "target_segments": string[],
+    "channels": string[],
+    "launch_plan": string[],
+    "marketing_assets": string[],
+    "sales_motion": string[],
+    "partnerships": string[],
+    "success_metrics": string[]
+  },
+  "pricing_strategy": {
+    "model": string,
+    "tiers": string[],
+    "rationale": string,
+    "target_margins": string[]
+  },
+  "revenue_model": {
+    "streams": string[],
+    "unit_economics": string[],
+    "break_even": string
+  },
+  "operations_plan": {
+    "manufacturing": string[],
+    "qa": string[],
+    "logistics": string[],
+    "support": string[]
+  },
+  "assumption_map": {
+    "assumption": string,
+    "impact": "low|medium|high",
+    "confidence": number,
+    "evidence_ids": string[],
+    "mitigation": string
+  }[],
+  "ip_strategy": {
+    "summary": string,
+    "claim_themes": string[],
+    "filing_plan": string[],
+    "risks": string[]
+  }
+}
+Provide 6-10 steps. Keep it high-level (planning, validation, compliance, procurement, staging). Do not include step-by-step construction or formulas.
+Timeline stages should map to the steps and include durations in weeks. Mark critical path stages with critical=true.
+Budget is a rough order-of-magnitude envelope, not a quote.
+Compliance checklist should be general (safety, regulatory, IP, data, environment).
+Risk burndown should start higher and decrease with each major stage, 0-100 scale.
+Executive brief should summarize verdict, funding ask, top risks, and provide 3 slide bullets.
+Competitive intel should list closest players, key differentiators, and rough price bands.
+Hiring plan should outline roles and headcount by phase.
+Budget burn should estimate monthly burn per phase.
+Scenario analysis should include best/expected/worst with sensitivities.
+Go-to-market should cover positioning, target segments, channels, launch plan, marketing assets, sales motion, partnerships, and success metrics.
+Pricing strategy should outline model, tiers, rationale, and target margins.
+Revenue model should include revenue streams, unit economics, and break-even expectations.
+Operations plan should cover manufacturing, QA, logistics, and support readiness.
+Assumption map should tie assumptions to evidence IDs and include confidence and mitigation.
+IP strategy should be high-level only (not legal advice).
+
+Idea: ${parsed.title}
+Summary: ${report.payload.summary}
+Recommended path: ${simulation?.recommendedPath ?? "N/A"}
+Constraints: ${(parsed.constraints ?? []).join(", ") || "none"}
+Materials: ${materialText?.join(", ") || "TBD"}
+Validation plan: ${(simulation?.validationPlan ?? []).join("; ") || "TBD"}
+Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
+      let response = "";
+      if (client) {
+        try {
+          response = await client.chat([
+            { role: "system", content: "Return JSON only." },
+            { role: "user", content: prompt },
+          ]);
+        } catch {
+          response = "";
+        }
+      }
+      let steps: string[] = [];
+      let timeline: {
+        label: string;
+        durationWeeks?: number;
+        critical?: boolean;
+        deliverable?: string;
+        dependsOn?: string[];
+      }[] = [];
+      let budget: {
+        currency?: string;
+        low?: number;
+        medium?: number;
+        high?: number;
+        notes?: string[];
+      } | null = null;
+      let compliance: string[] = [];
+      let riskBurndown: { stage: string; riskRemaining: number; note?: string }[] = [];
+      let supplierScout: {
+        category: string;
+        leadTimeWeeks?: number;
+        notes?: string;
+        vendors?: string[];
+      }[] = [];
+      let executiveBrief: {
+        verdictSummary: string;
+        fundingAsk?: { currency?: string; low?: number; high?: number };
+        riskMap?: { category: string; severity: "low" | "medium" | "high"; note?: string }[];
+        slideDeck?: { title: string; bullets: string[] }[];
+      } | undefined;
+      let competitiveIntel: {
+        players: string[];
+        differentiators: string[];
+        priceBands: string[];
+      } | undefined;
+      let hiringPlan: { phase: string; roles: string[]; headcount: number }[] = [];
+      let budgetBurn: { phase: string; monthlyBurn?: number; notes?: string }[] = [];
+      let scenarioAnalysis: {
+        bestCase: string;
+        expectedCase: string;
+        worstCase: string;
+        sensitivities: string[];
+      } | undefined;
+      let goToMarket: {
+        positioning?: string;
+        targetSegments?: string[];
+        channels?: string[];
+        launchPlan?: string[];
+        marketingAssets?: string[];
+        salesMotion?: string[];
+        partnerships?: string[];
+        successMetrics?: string[];
+      } | undefined;
+      let pricingStrategy: {
+        model?: string;
+        tiers?: string[];
+        rationale?: string;
+        targetMargins?: string[];
+      } | undefined;
+      let revenueModel: {
+        streams?: string[];
+        unitEconomics?: string[];
+        breakEven?: string;
+      } | undefined;
+      let operationsPlan: {
+        manufacturing?: string[];
+        qa?: string[];
+        logistics?: string[];
+        support?: string[];
+      } | undefined;
+      let assumptionMap: AssumptionMapEntry[] = [];
+      let ipStrategy: {
+        summary: string;
+        claimThemes: string[];
+        filingPlan: string[];
+        risks: string[];
+      } | undefined;
+      try {
+        const parsedJson = JSON.parse(response) as {
+          steps?: string[];
+          timeline?: {
+            label?: string;
+            duration_weeks?: number;
+            critical?: boolean;
+            deliverable?: string;
+            depends_on?: string[];
+          }[];
+          budget?: {
+            currency?: string;
+            low?: number;
+            medium?: number;
+            high?: number;
+            notes?: string[];
+          };
+          compliance?: string[];
+          risk_burndown?: { stage?: string; risk_remaining?: number; note?: string }[];
+          supplier_scout?: {
+            category?: string;
+            lead_time_weeks?: number;
+            notes?: string;
+            vendors?: string[];
+          }[];
+          executive_brief?: {
+            verdict_summary?: string;
+            funding_ask_low?: number;
+            funding_ask_high?: number;
+            currency?: string;
+            risk_map?: { category?: string; severity?: "low" | "medium" | "high"; note?: string }[];
+            slide_deck?: { title?: string; bullets?: string[] }[];
+          };
+          competitive_intel?: {
+            players?: string[];
+            differentiators?: string[];
+            price_bands?: string[];
+          };
+          hiring_plan?: { phase?: string; roles?: string[]; headcount?: number }[];
+          budget_burn?: { phase?: string; monthly_burn?: number; notes?: string }[];
+          scenario_analysis?: {
+            best_case?: string;
+            expected_case?: string;
+            worst_case?: string;
+            sensitivities?: string[];
+          };
+          go_to_market?: {
+            positioning?: string;
+            target_segments?: string[];
+            channels?: string[];
+            launch_plan?: string[];
+            marketing_assets?: string[];
+            sales_motion?: string[];
+            partnerships?: string[];
+            success_metrics?: string[];
+          };
+          pricing_strategy?: {
+            model?: string;
+            tiers?: string[];
+            rationale?: string;
+            target_margins?: string[];
+          };
+          revenue_model?: {
+            streams?: string[];
+            unit_economics?: string[];
+            break_even?: string;
+          };
+          operations_plan?: {
+            manufacturing?: string[];
+            qa?: string[];
+            logistics?: string[];
+            support?: string[];
+          };
+          assumption_map?: {
+            assumption?: string;
+            impact?: "low" | "medium" | "high";
+            confidence?: number;
+            evidence_ids?: string[];
+            mitigation?: string;
+          }[];
+          ip_strategy?: {
+            summary?: string;
+            claim_themes?: string[];
+            filing_plan?: string[];
+            risks?: string[];
+          };
+        };
+        steps = Array.isArray(parsedJson.steps) ? parsedJson.steps : [];
+        timeline = Array.isArray(parsedJson.timeline)
+          ? parsedJson.timeline
+              .filter((item) => item && item.label)
+              .map((item) => ({
+                label: String(item.label ?? ""),
+                durationWeeks:
+                  typeof item.duration_weeks === "number"
+                    ? item.duration_weeks
+                    : undefined,
+                critical: Boolean(item.critical),
+                deliverable: item.deliverable ? String(item.deliverable) : undefined,
+                dependsOn: Array.isArray(item.depends_on)
+                  ? item.depends_on.map((entry) => String(entry))
+                  : undefined,
+              }))
+          : [];
+        budget = parsedJson.budget ?? null;
+        compliance = Array.isArray(parsedJson.compliance) ? parsedJson.compliance : [];
+        riskBurndown = Array.isArray(parsedJson.risk_burndown)
+          ? parsedJson.risk_burndown
+              .filter((item) => item && item.stage)
+              .map((item) => ({
+                stage: String(item.stage ?? ""),
+                riskRemaining:
+                  typeof item.risk_remaining === "number"
+                    ? item.risk_remaining
+                    : 0,
+                note: item.note ? String(item.note) : undefined,
+              }))
+          : [];
+        supplierScout = Array.isArray(parsedJson.supplier_scout)
+          ? parsedJson.supplier_scout
+              .filter((item) => item && item.category)
+              .map((item) => ({
+                category: String(item.category ?? ""),
+                leadTimeWeeks:
+                  typeof item.lead_time_weeks === "number"
+                    ? item.lead_time_weeks
+                    : undefined,
+                notes: item.notes ? String(item.notes) : undefined,
+                vendors: Array.isArray(item.vendors)
+                  ? item.vendors.map((entry) => String(entry))
+                  : undefined,
+              }))
+          : [];
+        if (parsedJson.executive_brief) {
+          executiveBrief = {
+            verdictSummary: String(parsedJson.executive_brief.verdict_summary ?? ""),
+            fundingAsk: {
+              currency: parsedJson.executive_brief.currency ?? "USD",
+              low: parsedJson.executive_brief.funding_ask_low,
+              high: parsedJson.executive_brief.funding_ask_high,
+            },
+            riskMap: Array.isArray(parsedJson.executive_brief.risk_map)
+              ? parsedJson.executive_brief.risk_map
+                  .filter((item) => item && item.category)
+                  .map((item) => ({
+                    category: String(item.category ?? ""),
+                    severity: (item.severity ?? "medium") as "low" | "medium" | "high",
+                    note: item.note ? String(item.note) : undefined,
+                  }))
+              : [],
+            slideDeck: Array.isArray(parsedJson.executive_brief.slide_deck)
+              ? parsedJson.executive_brief.slide_deck
+                  .filter((item) => item && item.title)
+                  .map((item) => ({
+                    title: String(item.title ?? ""),
+                    bullets: Array.isArray(item.bullets)
+                      ? item.bullets.map((bullet) => String(bullet))
+                      : [],
+                  }))
+              : [],
+          };
+        }
+        if (parsedJson.competitive_intel) {
+          competitiveIntel = {
+            players: Array.isArray(parsedJson.competitive_intel.players)
+              ? parsedJson.competitive_intel.players.map((item) => String(item))
+              : [],
+            differentiators: Array.isArray(parsedJson.competitive_intel.differentiators)
+              ? parsedJson.competitive_intel.differentiators.map((item) => String(item))
+              : [],
+            priceBands: Array.isArray(parsedJson.competitive_intel.price_bands)
+              ? parsedJson.competitive_intel.price_bands.map((item) => String(item))
+              : [],
+          };
+        }
+        hiringPlan = Array.isArray(parsedJson.hiring_plan)
+          ? parsedJson.hiring_plan
+              .filter((item) => item && item.phase)
+              .map((item) => ({
+                phase: String(item.phase ?? ""),
+                roles: Array.isArray(item.roles)
+                  ? item.roles.map((role) => String(role))
+                  : [],
+                headcount: typeof item.headcount === "number" ? item.headcount : 0,
+              }))
+          : [];
+        budgetBurn = Array.isArray(parsedJson.budget_burn)
+          ? parsedJson.budget_burn
+              .filter((item) => item && item.phase)
+              .map((item) => ({
+                phase: String(item.phase ?? ""),
+                monthlyBurn:
+                  typeof item.monthly_burn === "number"
+                    ? item.monthly_burn
+                    : undefined,
+                notes: item.notes ? String(item.notes) : undefined,
+              }))
+          : [];
+        if (parsedJson.scenario_analysis) {
+          scenarioAnalysis = {
+            bestCase: String(parsedJson.scenario_analysis.best_case ?? ""),
+            expectedCase: String(parsedJson.scenario_analysis.expected_case ?? ""),
+            worstCase: String(parsedJson.scenario_analysis.worst_case ?? ""),
+            sensitivities: Array.isArray(parsedJson.scenario_analysis.sensitivities)
+              ? parsedJson.scenario_analysis.sensitivities.map((item) => String(item))
+              : [],
+          };
+        }
+        if (parsedJson.go_to_market) {
+          goToMarket = {
+            positioning: parsedJson.go_to_market.positioning
+              ? String(parsedJson.go_to_market.positioning)
+              : undefined,
+            targetSegments: Array.isArray(parsedJson.go_to_market.target_segments)
+              ? parsedJson.go_to_market.target_segments.map((item) => String(item))
+              : [],
+            channels: Array.isArray(parsedJson.go_to_market.channels)
+              ? parsedJson.go_to_market.channels.map((item) => String(item))
+              : [],
+            launchPlan: Array.isArray(parsedJson.go_to_market.launch_plan)
+              ? parsedJson.go_to_market.launch_plan.map((item) => String(item))
+              : [],
+            marketingAssets: Array.isArray(parsedJson.go_to_market.marketing_assets)
+              ? parsedJson.go_to_market.marketing_assets.map((item) => String(item))
+              : [],
+            salesMotion: Array.isArray(parsedJson.go_to_market.sales_motion)
+              ? parsedJson.go_to_market.sales_motion.map((item) => String(item))
+              : [],
+            partnerships: Array.isArray(parsedJson.go_to_market.partnerships)
+              ? parsedJson.go_to_market.partnerships.map((item) => String(item))
+              : [],
+            successMetrics: Array.isArray(parsedJson.go_to_market.success_metrics)
+              ? parsedJson.go_to_market.success_metrics.map((item) => String(item))
+              : [],
+          };
+        }
+        if (parsedJson.pricing_strategy) {
+          pricingStrategy = {
+            model: parsedJson.pricing_strategy.model
+              ? String(parsedJson.pricing_strategy.model)
+              : undefined,
+            tiers: Array.isArray(parsedJson.pricing_strategy.tiers)
+              ? parsedJson.pricing_strategy.tiers.map((item) => String(item))
+              : [],
+            rationale: parsedJson.pricing_strategy.rationale
+              ? String(parsedJson.pricing_strategy.rationale)
+              : undefined,
+            targetMargins: Array.isArray(parsedJson.pricing_strategy.target_margins)
+              ? parsedJson.pricing_strategy.target_margins.map((item) => String(item))
+              : [],
+          };
+        }
+        if (parsedJson.revenue_model) {
+          revenueModel = {
+            streams: Array.isArray(parsedJson.revenue_model.streams)
+              ? parsedJson.revenue_model.streams.map((item) => String(item))
+              : [],
+            unitEconomics: Array.isArray(parsedJson.revenue_model.unit_economics)
+              ? parsedJson.revenue_model.unit_economics.map((item) => String(item))
+              : [],
+            breakEven: parsedJson.revenue_model.break_even
+              ? String(parsedJson.revenue_model.break_even)
+              : undefined,
+          };
+        }
+        if (parsedJson.operations_plan) {
+          operationsPlan = {
+            manufacturing: Array.isArray(parsedJson.operations_plan.manufacturing)
+              ? parsedJson.operations_plan.manufacturing.map((item) => String(item))
+              : [],
+            qa: Array.isArray(parsedJson.operations_plan.qa)
+              ? parsedJson.operations_plan.qa.map((item) => String(item))
+              : [],
+            logistics: Array.isArray(parsedJson.operations_plan.logistics)
+              ? parsedJson.operations_plan.logistics.map((item) => String(item))
+              : [],
+            support: Array.isArray(parsedJson.operations_plan.support)
+              ? parsedJson.operations_plan.support.map((item) => String(item))
+              : [],
+          };
+        }
+        if (Array.isArray(parsedJson.assumption_map)) {
+          assumptionMap = parsedJson.assumption_map
+            .filter((item) => item && item.assumption)
+            .map((item) => ({
+              assumption: String(item.assumption ?? ""),
+              impact: (item.impact ?? "medium") as "low" | "medium" | "high",
+              confidence:
+                typeof item.confidence === "number"
+                  ? Math.max(0, Math.min(100, item.confidence))
+                  : 0,
+              evidenceIds: Array.isArray(item.evidence_ids)
+                ? item.evidence_ids.map((entry) => String(entry))
+                : [],
+              mitigation: item.mitigation ? String(item.mitigation) : undefined,
+            }));
+        }
+        if (parsedJson.ip_strategy) {
+          ipStrategy = {
+            summary: String(parsedJson.ip_strategy.summary ?? ""),
+            claimThemes: Array.isArray(parsedJson.ip_strategy.claim_themes)
+              ? parsedJson.ip_strategy.claim_themes.map((item) => String(item))
+              : [],
+            filingPlan: Array.isArray(parsedJson.ip_strategy.filing_plan)
+              ? parsedJson.ip_strategy.filing_plan.map((item) => String(item))
+              : [],
+            risks: Array.isArray(parsedJson.ip_strategy.risks)
+              ? parsedJson.ip_strategy.risks.map((item) => String(item))
+              : [],
+          };
+        }
+      } catch {
+        steps = [];
+      }
+      if (steps.length === 0) {
+        steps = [
+          "Define success criteria and safety constraints.",
+          "Confirm material availability and supplier lead times.",
+          "Build a low-fidelity prototype for core mechanism validation.",
+          "Run validation tests and parameter sweeps.",
+          "Review compliance requirements and update risk assessment.",
+          "Iterate design and prepare a pilot-scale prototype.",
+        ];
+      }
+      if (timeline.length === 0) {
+        const durations = [2, 3, 4, 5, 6, 8, 8, 10];
+        timeline = steps.slice(0, 8).map((step, index) => ({
+          label: step,
+          durationWeeks: durations[index] ?? 4,
+          critical: index < 3,
+          deliverable: step,
+          dependsOn: index > 0 ? [steps[index - 1]] : [],
+        }));
+      }
+      const materialCount = simulation?.materials?.length ?? 0;
+      const riskCount = report.payload.risks?.length ?? 0;
+      const complexity = 1 + Math.min(4, (materialCount + riskCount) / 4);
+      const base = Math.round(25000 * complexity);
+      if (!budget || typeof budget.low !== "number") {
+        budget = {
+          currency: "USD",
+          low: base,
+          medium: base * 2,
+          high: base * 4,
+          notes: [
+            "Order-of-magnitude estimate only.",
+            "Refine after supplier quotes and pilot testing.",
+          ],
+        };
+      } else {
+        const lowValue =
+          typeof budget.low === "number"
+            ? budget.low
+            : typeof budget.medium === "number"
+              ? Math.round(budget.medium / 2)
+              : typeof budget.high === "number"
+                ? Math.round(budget.high / 4)
+                : base;
+        const mediumValue =
+          typeof budget.medium === "number" ? budget.medium : Math.round(lowValue * 2);
+        const highValue =
+          typeof budget.high === "number" ? budget.high : Math.round(mediumValue * 2);
+        budget = {
+          ...budget,
+          currency: budget.currency ?? "USD",
+          low: lowValue,
+          medium: mediumValue,
+          high: highValue,
+        };
+      }
+      if (compliance.length === 0) {
+        compliance = [
+          "Safety review and hazard analysis.",
+          "Regulatory scan for applicable standards.",
+          "IP and prior art review.",
+          "Supply chain and material compliance checks.",
+          "Environmental impact screening.",
+          "Quality management and documentation plan.",
+        ];
+      }
+      if (riskBurndown.length === 0) {
+        const stages = timeline.length ? timeline : steps.map((step) => ({ label: step }));
+        const start = Math.min(95, Math.max(60, 60 + riskCount * 6));
+        const end = 20;
+        const denom = stages.length > 1 ? stages.length - 1 : 1;
+        riskBurndown = stages.slice(0, 8).map((stage, index) => ({
+          stage: stage.label,
+          riskRemaining: Math.max(
+            10,
+            Math.round(start - ((start - end) * index) / denom)
+          ),
+          note: `After ${stage.label.toLowerCase()}.`,
+        }));
+      }
+      if (supplierScout.length === 0) {
+        const lead = Math.min(12, 3 + materialCount);
+        supplierScout = [
+          {
+            category: "Materials & components",
+            leadTimeWeeks: lead,
+            notes: "Shortlist local distributors and specialty suppliers.",
+          },
+          {
+            category: "Manufacturing & fabrication",
+            leadTimeWeeks: 6,
+            notes: "CNC, additive manufacturing, or contract fabrication partners.",
+          },
+          {
+            category: "Testing & validation labs",
+            leadTimeWeeks: 4,
+            notes: "Bench testing, safety validation, and performance verification.",
+          },
+          {
+            category: "Compliance & certification",
+            leadTimeWeeks: 8,
+            notes: "Regulatory, safety, and documentation review partners.",
+          },
+        ];
+      }
+      const evidenceSnapshots = listEvidenceSnapshots(db, projectId);
+      const latestEvidence = evidenceSnapshots[0];
+      const evidenceScores = latestEvidence?.hits.map((hit) => hit.score ?? 0) ?? [];
+      const evidenceAvgRaw =
+        evidenceScores.length > 0
+          ? evidenceScores.reduce((sum, value) => sum + value, 0) / evidenceScores.length
+          : 0;
+      const evidenceAvg = evidenceAvgRaw <= 1 ? evidenceAvgRaw * 100 : evidenceAvgRaw;
+      const evidenceScore = Math.max(0, Math.min(100, Math.round(evidenceAvg)));
+      const evidenceTier =
+        evidenceScore >= 75 ? "high" : evidenceScore >= 50 ? "medium" : "low";
+      const evidenceCredibility = {
+        score: evidenceScore,
+        tier: evidenceTier as "low" | "medium" | "high",
+        rationale: `${latestEvidence?.hits.length ?? 0} sources, avg relevance ${Math.round(
+          evidenceAvg
+        )}/100.`,
+      };
+
+      const constraintText = (parsed.constraints ?? []).join(" ").toLowerCase();
+      const hasConstraint = parsed.constraints && parsed.constraints.length > 0;
+      const budgetHigh = typeof budget?.high === "number" ? budget.high : base * 4;
+      const constraintGates: {
+        gate: string;
+        status: "pass" | "review" | "risk";
+        note?: string;
+      }[] = [];
+      const pushGate = (
+        gate: string,
+        status: "pass" | "review" | "risk",
+        note?: string
+      ) => {
+        constraintGates.push({ gate, status, note });
+      };
+      if (!hasConstraint) {
+        pushGate("Constraints captured", "review", "No explicit constraints provided.");
+      } else {
+        if (/cost|budget|cheap|low cost|affordable|under \\$/.test(constraintText)) {
+          const status = budgetHigh > 100000 ? "risk" : "review";
+          pushGate("Cost & budget", status, "Confirm budget matches cost constraints.");
+        }
+        if (/size|dimension|compact|portable|lightweight|weight/.test(constraintText)) {
+          pushGate("Size & weight", "review", "Validate form factor against constraints.");
+        }
+        if (/power|battery|energy|watt|kw|voltage/.test(constraintText)) {
+          pushGate("Power availability", "review", "Confirm power budget and efficiency.");
+        }
+        if (/thermal|heat|temperature|cooling/.test(constraintText)) {
+          pushGate("Thermal limits", "review", "Model thermal loads and cooling.");
+        }
+        if (/material|composite|alloy|polymer/.test(constraintText)) {
+          pushGate("Materials availability", "review", "Confirm material sourcing.");
+        }
+        if (/medical|biotech|clinical|regulated|certification|compliance/.test(constraintText)) {
+          pushGate("Regulatory constraints", "risk", "Regulatory pathway likely.");
+        }
+        if (/manufactur|scale|production|factory/.test(constraintText)) {
+          pushGate("Manufacturability", "review", "Assess scale-up readiness.");
+        }
+      }
+      if (constraintGates.length === 0) {
+        pushGate("Core feasibility", "review", "Add explicit constraints to refine gates.");
+      }
+
+      const formatRange = (low: number, high: number) =>
+        `${budget?.currency ?? "USD"} ${Math.round(low).toLocaleString()}-${Math.round(
+          high
+        ).toLocaleString()}`;
+
+      if (!executiveBrief || !executiveBrief.verdictSummary) {
+        const fundingAskLow = budget?.low ?? base;
+        const fundingAskHigh = budget?.high ?? base * 4;
+        const riskMap = (report.payload.risks ?? []).slice(0, 3).map((risk) => ({
+          category: risk,
+          severity: (/regulatory|safety|compliance|legal/i.test(risk)
+            ? "high"
+            : "medium") as "low" | "medium" | "high",
+          note: "Mitigation plan required.",
+        }));
+        executiveBrief = {
+          verdictSummary: report.payload.decision?.rationale ?? report.payload.summary,
+          fundingAsk: {
+            currency: budget?.currency ?? "USD",
+            low: fundingAskLow,
+            high: fundingAskHigh,
+          },
+          riskMap,
+          slideDeck: [
+            {
+              title: "Problem & opportunity",
+              bullets: [
+                report.payload.summary,
+                "Market demand validated through evidence sweep.",
+              ],
+            },
+            {
+              title: "Solution & differentiation",
+              bullets: [
+                simulation?.recommendedPath ?? "Primary feasibility path defined.",
+                "Prototype plan ready for validation.",
+              ],
+            },
+            {
+              title: "Execution plan",
+              bullets: steps.slice(0, 3),
+            },
+          ],
+        };
+      }
+      if (!competitiveIntel) {
+        const evidenceTitles = (latestEvidence?.hits ?? [])
+          .map((hit) => hit.title)
+          .filter(Boolean)
+          .slice(0, 3);
+        competitiveIntel = {
+          players: evidenceTitles.length
+            ? evidenceTitles
+            : ["Category incumbents", "Adjacent solution providers", "Emerging startups"],
+          differentiators: [
+            simulation?.recommendedPath ?? "Novel engineering approach",
+            "Integrated feasibility + prototyping workflow",
+          ],
+          priceBands: [
+            `Prototype: ${formatRange(budget?.low ?? base, budget?.medium ?? base * 2)}`,
+            `Pilot: ${formatRange(budget?.medium ?? base * 2, budget?.high ?? base * 4)}`,
+          ],
+        };
+      }
+      if (hiringPlan.length === 0) {
+        hiringPlan = [
+          {
+            phase: "Discovery & validation",
+            roles: ["Technical lead", "Research analyst"],
+            headcount: 2,
+          },
+          {
+            phase: "Prototype build",
+            roles: ["Product engineer", "Design lead"],
+            headcount: 3,
+          },
+          {
+            phase: "Pilot & compliance",
+            roles: ["QA engineer", "Operations lead"],
+            headcount: 3,
+          },
+        ];
+      }
+      if (budgetBurn.length === 0) {
+        const totalWeeks = timeline.reduce(
+          (sum, item) => sum + (item.durationWeeks ?? 4),
+          0
+        );
+        const months = Math.max(1, totalWeeks / 4);
+        const monthly = Math.round((budget?.medium ?? base * 2) / months);
+        budgetBurn = hiringPlan.map((item) => ({
+          phase: item.phase,
+          monthlyBurn: monthly,
+          notes: "Assumes blended staff + tooling costs.",
+        }));
+      }
+      if (!scenarioAnalysis) {
+        const baseScore = report.payload.scorecard.overall;
+        const bestScore = Math.min(95, baseScore + 15);
+        const worstScore = Math.max(15, baseScore - 25);
+        scenarioAnalysis = {
+          bestCase: `Constraints hold and suppliers align; expected viability ${bestScore}/100.`,
+          expectedCase: `Core feasibility achievable with standard iteration; viability ${baseScore}/100.`,
+          worstCase: `Critical constraints block progress; viability ${worstScore}/100.`,
+          sensitivities: [
+            ...(report.payload.risks ?? []).slice(0, 3),
+            ...(parsed.constraints ?? []).slice(0, 2),
+          ].filter(Boolean),
+        };
+      }
+      if (assumptionMap.length === 0) {
+        const assumptions =
+          report.payload.assumptions?.length ? report.payload.assumptions : parsed.assumptions ?? [];
+        const evidenceHits = report.payload.evidence?.highlights ?? [];
+        assumptionMap = buildAssumptionMapFallback(assumptions, evidenceHits);
+      }
+      if (!ipStrategy) {
+        ipStrategy = {
+          summary:
+            "High-level IP strategy: validate novelty themes and protect core mechanism; not legal advice.",
+          claimThemes: [
+            parsed.title,
+            simulation?.recommendedPath ?? "Core mechanism",
+            "Manufacturing or control differentiation",
+          ].filter(Boolean),
+          filingPlan: [
+            "Document novel technical contributions and experimental results.",
+            "Conduct professional prior art review.",
+            "Draft provisional filing aligned to core differentiators.",
+          ],
+          risks: [
+            "Overlapping prior art in adjacent categories.",
+            "Regulatory or export constraints affecting patent scope.",
+          ],
+        };
+      }
+      if (!goToMarket) {
+        goToMarket = {
+          positioning:
+            simulation?.recommendedPath ??
+            "Differentiated solution grounded in feasibility evidence and rapid prototyping.",
+          targetSegments: parsed.targetUsers?.length
+            ? parsed.targetUsers.slice(0, 5)
+            : ["Early adopters", "Enterprise innovation teams", "Pilot partners"],
+          channels: ["Direct outreach", "Strategic partners", "Industry events"],
+          launchPlan: [
+            "Define pilot cohort and success metrics.",
+            "Deliver demo/prototype to lighthouse customers.",
+            "Collect feedback, iterate, and prepare scaled rollout.",
+          ],
+          marketingAssets: [
+            "Vision deck with feasibility highlights",
+            "Prototype demo video",
+            "Technical one-pager",
+          ],
+          salesMotion: [
+            "Pilot-first engagement with executive sponsor",
+            "Validation-driven upsell to broader deployment",
+          ],
+          partnerships: ["Suppliers", "Compliance advisors", "Channel allies"],
+          successMetrics: [
+            "Pilot conversion rate",
+            "Time-to-validation",
+            "Unit cost reduction vs baseline",
+          ],
+        };
+      }
+      if (!pricingStrategy) {
+        pricingStrategy = {
+          model: "Value-based pricing with pilot milestone gates",
+          tiers: ["Pilot engagement", "Production deployment", "Support & optimization"],
+          rationale: "Align pricing to verified outcomes and validation milestones.",
+          targetMargins: ["Prototype margin 25-35%", "Production margin 45-60%"],
+        };
+      }
+      if (!revenueModel) {
+        revenueModel = {
+          streams: ["Product sales", "Integration services", "Maintenance/support"],
+          unitEconomics: [
+            "Target contribution margin per unit",
+            "Payback period based on pilot conversion",
+          ],
+          breakEven: "Break even after initial pilot conversion and first production batch.",
+        };
+      }
+      if (!operationsPlan) {
+        operationsPlan = {
+          manufacturing: ["Prototype line", "Pilot batch production", "Scale partner onboarding"],
+          qa: ["Validation protocols", "Supplier QA audits", "Field performance tracking"],
+          logistics: ["Component lead-time tracking", "Fulfillment runbook", "Spare parts plan"],
+          support: ["Customer onboarding playbook", "Incident response", "Feedback loop"],
+        };
+      }
+      const updatedPayload = {
+        ...report.payload,
+        generatedAt: new Date().toISOString(),
+        buildPlan: steps,
+        buildTimeline: timeline,
+        buildBudget: budget,
+        complianceChecklist: compliance,
+        riskBurndown,
+        supplierScout,
+        executiveBrief,
+        competitiveIntel,
+        hiringPlan,
+        budgetBurn,
+        scenarioAnalysis,
+        assumptionMap,
+        ipStrategy,
+        goToMarket,
+        pricingStrategy,
+        revenueModel,
+        operationsPlan,
+        constraintGates,
+        evidenceCredibility,
+      };
+      saveReport(db, projectId, jobId, updatedPayload);
+      const existingExperiments = listExperiments(db, projectId, jobId);
+      if (existingExperiments.length === 0) {
+        const seeds = [
+          ...(simulation?.validationPlan ?? []).map((item) => ({
+            title: item,
+            hypothesis: item,
+            approach: "Run controlled validation and document outcomes.",
+          })),
+          ...(simulation?.actionPlan ?? []).map((item) => ({
+            title: item,
+            hypothesis: item,
+            approach: "Execute and capture results in the ledger.",
+          })),
+        ];
+        const uniqueSeeds = Array.from(
+          new Map(seeds.map((item) => [item.title, item])).values()
+        ).slice(0, 10);
+        uniqueSeeds.forEach((seed) => {
+          saveExperiment(db, {
+            id: crypto.randomUUID(),
+            projectId,
+            jobId,
+            title: seed.title,
+            status: "planned",
+            hypothesis: seed.hypothesis,
+            approach: seed.approach,
+          });
+        });
+      }
+      return steps;
+    }
+  );
+
+  ipcMain.handle(
+    "cad:generate-blueprint",
+    async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      return generateBlueprintMedia(projectId, jobId, payload?.label);
+    }
+  );
+
+  const generateBlueprintMedia = async (
+    projectId: string,
+    jobId: string,
+    label?: string
+  ) => {
+    const report =
+      getReportByJob(db, jobId) ??
+      getLatestReport(db, projectId);
+    const parsed = getParsedIdea(db, projectId);
+    const title = report?.payload.summary ?? parsed?.summary ?? "Blueprint";
+    const dims = parseDimensions(projectId);
+    const primitive = inferPrimitive(projectId);
+    const simulation = report?.payload.simulation;
+    const materialHints = simulation?.materials?.map(
+      (item) => `${item.item} (${item.quantity})`
+    );
+    const spec = await generateBlueprintSpecWithAI(projectId, dims, primitive, {
+      summary: report?.payload.summary ?? parsed?.summary,
+      recommendedPath: simulation?.recommendedPath,
+      materials: materialHints,
+    });
+    const fallbackSpec = buildBlueprintSpec({
+      title,
+      dimensions: dims,
+      primitive,
+      callouts: ["Top view", "Side view", "Front view"],
+      notes: ["Verify tolerances before printing."],
+    });
+    const svg = buildBlueprintSvg(spec ?? fallbackSpec);
+    const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
+    const filePath = path.join(ensureMediaDir(), fileName);
+    fs.writeFileSync(filePath, svg, "utf8");
+    return saveReportMedia(db, {
+      projectId,
+      jobId,
+      kind: "image",
+      label: label ?? "Blueprint (SVG)",
+      mime: "image/svg+xml",
+      filePath,
+    });
+  };
+
+  const generateCadPreviewMedia = async (
+    projectId: string,
+    jobId: string,
+    label?: string
+  ) => {
+    const dims = parseDimensions(projectId);
+    const primitive = inferPrimitive(projectId);
+    const exportDir = path.join(app.getPath("userData"), "exports");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const fileName = `preview-${jobId}-${Date.now()}.png`;
+    const filePath = path.join(ensureMediaDir(), fileName);
+    const scadPath = path.join(exportDir, `preview-${jobId}.scad`);
+    const aiScad = await generateScadWithAI(projectId, dims, primitive);
+    const scadBody =
+      aiScad ??
+      (primitive === "cylinder"
+        ? `cylinder(h=${dims.height}, r=${Math.max(10, Math.min(dims.width, dims.depth) / 2)});`
+        : primitive === "sphere"
+          ? `sphere(r=${Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2)});`
+          : primitive === "plate"
+            ? `cube([${dims.width}, ${dims.depth}, ${Math.max(6, Math.round(dims.height * 0.15))}]);`
+            : `cube([${dims.width}, ${dims.depth}, ${dims.height}]);`);
+    fs.writeFileSync(scadPath, scadBody, "utf8");
+
+    const openScadInfo = getOpenScadInfo();
+    if (!openScadInfo.available) {
+      return null;
+    }
+    const render = spawnSync("openscad", [
+      "-o",
+      filePath,
+      "--imgsize",
+      "900,700",
+      "--viewall",
+      scadPath,
+    ]);
+    if (render.status !== 0) {
+      return null;
+    }
+    return saveReportMedia(db, {
+      projectId,
+      jobId,
+      kind: "image",
+      label: label ?? "3D preview",
+      mime: "image/png",
+      filePath,
+    });
+  };
+
+  const isBlueprintLabel = (label: string) =>
+    /blueprint|orthographic|technical|diagram|schematic|wireframe|cad/i.test(label);
+
+  const pickTrellisSource = (
+    projectId: string,
+    mediaId?: string
+  ): ReportMediaRecord | null => {
+    const media = listProjectMedia(db, projectId);
+    if (mediaId) {
+      const match = media.find((item) => item.id === mediaId);
+      if (match) {
+        return match;
+      }
+    }
+    const candidates = media.filter(
+      (item) => item.kind === "image" && !isBlueprintLabel(item.label)
+    );
+    if (candidates.length === 0) {
+      return null;
+    }
+    const preferred =
+      candidates.find((item) => /concept|render|hero|visual/i.test(item.label)) ??
+      candidates[0];
+    return preferred ?? null;
+  };
+
+  const generateTrellisMeshInternal = async (
+    projectId: string,
+    jobId: string,
+    mediaId?: string,
+    label?: string
+  ) => {
+    const config = loadConfig();
+    if (!config.trellisBaseUrl) {
+      throw new Error("Trellis base URL missing. Configure Trellis in settings.");
+    }
+    const source = pickTrellisSource(projectId, mediaId);
+    if (!source) {
+      throw new Error("Concept image not available for Trellis conversion.");
+    }
+    if (!fs.existsSync(source.filePath)) {
+      throw new Error("Concept image file missing on disk.");
+    }
+    const imageBuffer = fs.readFileSync(source.filePath);
+    const requestBody = {
+      imageBase64: imageBuffer.toString("base64"),
+      imageMime: source.mime,
+      output: "obj",
+      mode: config.trellisMode ?? "auto",
+      model: config.trellisModel ?? "microsoft/TRELLIS.2-4B",
+      prompt: getLatestReport(db, projectId)?.payload.summary,
+      hfToken: config.trellisHfToken,
+    };
+    const trellisTimeoutMs =
+      config.trellisMode === "cpu" ? 720000 : config.trellisMode === "gpu" ? 360000 : 480000;
+    const response = await requestWithRetry(
+      `${config.trellisBaseUrl}/convert`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(config.trellisApiKey ? { Authorization: `Bearer ${config.trellisApiKey}` } : {}),
+        },
+        body: JSON.stringify(requestBody),
+      },
+      {
+        timeoutMs: trellisTimeoutMs,
+        retries: 1,
+      }
+    );
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Trellis error: ${response.status} ${text}`);
+    }
+    const data = (await response.json()) as Record<string, unknown>;
+    const meshBase64 =
+      (typeof data.meshBase64 === "string" && data.meshBase64) ||
+      (typeof data.mesh === "string" && data.mesh) ||
+      (typeof data.data === "string" && data.data) ||
+      "";
+    if (!meshBase64) {
+      throw new Error("Trellis response missing mesh payload.");
+    }
+    const meshMime =
+      (typeof data.meshMime === "string" && data.meshMime) ||
+      (typeof data.mime === "string" && data.mime) ||
+      "model/obj";
+    const extension = meshMime.includes("stl")
+      ? "stl"
+      : meshMime.includes("gltf") || meshMime.includes("glb")
+        ? "glb"
+        : "obj";
+    const exportDir = path.join(app.getPath("userData"), "exports", "trellis");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const meshPath = path.join(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
+    fs.writeFileSync(meshPath, Buffer.from(meshBase64, "base64"));
+    const meshRecord = saveReportMedia(db, {
+      projectId,
+      jobId,
+      kind: "model",
+      label: label ?? "Trellis 2 mesh",
+      mime: meshMime,
+      filePath: meshPath,
+    });
+
+    let previewId: string | undefined;
+    const previewBase64 =
+      (typeof data.previewBase64 === "string" && data.previewBase64) ||
+      (typeof data.preview === "string" && data.preview) ||
+      "";
+    if (previewBase64) {
+      const previewMime =
+        (typeof data.previewMime === "string" && data.previewMime) || "image/png";
+      const previewExt = previewMime.includes("jpeg") ? "jpg" : "png";
+      const previewPath = path.join(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
+      fs.writeFileSync(previewPath, Buffer.from(previewBase64, "base64"));
+      const media = saveReportMedia(db, {
+        projectId,
+        jobId,
+        kind: "image",
+        label: label ?? "Trellis 2 preview",
+        mime: previewMime,
+        filePath: previewPath,
+      });
+      previewId = media.id;
+    }
+
+    return { meshPath: meshRecord.filePath, previewId };
+  };
+
+  const generateSimulationInfographicMedia = async (
+    projectId: string,
+    jobId: string,
+    label?: string
+  ) => {
+    const report =
+      getReportByJob(db, jobId) ??
+      getLatestReport(db, projectId);
+    const simulation = report?.payload.simulation;
+    if (!report || !simulation) {
+      throw new Error("Simulation data unavailable for infographic.");
+    }
+    const svg = buildSimulationInfographicSvg({
+      title: report.payload.summary ?? "Simulation",
+      summary: simulation.summary ?? "Simulation summary",
+      confidence: simulation.confidence ?? 0,
+      recommendedPath: simulation.recommendedPath,
+      findings: simulation.findings ?? [],
+      actionPlan: simulation.actionPlan,
+      parameterSweep: simulation.parameterSweep,
+      attempts: simulation.attempts?.map((item) => ({
+        label: item.label,
+        viability: item.viability,
+      })),
+    });
+    const fileName = `simulation-infographic-${jobId}-${Date.now()}.svg`;
+    const filePath = path.join(ensureMediaDir(), fileName);
+    fs.writeFileSync(filePath, svg, "utf8");
+    return saveReportMedia(db, {
+      projectId,
+      jobId,
+      kind: "image",
+      label: label ?? "Simulation infographic",
+      mime: "image/svg+xml",
+      filePath,
+    });
+  };
+
+  ipcMain.handle(
+    "cad:export-stl",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; forceOpenScad?: boolean }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      return exportPrototypeStlInternal(projectId, jobId, Boolean(payload?.forceOpenScad));
+    }
+  );
+
+  const exportPrototypeStlInternal = async (
+    projectId: string,
+    jobId: string,
+    forceOpenScad: boolean
+  ) => {
+    const dims = parseDimensions(projectId);
+    const primitive = inferPrimitive(projectId);
+    const exportDir = path.join(app.getPath("userData"), "exports");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
+    const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
+    const aiScad = await generateScadWithAI(projectId, dims, primitive);
+    const scadBody =
+      aiScad ??
+      (primitive === "cylinder"
+        ? `cylinder(h=${dims.height}, r=${Math.max(10, Math.min(dims.width, dims.depth) / 2)});`
+        : primitive === "sphere"
+          ? `sphere(r=${Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2)});`
+          : primitive === "plate"
+            ? `cube([${dims.width}, ${dims.depth}, ${Math.max(6, Math.round(dims.height * 0.15))}]);`
+            : `cube([${dims.width}, ${dims.depth}, ${dims.height}]);`);
+    fs.writeFileSync(scadPath, scadBody, "utf8");
+
+    const openScadInfo = getOpenScadInfo();
+    if (!openScadInfo.available && forceOpenScad) {
+      throw new Error("OpenSCAD not available. Install it or disable Force OpenSCAD.");
+    }
+    if (openScadInfo.available) {
+      const render = spawnSync("openscad", ["-o", filePath, scadPath]);
+      if (render.status === 0) {
+        return { stlPath: filePath, scadPath, openScad: openScadInfo.version };
+      }
+      if (forceOpenScad) {
+        throw new Error("OpenSCAD render failed. Check your OpenSCAD install.");
+      }
+    }
+
+    const fallbackStl = buildPrimitiveStl(primitive, {
+      width: dims.width,
+      height: dims.height,
+      depth: dims.depth,
+    });
+    fs.writeFileSync(filePath, fallbackStl, "utf8");
+    return { stlPath: filePath, scadPath, openScad: openScadInfo.version ?? "" };
+  };
+
+  ipcMain.handle(
+    "cad:generate-preview",
+    async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      const preview = await generateCadPreviewMedia(projectId, jobId, payload?.label);
+      if (!preview) {
+        throw new Error("3D preview unavailable. Install OpenSCAD to enable preview renders.");
+      }
+      return preview;
+    }
+  );
+
+  ipcMain.handle("cad:check-trellis", async () => {
+    const config = loadConfig();
+    if (!config.trellisBaseUrl) {
+      throw new Error("Trellis base URL missing.");
+    }
+    const endpoints = ["/health", "/status"];
+    let lastMessage = "";
+    for (const endpoint of endpoints) {
+      const response = await requestWithRetry(
+        `${config.trellisBaseUrl}${endpoint}`,
+        {
+          method: "GET",
+          headers: {
+            ...(config.trellisApiKey ? { Authorization: `Bearer ${config.trellisApiKey}` } : {}),
+          },
+        },
+        {
+          timeoutMs: 8000,
+          retries: 0,
+        }
+      );
+      const body = await response.text();
+      if (response.ok) {
+        let message = body || "Trellis online.";
+        try {
+          const parsed = JSON.parse(body) as {
+            trellis_cmd?: boolean;
+            trellis_python?: boolean;
+            status?: string;
+          };
+          if (parsed && typeof parsed === "object") {
+            if (parsed.trellis_cmd === false) {
+              message = "Trellis adapter running (mock mode; set TRELLIS_CMD).";
+            } else if (parsed.trellis_python === false) {
+              message = "Trellis adapter running (Python module missing).";
+            } else if (typeof parsed.status === "string") {
+              message = parsed.status;
+            }
+          }
+        } catch {
+          // Keep text response.
+        }
+        return {
+          ok: true,
+          status: response.status,
+          message,
+        };
+      }
+      lastMessage = `Status ${response.status}: ${body}`;
+    }
+    return { ok: false, message: lastMessage || "Trellis unavailable." };
+  });
+
+  ipcMain.handle("cad:check-trellis-auth", async () => {
+    const config = loadConfig();
+    if (!config.trellisBaseUrl) {
+      throw new Error("Trellis base URL missing.");
+    }
+    if (!config.trellisHfToken) {
+      return { ok: false, message: "Hugging Face token missing." };
+    }
+    const response = await requestWithRetry(
+      `${config.trellisBaseUrl}/auth-check`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(config.trellisApiKey ? { Authorization: `Bearer ${config.trellisApiKey}` } : {}),
+        },
+        body: JSON.stringify({ hfToken: config.trellisHfToken }),
+      },
+      {
+        timeoutMs: 12000,
+        retries: 0,
+      }
+    );
+    const body = await response.text();
+    if (response.ok) {
+      let message = "Token accepted.";
+      let details = "";
+      try {
+        const parsed = JSON.parse(body) as { message?: string; details?: string };
+        if (parsed.message) {
+          message = parsed.message;
+        }
+        if (parsed.details) {
+          details = parsed.details;
+        }
+      } catch {
+        // keep plain text
+      }
+      return { ok: true, status: response.status, message, details };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      message: body || "Token validation failed.",
+    };
+  });
+
+  ipcMain.handle(
+    "cad:generate-trellis",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; mediaId?: string; label?: string }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project and job id are required.");
+      }
+      return generateTrellisMeshInternal(
+        projectId,
+        jobId,
+        payload?.mediaId,
+        payload?.label
+      );
+    }
+  );
+
+  ipcMain.handle("analysis:export-pdf", async (_event, jobId: string) => {
+    if (!jobId) {
+      throw new Error("Job id is required");
+    }
+    const pdfBuffer = await buildJobPdfBuffer(jobId);
+    // Save where people look for documents, under a readable name. Fall back
+    // to the app's own folder if Documents cannot be written.
+    const exportReport = getReportByJob(db, jobId);
+    const title =
+      (exportReport && listProjects(db).find((item) => item.id === exportReport.projectId)?.name) || "";
+    const safeTitle =
+      title
+        .replace(/[^\p{L}\p{N} _-]+/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60) || "Idea";
+    const fileName = `${safeTitle} - feasibility report ${new Date().toISOString().slice(0, 10)}.pdf`;
+    const candidates = [
+      path.join(app.getPath("documents"), "FeasibilityAI"),
+      path.join(app.getPath("userData"), "exports"),
+    ];
+    let lastError: unknown;
+    for (const exportDir of candidates) {
+      try {
+        fs.mkdirSync(exportDir, { recursive: true });
+        const filePath = path.join(exportDir, fileName);
+        fs.writeFileSync(filePath, pdfBuffer);
+        return filePath;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("The PDF could not be saved.");
+  });
+
+  // Reveal an exported file in the system file manager. Limited to the two
+  // folders this app writes exports to.
+  ipcMain.handle("shell:show-export", (_event, filePath: string) => {
+    if (typeof filePath !== "string" || !filePath) return false;
+    const resolved = path.resolve(filePath);
+    const roots = [
+      path.join(app.getPath("documents"), "FeasibilityAI"),
+      path.join(app.getPath("userData"), "exports"),
+    ];
+    const inside = roots.some((root) => {
+      const relative = path.relative(path.resolve(root), resolved);
+      return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+    });
+    if (!inside || !fs.existsSync(resolved)) return false;
+    shell.showItemInFolder(resolved);
+    return true;
+  });
+
+  ipcMain.handle("report:export-exec-pdf", async (_event, jobId: string) => {
+    if (!jobId) {
+      throw new Error("Job id is required");
+    }
+    const exportDir = path.join(app.getPath("userData"), "exports", "executive");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const filePath = path.join(exportDir, `executive-${jobId}.pdf`);
+    const pdfBuffer = await buildExecutivePdfBuffer(jobId);
+    fs.writeFileSync(filePath, pdfBuffer);
+    return filePath;
+  });
+
+  ipcMain.handle("report:export-exec-reel", async (_event, jobId: string) => {
+    if (!jobId) {
+      throw new Error("Job id is required");
+    }
+    const report = getReportByJob(db, jobId);
+    if (!report) {
+      throw new Error("Report not found");
+    }
+    const exportDir = path.join(app.getPath("userData"), "exports", "executive-reel");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const baseName = `exec-reel-${report.projectId}-${jobId.slice(0, 6)}-${timestamp}`;
+    const zipPath = path.join(exportDir, `${baseName}.zip`);
+    const zipWriter = createZipWriter();
+    const pdfBuffer = await buildExecutivePdfBuffer(jobId);
+    zipWriter.addFile("executive-brief.pdf", pdfBuffer);
+    const media = listReportMedia(db, jobId);
+    const infographic = media.find((item) => /infographic/i.test(item.label));
+    if (infographic && fs.existsSync(infographic.filePath)) {
+      const ext = path.extname(infographic.filePath) || ".png";
+      const data = fs.readFileSync(infographic.filePath);
+      zipWriter.addFile(`assets/simulation-infographic${ext}`, data);
+    }
+    const manifest = JSON.stringify(
+      {
+        projectId: report.projectId,
+        jobId,
+        generatedAt: new Date().toISOString(),
+        includes: {
+          executivePdf: true,
+          simulationInfographic: Boolean(infographic && fs.existsSync(infographic.filePath)),
+        },
+      },
+      null,
+      2
+    );
+    zipWriter.addFile("manifest.json", Buffer.from(manifest, "utf8"));
+    fs.writeFileSync(zipPath, zipWriter.toBuffer());
+    return zipPath;
+  });
+
+  ipcMain.handle(
+    "roadmap:generate-sop",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; label: string; summary?: string; deliverable?: string }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      const label = payload?.label ?? "";
+      if (!projectId || !jobId || !label) {
+        throw new Error("Project, job id, and label are required.");
+      }
+      const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+      const parsed = getParsedIdea(db, projectId);
+      if (!report || !parsed) {
+        throw new Error("Report or parsed idea missing.");
+      }
+      const config = loadConfig();
+      const llm = resolveLlm(config, { model: config.simulationModel });
+      if (!llm || config.useMockAgents) {
+        throw new Error("This tool needs a connected AI. Connect one in Settings, then try again.");
+      }
+      assertFollowUpAiAllowed(config);
+      const client = createLLMClient({
+        provider: llm.provider,
+        apiKey: llm.apiKey,
+        model: llm.model,
+        baseUrl: llm.baseUrl,
+      });
+      const simulation = report.payload.simulation;
+      const materialText = simulation?.materials?.map(
+        (item) => `${item.item} (${item.quantity})`
+      );
+      const prompt = `You are generating a practical SOP for a business team to deliver a product milestone. Return JSON only:
+{
+  "steps": string[],
+  "deliverables": string[],
+  "tools": string[],
+  "market_actions": string[],
+  "qa_checks": string[]
+}
+Keep it actionable but safe: no dangerous instructions, no chemical/medical procedures, no weapons, no formulas. Focus on planning, procurement, validation, documentation, and go-to-market preparation.
+Include business actions that help sell the product (pricing, channels, messaging, pilots, sales).
+
+Idea: ${parsed.title}
+Summary: ${report.payload.summary}
+Milestone: ${label}
+Milestone summary: ${payload.summary ?? ""}
+Deliverable: ${payload.deliverable ?? ""}
+Constraints: ${(parsed.constraints ?? []).join(", ") || "none"}
+Materials: ${materialText?.join(", ") || "TBD"}
+Recommended path: ${simulation?.recommendedPath ?? "N/A"}`;
+      const response = await client.chat([
+        { role: "system", content: "Return JSON only." },
+        { role: "user", content: prompt },
+      ]);
+      let sopResult = {
+        steps: [
+          "Define success criteria and acceptance tests.",
+          "Assign owners, budget, and timeline.",
+          "Procure required materials and tooling.",
+          "Validate outputs and document results.",
+          "Prepare a customer-facing summary for stakeholders.",
+        ],
+        deliverables: ["Milestone report", "Decision memo"],
+        tools: ["Issue tracker", "Shared documentation", "Prototype build log"],
+        marketActions: ["Clarify ICP and value proposition", "Draft launch messaging"],
+        qaChecks: ["Risk review", "Compliance checklist update"],
+      };
+      try {
+        const parsedJson = JSON.parse(response) as {
+          steps?: string[];
+          deliverables?: string[];
+          tools?: string[];
+          market_actions?: string[];
+          qa_checks?: string[];
+        };
+        sopResult = {
+          steps: Array.isArray(parsedJson.steps) ? parsedJson.steps.map(String) : [],
+          deliverables: Array.isArray(parsedJson.deliverables)
+            ? parsedJson.deliverables.map(String)
+            : [],
+          tools: Array.isArray(parsedJson.tools) ? parsedJson.tools.map(String) : [],
+          marketActions: Array.isArray(parsedJson.market_actions)
+            ? parsedJson.market_actions.map(String)
+            : [],
+          qaChecks: Array.isArray(parsedJson.qa_checks) ? parsedJson.qa_checks.map(String) : [],
+        };
+      } catch {
+        // fall back to defaults above
+      }
+      const updatedPayload = {
+        ...report.payload,
+        generatedAt: new Date().toISOString(),
+        roadmapSops: {
+          ...(report.payload.roadmapSops ?? {}),
+          [label]: sopResult,
+        },
+      };
+      saveReport(db, projectId, jobId, updatedPayload);
+      return sopResult;
+    }
+  );
+
+  ipcMain.handle(
+    "report:generate-assumption-map",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project id and job id are required.");
+      }
+      const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+      const parsed = getParsedIdea(db, projectId);
+      if (!report || !parsed) {
+        throw new Error("Report or parsed idea missing.");
+      }
+      const assumptions =
+        report.payload.assumptions?.length ? report.payload.assumptions : parsed.assumptions ?? [];
+      const evidenceHits = report.payload.evidence?.highlights ?? [];
+      let assumptionMap: AssumptionMapEntry[] = buildAssumptionMapFallback(
+        assumptions,
+        evidenceHits
+      );
+      const config = loadConfig();
+      const llm = resolveLlm(config);
+      if (llm && !config.useMockAgents && !freeAiExhausted(config)) {
+        try {
+          const client = createLLMClient({
+            provider: llm.provider,
+            apiKey: llm.apiKey,
+            model: llm.model,
+            baseUrl: llm.baseUrl,
+          });
+          const evidenceList = evidenceHits
+            .slice(0, 8)
+            .map((hit) => `${hit.id}: ${hit.title}`)
+            .join("\n");
+          const prompt = `Return JSON only: [{"assumption": string, "impact": "low|medium|high", "confidence": number, "evidence_ids": string[], "mitigation": string}]
+Assumptions:
+${assumptions.slice(0, 6).join("\n")}
+Evidence (id: title):
+${evidenceList || "No evidence"}\n`;
+          const response = await client.chat([
+            { role: "system", content: "Return JSON only." },
+            { role: "user", content: prompt },
+          ]);
+          const parsedJson = JSON.parse(response) as {
+            assumption?: string;
+            impact?: "low" | "medium" | "high";
+            confidence?: number;
+            evidence_ids?: string[];
+            mitigation?: string;
+          }[];
+          if (Array.isArray(parsedJson) && parsedJson.length) {
+            assumptionMap = parsedJson
+              .filter((item) => item && item.assumption)
+              .map((item) => ({
+                assumption: String(item.assumption ?? ""),
+                impact: (item.impact ?? "medium") as "low" | "medium" | "high",
+                confidence:
+                  typeof item.confidence === "number"
+                    ? Math.max(0, Math.min(100, item.confidence))
+                    : 0,
+                evidenceIds: Array.isArray(item.evidence_ids)
+                  ? item.evidence_ids.map((entry) => String(entry))
+                  : [],
+                mitigation: item.mitigation ? String(item.mitigation) : undefined,
+              }));
+          }
+        } catch {
+          // fall back to heuristic map
+        }
+      }
+      const updatedPayload = {
+        ...report.payload,
+        generatedAt: new Date().toISOString(),
+        assumptionMap,
+      };
+      saveReport(db, projectId, jobId, updatedPayload);
+      return assumptionMap;
+    }
+  );
+
+  ipcMain.handle(
+    "experiments:list",
+    async (_event, payload: { projectId: string; jobId?: string }) => {
+      const projectId = payload?.projectId ?? "";
+      if (!projectId) {
+        throw new Error("Project id is required.");
+      }
+      return listExperiments(db, projectId, payload?.jobId);
+    }
+  );
+
+  ipcMain.handle(
+    "experiments:save",
+    async (
+      _event,
+      payload: {
+        id: string;
+        projectId: string;
+        jobId: string;
+        title: string;
+        status: "planned" | "running" | "passed" | "failed";
+        hypothesis?: string;
+        approach?: string;
+        successCriteria?: string;
+        costEstimate?: number;
+        outcome?: string;
+        impact?: string;
+        notes?: string;
+      }
+    ) => {
+      if (!payload?.projectId || !payload?.jobId || !payload?.id) {
+        throw new Error("Project id, job id, and experiment id are required.");
+      }
+      return saveExperiment(db, {
+        id: payload.id,
+        projectId: payload.projectId,
+        jobId: payload.jobId,
+        title: payload.title,
+        status: payload.status,
+        hypothesis: payload.hypothesis,
+        approach: payload.approach,
+        successCriteria: payload.successCriteria,
+        costEstimate: payload.costEstimate,
+        outcome: payload.outcome,
+        impact: payload.impact,
+        notes: payload.notes,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "decisions:list",
+    async (_event, payload: { projectId: string; jobId?: string }) => {
+      const projectId = payload?.projectId ?? "";
+      if (!projectId) {
+        throw new Error("Project id is required.");
+      }
+      return listDecisionLog(db, projectId, payload?.jobId);
+    }
+  );
+
+  ipcMain.handle(
+    "decisions:add",
+    async (
+      _event,
+      payload: {
+        projectId: string;
+        jobId: string;
+        decision: string;
+        owner?: string;
+        status?: "approved" | "hold" | "rejected" | "needs-review";
+        rationale?: string;
+      }
+    ) => {
+      if (!payload?.projectId || !payload?.jobId || !payload?.decision) {
+        throw new Error("Project id, job id, and decision are required.");
+      }
+      return addDecisionLogEntry(db, {
+        projectId: payload.projectId,
+        jobId: payload.jobId,
+        decision: payload.decision,
+        owner: payload.owner,
+        status: payload.status,
+        rationale: payload.rationale,
+      });
+    }
+  );
+
+  ipcMain.handle("report:export-pitch-pack", async (_event, jobId: string) => {
+    if (!jobId) {
+      throw new Error("Job id is required");
+    }
+    const exportDir = path.join(app.getPath("userData"), "exports", "pitch-pack");
+    fs.mkdirSync(exportDir, { recursive: true });
+    const filePath = path.join(exportDir, `pitch-pack-${jobId}.pdf`);
+    const pdfBuffer = await buildPitchPackPdfBuffer(jobId);
+    fs.writeFileSync(filePath, pdfBuffer);
+    return filePath;
+  });
+
+  ipcMain.handle(
+    "report:export-compliance-pack",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project id and job id are required.");
+      }
+      return exportCompliancePackInternal(projectId, jobId);
+    }
+  );
+
+  ipcMain.handle(
+    "report:export-rfq-pack",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; costOverrides?: Record<string, number> }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project id and job id are required.");
+      }
+      return exportRfqPackInternal(projectId, jobId, payload.costOverrides);
+    }
+  );
+
+  ipcMain.handle(
+    "report:export-bundle",
+    async (
+      _event,
+      payload: {
+        projectId: string;
+        jobId: string;
+        format?: "zip" | "folder";
+        destination?: string;
+        includePdf?: boolean;
+      }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      if (!projectId || !jobId) {
+        throw new Error("Project id and job id are required.");
+      }
+      return exportReportBundleInternal(db, {
+        projectId,
+        jobId,
+        format: payload.format,
+        destination: payload.destination,
+        includePdf: payload.includePdf,
+      });
+    }
+  );
+
+  ipcMain.handle(
+    "analysis:start",
+    async (
+      _event,
+      payload: string | { projectId: string; forceReparse?: boolean }
+    ) => {
+      const projectId =
+        typeof payload === "string" ? payload : payload?.projectId ?? "";
+      const forceReparse = Boolean(
+        typeof payload === "object" && payload?.forceReparse
+      );
+      if (!projectId) {
+        throw new Error("Project id is required");
+      }
+
+      const settings = getProjectSettings(db, projectId);
+      if (!settings.disclaimerAcceptedAt) {
+        throw new Error("Disclaimers must be accepted before analysis.");
+      }
+
+      const currentConfig = loadConfig();
+      if (!currentConfig.useMockAgents && !resolveLlm(currentConfig)) {
+        throw new Error(
+          "No AI is connected. Connect one in Settings, or switch to demo mode to see sample results."
+        );
+      }
+      // A run is "real" only when it will actually use the AI provider. Demo mode
+      // and the offline fallback (no provider configured) are never limited or counted.
+      const isRealAnalysis =
+        !currentConfig.useMockAgents && Boolean(resolveLlm(currentConfig));
+      const gate = checkAnalysisAllowed({
+        status: getLicenseStatus(currentConfig),
+        isMock: !isRealAnalysis,
+        realAnalysesInFlight: realAnalysesInFlight.size,
+      });
+      if (gate.allowed === false) {
+        throw new Error(gate.message);
+      }
+      const autoExport = Boolean(currentConfig.autoExportOnComplete);
+      const job = createJob(db, projectId, runAnalysisPipeline.stages);
+      const controller = new AbortController();
+      activeJobs.set(job.id, { cancelled: false, controller });
+      if (isRealAnalysis) realAnalysesInFlight.add(job.id);
+      const emitStatus = (payload: AnalysisStatusPayload) => {
+        emitAnalysisStatus(payload);
+      };
+
+      void runAnalysisPipeline
+        .execute({
+          jobId: job.id,
+          projectId,
+          forceReparse,
+          emitStatus,
+          appendJobLog: (entry: JobLogEntry) => appendJobLog(db, job.id, entry),
+          updateJobStage: (stageId: string, status: string) =>
+            updateJobStage(db, job.id, stageId, status),
+          completeJob: (status: string) => {
+            const completed = completeJob(db, job.id, status);
+            // Count free-tier usage exactly once, only for a real analysis that
+            // finished successfully (failed and cancelled jobs are free).
+            if (isRealAnalysis && status === "completed") {
+              recordRealAnalysisCompleted(db, job.id);
+            }
+            return completed;
+          },
+          recordRun: (status: string) => recordRun(db, projectId, status),
+          loadDraft: () => getDraft(db, projectId),
+          loadParsedIdea: () => {
+            const parsed = getParsedIdea(db, projectId);
+            if (!parsed) {
+              return null;
+            }
+            const {
+              title,
+              summary,
+              constraints,
+              assumptions,
+              targetUsers,
+              environment,
+              risks,
+            } = parsed;
+            return {
+              title,
+              summary,
+              constraints,
+              assumptions,
+              targetUsers,
+              environment,
+              risks,
+            };
+          },
+          persistParsedIdea: (input: ParsedIdeaInput) => {
+            saveParsedIdea(db, projectId, input);
+            return input;
+          },
+          saveEvidence: (payload: unknown) => {
+            saveEvidence(db, projectId, payload);
+          },
+          saveReport: (payload) => {
+            saveReport(db, projectId, job.id, payload);
+          },
+          exportReportBundle: autoExport
+            ? async (jobIdToExport: string) => {
+                const isHeadless =
+                  process.env.FEASIBILITY_HEADLESS === "1" ||
+                  app.commandLine.hasSwitch("headless");
+                const includePdf = currentConfig.autoExportSkipPdfWhenHeadless
+                  ? !isHeadless
+                  : true;
+                const result = await exportReportBundleInternal(db, {
+                  projectId,
+                  jobId: jobIdToExport,
+                  format: currentConfig.autoExportFormat ?? "zip",
+                  includePdf,
+                });
+                return result.bundlePath;
+              }
+            : undefined,
+          getPatentCache: (query: string) => getPatentCache(db, query),
+          savePatentCache: (query: string, hits: EvidenceHit[]) =>
+            savePatentCache(db, query, hits),
+          listSimulationAttempts: () => listSimulationAttempts(db, projectId),
+          saveSimulationAttempts: (attempts) =>
+            saveSimulationAttempts(db, projectId, attempts),
+          generateReportImage: currentConfig.useMockAgents || forceReparse
+            ? undefined
+            : async (prompt?: string, label?: string) => {
+                await generateReportImageInternal(db, {
+                  projectId,
+                  jobId: job.id,
+                  prompt,
+                  label,
+                }, { signal: controller.signal });
+              },
+          isCancelled: () => activeJobs.get(job.id)?.cancelled ?? false,
+          abortSignal: controller.signal,
+        })
+        .finally(() => {
+          activeJobs.delete(job.id);
+          realAnalysesInFlight.delete(job.id);
+        });
+
+      return job;
+    }
+  );
+
+  ipcMain.handle("simulation:run", async (_event, payload: { projectId: string }) => {
+    const projectId = payload?.projectId ?? "";
+    if (!projectId) {
+      throw new Error("Project id is required");
+    }
+    const settings = getProjectSettings(db, projectId);
+    if (!settings.disclaimerAcceptedAt) {
+      throw new Error("Disclaimers must be accepted before simulation.");
+    }
+    const parsed = loadParsedIdeaInput(projectId);
+    if (!parsed) {
+      throw new Error("Parsed idea missing. Run the idea wizard first.");
+    }
+
+    const currentConfig = loadConfig();
+    assertFollowUpAiAllowed(currentConfig);
+    const externalProvider = resolveExternalProvider(currentConfig);
+    const job = createJob(db, projectId, ["simulation"]);
+    const controller = new AbortController();
+    activeJobs.set(job.id, { cancelled: false, controller });
+
+    const emitStatus = (payload: AnalysisStatusPayload) => {
+      emitAnalysisStatus(payload);
+    };
+
+    const startLog = createLog("simulation", "running", "Simulation started");
+    appendJobLog(db, job.id, startLog);
+    updateJobStage(db, job.id, "simulation", "running");
+    emitStatus({
+      jobId: job.id,
+      projectId,
+      jobStatus: "running",
+      stages: { simulation: "running" },
+      log: startLog,
+    });
+
+    const run = async () => {
+      try {
+        const priorAttempts = listSimulationAttempts(db, projectId);
+        const result = await runSimulation(
+          parsed,
+          {
+            llmProvider: currentConfig.llmProvider,
+            meridianBaseUrl: currentConfig.meridianBaseUrl,
+            meridianModel: currentConfig.meridianModel,
+            anthropicApiKey: currentConfig.anthropicApiKey,
+            anthropicModel: currentConfig.anthropicModel,
+            openaiApiKey: currentConfig.openaiApiKey,
+            openaiModel: currentConfig.openaiModel,
+            codexModel: currentConfig.codexModel,
+            omnirouteBaseUrl: currentConfig.omnirouteBaseUrl,
+            omnirouteModel: currentConfig.omnirouteModel,
+            useMockAgents: currentConfig.useMockAgents,
+            simulationEngine: currentConfig.simulationEngine,
+            simulationBaseUrl: externalProvider?.baseUrl ?? currentConfig.simulationBaseUrl,
+            simulationApiKey: externalProvider?.apiKey ?? currentConfig.simulationApiKey,
+            simulationModel: currentConfig.simulationModel,
+            simulationSearchMode: currentConfig.simulationSearchMode,
+            simulationTimeBudgetMinutes: currentConfig.simulationTimeBudgetMinutes,
+            simulationViabilityThreshold: currentConfig.simulationViabilityThreshold,
+            simulationTimeoutMs: currentConfig.simulationTimeoutMs,
+            simulationProfile: currentConfig.simulationProfile,
+            simulationGuaranteeMode: currentConfig.simulationGuaranteeMode,
+            simulationAllowFallbackModel: currentConfig.simulationAllowFallbackModel,
+            simulationParameterFocus: currentConfig.simulationParameterFocus,
+            simulationParameterRanges: currentConfig.simulationParameterRanges,
+          },
+          {
+            signal: controller.signal,
+            onAttempt: (message: string) => {
+              const log = createLog("simulation", "running", message);
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            },
+            attempts: 3,
+            previousAttempts: priorAttempts,
+          }
+        );
+
+        if (result.simulation.attempts?.length) {
+          saveSimulationAttempts(db, projectId, result.simulation.attempts);
+        }
+
+        let cadSummaryResult: Awaited<ReturnType<typeof buildCadSummary>> | null = null;
+        try {
+          cadSummaryResult = await buildCadSummary(parsed, { signal: controller.signal });
+        } catch {
+          cadSummaryResult = null;
+        }
+        const latestReport = getLatestReport(db, projectId);
+        const now = new Date().toISOString();
+        const reportPayload = latestReport
+          ? {
+              ...latestReport.payload,
+              generatedAt: now,
+              simulation: result.simulation,
+              cad: cadSummaryResult?.cadSummary ?? latestReport.payload.cad,
+            }
+          : {
+              reportVersion: 1 as const,
+              generatedAt: now,
+              summary: parsed.summary || parsed.title,
+              scorecard: {
+                overall: 0,
+                technicalPlausibility: 0,
+                noveltyRisk: 0,
+                complexity: 0,
+                costRealism: 0,
+                assumptionImpact: 0,
+                rationale: {
+                  note: "Simulation-only run. Full scoring not generated.",
+                },
+              },
+              assumptions: parsed.assumptions ?? [],
+              risks: parsed.risks ?? [],
+              evidence: {
+                count: 0,
+                highlights: [],
+              },
+              prototypePlan: [],
+              simulation: result.simulation,
+              cad: cadSummaryResult?.cadSummary,
+            };
+
+        saveReport(db, projectId, job.id, reportPayload);
+
+        const ensureSimulationArtifacts = async () => {
+          const mediaItems = listReportMedia(db, job.id);
+          const hasBlueprint = mediaItems.some((item) => /blueprint/i.test(item.label));
+          const hasPreview = mediaItems.some((item) => /3d preview/i.test(item.label));
+          const hasInfographic = mediaItems.some((item) =>
+            /simulation infographic/i.test(item.label)
+          );
+
+          if (!hasBlueprint) {
+            try {
+              await generateBlueprintMedia(projectId, job.id, "Simulation blueprint");
+              const log = createLog("simulation", "completed", "Blueprint generated.");
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : "Blueprint generation failed.";
+              const log = createLog("simulation", "completed", message);
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            }
+          }
+
+          if (!hasPreview) {
+            try {
+              const preview = await generateCadPreviewMedia(
+                projectId,
+                job.id,
+                "3D preview"
+              );
+              if (preview) {
+                const log = createLog("simulation", "completed", "3D preview generated.");
+                const jobUpdate = appendJobLog(db, job.id, log);
+                emitStatus({
+                  jobId: jobUpdate.id,
+                  projectId,
+                  jobStatus: jobUpdate.status,
+                  stages: jobUpdate.stages,
+                  log,
+                });
+              }
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : "3D preview generation failed.";
+              const log = createLog("simulation", "completed", message);
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            }
+          }
+
+          if (!hasInfographic) {
+            try {
+              await generateSimulationInfographicMedia(
+                projectId,
+                job.id,
+                "Simulation infographic"
+              );
+              const log = createLog("simulation", "completed", "Simulation infographic generated.");
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            } catch (error) {
+              const message =
+                error instanceof Error ? error.message : "Infographic generation failed.";
+              const log = createLog("simulation", "completed", message);
+              const jobUpdate = appendJobLog(db, job.id, log);
+              emitStatus({
+                jobId: jobUpdate.id,
+                projectId,
+                jobStatus: jobUpdate.status,
+                stages: jobUpdate.stages,
+                log,
+              });
+            }
+          }
+
+          try {
+            await exportPrototypeStlInternal(projectId, job.id, false);
+            const log = createLog("simulation", "completed", "Prototype STL exported.");
+            const jobUpdate = appendJobLog(db, job.id, log);
+            emitStatus({
+              jobId: jobUpdate.id,
+              projectId,
+              jobStatus: jobUpdate.status,
+              stages: jobUpdate.stages,
+              log,
+            });
+          } catch {
+            // STL export is optional; ignore failures to keep simulation results.
+          }
+        };
+
+        updateJobStage(db, job.id, "simulation", "completed");
+        const doneLog = createLog(
+          "simulation",
+          "completed",
+          result.message || "Simulation completed."
+        );
+        const doneJob = appendJobLog(db, job.id, doneLog);
+        const completedJob = completeJob(db, job.id, "completed");
+        recordRun(db, projectId, "completed");
+        emitStatus({
+          jobId: completedJob.id,
+          projectId,
+          jobStatus: completedJob.status,
+          stages: doneJob.stages,
+          log: doneLog,
+        });
+
+        await ensureSimulationArtifacts();
+      } catch (error) {
+        if (controller.signal.aborted) {
+          updateJobStage(db, job.id, "simulation", "cancelled");
+          const cancelLog = createLog("simulation", "cancelled", "Simulation cancelled.");
+          const cancelJob = appendJobLog(db, job.id, cancelLog);
+          const cancelledJob = completeJob(db, job.id, "cancelled");
+          recordRun(db, projectId, "cancelled");
+          emitStatus({
+            jobId: cancelledJob.id,
+            projectId,
+            jobStatus: cancelledJob.status,
+            stages: cancelJob.stages,
+            log: cancelLog,
+          });
+        } else {
+          const message = error instanceof Error ? error.message : "Unknown error";
+          updateJobStage(db, job.id, "simulation", "failed");
+          const failLog = createLog(
+            "simulation",
+            "failed",
+            `Simulation failed: ${message}`
+          );
+          const failJob = appendJobLog(db, job.id, failLog);
+          const failedJob = completeJob(db, job.id, "failed");
+          recordRun(db, projectId, "failed");
+          emitStatus({
+            jobId: failedJob.id,
+            projectId,
+            jobStatus: failedJob.status,
+            stages: failJob.stages,
+            log: failLog,
+          });
+        }
+      } finally {
+        activeJobs.delete(job.id);
+      }
+    };
+
+    void run();
+    return job;
+  });
+};

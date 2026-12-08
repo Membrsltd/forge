@@ -1,0 +1,786 @@
+import type {
+  DraftRecord,
+  EvidenceHit,
+  JobLogEntry,
+  JobRecord,
+  ParsedIdeaInput,
+  ReportPayload,
+  ReportScorecard,
+  SimulationSummary,
+} from "./db.js";
+import { createAnalysisAgents } from "./analysis-agents.js";
+import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
+
+export type AnalysisStage = {
+  id: string;
+  label: string;
+};
+
+export type AnalysisStatusPayload = {
+  jobId: string;
+  projectId: string;
+  jobStatus: string;
+  stages: Record<string, string>;
+  log?: JobLogEntry;
+};
+
+type StageResult = {
+  message: string;
+  parsedIdea?: ParsedIdeaInput;
+  evidenceHits?: EvidenceHit[];
+  simulation?: SimulationSummary;
+  cadSummary?: ReportPayload["cad"];
+  technicalAnalysis?: TechnicalAnalysis;
+  noveltyAnalysis?: NoveltyAnalysis;
+  agentScorecard?: AgentScorecard;
+  agentPrototypePlan?: string[];
+};
+
+type StageContext = {
+  projectId: string;
+  draft: DraftRecord | null;
+  parsedIdea: ParsedIdeaInput | null;
+  evidenceHits: EvidenceHit[];
+  simulation: SimulationSummary | null;
+  cadSummary: ReportPayload["cad"] | null;
+  technicalAnalysis: TechnicalAnalysis | null;
+  noveltyAnalysis: NoveltyAnalysis | null;
+  agentScorecard: AgentScorecard | null;
+  agentPrototypePlan: string[] | null;
+  analysisMode?: "ai" | "demo" | "offline";
+};
+
+const asStringList = (value: unknown, limit = 8) =>
+  Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim())
+        .slice(0, limit)
+    : [];
+
+const boundScore = (value: unknown) => Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+
+/** Model output is untrusted JSON; keep only well-formed fields. */
+const sanitizeTechnical = (analysis: TechnicalAnalysis | null): ReportPayload["technical"] => {
+  if (!analysis || typeof analysis !== "object") return undefined;
+  return {
+    feasibilityScore: boundScore(analysis.feasibilityScore),
+    trlLevel: Math.min(9, Math.max(1, Math.round(Number(analysis.trlLevel) || 1))),
+    keySubproblems: asStringList(analysis.keySubproblems),
+    engineeringRisks: asStringList(analysis.engineeringRisks),
+    rationale: typeof analysis.rationale === "string" ? analysis.rationale.trim() : "",
+  };
+};
+
+const sanitizeNovelty = (analysis: NoveltyAnalysis | null): ReportPayload["novelty"] => {
+  if (!analysis || typeof analysis !== "object") return undefined;
+  const fto = analysis.ftoStatus;
+  const conflicts = Array.isArray(analysis.conflictsFound) ? analysis.conflictsFound : [];
+  return {
+    noveltyScore: boundScore(analysis.noveltyScore),
+    ftoStatus: fto === "clear" || fto === "blocked" ? fto : "caution",
+    differentiators: asStringList(analysis.differentiators),
+    conflictsFound: conflicts
+      .filter((item) => item && typeof item === "object" && typeof item.title === "string")
+      .slice(0, 8)
+      .map((item) => ({
+        title: item.title.trim(),
+        overlapLevel:
+          item.overlapLevel === "high" || item.overlapLevel === "medium" ? item.overlapLevel : "low",
+        note: typeof item.note === "string" ? item.note.trim() : "",
+      })),
+    rationale: typeof analysis.rationale === "string" ? analysis.rationale.trim() : "",
+  };
+};
+
+/** Engineering risks from the AI first, then anything flagged from the brief, without duplicates. */
+export const mergeRisks = (engineeringRisks: string[], briefRisks: string[]) => {
+  const seen = new Set<string>();
+  return [...engineeringRisks, ...briefRisks].filter((risk) => {
+    const key = risk.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+type PipelineExecution = {
+  jobId: string;
+  projectId: string;
+  forceReparse?: boolean;
+  emitStatus: (payload: AnalysisStatusPayload) => void;
+  appendJobLog: (entry: JobLogEntry) => JobRecord;
+  updateJobStage: (stageId: string, status: string) => JobRecord;
+  completeJob: (status: string) => JobRecord;
+  recordRun: (status: string) => void;
+  loadDraft: () => DraftRecord | null;
+  loadParsedIdea: () => ParsedIdeaInput | null;
+  persistParsedIdea: (input: ParsedIdeaInput) => ParsedIdeaInput;
+  saveEvidence: (payload: unknown) => void;
+  saveReport: (payload: ReportPayload) => void;
+  exportReportBundle?: (jobId: string) => Promise<string | void>;
+  getPatentCache?: (query: string) => EvidenceHit[] | null;
+  savePatentCache?: (query: string, hits: EvidenceHit[]) => void;
+  listSimulationAttempts?: () => {
+    label: string;
+    hypothesis: string;
+    approach: string;
+    viability: number;
+    blockers: string[];
+    nextSteps: string[];
+    signature: string;
+  }[];
+  saveSimulationAttempts?: (
+    attempts: {
+      label: string;
+      hypothesis: string;
+      approach: string;
+      viability: number;
+      blockers: string[];
+      nextSteps: string[];
+    }[]
+  ) => void;
+  generateReportImage?: (prompt?: string, label?: string) => Promise<void>;
+  isCancelled?: () => boolean;
+  abortSignal?: AbortSignal;
+};
+
+class CancelledError extends Error {
+  constructor() {
+    super("Analysis cancelled");
+    this.name = "CancelledError";
+  }
+}
+
+const isAbortError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const name = "name" in error ? String((error as { name?: unknown }).name) : "";
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message) : "";
+  return name === "AbortError" || message.includes("aborted");
+};
+
+const stages: AnalysisStage[] = [
+  { id: "parse", label: "Parsing" },
+  { id: "evidence", label: "Evidence retrieval" },
+  { id: "technical", label: "Technical reasoning" },
+  { id: "novelty", label: "Novelty check" },
+  { id: "scoring", label: "Scoring" },
+  { id: "prototype", label: "Prototype plan" },
+  { id: "cad", label: "3D generation" },
+  { id: "simulation", label: "Simulation" },
+];
+
+const runStage = async (
+  execution: PipelineExecution,
+  stage: AnalysisStage,
+  context: StageContext,
+  handler: () => Promise<StageResult>
+) => {
+  if (execution.isCancelled?.()) {
+    throw new CancelledError();
+  }
+  execution.updateJobStage(stage.id, "running");
+  const startLog = createLog(stage.id, "running", `Started ${stage.label}`);
+  const startJob = execution.appendJobLog(startLog);
+  emit(execution, startJob, startLog);
+
+  try {
+    const result = await handler();
+    if (execution.isCancelled?.()) {
+      throw new CancelledError();
+    }
+    if (result.parsedIdea) {
+      context.parsedIdea = execution.persistParsedIdea(result.parsedIdea);
+    }
+    if (result.evidenceHits) {
+      context.evidenceHits = result.evidenceHits;
+      execution.saveEvidence(result.evidenceHits);
+    }
+    if (result.simulation) {
+      context.simulation = result.simulation;
+    }
+    if (result.cadSummary) {
+      context.cadSummary = result.cadSummary;
+    }
+    if (result.technicalAnalysis) {
+      context.technicalAnalysis = result.technicalAnalysis;
+    }
+    if (result.noveltyAnalysis) {
+      context.noveltyAnalysis = result.noveltyAnalysis;
+    }
+    if (result.agentScorecard) {
+      context.agentScorecard = result.agentScorecard;
+    }
+    if (result.agentPrototypePlan && result.agentPrototypePlan.length > 0) {
+      context.agentPrototypePlan = result.agentPrototypePlan;
+    }
+
+    // Agent helpers return a message so the UI can explain what happened. A
+    // failed provider response must still fail the stage; otherwise the
+    // pipeline would publish fallback scores as if they were real analysis.
+    if (/patent api not configured|skipping evidence/i.test(result.message)) {
+      execution.updateJobStage(stage.id, "skipped");
+      const skippedLog = createLog(stage.id, "skipped", "Evidence search is not configured, so no evidence was collected.");
+      const skippedJob = execution.appendJobLog(skippedLog);
+      emit(execution, skippedJob, skippedLog);
+      return;
+    }
+    if (/\b(?:analysis|assessment|scorecard|prototype plan) (?:failed|skipped)\b|simulation fallback used/i.test(result.message)) {
+      throw new Error(result.message);
+    }
+
+    execution.updateJobStage(stage.id, "completed");
+    const doneLog = createLog(stage.id, "completed", result.message);
+    const doneJob = execution.appendJobLog(doneLog);
+    emit(execution, doneJob, doneLog);
+  } catch (error) {
+    const aborted = isAbortError(error);
+    if (error instanceof CancelledError || execution.isCancelled?.() || aborted) {
+      if (!execution.isCancelled?.() && !execution.abortSignal?.aborted && aborted) {
+        const failLog = createLog(
+          stage.id,
+          "failed",
+          `Stage failed: ${stage.label} - request aborted or timed out.`
+        );
+        execution.updateJobStage(stage.id, "failed");
+        const failedJob = execution.appendJobLog(failLog);
+        emit(execution, failedJob, failLog);
+        throw error;
+      }
+      execution.updateJobStage(stage.id, "cancelled");
+      const cancelLog = createLog(
+        stage.id,
+        "cancelled",
+        `Stage cancelled: ${stage.label}.`
+      );
+      const cancelJob = execution.appendJobLog(cancelLog);
+      emit(execution, cancelJob, cancelLog);
+      throw new CancelledError();
+    }
+    const message = userSafeError(error instanceof Error ? error.message : "Unknown error");
+    execution.updateJobStage(stage.id, "failed");
+    const failLog = createLog(
+      stage.id,
+      "failed",
+      `Stage failed: ${stage.label} - ${message}`
+    );
+    const failedJob = execution.appendJobLog(failLog);
+    emit(execution, failedJob, failLog);
+    throw error;
+  }
+};
+
+const runStages = async (
+  execution: PipelineExecution,
+  context: StageContext
+): Promise<void> => {
+  const agents = createAnalysisAgents({
+    cache:
+      execution.getPatentCache && execution.savePatentCache
+        ? {
+            get: execution.getPatentCache,
+            set: execution.savePatentCache,
+          }
+        : undefined,
+    signal: execution.abortSignal,
+    onSimulationEvent: (message: string) => {
+      const log = createLog("simulation", "running", message);
+      const job = execution.appendJobLog(log);
+      emit(execution, job, log);
+    },
+    listSimulationAttempts: execution.listSimulationAttempts,
+    saveSimulationAttempts: execution.saveSimulationAttempts,
+  });
+  context.analysisMode = agents.mode;
+  const buildImagePrompts = (parsed: ParsedIdeaInput | null) => {
+    if (!parsed) {
+      return [];
+    }
+    const base = `Photorealistic product render of: ${parsed.summary}. Materials: ${parsed.constraints.join(
+      ", "
+    )}. Environment: ${parsed.environment.join(", ")}. No text or labels.`;
+    return [
+      {
+        label: "Concept render A",
+        prompt: `${base} Angled hero shot, clean studio lighting, real-world materials, shallow depth of field, high detail.`,
+      },
+      {
+        label: "Concept render B",
+        prompt: `${base} In-use scene with natural lighting, realistic context, no diagrams, high detail.`,
+      },
+    ];
+  };
+
+  const ensureNotCancelled = () => {
+    if (execution.isCancelled?.()) {
+      throw new CancelledError();
+    }
+  };
+
+  ensureNotCancelled();
+  await runStage(execution, stages[0], context, async () => {
+    return agents.parse(
+      context.draft as DraftRecord,
+      context.parsedIdea,
+      Boolean(execution.forceReparse)
+    );
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[1], context, async () => {
+    const result = await agents.evidence(context.parsedIdea);
+    return { message: result.message, evidenceHits: result.hits };
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[2], context, async () => {
+    return agents.technical(context.parsedIdea, context.evidenceHits);
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[3], context, async () => {
+    return agents.novelty(context.parsedIdea, context.evidenceHits);
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[4], context, async () => {
+    const result = await agents.scoring(
+      context.parsedIdea,
+      context.evidenceHits,
+      context.technicalAnalysis,
+      context.noveltyAnalysis
+    );
+    // In a real analysis the score must come from the AI. If it could not
+    // produce one, stop here instead of presenting a formula-based number as
+    // an AI verdict. A failed run is not counted against the free allowance.
+    if (agents.mode === "ai" && !(result as { agentScorecard?: unknown }).agentScorecard) {
+      throw new Error(
+        `The AI did not return a usable assessment, so no verdict was produced. ${result.message}`
+      );
+    }
+    return result;
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[5], context, async () => {
+    return agents.prototype(context.parsedIdea, context.technicalAnalysis);
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[6], context, async () => {
+    return agents.cad(context.parsedIdea);
+  });
+
+  ensureNotCancelled();
+  await runStage(execution, stages[7], context, async () => {
+    const simulationResult = await agents.simulation(context.parsedIdea);
+    if (execution.generateReportImage) {
+      const prompts = buildImagePrompts(context.parsedIdea);
+      for (const item of prompts) {
+        try {
+          await execution.generateReportImage(item.prompt, item.label);
+        } catch {
+          // Ignore image failures so simulation can still complete.
+        }
+      }
+    }
+    return simulationResult;
+  });
+};
+
+const emit = (execution: PipelineExecution, job: JobRecord, log?: JobLogEntry) => {
+  execution.emitStatus({
+    jobId: job.id,
+    projectId: job.projectId,
+    jobStatus: job.status,
+    stages: job.stages,
+    log,
+  });
+};
+
+const createLog = (stage: string, status: string, message: string): JobLogEntry => ({
+  timestamp: new Date().toISOString(),
+  stage,
+  status,
+  message,
+});
+
+const userSafeError = (message: string) => {
+  if (/401|invalid_api_key|incorrect api key|unauthorized/i.test(message)) {
+    return "The selected AI service rejected the connection. Open Setup & connections to fix it, or choose demo mode.";
+  }
+  if (/econnrefused|failed to fetch|network/i.test(message)) {
+    return "The selected AI service could not be reached. Check that it is running, then try again.";
+  }
+  return message.replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim();
+};
+
+const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
+
+const inferPrimitive = (parsed: ParsedIdeaInput | null) => {
+  if (!parsed) {
+    return "box";
+  }
+  const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
+    .join(" ")
+    .toLowerCase();
+  if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
+    return "cylinder";
+  }
+  if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
+    return "sphere";
+  }
+  if (/(panel|plate|sheet|screen|slab)/.test(text)) {
+    return "plate";
+  }
+  return "box";
+};
+
+const parseDimensions = (parsed: ParsedIdeaInput | null) => {
+  const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
+  if (!parsed) {
+    return fallback;
+  }
+  const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
+  const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
+  const values: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text))) {
+    const raw = Number.parseFloat(match[1]);
+    const unit = match[2].toLowerCase();
+    if (Number.isNaN(raw)) {
+      continue;
+    }
+    const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
+    values.push(raw * scale);
+  }
+  if (values.length === 0) {
+    return fallback;
+  }
+  const clamp = (value: number) =>
+    Math.max(20, Math.min(500, Math.round(value)));
+  if (values.length === 1) {
+    const size = clamp(values[0]);
+    return { width: size, height: size, depth: size, unit: "mm" };
+  }
+  if (values.length === 2) {
+    const width = clamp(values[0]);
+    const height = clamp(values[1]);
+    const depth = clamp((width + height) / 2);
+    return { width, height, depth, unit: "mm" };
+  }
+  return {
+    width: clamp(values[0]),
+    height: clamp(values[1]),
+    depth: clamp(values[2]),
+    unit: "mm",
+  };
+};
+
+const scenarioRan = (simulation: SimulationSummary | null): boolean =>
+  Boolean(simulation) && (simulation as { engine?: string }).engine !== "disabled";
+
+export const buildScorecard = (
+  parsed: ParsedIdeaInput | null,
+  evidenceHits: EvidenceHit[],
+  simulation: SimulationSummary | null,
+  agentScorecard: AgentScorecard | null
+): ReportScorecard => {
+  // Apply a simulation confidence adjustment on top of the scorecard.
+  const simulationAdjustment =
+    simulation?.success === false ? -8 : simulation?.success === true ? 3 : 0;
+
+  // If an AI-reasoned scorecard is available, use it (Gap 14 fix).
+  if (agentScorecard) {
+    const technicalPlausibility = clampScore(
+      agentScorecard.technicalPlausibility + simulationAdjustment
+    );
+    const overall = clampScore(
+      technicalPlausibility * 0.3 +
+        agentScorecard.noveltyRisk * 0.25 +
+        agentScorecard.complexity * 0.2 +
+        agentScorecard.costRealism * 0.15 +
+        agentScorecard.assumptionImpact * 0.1
+    );
+
+    const simulationNote =
+      simulationAdjustment !== 0
+        ? ` The scenario check ${simulationAdjustment > 0 ? "raised" : "lowered"} the buildability score by ${Math.abs(simulationAdjustment)} points.`
+        : scenarioRan(simulation) && typeof simulation?.confidence === "number"
+          ? ` Scenario check confidence: ${simulation.confidence}/100.`
+          : "";
+
+    return {
+      overall,
+      technicalPlausibility,
+      noveltyRisk: agentScorecard.noveltyRisk,
+      complexity: agentScorecard.complexity,
+      costRealism: agentScorecard.costRealism,
+      assumptionImpact: agentScorecard.assumptionImpact,
+      rationale: {
+        ...(agentScorecard.rationale ?? {}),
+        overall:
+          (agentScorecard.rationale?.overall ?? "") +
+          simulationNote,
+        technicalPlausibility:
+          (agentScorecard.rationale?.technicalPlausibility ?? "") +
+          (simulationAdjustment !== 0
+            ? ` Scenario check adjustment: ${simulationAdjustment > 0 ? "+" : ""}${simulationAdjustment} points.`
+            : ""),
+      },
+    };
+  }
+
+  // Fallback: formula-based scoring (used when no API key or scoring agent failed).
+  const constraintsCount = parsed?.constraints.length ?? 0;
+  const assumptionsCount = parsed?.assumptions.length ?? 0;
+  const risksCount = parsed?.risks.length ?? 0;
+  const evidenceCount = evidenceHits.length;
+  const evidenceAvg =
+    evidenceHits.length === 0
+      ? 0
+      : Math.round(
+          evidenceHits.reduce((sum, hit) => sum + (hit.score ?? 0), 0) /
+            evidenceHits.length
+        );
+  const costKeywords = (parsed?.constraints ?? []).some((item) =>
+    /(cheap|low[-\s]?cost|budget|affordable)/i.test(item)
+  );
+  const costPenalty = costKeywords ? 0 : constraintsCount * 2;
+
+  const simulationPenalty =
+    simulation?.success === false
+      ? 12
+      : simulation?.success === true
+        ? -4
+        : 0;
+  const technical = clampScore(85 - constraintsCount * 5 - risksCount * 7 - simulationPenalty);
+  const novelty = clampScore(90 - evidenceCount * 6 - Math.round(evidenceAvg / 8));
+  const complexity = clampScore(88 - constraintsCount * 7 - assumptionsCount * 3);
+  const cost = clampScore(82 - constraintsCount * 4 - costPenalty - Math.max(0, simulationPenalty - 4));
+  const assumptionImpact = clampScore(92 - assumptionsCount * 8);
+  const overall = clampScore(
+    technical * 0.3 +
+      novelty * 0.25 +
+      complexity * 0.2 +
+      cost * 0.15 +
+      assumptionImpact * 0.1
+  );
+
+  return {
+    overall,
+    technicalPlausibility: technical,
+    noveltyRisk: novelty,
+    complexity,
+    costRealism: cost,
+    assumptionImpact,
+    rationale: {
+      overall:
+        "Weighted composite (technical 30%, novelty 25%, complexity 20%, cost 15%, assumptions 10%). Formula-based fallback — connect OpenAI API for AI-reasoned scoring.",
+      technicalPlausibility: `Constraints: ${constraintsCount}, risks: ${risksCount}, simulation penalty: ${simulationPenalty}.`,
+      noveltyRisk: `Evidence hits: ${evidenceCount}, avg relevance: ${evidenceAvg}.`,
+      complexity: `Constraints: ${constraintsCount}, assumptions: ${assumptionsCount}.`,
+      costRealism: costKeywords
+        ? "Cost constraints mention affordability; lower penalty applied."
+        : `Constraints: ${constraintsCount} applied as cost pressure.`,
+      assumptionImpact: `Assumptions recorded: ${assumptionsCount}.`,
+    },
+  };
+};
+
+export const buildDecision = (
+  scorecard: ReturnType<typeof buildScorecard>,
+  simulation: SimulationSummary | null,
+  evidenceHits: EvidenceHit[],
+  prototypePlan: string[]
+) => {
+  // A scenario check that was switched off or could not run says nothing about
+  // the idea, so it must not drag the verdict or the confidence down.
+  const simulationConfidence = scenarioRan(simulation) ? simulation?.confidence ?? null : null;
+  const blendedConfidence = simulationConfidence !== null
+    ? Math.round((scorecard.overall + simulationConfidence) / 2)
+    : scorecard.overall;
+  const hasEvidence = evidenceHits.length > 0;
+  const evidenceNote = hasEvidence
+    ? `${evidenceHits.length} ${evidenceHits.length === 1 ? "source" : "sources"} reviewed.`
+    : "No external sources checked.";
+  // The verdict follows the published score bands (Go from 78, Hold from 55).
+  // The scenario check already moves the score itself; its only extra say is
+  // that a weak check keeps a high score at Hold, and that is stated in `note`.
+  let verdict: "Go" | "Hold" | "No-go";
+  let note: string | undefined;
+  if (scorecard.overall >= 78) {
+    if ((simulationConfidence ?? 75) >= 70) {
+      verdict = "Go";
+    } else {
+      verdict = "Hold";
+      note = `The score is high enough for Go, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
+    }
+  } else if (scorecard.overall >= 55) {
+    verdict = "Hold";
+  } else {
+    verdict = "No-go";
+  }
+  const rationaleParts = [
+    `Score ${scorecard.overall}/100.`,
+    simulationConfidence !== null
+      ? `Scenario check ${simulationConfidence}/100.`
+      : "Scenario check not run.",
+    evidenceNote,
+  ];
+  const nextSteps = prototypePlan.length
+    ? prototypePlan.slice(0, 3)
+    : verdict === "No-go"
+      ? ["Re-scope constraints", "Collect stronger evidence", "Re-run simulation"]
+      : ["Define the first prototype step", "Run a focused validation test"];
+  return {
+    verdict,
+    confidence: blendedConfidence,
+    rationale: rationaleParts.join(" "),
+    note,
+    nextSteps,
+  };
+};
+
+const buildReportPayload = (context: StageContext): ReportPayload => {
+  const generatedAt = new Date().toISOString();
+  const parsed = context.parsedIdea;
+  const evidenceHits = context.evidenceHits;
+  const scorecard = buildScorecard(
+    parsed,
+    evidenceHits,
+    context.simulation,
+    context.agentScorecard
+  );
+  const dimensions = parseDimensions(parsed);
+  const primitive = inferPrimitive(parsed);
+  const fallbackCad: ReportPayload["cad"] = {
+    summary: `Generated a primitive ${primitive} model placeholder. Export blueprint and STL to continue CAD work.`,
+    outputs: ["Blueprint (SVG)", `Prototype STL (${primitive})`],
+    primitive,
+    dimensions,
+    engine: "primitive",
+    engineLabel: "Primitive",
+  };
+  const cadSummary = context.cadSummary ?? fallbackCad;
+
+  const title = parsed?.title || "Untitled idea";
+  const summary = parsed?.summary || "No summary captured.";
+  const evidenceCount = evidenceHits.length;
+
+  // Use AI-generated prototype plan if available; otherwise fall back to generic steps.
+  const prototypePlan =
+    context.agentPrototypePlan && context.agentPrototypePlan.length > 0
+      ? context.agentPrototypePlan
+      : [
+          "Build a low-fidelity prototype to validate core mechanics.",
+          "Run a small user test to validate assumptions and constraints.",
+          "Estimate cost drivers with supplier or component quotes.",
+        ];
+
+  const decision = buildDecision(scorecard, context.simulation, evidenceHits, prototypePlan);
+  const technical = sanitizeTechnical(context.technicalAnalysis);
+  const novelty = sanitizeNovelty(context.noveltyAnalysis);
+
+  return {
+    reportVersion: 1,
+    generatedAt,
+    // Lead with the reasoning behind the verdict; the idea text itself is already on screen.
+    summary:
+      scorecard.rationale?.overall?.trim() ||
+      technical?.rationale ||
+      `Feasibility assessment of "${title}". ${summary}`,
+    decision,
+    scorecard,
+    analysisMode: context.analysisMode,
+    technical,
+    novelty,
+    assumptions: parsed?.assumptions ?? [],
+    risks: mergeRisks(technical?.engineeringRisks ?? [], parsed?.risks ?? []),
+    evidence: {
+      count: evidenceCount,
+      highlights: evidenceHits.slice(0, 3),
+    },
+    prototypePlan,
+    cad: cadSummary,
+    simulation: context.simulation ?? undefined,
+  };
+};
+
+export const runAnalysisPipeline = {
+  stages: stages.map((stage) => stage.id),
+  execute: async (execution: PipelineExecution) => {
+    const context: StageContext = {
+      projectId: execution.projectId,
+      draft: execution.loadDraft(),
+      parsedIdea: execution.loadParsedIdea(),
+      evidenceHits: [],
+      simulation: null,
+      cadSummary: null,
+      technicalAnalysis: null,
+      noveltyAnalysis: null,
+      agentScorecard: null,
+      agentPrototypePlan: null,
+    };
+
+    const startLog = createLog("pipeline", "running", "Analysis started");
+    const startJob = execution.appendJobLog(startLog);
+    emit(execution, startJob, startLog);
+
+    try {
+      if (!context.draft) {
+        throw new Error("Draft missing. Complete the idea wizard first.");
+      }
+
+      await runStages(execution, context);
+
+      const report = buildReportPayload(context);
+      execution.saveReport(report);
+      if (execution.exportReportBundle) {
+        try {
+          const bundlePath = await execution.exportReportBundle(execution.jobId);
+          if (bundlePath) {
+            const bundleLog = createLog(
+              "pipeline",
+              "completed",
+              `Report bundle exported: ${bundlePath}`
+            );
+            execution.appendJobLog(bundleLog);
+          }
+        } catch (error) {
+    const message = userSafeError(error instanceof Error ? error.message : "Unknown error");
+          const bundleLog = createLog(
+            "pipeline",
+            "completed",
+            `Report bundle export failed: ${message}`
+          );
+          execution.appendJobLog(bundleLog);
+        }
+      }
+
+      const completeLog = createLog("pipeline", "completed", "Analysis complete");
+      execution.appendJobLog(completeLog);
+      const completedJob = execution.completeJob("completed");
+      execution.recordRun("completed");
+      emit(execution, completedJob, completeLog);
+    } catch (error) {
+      if (error instanceof CancelledError) {
+        const cancelLog = createLog("pipeline", "cancelled", "Analysis cancelled.");
+        execution.appendJobLog(cancelLog);
+        const cancelledJob = execution.completeJob("cancelled");
+        execution.recordRun("cancelled");
+        emit(execution, cancelledJob, cancelLog);
+        return;
+      }
+      const message = error instanceof Error ? error.message : "Unknown error";
+      const failLog = createLog("pipeline", "failed", `Analysis failed: ${message}`);
+      execution.appendJobLog(failLog);
+      const failedJob = execution.completeJob("failed");
+      execution.recordRun("failed");
+      emit(execution, failedJob, failLog);
+    }
+  },
+};

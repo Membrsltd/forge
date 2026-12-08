@@ -1,0 +1,2764 @@
+import React, { useEffect, useState } from "react";
+import "./report-viewer.css";
+import { InfinityLoader } from "../common/InfinityLoader";
+import { MeshViewer } from "../common/MeshViewer";
+import { mediaUrl } from "../../web-helpers";
+import { notify } from "../../lib/toast";
+
+type EvidenceHit = {
+  id: string;
+  title: string;
+  snippet: string;
+  url?: string;
+  score: number;
+};
+
+type ExperimentEntry = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  title: string;
+  status: "planned" | "running" | "passed" | "failed";
+  hypothesis?: string;
+  approach?: string;
+  successCriteria?: string;
+  costEstimate?: number;
+  outcome?: string;
+  impact?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type DecisionLogEntry = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  decision: string;
+  owner?: string;
+  status?: "approved" | "hold" | "rejected" | "needs-review";
+  rationale?: string;
+  createdAt: string;
+};
+
+type ReportSnapshot = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  createdAt: string;
+  payload: {
+    reportVersion: 1;
+    generatedAt: string;
+    summary: string;
+    scorecard: {
+      overall: number;
+      technicalPlausibility: number;
+      noveltyRisk: number;
+      complexity: number;
+      costRealism: number;
+      assumptionImpact: number;
+      rationale?: Record<string, string>;
+    };
+    assumptions: string[];
+    risks: string[];
+    evidence: {
+      count: number;
+      highlights: EvidenceHit[];
+    };
+    decision?: {
+      verdict: "Go" | "Hold" | "No-go";
+      confidence: number;
+      rationale: string;
+      nextSteps: string[];
+    };
+    prototypePlan: string[];
+    cad?: {
+      summary: string;
+      outputs: string[];
+      primitive?: "box" | "cylinder" | "sphere" | "plate";
+      dimensions?: {
+        width: number;
+        height: number;
+        depth: number;
+        unit: string;
+      };
+      engine?: string;
+      engineLabel?: string;
+      notes?: string[];
+    };
+    simulation?: {
+      summary: string;
+      findings: string[];
+      confidence: number;
+      engine?: string;
+      engineLabel?: string;
+      success?: boolean;
+      recommendedPath?: string;
+      validationPlan?: string[];
+      parameterSweep?: string[];
+      parameterSweepDetails?: {
+        focus?: string;
+        ranges?: {
+          name: string;
+          range: string;
+        }[];
+      };
+      testMatrix?: {
+        label: string;
+        viability: number;
+        status: "pass" | "hold" | "fail";
+        notes?: string;
+      }[];
+      timeline?: {
+        label: string;
+        durationMs: number;
+        status: "completed" | "failed";
+        notes?: string;
+      }[];
+      scenarioHeatmap?: {
+        rows: string[];
+        cols: string[];
+        values: number[][];
+      };
+      failureModes?: {
+        title: string;
+        severity: "low" | "medium" | "high";
+        notes?: string;
+      }[];
+      realityGap?: {
+        score: number;
+        label: string;
+        drivers: string[];
+      };
+      materials?: {
+        item: string;
+        quantity: string;
+        notes?: string;
+        criticality?: "low" | "medium" | "high";
+      }[];
+      actionPlan?: string[];
+      attempts?: {
+        label: string;
+        hypothesis: string;
+        approach: string;
+        viability: number;
+        blockers: string[];
+        nextSteps: string[];
+      }[];
+    };
+    buildPlan?: string[];
+    buildTimeline?: {
+      label: string;
+      durationWeeks?: number;
+      deliverable?: string;
+      critical?: boolean;
+      dependsOn?: string[];
+    }[];
+    buildBudget?: {
+      currency?: string;
+      low?: number;
+      medium?: number;
+      high?: number;
+      notes?: string[];
+    };
+    complianceChecklist?: string[];
+    riskBurndown?: {
+      stage: string;
+      riskRemaining: number;
+      note?: string;
+    }[];
+    supplierScout?: {
+      category: string;
+      leadTimeWeeks?: number;
+      notes?: string;
+      vendors?: string[];
+    }[];
+    executiveBrief?: {
+      verdictSummary: string;
+      fundingAsk?: {
+        currency?: string;
+        low?: number;
+        high?: number;
+      };
+      riskMap?: {
+        category: string;
+        severity: "low" | "medium" | "high";
+        note?: string;
+      }[];
+      slideDeck?: {
+        title: string;
+        bullets: string[];
+      }[];
+    };
+    competitiveIntel?: {
+      players: string[];
+      differentiators: string[];
+      priceBands: string[];
+    };
+    hiringPlan?: {
+      phase: string;
+      roles: string[];
+      headcount: number;
+    }[];
+    budgetBurn?: {
+      phase: string;
+      monthlyBurn?: number;
+      notes?: string;
+    }[];
+    scenarioAnalysis?: {
+      bestCase: string;
+      expectedCase: string;
+      worstCase: string;
+      sensitivities: string[];
+    };
+    goToMarket?: {
+      positioning?: string;
+      targetSegments?: string[];
+      channels?: string[];
+      launchPlan?: string[];
+      marketingAssets?: string[];
+      salesMotion?: string[];
+      partnerships?: string[];
+      successMetrics?: string[];
+    };
+    pricingStrategy?: {
+      model?: string;
+      tiers?: string[];
+      rationale?: string;
+      targetMargins?: string[];
+    };
+    revenueModel?: {
+      streams?: string[];
+      unitEconomics?: string[];
+      breakEven?: string;
+    };
+    operationsPlan?: {
+      manufacturing?: string[];
+      qa?: string[];
+      logistics?: string[];
+      support?: string[];
+    };
+    constraintGates?: {
+      gate: string;
+      status: "pass" | "review" | "risk";
+      note?: string;
+    }[];
+    evidenceCredibility?: {
+      score: number;
+      tier: "low" | "medium" | "high";
+      rationale: string;
+    };
+    assumptionMap?: {
+      assumption: string;
+      impact: "low" | "medium" | "high";
+      confidence: number;
+      evidenceIds: string[];
+      mitigation?: string;
+    }[];
+    ipStrategy?: {
+      summary: string;
+      claimThemes: string[];
+      filingPlan: string[];
+      risks: string[];
+    };
+  };
+};
+
+type ReportViewerProps = {
+  projectId: string;
+  jobId?: string;
+  onBack: () => void;
+};
+
+const renderList = (items: string[], emptyLabel: string, limit?: number) => {
+  if (!items.length) {
+    return <span className="report__empty">{emptyLabel}</span>;
+  }
+  const visible = typeof limit === "number" ? items.slice(0, limit) : items;
+  const remaining =
+    typeof limit === "number" ? Math.max(0, items.length - limit) : 0;
+  return (
+    <>
+      <ul>
+        {visible.map((item, index) => (
+          <li key={`${item}-${index}`}>{item}</li>
+        ))}
+      </ul>
+      {remaining > 0 && (
+        <span className="report__muted">+ {remaining} more in full view</span>
+      )}
+    </>
+  );
+};
+
+const copyToClipboard = async (text: string) => {
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to legacy copy
+  }
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "true");
+    textarea.style.position = "absolute";
+    textarea.style.left = "-9999px";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const result = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return result;
+  } catch {
+    return false;
+  }
+};
+
+export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) => {
+  const [report, setReport] = useState<ReportSnapshot | null>(null);
+  const [media, setMedia] = useState<
+    {
+      id: string;
+      projectId: string;
+      jobId: string;
+      kind: "image" | "video" | "model";
+      label: string;
+      mime: string;
+      filePath: string;
+      createdAt: string;
+    }[]
+  >([]);
+  const [bundleFormat, setBundleFormat] = useState<"zip" | "folder">("zip");
+  const [bundleDestination, setBundleDestination] = useState<string>("");
+  const [bundleEntries, setBundleEntries] = useState<
+    { id: string; projectId: string; jobId: string; format: "zip" | "folder"; filePath: string; createdAt: string }[]
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportingBundle, setExportingBundle] = useState(false);
+  const [exportingPitchPack, setExportingPitchPack] = useState(false);
+  const [exportingExecutive, setExportingExecutive] = useState(false);
+  const [exportingExecutiveReel, setExportingExecutiveReel] = useState(false);
+  const [executiveMode, setExecutiveMode] = useState(true);
+  const [hudMode, setHudMode] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    return window.localStorage.getItem("feasibilityai.execHud") === "true";
+  });
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceStyle, setVoiceStyle] = useState<"jarvis" | "neutral" | "fast">("jarvis");
+  const [activeTab, setActiveTab] = useState<
+    "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles"
+  >("overview");
+  const [generatingImage, setGeneratingImage] = useState(false);
+  const [refreshingMedia, setRefreshingMedia] = useState(false);
+  const [generatingBlueprint, setGeneratingBlueprint] = useState(false);
+  const [generatingPreview, setGeneratingPreview] = useState(false);
+  const [generatingInfographic, setGeneratingInfographic] = useState(false);
+  const [prototypePackRunning, setPrototypePackRunning] = useState(false);
+  const [exportingBom, setExportingBom] = useState(false);
+  const [generatingBuildPlan, setGeneratingBuildPlan] = useState(false);
+  const [exportingStl, setExportingStl] = useState(false);
+  const [experiments, setExperiments] = useState<ExperimentEntry[]>([]);
+  const [experimentsLoading, setExperimentsLoading] = useState(false);
+  const [decisions, setDecisions] = useState<DecisionLogEntry[]>([]);
+  const [decisionsLoading, setDecisionsLoading] = useState(false);
+  const [complianceExporting, setComplianceExporting] = useState(false);
+  const [rfqExporting, setRfqExporting] = useState(false);
+  const [mediaMessage, setMediaMessage] = useState<string | null>(null);
+  const [bundleMessage, setBundleMessage] = useState<string | null>(null);
+  const [openScadStatus, setOpenScadStatus] = useState<
+    { available: boolean; version?: string; error?: string } | null
+  >(null);
+  const [meshViewerOpen, setMeshViewerOpen] = useState(false);
+  const [meshViewerTarget, setMeshViewerTarget] = useState<{
+    path: string;
+    label: string;
+  } | null>(null);
+  const [forceOpenScad, setForceOpenScad] = useState<boolean>(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+    return window.localStorage.getItem("feasibilityai.forceOpenScad") === "true";
+  });
+
+  const handleCopyPath = async (path: string) => {
+    const ok = await copyToClipboard(path);
+    setMediaMessage(ok ? "Path copied to clipboard." : "Unable to copy path.");
+  };
+
+  const handleOpenMeshViewer = (path: string, label: string) => {
+    setMeshViewerTarget({ path, label });
+    setMeshViewerOpen(true);
+  };
+
+  const simulationInfographic = media.find((item) =>
+    /simulation infographic/i.test(item.label)
+  );
+  const buildPlan =
+    report?.payload.buildPlan ??
+    (report?.payload.simulation as { buildPlan?: string[] } | undefined)?.buildPlan;
+  const buildTimeline = report?.payload.buildTimeline ?? [];
+  const buildBudget = report?.payload.buildBudget;
+  const complianceChecklist = report?.payload.complianceChecklist ?? [];
+  const riskBurndown = report?.payload.riskBurndown ?? [];
+  const supplierScout = report?.payload.supplierScout ?? [];
+  const executiveBrief = report?.payload.executiveBrief;
+  const competitiveIntel = report?.payload.competitiveIntel;
+  const hiringPlan = report?.payload.hiringPlan ?? [];
+  const budgetBurn = report?.payload.budgetBurn ?? [];
+  const scenarioAnalysis = report?.payload.scenarioAnalysis;
+  const goToMarket = report?.payload.goToMarket;
+  const pricingStrategy = report?.payload.pricingStrategy;
+  const revenueModel = report?.payload.revenueModel;
+  const operationsPlan = report?.payload.operationsPlan;
+  const constraintGates = report?.payload.constraintGates ?? [];
+  const assumptionMap = report?.payload.assumptionMap ?? [];
+  const ipStrategy = report?.payload.ipStrategy;
+  const evidenceTitleMap = new Map(
+    report?.payload.evidence?.highlights?.map((hit) => [hit.id, hit.title]) ?? []
+  );
+  const evidenceCredibility = report?.payload.evidenceCredibility;
+  const budgetCurrency = buildBudget?.currency ?? "USD";
+  const formatBudget = (value?: number) =>
+    typeof value === "number"
+      ? `${budgetCurrency} ${Math.round(value).toLocaleString()}`
+      : "--";
+  const formatDuration = (value?: number) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      return "--";
+    }
+    if (value < 1000) {
+      return `${Math.round(value)} ms`;
+    }
+    if (value < 60_000) {
+      return `${Math.round(value / 1000)} sec`;
+    }
+    return `${Math.round(value / 60000)} min`;
+  };
+  const heatColor = (value: number) => {
+    const clamped = Math.max(0, Math.min(100, value));
+    // A tint of the accent, kept light enough that the cell's text stays readable in both themes.
+    const strength = Math.round(6 + (clamped / 100) * 30);
+    return `color-mix(in srgb, var(--color-accent) ${strength}%, transparent)`;
+  };
+  const verdictStatus = report
+    ? report.payload.decision?.verdict ??
+      (report.payload.scorecard.overall >= 75
+        ? "Go"
+        : report.payload.scorecard.overall >= 55
+          ? "Hold"
+          : "No-go")
+    : "Pending";
+  const verdictTone =
+    verdictStatus === "Go"
+      ? "go"
+      : verdictStatus === "No-go"
+        ? "no"
+        : verdictStatus === "Hold"
+          ? "hold"
+          : "pending";
+  const verdictScore = report?.payload.scorecard.overall ?? null;
+  const verdictConfidence = report?.payload.decision?.confidence ?? null;
+  const topRisks = report?.payload.risks.slice(0, 3) ?? [];
+  const topNextSteps =
+    report?.payload.decision?.nextSteps?.slice(0, 3) ??
+    report?.payload.prototypePlan?.slice(0, 3) ??
+    [];
+  const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
+  const hudAlerts = report
+    ? [
+        verdictScore !== null && verdictScore < 55 ? "Low score" : null,
+        report.payload.evidence.count < 3 ? "Low evidence" : null,
+        report.payload.risks.length >= 5 ? "High risk" : null,
+        report.payload.simulation?.confidence !== null &&
+        report.payload.simulation?.confidence !== undefined &&
+        report.payload.simulation?.confidence < 60
+          ? "Simulation weak"
+          : report.payload.simulation
+            ? null
+            : "Simulation pending",
+      ].filter((item): item is string => Boolean(item))
+    : [];
+  const topGates = constraintGates.slice(0, 3);
+  const listLimit = executiveMode ? 3 : undefined;
+  const summarizeText = (text: string, maxSentences = 2) => {
+    if (!executiveMode) {
+      return text;
+    }
+    const parts = text.split(". ").filter(Boolean);
+    if (parts.length <= maxSentences) {
+      return text;
+    }
+    const shortened = parts.slice(0, maxSentences).join(". ");
+    return shortened.endsWith(".") ? shortened : `${shortened}.`;
+  };
+  const summarizeHud = (text: string, maxSentences = 1) => {
+    const parts = text.split(". ").filter(Boolean);
+    if (parts.length <= maxSentences) {
+      return text;
+    }
+    const shortened = parts.slice(0, maxSentences).join(". ");
+    return shortened.endsWith(".") ? shortened : `${shortened}.`;
+  };
+  const buildVoiceText = () => {
+    if (!report) {
+      return "No report is available yet.";
+    }
+    const verdict =
+      report.payload.decision?.verdict ??
+      (report.payload.scorecard.overall >= 75
+        ? "Go"
+        : report.payload.scorecard.overall >= 55
+          ? "Hold"
+          : "No-go");
+    const confidence =
+      report.payload.decision?.confidence ?? report.payload.scorecard.overall;
+    const summary =
+      report.payload.executiveBrief?.verdictSummary ?? report.payload.summary;
+    const nextSteps =
+      report.payload.decision?.nextSteps?.slice(0, 3) ??
+      report.payload.prototypePlan?.slice(0, 3) ??
+      [];
+    return [
+      `Feasibility verdict: ${verdict}.`,
+      `Confidence ${confidence} percent.`,
+      summarizeText(summary, 2),
+      nextSteps.length ? `Next steps: ${nextSteps.join(", ")}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  const pickVoice = (voices: SpeechSynthesisVoice[], style: typeof voiceStyle) => {
+    if (!voices.length) {
+      return null;
+    }
+    if (style === "jarvis") {
+      return (
+        voices.find((voice) => /david|mark|guy|alex|microsoft/i.test(voice.name)) ??
+        voices.find((voice) => /en-.*male|male/i.test(voice.name)) ??
+        voices[0]
+      );
+    }
+    return voices[0];
+  };
+  const handleVoiceSummary = () => {
+    if (!window.speechSynthesis) {
+      notify("Voice synthesis unavailable on this system.");
+      return;
+    }
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(buildVoiceText());
+    const voices = window.speechSynthesis.getVoices();
+    utterance.voice = pickVoice(voices, voiceStyle);
+    if (voiceStyle === "jarvis") {
+      utterance.rate = 0.95;
+      utterance.pitch = 0.9;
+    } else if (voiceStyle === "fast") {
+      utterance.rate = 1.1;
+      utterance.pitch = 1.0;
+    } else {
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+    }
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.localStorage.setItem(
+      "feasibilityai.execHud",
+      hudMode ? "true" : "false"
+    );
+  }, [hudMode]);
+
+  const quickScan = report
+    ? {
+        overall: report.payload.scorecard.overall,
+        novelty: report.payload.scorecard.noveltyRisk,
+        technical: report.payload.scorecard.technicalPlausibility,
+        evidenceCount: report.payload.evidence.count,
+        simulationConfidence: report.payload.simulation?.confidence ?? null,
+        decision: report.payload.decision?.verdict ?? "Hold",
+        decisionConfidence: report.payload.decision?.confidence ?? null,
+        topRisk: report.payload.risks[0] ?? "No major risks flagged.",
+        nextStep: report.payload.prototypePlan[0] ?? "Define first prototype step.",
+      }
+    : null;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadReport = async () => {
+      if (
+        !window.feasibility?.getLatestReport ||
+        !window.feasibility?.getReportByJob ||
+        !window.feasibility?.listReportMedia
+      ) {
+        setError("Report API unavailable.");
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const data = jobId
+          ? await window.feasibility.getReportByJob(jobId)
+          : await window.feasibility.getLatestReport(projectId);
+        const mediaItems =
+          data && data.jobId
+            ? await window.feasibility.listReportMedia(data.jobId)
+            : [];
+        const bundles =
+          data && window.feasibility?.listReportBundles
+            ? await window.feasibility.listReportBundles(data.projectId)
+            : [];
+        if (!cancelled) {
+          setReport(data);
+          setMedia(mediaItems);
+          setBundleEntries(bundles);
+          setError(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setError("Unable to load report.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    setLoading(true);
+    setBundleEntries([]);
+    loadReport();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, jobId]);
+
+  useEffect(() => {
+    setBundleDestination("");
+  }, [bundleFormat]);
+
+  useEffect(() => {
+    if (report?.jobId) {
+      void refreshExperiments();
+      void refreshDecisions();
+    }
+  }, [report?.jobId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadOpenScad = async () => {
+      if (!window.feasibility?.getOpenScadStatus) {
+        return;
+      }
+      try {
+        const status = await window.feasibility.getOpenScadStatus();
+        if (!cancelled) {
+          setOpenScadStatus(status);
+        }
+      } catch {
+        if (!cancelled) {
+          setOpenScadStatus({ available: false, error: "OpenSCAD unavailable" });
+        }
+      }
+    };
+    loadOpenScad();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    window.localStorage.setItem(
+      "feasibilityai.forceOpenScad",
+      forceOpenScad ? "true" : "false"
+    );
+  }, [forceOpenScad]);
+
+  const handleGenerateImage = async () => {
+    if (!report || !window.feasibility?.generateReportImage) {
+      setMediaMessage("Image API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setGeneratingImage(true);
+    try {
+      const record = await window.feasibility.generateReportImage({
+        projectId: report.projectId,
+        jobId: report.jobId,
+        label: "Manual concept render",
+      });
+      setMedia((prev) => [record, ...prev]);
+      setActiveTab("media");
+    } catch {
+      setMediaMessage("Unable to generate image. Check API configuration.");
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
+
+  const handleExportBundle = async () => {
+    if (!report || !window.feasibility?.exportReportBundle) {
+      setBundleMessage("Bundle export unavailable.");
+      return;
+    }
+    setBundleMessage(null);
+    setExportingBundle(true);
+    try {
+      const result = await window.feasibility.exportReportBundle({
+        projectId: report.projectId,
+        jobId: report.jobId,
+        format: bundleFormat,
+        destination: bundleDestination || undefined,
+      });
+      setBundleMessage(`Bundle exported: ${result.bundlePath}`);
+      if (window.feasibility?.listReportBundles) {
+        const bundles = await window.feasibility.listReportBundles(report.projectId);
+        setBundleEntries(bundles);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to export bundle.";
+      setBundleMessage(message);
+    } finally {
+      setExportingBundle(false);
+    }
+  };
+
+  const handlePickDestination = async () => {
+    if (!window.feasibility?.pickExportDestination) {
+      setBundleMessage("Destination picker unavailable.");
+      return;
+    }
+    try {
+      const path = await window.feasibility.pickExportDestination({ format: bundleFormat });
+      if (path) {
+        setBundleDestination(path);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to pick destination.";
+      setBundleMessage(message);
+    }
+  };
+
+  const handleRefreshMedia = async () => {
+    if (!report || !window.feasibility?.listReportMedia) {
+      setMediaMessage("Media API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setRefreshingMedia(true);
+    try {
+      const items = await window.feasibility.listReportMedia(report.jobId);
+      setMedia(items);
+    } finally {
+      setRefreshingMedia(false);
+    }
+  };
+
+  const handleGenerateBlueprint = async () => {
+    if (!report || !window.feasibility?.generateBlueprint) {
+      setMediaMessage("Blueprint API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setGeneratingBlueprint(true);
+    try {
+      const record = await window.feasibility.generateBlueprint({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setMedia((prev) => [record, ...prev]);
+      setActiveTab("media");
+      setMediaMessage("Blueprint generated.");
+    } catch {
+      setMediaMessage("Unable to generate blueprint.");
+    } finally {
+      setGeneratingBlueprint(false);
+    }
+  };
+
+  const handleGeneratePreview = async () => {
+    if (!report || !window.feasibility?.generateCadPreview) {
+      setMediaMessage("3D preview API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setGeneratingPreview(true);
+    try {
+      const record = await window.feasibility.generateCadPreview({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setMedia((prev) => [record, ...prev]);
+      setActiveTab("media");
+      setMediaMessage("3D preview generated.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to generate 3D preview.";
+      setMediaMessage(message);
+    } finally {
+      setGeneratingPreview(false);
+    }
+  };
+
+  const handleGenerateInfographic = async () => {
+    if (!report || !window.feasibility?.generateSimulationInfographic) {
+      setMediaMessage("Simulation infographic API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setGeneratingInfographic(true);
+    try {
+      const record = await window.feasibility.generateSimulationInfographic({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setMedia((prev) => [record, ...prev]);
+      setActiveTab("media");
+      setMediaMessage("Simulation infographic generated.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to generate infographic.";
+      setMediaMessage(message);
+    } finally {
+      setGeneratingInfographic(false);
+    }
+  };
+
+  const handlePrototypePack = async () => {
+    if (!report) {
+      setMediaMessage("Prototype pack unavailable.");
+      return;
+    }
+    setPrototypePackRunning(true);
+    setMediaMessage(null);
+    let trellisWarning: string | null = null;
+    try {
+      await handleGenerateBlueprint();
+      if (openScadStatus?.available) {
+        await handleGeneratePreview();
+      }
+      if (window.feasibility?.getConfig && window.feasibility?.generateTrellisMesh) {
+        try {
+          const config = await window.feasibility.getConfig();
+          if (config.cadProvider === "trellis-2" && config.trellisBaseUrl) {
+            await window.feasibility.generateTrellisMesh({
+              projectId: report.projectId,
+              jobId: report.jobId,
+              label: "Prototype pack Trellis mesh",
+            });
+          }
+        } catch (error) {
+          trellisWarning =
+            error instanceof Error ? error.message : "Trellis conversion failed.";
+        }
+      }
+      await handleExportStl();
+      await handleGenerateInfographic();
+      if (trellisWarning) {
+        setMediaMessage(`Prototype pack generated (Trellis: ${trellisWarning}).`);
+      } else {
+        setMediaMessage("Prototype pack generated.");
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Prototype pack generation failed.";
+      setMediaMessage(message);
+    } finally {
+      setPrototypePackRunning(false);
+    }
+  };
+
+  const handleExportBom = async (format: "csv" | "json") => {
+    if (!report || !window.feasibility?.exportSimulationBom) {
+      setMediaMessage("BOM export unavailable.");
+      return;
+    }
+    setExportingBom(true);
+    setMediaMessage(null);
+    try {
+      const filePath = await window.feasibility.exportSimulationBom({
+        projectId: report.projectId,
+        jobId: report.jobId,
+        format,
+      });
+      setMediaMessage(`BOM exported: ${filePath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to export BOM.";
+      setMediaMessage(message);
+    } finally {
+      setExportingBom(false);
+    }
+  };
+
+  const handleGenerateBuildPlan = async () => {
+    if (!report || !window.feasibility?.generateBuildPlan) {
+      setMediaMessage("Build roadmap unavailable.");
+      return;
+    }
+    setGeneratingBuildPlan(true);
+    setMediaMessage(null);
+    try {
+      await window.feasibility.generateBuildPlan({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      const updated = await window.feasibility.getReportByJob(report.jobId);
+      setReport(updated);
+      setMediaMessage("Build roadmap generated.");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to generate build roadmap.";
+      setMediaMessage(message);
+    } finally {
+      setGeneratingBuildPlan(false);
+    }
+  };
+
+  const refreshExperiments = async () => {
+    if (!report || !window.feasibility?.listExperiments) {
+      return;
+    }
+    setExperimentsLoading(true);
+    try {
+      const items = await window.feasibility.listExperiments({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setExperiments(items);
+    } finally {
+      setExperimentsLoading(false);
+    }
+  };
+
+  const refreshDecisions = async () => {
+    if (!report || !window.feasibility?.listDecisions) {
+      return;
+    }
+    setDecisionsLoading(true);
+    try {
+      const items = await window.feasibility.listDecisions({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setDecisions(items);
+    } finally {
+      setDecisionsLoading(false);
+    }
+  };
+
+  const handleExportCompliancePack = async () => {
+    if (!report || !window.feasibility?.exportCompliancePack) {
+      setMediaMessage("Compliance pack export unavailable.");
+      return;
+    }
+    setComplianceExporting(true);
+    setMediaMessage(null);
+    try {
+      const filePath = await window.feasibility.exportCompliancePack({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setMediaMessage(`Compliance pack exported: ${filePath}`);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Unable to export compliance pack.";
+      setMediaMessage(message);
+    } finally {
+      setComplianceExporting(false);
+    }
+  };
+
+  const handleExportRfqPack = async () => {
+    if (!report || !window.feasibility?.exportRfqPack) {
+      setMediaMessage("RFQ pack export unavailable.");
+      return;
+    }
+    setRfqExporting(true);
+    setMediaMessage(null);
+    try {
+      const filePath = await window.feasibility.exportRfqPack({
+        projectId: report.projectId,
+        jobId: report.jobId,
+      });
+      setMediaMessage(`RFQ pack exported: ${filePath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to export RFQ pack.";
+      setMediaMessage(message);
+    } finally {
+      setRfqExporting(false);
+    }
+  };
+
+  const handleExportStl = async () => {
+    if (!report || !window.feasibility?.exportPrototypeStl) {
+      setMediaMessage("STL export API unavailable.");
+      return;
+    }
+    setMediaMessage(null);
+    setExportingStl(true);
+    try {
+      const result = await window.feasibility.exportPrototypeStl({
+        projectId: report.projectId,
+        jobId: report.jobId,
+        forceOpenScad,
+      });
+      const message = result.scadPath
+        ? `STL saved to: ${result.stlPath}. SCAD saved to: ${result.scadPath}`
+        : `STL saved to: ${result.stlPath}`;
+      setMediaMessage(message);
+    } catch {
+      setMediaMessage("Unable to export STL.");
+    } finally {
+      setExportingStl(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (!report || !window.feasibility?.exportJobPdf) {
+      return;
+    }
+    setExporting(true);
+    try {
+      const filePath = await window.feasibility.exportJobPdf(report.jobId);
+      notify(`PDF saved to ${filePath}`);
+    } catch {
+      notify("Unable to export PDF.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handleExportExecutivePdf = async () => {
+    if (!report || !window.feasibility?.exportExecutivePdf) {
+      return;
+    }
+    setExportingExecutive(true);
+    try {
+      const filePath = await window.feasibility.exportExecutivePdf(report.jobId);
+      notify(`Executive PDF saved to ${filePath}`);
+    } catch {
+      notify("Unable to export executive PDF.");
+    } finally {
+      setExportingExecutive(false);
+    }
+  };
+
+  const handleExportExecutiveReel = async () => {
+    if (!report || !window.feasibility?.exportExecutiveReel) {
+      return;
+    }
+    setExportingExecutiveReel(true);
+    try {
+      const filePath = await window.feasibility.exportExecutiveReel(report.jobId);
+      notify(`Executive reel saved to: ${filePath}`);
+    } catch {
+      notify("Unable to export executive reel.");
+    } finally {
+      setExportingExecutiveReel(false);
+    }
+  };
+
+  const handleExportPitchPack = async () => {
+    if (!report || !window.feasibility?.exportPitchPack) {
+      return;
+    }
+    setExportingPitchPack(true);
+    try {
+      const filePath = await window.feasibility.exportPitchPack(report.jobId);
+      notify(`Pitch pack saved to: ${filePath}`);
+    } catch {
+      notify("Unable to export pitch pack.");
+    } finally {
+      setExportingPitchPack(false);
+    }
+  };
+
+  const handleOpenBuildPack = () => {
+    window.localStorage.setItem("feasibilityai.scrollToSection", "section-build-pack");
+    onBack();
+  };
+
+  return (
+    <section className={`report ${executiveMode ? "report--executive" : ""}`}>
+      <button type="button" className="back-link" onClick={onBack}>
+        ← Back
+      </button>
+      <header className="report__header">
+        <div>
+          <h1 className="report__title">Full report</h1>
+          {report && (
+            <p>
+              Generated {new Date(report.payload.generatedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+              {" · "}
+              {executiveMode ? "showing highlights" : "showing all detail"}
+            </p>
+          )}
+        </div>
+        <div className="report__actions">
+          <button
+            type="button"
+            className="ghost report__toggle"
+            aria-pressed={!executiveMode}
+            onClick={() => setExecutiveMode((prev) => !prev)}
+          >
+            {executiveMode ? "Show all detail" : "Show highlights only"}
+          </button>
+          <button type="button" className="ghost" onClick={handlePickDestination}>
+            Choose export folder
+          </button>
+          <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
+            {exporting ? "Exporting..." : "Export PDF"}
+          </button>
+        </div>
+      </header>
+
+      <div className="report__toolbar report__advanced-action">
+        <div className="report__tool-group" role="group" aria-labelledby="report-tools-export">
+          <h2 className="report__tool-heading" id="report-tools-export">
+            More exports
+          </h2>
+          <div className="report__tool-row">
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportExecutivePdf}
+              disabled={exportingExecutive}
+            >
+              {exportingExecutive ? "Exporting..." : "Executive PDF"}
+            </button>
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportExecutiveReel}
+              disabled={exportingExecutiveReel}
+            >
+              {exportingExecutiveReel ? "Exporting..." : "Executive reel bundle"}
+            </button>
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportPitchPack}
+              disabled={exportingPitchPack}
+            >
+              {exportingPitchPack ? "Exporting..." : "Pitch pack"}
+            </button>
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportCompliancePack}
+              disabled={!report || complianceExporting}
+            >
+              {complianceExporting ? "Exporting..." : "Compliance pack"}
+            </button>
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportRfqPack}
+              disabled={!report || rfqExporting}
+            >
+              {rfqExporting ? "Exporting..." : "RFQ pack"}
+            </button>
+          </div>
+        </div>
+        <div className="report__tool-group" role="group" aria-labelledby="report-tools-bundle">
+          <h2 className="report__tool-heading" id="report-tools-bundle">
+            Everything in one bundle
+          </h2>
+          <div className="report__tool-row">
+            <select
+              className="report__select report__advanced-action"
+              aria-label="Bundle format"
+              value={bundleFormat}
+              onChange={(event) => setBundleFormat(event.target.value as "zip" | "folder")}
+            >
+              <option value="zip">Zip bundle</option>
+              <option value="folder">Folder bundle</option>
+            </select>
+            <button
+              type="button"
+              className="ghost report__advanced-action"
+              onClick={handleExportBundle}
+              disabled={!report || exportingBundle}
+            >
+              {exportingBundle ? "Exporting..." : "Export bundle"}
+            </button>
+          </div>
+        </div>
+        <div className="report__tool-group" role="group" aria-labelledby="report-tools-listen">
+          <h2 className="report__tool-heading" id="report-tools-listen">
+            Listen and pin
+          </h2>
+          <div className="report__tool-row">
+            <select
+              className="report__select report__advanced-action"
+              aria-label="Voice style"
+              value={voiceStyle}
+              onChange={(event) => setVoiceStyle(event.target.value as typeof voiceStyle)}
+            >
+              <option value="jarvis">Deep voice</option>
+              <option value="neutral">Neutral</option>
+              <option value="fast">Fast</option>
+            </select>
+            <button
+              type="button"
+              className={`ghost report__toggle report__advanced-action ${speaking ? "is-active" : ""}`}
+              onClick={handleVoiceSummary}
+            >
+              {speaking ? "Stop voice" : "Voice summary"}
+            </button>
+            <button
+              type="button"
+              className={`ghost report__toggle report__advanced-action ${hudMode ? "is-active" : ""}`}
+              aria-pressed={hudMode}
+              onClick={() => setHudMode((prev) => !prev)}
+            >
+              {hudMode ? "Unpin summary" : "Pin summary to corner"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {report && (
+        <div className="report__broadcast">
+          <div className={`report__broadcast-card report__broadcast-card--${verdictTone}`}>
+            <span>Decision</span>
+            <strong>{verdictStatus}</strong>
+            <em>{verdictScore ?? "--"}/100</em>
+          </div>
+          <div className="report__broadcast-card report__broadcast-card--risk">
+            <span>Top risk</span>
+            <strong>{summarizeText(topRisks[0] ?? "No major risks flagged.", 1)}</strong>
+            <em>{report.payload.risks.length} risks total</em>
+          </div>
+          <div className="report__broadcast-card report__broadcast-card--next">
+            <span>Next action</span>
+            <strong>{summarizeText(broadcastNextStep, 1)}</strong>
+            <em>{report.payload.simulation?.confidence ?? "--"}% confidence</em>
+          </div>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="report__loader">
+          <InfinityLoader label="Loading report" />
+        </div>
+      ) : error ? (
+        <div className="report__error">{error}</div>
+      ) : !report ? (
+        <p className="report__muted">No report found for this project yet.</p>
+      ) : (
+        <>
+          {bundleMessage && <div className="report__note">{bundleMessage}</div>}
+          <div className="tabs report__tabs" role="tablist" aria-label="Report sections">
+            {[
+              { id: "verdict", label: "Verdict" },
+              { id: "overview", label: "Overview" },
+              { id: "scorecard", label: "Scorecard" },
+              { id: "evidence", label: "Evidence" },
+              { id: "simulation", label: "Scenarios" },
+              { id: "media", label: "Images & files" },
+              { id: "bundles", label: "Exports" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                className={`tabs__tab ${activeTab === tab.id ? "is-active" : ""}`}
+                onClick={() =>
+                  setActiveTab(
+                    tab.id as
+                      | "overview"
+                      | "verdict"
+                      | "scorecard"
+                      | "evidence"
+                      | "simulation"
+                      | "media"
+                      | "bundles"
+                  )
+                }
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {executiveMode && (
+            <div className="report__note">
+              Showing highlights only. Use “Show all detail” above for every section.
+            </div>
+          )}
+
+          {activeTab === "verdict" && (
+            <div className="report__grid report__grid--verdict">
+              <div className="report__panel report__panel--verdict">
+                <div className="report__verdict-hero">
+                  <div>
+                    <span className={`report__verdict-pill report__verdict-pill--${verdictTone}`}>
+                      {verdictStatus}
+                    </span>
+                    <h3>One-page verdict</h3>
+                    <p className="report__muted">
+                      {summarizeText(report.payload.summary, 2)}
+                    </p>
+                  </div>
+                  <div className="report__verdict-score">
+                    <div>
+                      <span>Overall</span>
+                      <strong>{verdictScore ?? "--"}</strong>
+                      <em>/100</em>
+                    </div>
+                    <div>
+                      <span>Confidence</span>
+                      <strong>{verdictConfidence ?? report.payload.simulation?.confidence ?? "--"}</strong>
+                      <em>%</em>
+                    </div>
+                    {evidenceCredibility && (
+                      <div>
+                        <span>Evidence</span>
+                        <strong>{evidenceCredibility.score}</strong>
+                        <em>{evidenceCredibility.tier}</em>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="report__panel">
+                <h4>Top risks</h4>
+                {topRisks.length ? (
+                  renderList(topRisks, "No major risks flagged.", 3)
+                ) : (
+                  <p className="report__muted">No major risks flagged.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h4>Next actions</h4>
+                {topNextSteps.length ? (
+                  renderList(topNextSteps, "No immediate steps captured.", 3)
+                ) : (
+                  <p className="report__muted">No immediate steps captured.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h4>Constraint gates</h4>
+                {topGates.length ? (
+                  <div className="report__gates">
+                    {topGates.map((gate, index) => (
+                      <div key={`${gate.gate}-${index}`} className={`report__gate report__gate--${gate.status}`}>
+                        <div>
+                          <strong>{gate.gate}</strong>
+                          {gate.note && <div className="report__muted">{gate.note}</div>}
+                        </div>
+                        <span>{gate.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="report__muted">No constraint gates generated.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h4>Funding ask</h4>
+                {executiveBrief?.fundingAsk ? (
+                  <p className="report__muted">
+                    {executiveBrief.fundingAsk.currency ?? "USD"}{" "}
+                    {Math.round(executiveBrief.fundingAsk.low ?? 0).toLocaleString()} –{" "}
+                    {Math.round(executiveBrief.fundingAsk.high ?? 0).toLocaleString()}
+                  </p>
+                ) : (
+                  <p className="report__muted">Funding ask not generated yet.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h4>Scenario</h4>
+                {scenarioAnalysis ? (
+                  <div className="report__scenario">
+                    <p>
+                      <strong>Best:</strong> {scenarioAnalysis.bestCase}
+                    </p>
+                    <p>
+                      <strong>Expected:</strong> {scenarioAnalysis.expectedCase}
+                    </p>
+                    <p>
+                      <strong>Worst:</strong> {scenarioAnalysis.worstCase}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="report__muted">Scenario analysis not available.</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "overview" && (
+            <div className="report__grid">
+              {quickScan && (
+                <div className="report__panel report__panel--summary">
+                  <div className="report__quick">
+                    <div className="report__quick-score">
+                      <span>Overall</span>
+                      <strong>{quickScan.overall}</strong>
+                      <em>/100</em>
+                    </div>
+                    <div className="report__quick-meta">
+                      <div>
+                        <span>Buildable</span>
+                        <strong>{quickScan.technical}/100</strong>
+                      </div>
+                      <div>
+                        <span>Decision</span>
+                        <strong>
+                          {quickScan.decision}
+                          {quickScan.decisionConfidence !== null
+                            ? ` (${quickScan.decisionConfidence}%)`
+                            : ""}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Originality (higher = more original)</span>
+                        <strong>{quickScan.novelty}/100</strong>
+                      </div>
+                      <div>
+                        <span>Sources found</span>
+                        <strong>{quickScan.evidenceCount}</strong>
+                      </div>
+                      <div>
+                        <span>Scenario check</span>
+                        <strong>
+                          {quickScan.simulationConfidence !== null
+                            ? `${quickScan.simulationConfidence}/100`
+                            : "N/A"}
+                        </strong>
+                      </div>
+                    </div>
+                    <div className="report__quick-notes">
+                      <div>
+                        <span>Top risk</span>
+                        <p>{summarizeText(quickScan.topRisk, 1)}</p>
+                      </div>
+                      <div>
+                        <span>Next step</span>
+                        <p>{summarizeText(quickScan.nextStep, 1)}</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {report.payload.decision && (
+                <div className="report__panel report__panel--summary">
+                  <h3>Decision snapshot</h3>
+                  <p>
+                    <strong>{report.payload.decision.verdict}</strong> • Confidence{" "}
+                    {report.payload.decision.confidence}%
+                  </p>
+                  <p className="report__muted">
+                    {summarizeText(report.payload.decision.rationale, 2)}
+                  </p>
+                  {report.payload.decision.nextSteps.length > 0 && (
+                    <>
+                      <h4>Immediate next steps</h4>
+                      {renderList(
+                        report.payload.decision.nextSteps,
+                        "No immediate steps captured.",
+                        listLimit
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              <div className="report__panel report__panel--summary">
+                <h3>Executive summary</h3>
+                <p>{summarizeText(report.payload.summary, 2)}</p>
+              </div>
+              <div className="report__panel report__panel--summary">
+                <h3>Executive brief</h3>
+                {executiveBrief ? (
+                  <>
+                    <p>{summarizeText(executiveBrief.verdictSummary, 2)}</p>
+                    <p className="report__muted">
+                      Funding ask: {executiveBrief.fundingAsk?.currency ?? "USD"}{" "}
+                      {Math.round(executiveBrief.fundingAsk?.low ?? 0).toLocaleString()} –{" "}
+                      {Math.round(executiveBrief.fundingAsk?.high ?? 0).toLocaleString()}
+                    </p>
+                    {evidenceCredibility && (
+                      <p className="report__muted">
+                        Evidence credibility: {evidenceCredibility.tier} (
+                        {evidenceCredibility.score}/100)
+                      </p>
+                    )}
+                    {executiveBrief.slideDeck?.length ? (
+                      <div className="report__deck">
+                        {executiveBrief.slideDeck.slice(0, 3).map((slide, index) => (
+                          <div key={`${slide.title}-${index}`}>
+                            <strong>{slide.title}</strong>
+                            <ul>
+                              {slide.bullets.slice(0, executiveMode ? 2 : 5).map((bullet, bulletIndex) => (
+                                <li key={`${bullet}-${bulletIndex}`}>{bullet}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="report__muted">Generate a build roadmap to create the executive brief.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h3>Competitive intelligence</h3>
+                {competitiveIntel ? (
+                  <div className="report__intel">
+                    <div>
+                      <span className="report__label">Closest players</span>
+                      {renderList(competitiveIntel.players, "No players listed.", listLimit)}
+                    </div>
+                    <div>
+                      <span className="report__label">Differentiators</span>
+                      {renderList(
+                        competitiveIntel.differentiators,
+                        "No differentiators yet.",
+                        listLimit
+                      )}
+                    </div>
+                    <div>
+                      <span className="report__label">Price bands</span>
+                      {renderList(competitiveIntel.priceBands, "No price bands yet.", listLimit)}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="report__muted">Generate a build roadmap to see competitive intel.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h3>Constraint gates</h3>
+                {constraintGates.length ? (
+                  <div className="report__gates">
+                    {constraintGates.map((gate, index) => (
+                      <div key={`${gate.gate}-${index}`} className={`report__gate report__gate--${gate.status}`}>
+                        <div>
+                          <strong>{gate.gate}</strong>
+                          {gate.note && <div className="report__muted">{gate.note}</div>}
+                        </div>
+                        <span>{gate.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="report__muted">No constraint gates generated.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h3>Scenario analysis</h3>
+                {scenarioAnalysis ? (
+                  <div className="report__scenario">
+                    <p>
+                      <strong>Best case:</strong> {scenarioAnalysis.bestCase}
+                    </p>
+                    <p>
+                      <strong>Expected case:</strong> {scenarioAnalysis.expectedCase}
+                    </p>
+                    <p>
+                      <strong>Worst case:</strong> {scenarioAnalysis.worstCase}
+                    </p>
+                    {scenarioAnalysis.sensitivities.length ? (
+                      <>
+                        <span className="report__label">Sensitivities</span>
+                        {renderList(
+                          scenarioAnalysis.sensitivities,
+                          "No sensitivities listed.",
+                          listLimit
+                        )}
+                      </>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="report__muted">Generate a build roadmap to see scenario analysis.</p>
+                )}
+              </div>
+              <div className="report__panel">
+                <h3>Hiring plan & burn</h3>
+                {hiringPlan.length ? (
+                  <div className="report__table">
+                    {hiringPlan.map((item, index) => (
+                      <div key={`${item.phase}-${index}`} className="report__table-row">
+                        <div>
+                          <strong>{item.phase}</strong>
+                          <div className="report__muted">
+                            {item.roles.slice(0, 3).join(" • ")}
+                          </div>
+                        </div>
+                        <div className="report__table-meta">
+                          <span>{item.headcount} FTE</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="report__muted">Generate a build roadmap to see hiring plan.</p>
+                )}
+                {budgetBurn.length ? (
+                  <div className="report__table">
+                    {budgetBurn.map((item, index) => (
+                      <div key={`${item.phase}-${index}`} className="report__table-row">
+                        <div>
+                          <strong>{item.phase}</strong>
+                          {item.notes && <div className="report__muted">{item.notes}</div>}
+                        </div>
+                        <div className="report__table-meta">
+                          <span>
+                            {item.monthlyBurn ? formatBudget(item.monthlyBurn) : "TBD"} / month
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <div className="report__panel">
+                <h3>Assumptions</h3>
+                {renderList(report.payload.assumptions, "No assumptions recorded.", listLimit)}
+              </div>
+              <div className="report__panel">
+                <h3>Risk signals</h3>
+                {renderList(report.payload.risks, "No risks flagged.", listLimit)}
+              </div>
+              <div className="report__panel">
+                <h3>Prototype plan</h3>
+                {renderList(report.payload.prototypePlan, "Prototype plan not generated.", listLimit)}
+              </div>
+              <div className="report__panel">
+                <h3>3D generation</h3>
+                {report.payload.cad ? (
+                  <>
+                    {report.payload.cad.engineLabel && (
+                      <p className="report__muted">
+                        Engine: {report.payload.cad.engineLabel}
+                      </p>
+                    )}
+                    <p>{report.payload.cad.summary}</p>
+                    {report.payload.cad.primitive && (
+                      <p className="report__muted">
+                        Primitive: {report.payload.cad.primitive}
+                      </p>
+                    )}
+                    {report.payload.cad.dimensions && (
+                      <p className="report__muted">
+                        Dimensions: {report.payload.cad.dimensions.width} x{" "}
+                        {report.payload.cad.dimensions.height} x{" "}
+                        {report.payload.cad.dimensions.depth}{" "}
+                        {report.payload.cad.dimensions.unit}
+                      </p>
+                    )}
+                    {renderList(
+                      report.payload.cad.outputs,
+                      "No CAD outputs recorded."
+                    )}
+                    {report.payload.cad.notes?.length
+                      ? renderList(report.payload.cad.notes, "No CAD notes.")
+                      : null}
+                  </>
+                ) : (
+                  <p className="report__muted">3D generation output not available.</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "scorecard" && (
+            <div className="report__grid">
+              <div className="report__panel report__panel--summary">
+                <h3>Scorecard</h3>
+                <div className="report__scorecard">
+                  {Object.entries(report.payload.scorecard).map(([key, value]) => {
+                    if (key === "rationale") {
+                      return null;
+                    }
+                    const label = key
+                      .replace(/([A-Z])/g, " $1")
+                      .replace(/^./, (char) => char.toUpperCase());
+                    return (
+                      <div key={key} className="report__score">
+                        <span>{label}</span>
+                        <strong>{typeof value === "number" ? value : "--"}/100</strong>
+                        {report.payload.scorecard.rationale?.[key] && (
+                          <p>{report.payload.scorecard.rationale[key]}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "evidence" && (
+            <div className="report__grid">
+              <div className="report__panel">
+                <h3>Evidence highlights</h3>
+                {report.payload.evidence.highlights.length === 0 ? (
+                  <span className="report__empty">No evidence highlights yet.</span>
+                ) : (
+                  <div className="report__evidence">
+                    {report.payload.evidence.highlights
+                      .slice(0, executiveMode ? 3 : report.payload.evidence.highlights.length)
+                      .map((hit) => (
+                      <div key={hit.id} className="report__evidence-item">
+                        <div>
+                          <strong>{hit.title}</strong>
+                          <p>
+                            {hit.snippet
+                              ? summarizeText(hit.snippet, 2)
+                              : "No summary available."}
+                          </p>
+                        </div>
+                        {hit.url ? (
+                          <a href={hit.url} target="_blank" rel="noreferrer">
+                            Open
+                          </a>
+                        ) : (
+                          <span className="report__muted">No link</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "simulation" && (
+            <div className="report__grid">
+              <div className="report__panel report__panel--simulation">
+                <h3>Simulation summary</h3>
+                {report.payload.simulation ? (
+                  <>
+                    {report.payload.simulation.engineLabel && (
+                      <p className="report__muted">
+                        Engine: {report.payload.simulation.engineLabel}
+                      </p>
+                    )}
+                    <p>{summarizeText(report.payload.simulation.summary, 2)}</p>
+                    <p className="report__muted">
+                      Confidence: {report.payload.simulation.confidence}/100
+                    </p>
+                    <div className="report__meter">
+                      <div
+                        className="report__meter-bar"
+                        style={{ width: `${report.payload.simulation.confidence}%` }}
+                      />
+                    </div>
+                    {report.payload.simulation.recommendedPath && (
+                      <p className="report__muted">
+                        Recommended path: {report.payload.simulation.recommendedPath}
+                      </p>
+                    )}
+                    <div className="report__block">
+                      <span className="report__label">Simulation infographic</span>
+                      {simulationInfographic ? (
+                        <img
+                          src={mediaUrl(simulationInfographic.filePath)}
+                          alt={simulationInfographic.label}
+                          className="report__media-preview"
+                        />
+                      ) : (
+                        <span className="report__empty">No infographic yet.</span>
+                      )}
+                    </div>
+                    {renderList(
+                      report.payload.simulation.findings,
+                      "No simulation findings.",
+                      listLimit
+                    )}
+                    {report.payload.simulation.parameterSweep?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Parameter sweep</span>
+                        {renderList(
+                          report.payload.simulation.parameterSweep,
+                          "No parameter sweep generated.",
+                          listLimit
+                        )}
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.parameterSweepDetails &&
+                    (report.payload.simulation.parameterSweepDetails.focus ||
+                      report.payload.simulation.parameterSweepDetails.ranges?.length) ? (
+                      <div className="report__block">
+                        <span className="report__label">Sweep focus</span>
+                        {report.payload.simulation.parameterSweepDetails.focus ? (
+                          <p className="report__muted">
+                            {report.payload.simulation.parameterSweepDetails.focus}
+                          </p>
+                        ) : null}
+                        {report.payload.simulation.parameterSweepDetails.ranges?.length ? (
+                          <div className="report__table">
+                            {report.payload.simulation.parameterSweepDetails.ranges
+                              .slice(0, executiveMode ? 3 : 6)
+                              .map((range, index) => (
+                                <div
+                                  key={`${range.name}-${range.range}-${index}`}
+                                  className="report__table-row"
+                                >
+                                  <div>
+                                    <strong>{range.name}</strong>
+                                    <div className="report__muted">{range.range}</div>
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.testMatrix?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Test matrix</span>
+                        <div className="report__matrix">
+                          {report.payload.simulation.testMatrix
+                            .slice(0, executiveMode ? 4 : 8)
+                            .map((entry, index) => {
+                              const tone =
+                                entry.status === "pass"
+                                  ? "low"
+                                  : entry.status === "hold"
+                                    ? "medium"
+                                    : "high";
+                              return (
+                                <div key={`${entry.label}-${index}`} className="report__matrix-row">
+                                  <div>
+                                    <strong>{entry.label}</strong>
+                                    {entry.notes ? (
+                                      <div className="report__muted">
+                                        {summarizeText(entry.notes, 1)}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                  <div className="report__matrix-meta">
+                                    <span>{entry.viability}/100</span>
+                                    <span className={`report__tag report__tag--${tone}`}>
+                                      {entry.status}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.timeline?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Simulation timeline</span>
+                        <div className="report__timeline">
+                          {report.payload.simulation.timeline
+                            .slice(0, executiveMode ? 4 : 8)
+                            .map((entry, index) => (
+                              <div
+                                key={`${entry.label}-${index}`}
+                                className="report__timeline-item"
+                              >
+                                <div>
+                                  <strong>{entry.label}</strong>
+                                  {entry.notes ? (
+                                    <div className="report__muted">
+                                      {summarizeText(entry.notes, 1)}
+                                    </div>
+                                  ) : null}
+                                </div>
+                                <div className="report__timeline-meta">
+                                  <span>{formatDuration(entry.durationMs)}</span>
+                                  <span
+                                    className={`report__tag report__tag--${
+                                      entry.status === "completed" ? "low" : "high"
+                                    }`}
+                                  >
+                                    {entry.status}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.scenarioHeatmap ? (
+                      <div className="report__block">
+                        <span className="report__label">Scenario heatmap</span>
+                        <div className="report__heatmap">
+                          <div
+                            className="report__heatmap-grid"
+                            style={{
+                              gridTemplateColumns: `minmax(120px, 1fr) repeat(${report.payload.simulation.scenarioHeatmap.cols.length}, minmax(90px, 1fr))`,
+                            }}
+                          >
+                            <div className="report__heatmap-head" />
+                            {report.payload.simulation.scenarioHeatmap.cols.map((col) => (
+                              <div key={col} className="report__heatmap-head">
+                                {col}
+                              </div>
+                            ))}
+                            {report.payload.simulation.scenarioHeatmap.rows.map((row, rowIndex) => (
+                              <React.Fragment key={row}>
+                                <div className="report__heatmap-head">{row}</div>
+                                {report.payload.simulation?.scenarioHeatmap?.cols.map((col, colIndex) => {
+                                  const value =
+                                    report.payload.simulation?.scenarioHeatmap?.values?.[rowIndex]?.[
+                                      colIndex
+                                    ] ?? 0;
+                                  return (
+                                    <div
+                                      key={`${row}-${col}`}
+                                      className="report__heatmap-cell"
+                                      style={{ background: heatColor(value) }}
+                                    >
+                                      {Math.round(value)}
+                                    </div>
+                                  );
+                                })}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.failureModes?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Failure modes</span>
+                        <div className="report__table">
+                          {report.payload.simulation.failureModes
+                            .slice(0, executiveMode ? 3 : 6)
+                            .map((mode, index) => {
+                              const tone =
+                                mode.severity === "high"
+                                  ? "high"
+                                  : mode.severity === "medium"
+                                    ? "medium"
+                                    : "low";
+                              return (
+                                <div key={`${mode.title}-${index}`} className="report__table-row">
+                                  <div>
+                                    <strong>{mode.title}</strong>
+                                    {mode.notes ? (
+                                      <div className="report__muted">{mode.notes}</div>
+                                    ) : null}
+                                  </div>
+                                  <div className="report__table-meta">
+                                    <span className={`report__tag report__tag--${tone}`}>
+                                      {mode.severity}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.realityGap ? (
+                      <div className="report__block">
+                        <span className="report__label">Reality gap</span>
+                        <p className="report__muted">
+                          {report.payload.simulation.realityGap.label} ·{" "}
+                          {report.payload.simulation.realityGap.score}/100
+                        </p>
+                        <div className="report__meter">
+                          <div
+                            className="report__meter-bar"
+                            style={{
+                              width: `${report.payload.simulation.realityGap.score}%`,
+                            }}
+                          />
+                        </div>
+                        {report.payload.simulation.realityGap.drivers?.length ? (
+                          <ul className="report__notes">
+                            {report.payload.simulation.realityGap.drivers
+                              .slice(0, executiveMode ? 2 : 4)
+                              .map((driver, index) => (
+                                <li key={`${driver}-${index}`}>{driver}</li>
+                              ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.actionPlan?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Action plan</span>
+                        {renderList(
+                          report.payload.simulation.actionPlan,
+                          "No action plan generated.",
+                          listLimit
+                        )}
+                      </div>
+                    ) : null}
+                    {buildPlan?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Build roadmap</span>
+                        {renderList(buildPlan, "No build roadmap generated.", listLimit)}
+                      </div>
+                    ) : null}
+                    {buildTimeline.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Milestone timeline</span>
+                        <div className="report__timeline">
+                          {buildTimeline.slice(0, executiveMode ? 4 : 8).map((item, index) => (
+                            <div key={`${item.label}-${index}`} className="report__timeline-item">
+                              <div>
+                                <strong>{item.label}</strong>
+                                {item.deliverable && (
+                                  <div className="report__muted">{item.deliverable}</div>
+                                )}
+                              </div>
+                              <div className="report__timeline-meta">
+                                <span>{item.durationWeeks ? `${item.durationWeeks} wk` : "TBD"}</span>
+                                {item.critical && (
+                                  <span className="report__tag report__tag--medium">
+                                    Critical
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {buildBudget ? (
+                      <div className="report__block">
+                        <span className="report__label">Budget envelope</span>
+                        <div className="report__budget">
+                          <div>
+                            <span className="report__muted">Low</span>
+                            <strong>{formatBudget(buildBudget.low)}</strong>
+                          </div>
+                          <div>
+                            <span className="report__muted">Medium</span>
+                            <strong>{formatBudget(buildBudget.medium)}</strong>
+                          </div>
+                          <div>
+                            <span className="report__muted">High</span>
+                            <strong>{formatBudget(buildBudget.high)}</strong>
+                          </div>
+                        </div>
+                        {buildBudget.notes?.length ? (
+                          <ul className="report__notes">
+                            {buildBudget.notes
+                              .slice(0, executiveMode ? 2 : 6)
+                              .map((note, index) => (
+                              <li key={`${note}-${index}`}>{note}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {complianceChecklist.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Compliance checklist</span>
+                        {renderList(
+                          complianceChecklist,
+                          "No compliance checklist generated.",
+                          listLimit
+                        )}
+                      </div>
+                    ) : null}
+                    {supplierScout.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Supplier scout</span>
+                        <div className="report__table">
+                          {supplierScout.slice(0, executiveMode ? 4 : 8).map((item, index) => (
+                            <div key={`${item.category}-${index}`} className="report__table-row">
+                              <div>
+                                <strong>{item.category}</strong>
+                                {item.notes && <div className="report__muted">{item.notes}</div>}
+                                {item.vendors?.length ? (
+                                  <div className="report__muted">
+                                    {item.vendors
+                                      .slice(0, executiveMode ? 2 : 4)
+                                      .join(" • ")}
+                                  </div>
+                                ) : null}
+                              </div>
+                              <div className="report__table-meta">
+                                <span>
+                                  {item.leadTimeWeeks ? `${item.leadTimeWeeks} wk` : "TBD"}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {assumptionMap.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Assumption lab</span>
+                        <div className="report__table">
+                          {assumptionMap
+                            .slice(0, executiveMode ? 3 : 8)
+                            .map((entry, index) => (
+                              <div key={`${entry.assumption}-${index}`} className="report__table-row">
+                                <div>
+                                  <strong>{entry.assumption}</strong>
+                                  {entry.mitigation && (
+                                    <div className="report__muted">{entry.mitigation}</div>
+                                  )}
+                                  {entry.evidenceIds.length ? (
+                                    <div className="report__muted">
+                                      Evidence: {entry.evidenceIds
+                                        .map((id) => evidenceTitleMap.get(id) ?? id)
+                                        .slice(0, 2)
+                                        .join(" • ")}
+                                    </div>
+                                  ) : null}
+                                </div>
+                                <div className="report__table-meta">
+                                  <span>{entry.impact}</span>
+                                  <span>{Math.round(entry.confidence)}%</span>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {ipStrategy ? (
+                      <div className="report__block">
+                        <span className="report__label">IP strategy</span>
+                        <p className="report__muted">{ipStrategy.summary}</p>
+                        {ipStrategy.claimThemes.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Claim themes</span>
+                            {renderList(ipStrategy.claimThemes, "No themes yet.", listLimit)}
+                          </div>
+                        ) : null}
+                        {ipStrategy.filingPlan.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Filing plan</span>
+                            {renderList(ipStrategy.filingPlan, "No filing plan yet.", listLimit)}
+                          </div>
+                        ) : null}
+                        {ipStrategy.risks.length ? (
+                          <div className="report__block">
+                            <span className="report__label">IP risks</span>
+                            {renderList(ipStrategy.risks, "No IP risks mapped.", listLimit)}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {experimentsLoading ? (
+                      <div className="report__block">
+                        <span className="report__label">Experiment ledger</span>
+                        <span className="report__muted">Loading experiments...</span>
+                      </div>
+                    ) : experiments.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Experiment ledger</span>
+                        <div className="report__table">
+                          {experiments
+                            .slice(0, executiveMode ? 3 : 8)
+                            .map((entry) => (
+                              <div key={entry.id} className="report__table-row">
+                                <div>
+                                  <strong>{entry.title}</strong>
+                                  {entry.outcome && (
+                                    <div className="report__muted">{entry.outcome}</div>
+                                  )}
+                                </div>
+                                <div className="report__table-meta">
+                                  <span>{entry.status}</span>
+                                  <span>{new Date(entry.updatedAt).toLocaleDateString()}</span>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {decisionsLoading ? (
+                      <div className="report__block">
+                        <span className="report__label">Decision log</span>
+                        <span className="report__muted">Loading decisions...</span>
+                      </div>
+                    ) : decisions.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Decision log</span>
+                        <div className="report__table">
+                          {decisions
+                            .slice(0, executiveMode ? 3 : 8)
+                            .map((entry) => (
+                              <div key={entry.id} className="report__table-row">
+                                <div>
+                                  <strong>{entry.decision}</strong>
+                                  {entry.rationale && (
+                                    <div className="report__muted">{entry.rationale}</div>
+                                  )}
+                                </div>
+                                <div className="report__table-meta">
+                                  <span>{entry.status ?? "needs-review"}</span>
+                                  <span>{entry.owner ?? "Unassigned"}</span>
+                                </div>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {goToMarket ? (
+                      <div className="report__block">
+                        <span className="report__label">Go-to-market</span>
+                        {goToMarket.positioning && (
+                          <p className="report__muted">
+                            Positioning: {goToMarket.positioning}
+                          </p>
+                        )}
+                        {goToMarket.targetSegments?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Target segments</span>
+                            {renderList(
+                              goToMarket.targetSegments,
+                              "No target segments mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.channels?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Channels</span>
+                            {renderList(
+                              goToMarket.channels,
+                              "No channels mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.launchPlan?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Launch plan</span>
+                            {renderList(
+                              goToMarket.launchPlan,
+                              "No launch plan generated.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.marketingAssets?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Marketing assets</span>
+                            {renderList(
+                              goToMarket.marketingAssets,
+                              "No marketing assets mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.salesMotion?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Sales motion</span>
+                            {renderList(
+                              goToMarket.salesMotion,
+                              "No sales motion mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.partnerships?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Partnerships</span>
+                            {renderList(
+                              goToMarket.partnerships,
+                              "No partnerships mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {goToMarket.successMetrics?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Success metrics</span>
+                            {renderList(
+                              goToMarket.successMetrics,
+                              "No success metrics mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {pricingStrategy || revenueModel ? (
+                      <div className="report__block">
+                        <span className="report__label">Pricing & revenue</span>
+                        {pricingStrategy?.model && (
+                          <p className="report__muted">Pricing model: {pricingStrategy.model}</p>
+                        )}
+                        {pricingStrategy?.tiers?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Pricing tiers</span>
+                            {renderList(
+                              pricingStrategy.tiers,
+                              "No pricing tiers mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {pricingStrategy?.rationale && (
+                          <p className="report__muted">{pricingStrategy.rationale}</p>
+                        )}
+                        {pricingStrategy?.targetMargins?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Target margins</span>
+                            {renderList(
+                              pricingStrategy.targetMargins,
+                              "No margins mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {revenueModel?.streams?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Revenue streams</span>
+                            {renderList(
+                              revenueModel.streams,
+                              "No revenue streams mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {revenueModel?.unitEconomics?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Unit economics</span>
+                            {renderList(
+                              revenueModel.unitEconomics,
+                              "No unit economics mapped.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {revenueModel?.breakEven && (
+                          <p className="report__muted">Break-even: {revenueModel.breakEven}</p>
+                        )}
+                      </div>
+                    ) : null}
+                    {operationsPlan ? (
+                      <div className="report__block">
+                        <span className="report__label">Operations & fulfillment</span>
+                        {operationsPlan.manufacturing?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Manufacturing</span>
+                            {renderList(
+                              operationsPlan.manufacturing,
+                              "No manufacturing plan generated.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {operationsPlan.qa?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">QA</span>
+                            {renderList(
+                              operationsPlan.qa,
+                              "No QA plan generated.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {operationsPlan.logistics?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Logistics</span>
+                            {renderList(
+                              operationsPlan.logistics,
+                              "No logistics plan generated.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                        {operationsPlan.support?.length ? (
+                          <div className="report__block">
+                            <span className="report__label">Support</span>
+                            {renderList(
+                              operationsPlan.support,
+                              "No support plan generated.",
+                              listLimit
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {riskBurndown.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Risk burn-down</span>
+                        <div className="report__risk">
+                          {riskBurndown.slice(0, executiveMode ? 4 : 8).map((item, index) => (
+                            <div key={`${item.stage}-${index}`} className="report__risk-item">
+                              <div className="report__risk-meta">
+                                <span>{item.stage}</span>
+                                <strong>{item.riskRemaining}%</strong>
+                              </div>
+                              <div className="report__risk-track">
+                                <div
+                                  className="report__risk-fill"
+                                  style={{ width: `${Math.min(100, item.riskRemaining)}%` }}
+                                />
+                              </div>
+                              {item.note && <div className="report__muted">{item.note}</div>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.materials?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Material plan (BOM)</span>
+                        <div className="report__table">
+                          {report.payload.simulation.materials
+                            .slice(
+                              0,
+                              executiveMode ? 4 : report.payload.simulation.materials.length
+                            )
+                            .map((item, index) => (
+                            <div key={`${item.item}-${index}`} className="report__table-row">
+                              <div>
+                                <strong>{item.item}</strong>
+                                {item.notes && <div className="report__muted">{item.notes}</div>}
+                              </div>
+                              <div className="report__table-meta">
+                                <span>{item.quantity}</span>
+                                {item.criticality && (
+                                  <span className={`report__tag report__tag--${item.criticality}`}>
+                                    {item.criticality}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.validationPlan?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Validation plan</span>
+                        {renderList(
+                          report.payload.simulation.validationPlan,
+                          "No validation plan generated.",
+                          listLimit
+                        )}
+                      </div>
+                    ) : null}
+                    {report.payload.simulation.attempts?.length ? (
+                      <div className="report__block">
+                        <span className="report__label">Simulation attempts</span>
+                        <ul>
+                          {report.payload.simulation.attempts
+                            .slice(
+                              0,
+                              executiveMode ? 3 : report.payload.simulation.attempts.length
+                            )
+                            .map((attempt, index) => (
+                            <li key={`${attempt.label}-${index}`}>
+                              <strong>{attempt.label}</strong> — viability {attempt.viability}
+                              <div className="report__attempt-meter">
+                                <div
+                                  className="report__attempt-meter-bar"
+                                  style={{ width: `${attempt.viability}%` }}
+                                />
+                              </div>
+                              <div className="report__muted">{attempt.approach}</div>
+                              {attempt.nextSteps.length > 0 && (
+                                <div className="report__muted">
+                                  Next: {attempt.nextSteps.slice(0, 2).join(" • ")}
+                                </div>
+                              )}
+                              {attempt.blockers.length > 0 && (
+                                <div className="report__muted">
+                                  Blockers: {attempt.blockers.slice(0, 2).join(" • ")}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="report__muted">Simulation output not available.</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "media" && (
+            <div className="report__grid">
+              <div className="report__panel report__panel--summary">
+              <div className="report__media-header">
+                <h3>Generated visuals</h3>
+                <div className="report__media-actions">
+                  {openScadStatus && (
+                    <span
+                      className={`report__chip ${
+                        openScadStatus.available ? "is-ready" : "is-alert"
+                      }`}
+                    >
+                      OpenSCAD {openScadStatus.available ? "detected" : "missing"}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className={`ghost report__toggle ${
+                      forceOpenScad ? "is-active" : ""
+                    }`}
+                    onClick={() => setForceOpenScad((prev) => !prev)}
+                  >
+                    Force OpenSCAD
+                  </button>
+                  <button
+                    type="button"
+            className="ghost report__advanced-action"
+                    onClick={handleGenerateBlueprint}
+                    disabled={generatingBlueprint}
+                    >
+                      {generatingBlueprint ? "Generating..." : "Generate blueprint"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={handlePrototypePack}
+                      disabled={prototypePackRunning}
+                    >
+                      {prototypePackRunning ? "Building pack..." : "Prototype pack"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleGenerateBuildPlan}
+                      disabled={generatingBuildPlan}
+                    >
+                      {generatingBuildPlan ? "Planning..." : "Build roadmap"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => handleExportBom("csv")}
+                      disabled={exportingBom}
+                    >
+                      {exportingBom ? "Exporting..." : "Export BOM (CSV)"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => handleExportBom("json")}
+                      disabled={exportingBom}
+                    >
+                      {exportingBom ? "Exporting..." : "Export BOM (JSON)"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleGeneratePreview}
+                      disabled={generatingPreview}
+                    >
+                      {generatingPreview ? "Rendering..." : "Generate 3D preview"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleGenerateInfographic}
+                      disabled={generatingInfographic}
+                    >
+                      {generatingInfographic ? "Generating..." : "Simulation infographic"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleExportStl}
+                      disabled={exportingStl}
+                    >
+                      {exportingStl ? "Exporting..." : "Export STL"}
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleRefreshMedia}
+                      disabled={refreshingMedia}
+                    >
+                      {refreshingMedia ? "Refreshing..." : "Refresh"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={handleGenerateImage}
+                      disabled={generatingImage}
+                    >
+                      {generatingImage ? "Generating..." : "Generate concept image"}
+                    </button>
+                  </div>
+                </div>
+                {mediaMessage && <div className="report__note">{mediaMessage}</div>}
+                {media.length === 0 ? (
+                  <p className="report__muted">No media generated yet.</p>
+                ) : (
+                  <div className="report__media-grid">
+                    {media.map((item) => {
+                      const src = mediaUrl(item.filePath);
+                      return (
+                        <div key={item.id} className="report__media-item">
+                          <div className="report__media-label">
+                            <span>{item.label}</span>
+                            <span className="report__muted">
+                              {new Date(item.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          {item.kind === "image" ? (
+                            <img src={src} alt={item.label} />
+                          ) : item.kind === "video" ? (
+                            <video src={src} controls />
+                          ) : (
+                            <div className="report__media-model">
+                              <div className="report__media-model-icon">3D</div>
+                              <div className="report__media-model-meta">
+                                <span className="report__media-model-title">{item.mime}</span>
+                                <span className="report__media-path">{item.filePath}</span>
+                                <div className="report__media-model-actions">
+                                  <button
+                                    type="button"
+                                    className="ghost"
+                                    onClick={() => handleOpenMeshViewer(item.filePath, item.label)}
+                                  >
+                                    Open 3D
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ghost"
+                                    onClick={() => handleCopyPath(item.filePath)}
+                                  >
+                                    Copy path
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === "bundles" && (
+            <div className="report__grid">
+              <div className="report__panel report__panel--summary">
+                <h3>Export bundles</h3>
+                {bundleDestination && (
+                  <p className="report__muted">Destination: {bundleDestination}</p>
+                )}
+                {bundleEntries.length === 0 ? (
+                  <p className="report__muted">No bundles exported yet.</p>
+                ) : (
+                  <div className="report__bundle-list">
+                    {bundleEntries.map((bundle) => (
+                      <div key={bundle.id} className="report__bundle-item">
+                        <div>
+                          <strong>{bundle.format.toUpperCase()}</strong>
+                          <p className="report__muted">{bundle.filePath}</p>
+                        </div>
+                        <span className="report__muted">
+                          {new Date(bundle.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {hudMode && report && (
+        <div className="exec-hud exec-hud--report" aria-live="polite">
+          <div className="exec-hud__signal" aria-hidden="true" />
+          <div className="exec-hud__card">
+            <span>Decision</span>
+            <strong>{verdictStatus}</strong>
+            <em>{verdictScore ?? "--"}/100</em>
+          </div>
+          <div className="exec-hud__card">
+            <span>Confidence</span>
+            <strong>{verdictConfidence ?? report.payload.simulation?.confidence ?? "--"}%</strong>
+            <em>{report.payload.evidence.count} evidence hits</em>
+          </div>
+          <div className="exec-hud__card">
+            <span>Top risk</span>
+            <strong>{summarizeHud(topRisks[0] ?? "No major risks flagged.", 1)}</strong>
+            <em>{report.payload.risks.length} total risks</em>
+          </div>
+          <div className="exec-hud__card">
+            <span>Next step</span>
+            <strong>{summarizeHud(broadcastNextStep, 1)}</strong>
+            <em>Prototype ready</em>
+          </div>
+          {hudAlerts.length ? (
+            <div className="exec-hud__alerts">
+              {hudAlerts.slice(0, 4).map((alert) => (
+                <div key={alert} className="exec-hud__alert">
+                  {alert}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="exec-hud__alerts exec-hud__alerts--clear">All signals nominal</div>
+          )}
+          <div className="exec-hud__actions">
+            <button
+              type="button"
+              className="ghost exec-hud__action"
+              onClick={() => setHudMode(false)}
+            >
+              Hide HUD
+            </button>
+            <button
+              type="button"
+              className="ghost exec-hud__action"
+              onClick={() => setActiveTab("verdict")}
+            >
+              Verdict tab
+            </button>
+            <button
+              type="button"
+              className="ghost exec-hud__action"
+              onClick={() => setActiveTab("simulation")}
+            >
+              Simulation tab
+            </button>
+          </div>
+        </div>
+      )}
+      {meshViewerTarget && (
+        <MeshViewer
+          open={meshViewerOpen}
+          filePath={meshViewerTarget.path}
+          label={meshViewerTarget.label}
+          onClose={() => setMeshViewerOpen(false)}
+        />
+      )}
+    </section>
+  );
+};

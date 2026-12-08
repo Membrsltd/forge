@@ -1,0 +1,25 @@
+{
+  "name": "@feasibilityai/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --tsconfig tsconfig.json src/server.ts",
+    "start": "tsx --tsconfig tsconfig.json src/server.ts",
+    "build": "npm run build:renderer && npm run typecheck",
+    "build:renderer": "npm --prefix ../desktop-renderer run build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/static": "9.1.1",
+    "better-sqlite3": "12.11.1",
+    "fastify": "5.10.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.10",
+    "@types/node": "^20.14.10",
+    "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.5.4"
+  }
+}

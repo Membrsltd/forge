@@ -1,0 +1,302 @@
+// Browser-only shim that emulates the Electron preload-injected `window.feasibility`
+// API by calling our Fastify server. No-op when running inside Electron (preload
+// already attached the real bridge).
+
+const installed = (() => {
+  if (typeof window === "undefined") return false;
+  if ((window as any).feasibility) return false;
+
+  let sessionPromise: Promise<string> | null = null;
+  const ensureSession = () => {
+    if (!sessionPromise) {
+      sessionPromise = fetch("/api/session", {
+        credentials: "same-origin",
+        cache: "no-store",
+      }).then(async (response) => {
+        if (!response.ok) throw new Error(`Local session failed (${response.status})`);
+        const payload = (await response.json()) as { csrfToken?: unknown };
+        if (typeof payload.csrfToken !== "string" || !payload.csrfToken) {
+          throw new Error("Local session did not return a request token.");
+        }
+        (window as any).__feasibilityCsrfToken = payload.csrfToken;
+        return payload.csrfToken;
+      }).catch((error) => {
+        sessionPromise = null;
+        throw error;
+      });
+    }
+    return sessionPromise;
+  };
+
+  const invokeRequest = async (
+    name: string,
+    args: unknown[],
+    retried: boolean
+  ): Promise<any> => {
+    const csrfToken = await ensureSession();
+    const response = await fetch(`/api/ipc/${encodeURIComponent(name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Feasibility-CSRF": csrfToken,
+      },
+      body: JSON.stringify({ args }),
+    });
+    if (response.status === 401 && !retried) {
+      sessionPromise = null;
+      return invokeRequest(name, args, true);
+    }
+    let payload: any;
+    try {
+      payload = await response.json();
+    } catch {
+      throw new Error(`IPC ${name}: non-JSON response (${response.status})`);
+    }
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.error ?? `IPC ${name} failed (${response.status})`);
+    }
+    return payload.result;
+  };
+
+  const invoke = (name: string, ...args: unknown[]): Promise<any> =>
+    invokeRequest(name, args, false);
+
+  // Trigger a browser download for a file path that lives on the server's filesystem.
+  // The /api/download endpoint enforces that the path is inside an allowed root.
+  const downloadFromServer = async (filePath: string, suggestedName?: string) => {
+    if (!filePath || typeof filePath !== "string") return;
+    const csrfToken = await ensureSession();
+    const url = `/api/download?path=${encodeURIComponent(filePath)}${
+      suggestedName ? `&name=${encodeURIComponent(suggestedName)}` : ""
+    }`;
+    try {
+      const response = await fetch(url, {
+        credentials: "same-origin",
+        headers: { "X-Feasibility-CSRF": csrfToken },
+      });
+      if (!response.ok) {
+        const body = await response.text().catch(() => "");
+        console.warn(`download failed (${response.status}): ${body}`);
+        return;
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = suggestedName ?? filePath.split(/[/\\]/).pop() ?? "download";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+        a.remove();
+      }, 1500);
+    } catch (error) {
+      console.warn("download error:", error);
+    }
+  };
+
+  type StatusListener = (payload: unknown) => void;
+  const statusListeners = new Set<StatusListener>();
+  let evtSource: EventSource | null = null;
+
+  const ensureEventStream = async () => {
+    await ensureSession();
+    if (evtSource) return;
+    evtSource = new EventSource("/api/events", {
+      withCredentials: true,
+    });
+    evtSource.addEventListener("ipc", (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          channel: string;
+          payload: unknown;
+        };
+        if (data.channel === "analysis:status") {
+          for (const listener of statusListeners) listener(data.payload);
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+    evtSource.onerror = () => {
+      evtSource?.close();
+      evtSource = null;
+      sessionPromise = null;
+      if (statusListeners.size > 0) {
+        window.setTimeout(() => void ensureEventStream(), 1000);
+      }
+    };
+  };
+
+  const feasibility = {
+    __webMode: true as const,
+    ping: () => "pong",
+
+    // System / config
+    getConfig: () => invoke("config:get"),
+    saveConfig: (config: unknown) => invoke("config:save", config),
+    getCodexStatus: () => invoke("codex:status"),
+    startCodexLogin: async () => {
+      const authWindow = window.open("about:blank", "_blank");
+      if (authWindow) authWindow.opener = null;
+      try {
+        const result = await invoke("codex:login");
+        if (authWindow && typeof result?.authUrl === "string") {
+          authWindow.location.replace(result.authUrl);
+        } else if (typeof result?.authUrl === "string") {
+          window.open(result.authUrl, "_blank", "noopener,noreferrer");
+        }
+        return result;
+      } catch (error) {
+        authWindow?.close();
+        throw error;
+      }
+    },
+    logoutCodex: () => invoke("codex:logout"),
+    listOpenAiModels: () => invoke("openai:list-models"),
+    getGpuInfo: () => invoke("system:get-gpu-info"),
+    getOpenScadStatus: () => invoke("system:get-openscad"),
+
+    // Projects
+    listProjects: () => invoke("project:list"),
+    createProject: (name: string) => invoke("project:create", name),
+    deleteProject: (projectId: string) => invoke("project:delete", projectId),
+    renameProject: (projectId: string, name: string) =>
+      invoke("project:rename", projectId, name),
+    recordRun: (projectId: string, status: string) =>
+      invoke("run:record", projectId, status),
+
+    // Drafts / parsed idea
+    getDraft: (projectId: string) => invoke("draft:get", projectId),
+    saveDraft: (projectId: string, draft: unknown) =>
+      invoke("draft:save", projectId, draft),
+    getParsedIdea: (projectId: string) => invoke("parsed:get", projectId),
+    saveParsedIdea: (projectId: string, parsed: unknown) =>
+      invoke("parsed:save", projectId, parsed),
+
+    // Licence
+    getLicense: () => invoke("license:get"),
+    activateLicense: (key: string) => invoke("license:activate", key),
+    removeLicense: () => invoke("license:remove"),
+    checkForUpdate: () => invoke("app:check-update"),
+
+    // Settings
+    getProjectSettings: (projectId: string) => invoke("settings:get", projectId),
+    acceptDisclaimer: (projectId: string) =>
+      invoke("settings:accept-disclaimer", projectId),
+
+    // Analysis
+    startAnalysis: (payload: unknown) => invoke("analysis:start", payload),
+    runSimulation: (payload: unknown) => invoke("simulation:run", payload),
+    cancelAnalysis: (jobId: string) => invoke("analysis:cancel", jobId),
+    getLatestJob: (projectId: string) => invoke("analysis:latest", projectId),
+    listJobs: (projectId: string) => invoke("analysis:list", projectId),
+    getJob: (jobId: string) => invoke("analysis:get", jobId),
+    exportJobPdf: async (jobId: string) => {
+      const filePath: string = await invoke("analysis:export-pdf", jobId);
+      await downloadFromServer(filePath, `feasibility-${jobId}.pdf`);
+      return filePath;
+    },
+    exportPitchPack: async (jobId: string) => {
+      const filePath: string = await invoke("report:export-pitch-pack", jobId);
+      await downloadFromServer(filePath, `pitch-pack-${jobId}.pdf`);
+      return filePath;
+    },
+    exportExecutivePdf: async (jobId: string) => {
+      const filePath: string = await invoke("report:export-exec-pdf", jobId);
+      await downloadFromServer(filePath, `executive-${jobId}.pdf`);
+      return filePath;
+    },
+    exportExecutiveReel: async (jobId: string) => {
+      const filePath: string = await invoke("report:export-exec-reel", jobId);
+      await downloadFromServer(filePath, `executive-reel-${jobId}.mp4`);
+      return filePath;
+    },
+
+    // Reports
+    generateRoadmapSop: (payload: unknown) => invoke("roadmap:generate-sop", payload),
+    generateAssumptionMap: (payload: unknown) =>
+      invoke("report:generate-assumption-map", payload),
+    listExperiments: (payload: unknown) => invoke("experiments:list", payload),
+    saveExperiment: (payload: unknown) => invoke("experiments:save", payload),
+    listDecisions: (payload: unknown) => invoke("decisions:list", payload),
+    addDecision: (payload: unknown) => invoke("decisions:add", payload),
+    listEvidence: (projectId: string) => invoke("evidence:list", projectId),
+    getLatestReport: (projectId: string) => invoke("report:latest", projectId),
+    getReportByJob: (jobId: string) => invoke("report:by-job", jobId),
+
+    // Media
+    listReportMedia: (jobId: string) => invoke("media:list", jobId),
+    listProjectMedia: (projectId: string) =>
+      invoke("media:list-by-project", projectId),
+    generateSimulationInfographic: (payload: unknown) =>
+      invoke("simulation:generate-infographic", payload),
+    exportSimulationBom: async (payload: unknown) => {
+      const filePath: string = await invoke("simulation:export-bom", payload);
+      await downloadFromServer(filePath);
+      return filePath;
+    },
+    generateBuildPlan: (payload: unknown) =>
+      invoke("simulation:generate-build-plan", payload),
+    generateReportImage: (payload: unknown) =>
+      invoke("media:generate-image", payload),
+    loadModel: (payload: unknown) => invoke("media:load-model", payload),
+    exportReportBundle: async (payload: unknown) => {
+      const result: any = await invoke("report:export-bundle", payload);
+      const filePath = typeof result === "string" ? result : result?.bundlePath;
+      if (filePath) await downloadFromServer(filePath);
+      return result;
+    },
+    exportCompliancePack: async (payload: unknown) => {
+      const filePath: string = await invoke("report:export-compliance-pack", payload);
+      await downloadFromServer(filePath);
+      return filePath;
+    },
+    exportRfqPack: async (payload: unknown) => {
+      const filePath: string = await invoke("report:export-rfq-pack", payload);
+      await downloadFromServer(filePath);
+      return filePath;
+    },
+    pickExportDestination: (payload: unknown) =>
+      invoke("dialog:pick-export-destination", payload),
+    listReportBundles: (projectId: string) => invoke("report:list-bundles", projectId),
+
+    // Simulation providers / external
+    checkExternalSimulation: (payload: unknown) =>
+      invoke("simulation:check-external", payload),
+    listSimulationProviders: () => invoke("simulation-providers:list"),
+    saveSimulationProvider: (payload: unknown) =>
+      invoke("simulation-providers:save", payload),
+    deleteSimulationProvider: (payload: unknown) =>
+      invoke("simulation-providers:delete", payload),
+
+    // CAD
+    checkTrellis: () => invoke("cad:check-trellis"),
+    checkTrellisAuth: () => invoke("cad:check-trellis-auth"),
+    generateBlueprint: (payload: unknown) => invoke("cad:generate-blueprint", payload),
+    generateCadPreview: (payload: unknown) => invoke("cad:generate-preview", payload),
+    exportPrototypeStl: async (payload: unknown) => {
+      const result: any = await invoke("cad:export-stl", payload);
+      const stlPath = typeof result === "string" ? result : result?.stlPath;
+      if (stlPath) await downloadFromServer(stlPath);
+      return result;
+    },
+    generateTrellisMesh: (payload: unknown) => invoke("cad:generate-trellis", payload),
+
+    // Video upload
+    saveReportVideo: (payload: unknown) => invoke("media:save-video", payload),
+
+    // Streaming status (SSE)
+    onAnalysisStatus: (callback: StatusListener) => {
+      statusListeners.add(callback);
+      void ensureEventStream();
+      return () => statusListeners.delete(callback);
+    },
+  };
+
+  (window as any).feasibility = feasibility;
+  return true;
+})();
+
+export {};

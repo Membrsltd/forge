@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+# Root build/ holds electron-builder resources (icons, entitlements) and is tracked.
+!/build/
+release/
+*.tsbuildinfo
+
+# Logs and coverage
+*.log
+coverage/
+
+# Secrets and local configuration — never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+
+# Python environments used by optional tools
+.venv/
+tools/trellis-adapter/.venv/
+__pycache__/
+*.pyc
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

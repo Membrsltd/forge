@@ -1,0 +1,8 @@
+{
+  "name": "@feasibilityai/agents",
+  "private": true,
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "echo \"TODO: wire agents build\""
+  }
+}

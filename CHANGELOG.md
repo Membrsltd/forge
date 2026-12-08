@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to FeasibilityAI are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+Each released version is licensed under FSL-1.1-MIT and converts to MIT two
+years after its release date (see [LICENSE](LICENSE)).
+
+## [0.2.0] - Unreleased
+
+First public, source-available release.
+
+### Added
+
+- New home screen: describe an idea in one box, or start from an example.
+- Verdict-first result page: Go / Hold / No-go, the reasoning, next steps, score breakdown, risks and sources on one page.
+- Settings screen with three tabs: AI connection, Licence, and Privacy & data.
+- Sidebar listing every idea with its verdict, and a spinner on ideas still being analysed.
+- The report now includes the AI's technical and originality reasoning, which was previously discarded.
+- Desktop notification when an analysis finishes while you are on another screen.
+- Light theme, with a Theme setting (System, Light or Dark) under Settings → Appearance.
+- "New version available" notice. It asks GitHub for the latest release number only, and can be switched off under Settings → Privacy & data.
+- App icon, a standard application menu, a minimum window size and single-instance behaviour.
+- Offline licence keys (`FAI1.…`) with a free tier of three full AI analyses; demo mode is unlimited.
+- macOS (DMG) packaging target alongside Windows (NSIS) and Linux (AppImage).
+- CI, tagged-release and GitHub Pages workflows.
+- Public documentation: privacy and terms templates, security policy, contribution guide, landing page.
+
+### Changed
+
+- The multi-step idea wizard and confirmation screen are replaced by a single editable brief with optional detail fields; drafts save automatically.
+- Analysis progress uses plain-language stage names, shows elapsed time, and explains failures with a suggested fix.
+- The research notice is acknowledged once per device instead of once per project.
+- Demo results are clearly labelled as samples everywhere they appear.
+- The old project page is now the "Prototype workshop", reached from the result page.
+- Pop-up alerts are replaced by non-blocking messages.
+- Exported PDF reports are saved to `Documents/FeasibilityAI` under the idea's name, with a "Show in folder" button, instead of a hidden application folder.
+- The verdict always follows the published score bands. A weak scenario check can keep a high score at Hold, and the result page says so; it can no longer turn a Hold-band score into No-go.
+- AI follow-up tools (scenarios, build plans, procedures) need a licence once the free analyses are used up.
+- The prototype workshop and full report are restyled to match the rest of the app, with their many actions grouped.
+- Minimum supported Node.js for development is 20.18.
+- Bundled IBM Plex fonts; visible keyboard focus and reduced-motion support throughout the new screens.
+- Licence changed to FSL-1.1-MIT (source-available; converts to MIT after two years).
+- `npm run lint` now runs the TypeScript checks instead of a placeholder.
+
+### Fixed
+
+- **Privacy:** with "Local AI" selected, the analysis ignored the local address and sent requests to the public OpenAI address. Local AI now always uses the address you entered.
+- **Privacy:** with no AI chosen, the app silently tried a gateway on 127.0.0.1:3456. It now asks you to connect an AI or use demo mode.
+- The scenario stage ignored ChatGPT, Claude and Local AI connections, so it was skipped or used the wrong service. It now uses the same connection as every other stage.
+- Sample data is never substituted into a real analysis when the AI cannot be reached; the step is recorded as "not run" instead.
+- A scenario check that was switched off or failed to run no longer halves the confidence figure or blocks a Go verdict.
+- A real analysis now stops with a clear message if the AI cannot produce a score, instead of presenting a formula-based number as an AI verdict.
+- Running the built-in demo project no longer dead-ends with "Disclaimers must be accepted before analysis."
+- The verdict shown on different screens could disagree; all screens now use the same thresholds (Go from 78, Hold from 55).
+- The report labelled the originality score as "higher = more concern" when higher means more original.
+- Typing a comma in the idea description no longer splits it into separate constraints.
+- The browser version no longer depends on a hard-coded install path.
+- The browser version's live progress stream was rejected by its own same-origin check, so progress relied on polling.
+- `npm run dist` now explains that it needs Node.js 22.12 or newer instead of failing with a module error, and can start its tools on Windows.
+
+### Removed
+
+- The mission/HUD overlays on the progress and project screens.
+- Hackathon-era planning documents (`docs/backlog.csv`, `docs/sprint-sizing.md`, `docs/release-plan.md`, `docs/dependencies.mmd`).
+
+## 0.1.0 - 2026
+
+Initial hackathon build. Not publicly released, so there is no download for it.
+
+### Added
+
+- Guided idea intake and structured confirmation of constraints, assumptions and users.
+- Staged analysis pipeline: parsing, evidence retrieval, technical reasoning, novelty check, scoring, prototype plan, 3D generation, simulation.
+- Go / Hold / No-go verdict with scorecard, risks and evidence.
+- Report viewer with PDF and ZIP exports, BOM CSV, and STL / OpenSCAD prototype assets.
+- AI connections: Codex CLI sign-in, OpenAI API key, Anthropic API key, local gateway.
+- Offline demo mode with mock analysis.
+- Local SQLite storage; provider secrets encrypted with the operating system keychain where available.
+- Standalone `feasibility-rnd` skill.
+
+[0.2.0]: https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/tag/v0.2.0

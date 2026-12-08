@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "electron": ["./src/shims/electron.ts"]
+    },
+    "allowJs": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src/**/*", "../desktop-main/src/**/*"],
+  "exclude": ["../desktop-main/src/main.ts", "../desktop-main/src/preload.cts", "../desktop-main/src/__tests__/**"],
+  "ts-node": {
+    "esm": true
+  }
+}

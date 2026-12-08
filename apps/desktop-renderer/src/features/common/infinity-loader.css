@@ -1,0 +1,33 @@
+.infinity {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-lo);
+  font-size: 0.85rem;
+}
+
+.infinity svg {
+  width: 120px;
+  height: 40px;
+}
+
+.infinity__pulse {
+  stroke-dasharray: 80 80;
+  stroke-dashoffset: 0;
+  animation: infinityDash 1.4s linear infinite;
+}
+
+@keyframes infinityDash {
+  0% {
+    stroke-dashoffset: 160;
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.3;
+  }
+}

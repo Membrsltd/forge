@@ -1,0 +1,134 @@
+# Privacy notice (template)
+
+> **TEMPLATE — OWNER MUST REVIEW BEFORE PUBLISHING.**
+> This document is a starting draft, not legal advice. It has not been
+> reviewed by a lawyer. Have a solicitor check it against UK GDPR, the Data
+> Protection Act 2018 and the rules of any other country you sell into before
+> you rely on it. Replace every placeholder in `CAPITALS` or `[brackets]`, and
+> re-check every statement against the shipped app each time it changes.
+>
+> Placeholders: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
+> `support@YOUR_DOMAIN`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
+
+**Effective date:** [EFFECTIVE DATE]
+**Who we are:** FeasibilityAI is provided by [LEGAL NAME OR TRADING NAME],
+[BUSINESS ADDRESS] ("we", "us"). Contact: `support@YOUR_DOMAIN`.
+
+## Summary
+
+- FeasibilityAI is a desktop application. Your projects and reports are stored
+  on your own computer.
+- We do not run a server that receives your ideas. We cannot see them.
+- The app has no telemetry, analytics or crash reporting.
+- The app sends your idea text only to the AI provider and other services that
+  you choose and configure.
+- Payments are handled by our merchant of record. We never see your card
+  details.
+
+## Important warning for inventors
+
+If your invention has not yet been filed as a patent application, be careful
+about where you send its details.
+
+- When you run an AI analysis, the text of your idea is sent to the AI
+  provider you selected. Depending on that provider's terms and how your
+  account is configured, this **may count as disclosure to a third party**,
+  and public or non-confidential disclosure before filing can damage or
+  destroy patent rights in many countries.
+- Consumer chat accounts may allow the provider to use your content to train
+  models unless you switch that off.
+- **Prefer** an API or business account whose terms keep your inputs
+  confidential and do not use them for training, **or** run a local model on
+  your own machine so nothing leaves it.
+- Demo mode sends nothing anywhere.
+- We are not your patent attorney and this is not legal advice. If
+  patentability matters to you, speak to a registered patent attorney before
+  entering an unfiled invention into any AI service.
+
+## Data stored on your device
+
+The app stores the following locally, in its user-data folder:
+
+| Data | Where |
+| --- | --- |
+| Projects, drafts, evidence, reports, run logs | A local SQLite database file |
+| Generated images, 3D models and exports | The app's media folder, or the folder you choose when exporting |
+| Settings and provider API keys | A local configuration file readable only by your user account. Keys are encrypted using your operating system's secure storage where it is available |
+| Licence key, and the count of free analyses used | The same local configuration and database |
+
+We have no access to this data. Deleting the app's user-data folder deletes
+it. Backing it up is your responsibility.
+
+## Data that leaves your device
+
+The app makes outbound connections only as follows:
+
+| Recipient | What is sent | When |
+| --- | --- | --- |
+| The AI provider you select (for example OpenAI or Anthropic), or a local model gateway on your own machine | Your idea text, the structured brief, and analysis prompts | When you run an analysis or use an AI-assisted feature |
+| A patent search service you configure | A summary of your idea, used as the search query | Only if you enter a patent search API key and address |
+| An image generation service you configure | Image prompts derived from your idea | Only if you enable AI concept images |
+| A 3D generation or external simulation service you configure | Prompts, images or parameters for that feature | Only if you configure one |
+| GitHub (api.github.com) | An anonymous request for the latest release number of this app. No account, licence, idea or usage data is included; GitHub sees your IP address, as with any web request | Once each time the app starts, unless you switch off "Tell me when a new version is available" in Settings → Privacy & data. Updates are never downloaded or installed automatically |
+
+These third parties are independent controllers of whatever you send them.
+Their own privacy policies and terms apply. We have no contract with them on
+your behalf and no control over how they handle your content.
+
+When you sign in with the Codex CLI, sign-in and credential storage are
+handled by that tool. FeasibilityAI reads only a summary of the account status
+(such as the account label and plan type) to show you that you are connected.
+
+## Data we do receive
+
+We only receive personal data when you deal with us directly:
+
+| Situation | Data | Purpose and lawful basis |
+| --- | --- | --- |
+| You buy a licence | Name, email address, country, order details and licence tier, passed to us by [MERCHANT OF RECORD]. We do not receive full card details | To issue and support your licence (performance of a contract); to keep tax and accounting records (legal obligation) |
+| You email support | Your email address and whatever you include | To answer you (legitimate interests) |
+| You use the public GitHub repository | Whatever you post publicly, under GitHub's own privacy terms | To run the project (legitimate interests) |
+| You visit the website | [DESCRIBE: GitHub Pages serves the site and may log IP addresses; the page itself sets no cookies and loads no third-party scripts. Update this if you add analytics.] | — |
+
+Your licence key contains your name and email address, encoded and signed, so
+that it can be verified offline. Anyone you give the key to can read them.
+
+## Payments
+
+Purchases are processed by [MERCHANT OF RECORD], who acts as the seller of
+record, collects payment and handles VAT or sales tax. Their privacy policy
+governs payment data: [LINK].
+
+## Retention
+
+- Order and licence records: kept for as long as the licence is supported and
+  for the period tax law requires ([CONFIRM PERIOD WITH ACCOUNTANT — commonly
+  around six years in the UK]).
+- Support emails: [e.g. up to 24 months after the conversation ends].
+
+## Your rights
+
+Under UK GDPR (and EU GDPR where it applies) you can ask for access to,
+correction of, or deletion of the personal data we hold about you, object to
+or restrict its use, and ask for a portable copy. Email
+`support@YOUR_DOMAIN`. You can also complain to the Information
+Commissioner's Office (ico.org.uk) or your local data protection authority.
+
+We cannot action requests about data held only on your computer or by your AI
+provider, because we do not have it.
+
+## International transfers
+
+[DESCRIBE: where your email provider and merchant of record store data, and
+the transfer safeguards relied on.]
+
+## Children
+
+FeasibilityAI is not directed at children under 16 and we do not knowingly
+collect their data.
+
+## Changes
+
+We will update this notice when the app's data handling changes and record
+the change in the changelog. The effective date above shows the latest
+version.

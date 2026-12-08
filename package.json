@@ -1,0 +1,61 @@
+{
+  "name": "feasibilityai",
+  "version": "0.2.0",
+  "description": "Private, local-first feasibility and prior-art checks for hardware and invention ideas.",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": {
+    "name": "Rahul Bhavsar",
+    "email": "support@YOUR_DOMAIN"
+  },
+  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/feasibilityai#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/feasibilityai.git"
+  },
+  "bugs": {
+    "url": "https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/issues"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.18"
+  },
+  "main": "apps/desktop-main/dist/main.js",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"npm run dev:renderer\" \"npm run dev:main\"",
+    "dev:renderer": "npm --workspace apps/desktop-renderer run dev",
+    "dev:main": "npm --workspace apps/desktop-main run dev",
+    "dev:web": "npm --workspace apps/web run dev",
+    "build": "npm run build:renderer && npm run build:main",
+    "build:renderer": "npm --workspace apps/desktop-renderer run build",
+    "build:main": "npm --workspace apps/desktop-main run build",
+    "build:web": "npm --workspace apps/web run build",
+    "start:web": "npm --workspace apps/web run start",
+    "typecheck:web": "npm --workspace apps/web run typecheck",
+    "db:generate": "npm --workspace apps/web run db:generate",
+    "db:migrate": "npm --workspace apps/web run db:migrate",
+    "dist": "node scripts/package.mjs",
+    "lint": "npm run typecheck",
+    "test": "npm run test:main",
+    "test:main": "npm --workspace apps/desktop-main test -- --runInBand",
+    "typecheck": "npm run typecheck:renderer && npm run typecheck:main",
+    "typecheck:renderer": "tsc -p apps/desktop-renderer/tsconfig.json --noEmit",
+    "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "4.2.0",
+    "concurrently": "9.2.4",
+    "cross-env": "^7.0.3",
+    "electron": "41.7.1",
+    "electron-builder": "26.15.3",
+    "typescript": "^5.5.4",
+    "wait-on": "^7.2.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "12.11.1"
+  }
+}

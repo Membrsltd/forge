@@ -1,0 +1,7 @@
+/* The animated "HUD" overlay (grid, beam, noise) belonged to the old sci-fi
+ * look. It is purely decorative and aria-hidden, so it is switched off; the
+ * panels it sat on (3D viewer, 3D conversion progress) are styled on their
+ * own. */
+.fui-overlay {
+  display: none;
+}

@@ -1,0 +1,156 @@
+/* =====================================================================
+ * FeasibilityAI globals
+ *
+ * Reset, typography, form and focus baseline. Imported after tokens.css.
+ * All colours come from tokens, so both themes are covered here.
+ * ===================================================================== */
+
+/* ---------- Reset / base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  letter-spacing: var(--tracking-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scrollbar-gutter: stable;
+}
+
+/* ---------- Typography */
+h1, h2, h3, h4, h5, h6 {
+  margin: 0 0 var(--space-3);
+  color: var(--color-ink-hi);
+  font-family: var(--font-display);
+  font-weight: var(--weight-semi);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-snug);
+}
+h1 { font-size: var(--text-3xl); letter-spacing: -0.02em; }
+h2 { font-size: var(--text-2xl); }
+h3 { font-size: var(--text-xl); }
+h4 { font-size: var(--text-lg); }
+h5 { font-size: var(--text-md); font-weight: var(--weight-semi); }
+h6 { font-size: var(--text-sm); font-weight: var(--weight-semi); color: var(--color-ink-lo); }
+
+p { margin: 0 0 var(--space-3); }
+
+small {
+  font-size: var(--text-xs);
+  color: var(--color-ink-lo);
+}
+
+a {
+  color: var(--color-info);
+  text-decoration: none;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+a:hover { color: var(--color-accent-text); }
+a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-xs);
+}
+
+code, kbd, samp, pre {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  font-feature-settings: "zero", "ss01";
+}
+
+code {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-inset);
+  border: 1px solid var(--color-stroke-subtle);
+  color: var(--color-ink-hi);
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-stroke-strong);
+  border-bottom-width: 2px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-ink);
+}
+
+hr {
+  border: 0;
+  border-top: 1px solid var(--color-stroke);
+  margin: var(--space-6) 0;
+}
+
+/* ---------- Tabular numerals for data tables */
+table,
+[data-tabular] {
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+/* ---------- Buttons (baseline — feature-level CSS still styles its own) */
+button {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- Inputs */
+input, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: var(--color-ink);
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+::placeholder {
+  color: var(--color-ink-dim);
+  opacity: 1;
+}
+
+/* ---------- Selection */
+::selection {
+  background: var(--color-accent-soft);
+  color: var(--color-ink-hi);
+}
+
+/* ---------- Reduced motion (Apple-spirit: "respect prefers-reduced-motion") */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

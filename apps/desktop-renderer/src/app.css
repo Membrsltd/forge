@@ -1,0 +1,98 @@
+/* =====================================================================
+ * App-wide baseline for the older screens (report, workshop).
+ *
+ * The shell, buttons and shared components live in design/theme.css.
+ * This file keeps only what the older markup still needs: the legacy
+ * button classes, the optional corner summary ("HUD"), and the view
+ * transition. All colours come from design/tokens.css.
+ * ===================================================================== */
+
+button {
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+button:disabled { cursor: not-allowed; }
+
+button.primary {
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 8px 16px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font-weight: 600;
+}
+button.primary:disabled { opacity: 0.55; }
+button.primary:hover:not(:disabled) { background: var(--color-accent-hover); }
+
+button.ghost {
+  border: 1px solid var(--color-stroke);
+  border-radius: 9px;
+  padding: 8px 14px;
+  background: none;
+  color: var(--color-ink);
+}
+button.ghost:disabled { opacity: 0.55; }
+button.ghost:hover:not(:disabled) {
+  border-color: var(--color-stroke-strong);
+  background: var(--color-surface-2);
+  color: var(--color-ink-hi);
+}
+
+a { color: inherit; }
+ol { padding-left: 20px; }
+
+/* ---------------------------------------------- Corner summary (optional) */
+
+.exec-hud {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 50;
+  display: grid;
+  gap: 10px;
+  width: min(360px, 90vw);
+  padding: 14px;
+  border: 1px solid var(--color-stroke);
+  border-radius: 16px;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-4);
+}
+.exec-hud__signal { display: none; }
+.exec-hud__card {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+.exec-hud__card span { font-size: 0.75rem; color: var(--color-ink-lo); }
+.exec-hud__card strong { font-size: 0.9375rem; font-weight: 600; color: var(--color-ink-hi); }
+.exec-hud__card em { font-style: normal; font-size: 0.8125rem; color: var(--color-ink-lo); }
+.exec-hud__alerts {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.8125rem;
+}
+.exec-hud__alert { color: var(--color-warn); }
+.exec-hud__alerts--clear { color: var(--color-good); }
+.exec-hud__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.exec-hud__action { font-size: 0.8125rem; }
+
+/* -------------------------------------------------------- View transition */
+
+::view-transition-old(root) { animation: 200ms cubic-bezier(0.4, 0, 1, 1) both vtFadeOut; }
+::view-transition-new(root) { animation: 260ms cubic-bezier(0, 0, 0.2, 1) both vtFadeIn; }
+@keyframes vtFadeOut {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(-8px); }
+}
+@keyframes vtFadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}

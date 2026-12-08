@@ -1,0 +1,55 @@
+appId: com.feasibilityai.app
+productName: FeasibilityAI
+copyright: Copyright © 2026 Rahul Bhavsar
+directories:
+  output: release
+  buildResources: build
+asar: true
+npmRebuild: false
+files:
+  - apps/desktop-main/dist/**
+  - apps/desktop-renderer/dist/**
+  - node_modules/better-sqlite3/**
+  - node_modules/bindings/**
+  - node_modules/file-uri-to-path/**
+  - build/icon.png
+  - package.json
+asarUnpack:
+  - node_modules/better-sqlite3/**
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+win:
+  target: nsis
+  icon: build/icon.ico
+  artifactName: FeasibilityAI-${version}-setup.${ext}
+mac:
+  icon: build/icon.png
+  # Built for the host architecture only: scripts/package.mjs rebuilds the
+  # native better-sqlite3 module for the machine it runs on.
+  target: dmg
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  artifactName: FeasibilityAI-${version}-${arch}.${ext}
+  # Signing and notarisation are driven by environment variables
+  # (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
+  # APPLE_TEAM_ID). See docs/LAUNCH-CHECKLIST.md section F.
+linux:
+  target: AppImage
+  icon: build/icon.png
+  category: Office
+  artifactName: FeasibilityAI-${version}.${ext}
+# Release destination. OWNER: replace the placeholder owner before tagging.
+# CI builds with `--publish never` and uploads to a draft release itself, so
+# nothing is published from a local `npm run dist`.
+publish:
+  provider: github
+  owner: YOUR_GITHUB_USERNAME
+  repo: feasibilityai
+  releaseType: draft

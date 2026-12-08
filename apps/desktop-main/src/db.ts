@@ -1,0 +1,1968 @@
+import Database from "better-sqlite3";
+import path from "node:path";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { app } from "electron";
+import { protectLocalSecret, revealLocalSecret } from "./env.js";
+
+export type DraftInput = {
+  title: string;
+  summary: string;
+  description: string;
+  constraints: string;
+  assumptions: string;
+  targetUsers: string;
+  environment: string;
+};
+
+export type DraftRecord = DraftInput & {
+  id: string;
+  projectId: string;
+  updatedAt: string;
+};
+
+export type ParsedIdeaInput = {
+  title: string;
+  summary: string;
+  constraints: string[];
+  assumptions: string[];
+  targetUsers: string[];
+  environment: string[];
+  risks: string[];
+};
+
+export type ParsedIdeaRecord = ParsedIdeaInput & {
+  projectId: string;
+  updatedAt: string;
+};
+
+export type ProjectRecord = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ProjectSummary = ProjectRecord & {
+  draftUpdatedAt: string | null;
+  lastRunAt: string | null;
+};
+
+export type RunRecord = {
+  id: string;
+  projectId: string;
+  startedAt: string;
+  endedAt: string | null;
+  status: string;
+};
+
+export type JobLogEntry = {
+  timestamp: string;
+  stage: string;
+  status: string;
+  message: string;
+};
+
+export type JobSummary = {
+  id: string;
+  projectId: string;
+  status: string;
+  startedAt: string;
+  endedAt: string | null;
+};
+
+export type JobRecord = {
+  id: string;
+  projectId: string;
+  status: string;
+  startedAt: string;
+  endedAt: string | null;
+  logs: JobLogEntry[];
+  stages: Record<string, string>;
+};
+
+export type EvidenceRecord = {
+  id: string;
+  projectId: string;
+  dataJson: string;
+  createdAt: string;
+};
+
+export type EvidenceHit = {
+  id: string;
+  title: string;
+  snippet: string;
+  url?: string;
+  score: number;
+};
+
+export type EvidenceSnapshot = {
+  id: string;
+  projectId: string;
+  createdAt: string;
+  hits: EvidenceHit[];
+};
+
+export type ReportScorecard = {
+  overall: number;
+  technicalPlausibility: number;
+  noveltyRisk: number;
+  complexity: number;
+  costRealism: number;
+  assumptionImpact: number;
+  rationale?: Record<string, string>;
+};
+
+export type SimulationSummary = {
+  summary: string;
+  findings: string[];
+  confidence: number;
+  engine?: string;
+  engineLabel?: string;
+  success?: boolean;
+  recommendedPath?: string;
+  validationPlan?: string[];
+  parameterSweep?: string[];
+  parameterSweepDetails?: {
+    focus?: string;
+    ranges?: {
+      name: string;
+      range: string;
+    }[];
+  };
+  testMatrix?: {
+    label: string;
+    viability: number;
+    status: "pass" | "hold" | "fail";
+    notes?: string;
+  }[];
+  timeline?: {
+    label: string;
+    durationMs: number;
+    status: "completed" | "failed";
+    notes?: string;
+  }[];
+  scenarioHeatmap?: {
+    rows: string[];
+    cols: string[];
+    values: number[][];
+  };
+  failureModes?: {
+    title: string;
+    severity: "low" | "medium" | "high";
+    notes?: string;
+  }[];
+  realityGap?: {
+    score: number;
+    label: string;
+    drivers: string[];
+  };
+  materials?: {
+    item: string;
+    quantity: string;
+    notes?: string;
+    criticality?: "low" | "medium" | "high";
+  }[];
+  actionPlan?: string[];
+  attempts?: {
+    label: string;
+    hypothesis: string;
+    approach: string;
+    viability: number;
+    blockers: string[];
+    nextSteps: string[];
+  }[];
+};
+
+export type CadSummary = {
+  summary: string;
+  outputs: string[];
+  primitive?: "box" | "cylinder" | "sphere" | "plate";
+  dimensions?: {
+    width: number;
+    height: number;
+    depth: number;
+    unit: string;
+  };
+  engine?: string;
+  engineLabel?: string;
+  notes?: string[];
+};
+
+export type BuildTimelineItem = {
+  label: string;
+  durationWeeks?: number;
+  deliverable?: string;
+  critical?: boolean;
+  dependsOn?: string[];
+};
+
+export type BuildBudget = {
+  currency?: string;
+  low?: number;
+  medium?: number;
+  high?: number;
+  notes?: string[];
+};
+
+export type RiskBurndownPoint = {
+  stage: string;
+  riskRemaining: number;
+  note?: string;
+};
+
+export type SupplierScoutEntry = {
+  category: string;
+  leadTimeWeeks?: number;
+  notes?: string;
+  vendors?: string[];
+};
+
+export type ExecutiveBrief = {
+  verdictSummary: string;
+  fundingAsk?: {
+    currency?: string;
+    low?: number;
+    high?: number;
+  };
+  riskMap?: {
+    category: string;
+    severity: "low" | "medium" | "high";
+    note?: string;
+  }[];
+  slideDeck?: {
+    title: string;
+    bullets: string[];
+  }[];
+};
+
+export type CompetitiveIntel = {
+  players: string[];
+  differentiators: string[];
+  priceBands: string[];
+};
+
+export type HiringPlanItem = {
+  phase: string;
+  roles: string[];
+  headcount: number;
+};
+
+export type BudgetBurnItem = {
+  phase: string;
+  monthlyBurn?: number;
+  notes?: string;
+};
+
+export type ScenarioAnalysis = {
+  bestCase: string;
+  expectedCase: string;
+  worstCase: string;
+  sensitivities: string[];
+};
+
+export type ConstraintGate = {
+  gate: string;
+  status: "pass" | "review" | "risk";
+  note?: string;
+};
+
+export type EvidenceCredibility = {
+  score: number;
+  tier: "low" | "medium" | "high";
+  rationale: string;
+};
+
+export type AssumptionMapEntry = {
+  assumption: string;
+  impact: "low" | "medium" | "high";
+  confidence: number;
+  evidenceIds: string[];
+  mitigation?: string;
+};
+
+export type IpStrategy = {
+  summary: string;
+  claimThemes: string[];
+  filingPlan: string[];
+  risks: string[];
+};
+
+export type GoToMarketPlan = {
+  positioning?: string;
+  targetSegments?: string[];
+  channels?: string[];
+  launchPlan?: string[];
+  marketingAssets?: string[];
+  salesMotion?: string[];
+  partnerships?: string[];
+  successMetrics?: string[];
+};
+
+export type PricingStrategy = {
+  model?: string;
+  tiers?: string[];
+  rationale?: string;
+  targetMargins?: string[];
+};
+
+export type RevenueModel = {
+  streams?: string[];
+  unitEconomics?: string[];
+  breakEven?: string;
+};
+
+export type OperationsPlan = {
+  manufacturing?: string[];
+  qa?: string[];
+  logistics?: string[];
+  support?: string[];
+};
+
+export type ReportPayload = {
+  reportVersion: 1;
+  generatedAt: string;
+  summary: string;
+  buildPlan?: string[];
+  buildTimeline?: BuildTimelineItem[];
+  buildBudget?: BuildBudget;
+  complianceChecklist?: string[];
+  riskBurndown?: RiskBurndownPoint[];
+  supplierScout?: SupplierScoutEntry[];
+  executiveBrief?: ExecutiveBrief;
+  competitiveIntel?: CompetitiveIntel;
+  hiringPlan?: HiringPlanItem[];
+  budgetBurn?: BudgetBurnItem[];
+  scenarioAnalysis?: ScenarioAnalysis;
+  constraintGates?: ConstraintGate[];
+  evidenceCredibility?: EvidenceCredibility;
+  assumptionMap?: AssumptionMapEntry[];
+  ipStrategy?: IpStrategy;
+  goToMarket?: GoToMarketPlan;
+  pricingStrategy?: PricingStrategy;
+  revenueModel?: RevenueModel;
+  operationsPlan?: OperationsPlan;
+  roadmapSops?: Record<string, RoadmapSop>;
+  decision?: {
+    /** Why the verdict differs from the plain score band, when it does. */
+    note?: string;
+    verdict: "Go" | "Hold" | "No-go";
+    confidence: number;
+    rationale: string;
+    nextSteps: string[];
+  };
+  scorecard: ReportScorecard;
+  /** "ai" = real model output, "demo" = built-in sample data, "offline" = formula fallback with no AI. */
+  analysisMode?: "ai" | "demo" | "offline";
+  /** The engineering assessment behind the technical score. */
+  technical?: {
+    feasibilityScore: number;
+    trlLevel: number;
+    keySubproblems: string[];
+    engineeringRisks: string[];
+    rationale: string;
+  };
+  /** The novelty assessment. Not a patentability or freedom-to-operate opinion. */
+  novelty?: {
+    noveltyScore: number;
+    ftoStatus: "clear" | "caution" | "blocked";
+    differentiators: string[];
+    conflictsFound: { title: string; overlapLevel: "low" | "medium" | "high"; note: string }[];
+    rationale: string;
+  };
+  assumptions: string[];
+  risks: string[];
+  evidence: {
+    count: number;
+    highlights: EvidenceHit[];
+  };
+  prototypePlan: string[];
+  cad?: CadSummary;
+  simulation?: SimulationSummary;
+};
+
+export type RoadmapSop = {
+  steps: string[];
+  deliverables?: string[];
+  tools?: string[];
+  marketActions?: string[];
+  qaChecks?: string[];
+};
+
+export type ReportSnapshot = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  createdAt: string;
+  payload: ReportPayload;
+};
+
+export type ReportMediaRecord = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  kind: "image" | "video" | "model";
+  label: string;
+  mime: string;
+  filePath: string;
+  createdAt: string;
+};
+
+export type ExportBundleRecord = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  format: "zip" | "folder";
+  filePath: string;
+  createdAt: string;
+};
+
+export type SimulationAttemptRecord = {
+  id: string;
+  projectId: string;
+  signature: string;
+  label: string;
+  hypothesis: string;
+  approach: string;
+  viability: number;
+  blockers: string[];
+  nextSteps: string[];
+  createdAt: string;
+};
+
+export type SimulationProviderRecord = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ExperimentEntry = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  title: string;
+  status: "planned" | "running" | "passed" | "failed";
+  hypothesis?: string;
+  approach?: string;
+  successCriteria?: string;
+  costEstimate?: number;
+  outcome?: string;
+  impact?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DecisionLogEntry = {
+  id: string;
+  projectId: string;
+  jobId: string;
+  decision: string;
+  owner?: string;
+  status?: "approved" | "hold" | "rejected" | "needs-review";
+  rationale?: string;
+  createdAt: string;
+};
+
+export type ProjectSettingsRecord = {
+  projectId: string;
+  disclaimerAcceptedAt: string | null;
+};
+
+export const CURRENT_SCHEMA_VERSION = 13;
+
+export const createDatabase = () => {
+  const dbPath = path.join(app.getPath("userData"), "feasibilityai.db");
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  const db = new Database(dbPath);
+
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+
+  runMigrations(db);
+  verifySchema(db);
+
+  for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
+  }
+
+  return db;
+};
+
+const runMigrations = (db: Database.Database) => {
+  const version = db.pragma("user_version", { simple: true }) as number;
+  const migrations: { version: number; sql: string }[] = [
+    {
+      version: 1,
+      sql: `
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS idea_drafts (
+          project_id TEXT PRIMARY KEY,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS analysis_runs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          status TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 2,
+      sql: `
+        CREATE TABLE IF NOT EXISTS parsed_ideas (
+          project_id TEXT PRIMARY KEY,
+          data_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 3,
+      sql: `
+        CREATE TABLE IF NOT EXISTS analysis_jobs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          started_at TEXT NOT NULL,
+          ended_at TEXT,
+          logs_json TEXT NOT NULL,
+          stages_json TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 4,
+      sql: `
+        CREATE TABLE IF NOT EXISTS evidence (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 5,
+      sql: `
+        CREATE TABLE IF NOT EXISTS project_settings (
+          project_id TEXT PRIMARY KEY,
+          disclaimer_accepted_at TEXT,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 6,
+      sql: `
+        CREATE TABLE IF NOT EXISTS analysis_reports (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          job_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+          FOREIGN KEY (job_id) REFERENCES analysis_jobs(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 7,
+      sql: `
+        CREATE TABLE IF NOT EXISTS report_media (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          job_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          label TEXT NOT NULL,
+          mime TEXT NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+          FOREIGN KEY (job_id) REFERENCES analysis_jobs(id) ON DELETE CASCADE
+        );
+      `,
+    },
+    {
+      version: 8,
+      sql: `
+        CREATE TABLE IF NOT EXISTS patent_cache (
+          query TEXT PRIMARY KEY,
+          results_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT NOT NULL
+        );
+      `,
+    },
+    {
+      version: 9,
+      sql: `
+        CREATE TABLE IF NOT EXISTS simulation_attempts (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          signature TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS simulation_attempts_unique
+          ON simulation_attempts(project_id, signature);
+      `,
+    },
+    {
+      version: 10,
+      sql: `
+        CREATE TABLE IF NOT EXISTS export_bundles (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          job_id TEXT NOT NULL,
+          format TEXT NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+          FOREIGN KEY (job_id) REFERENCES analysis_jobs(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS export_bundles_project
+          ON export_bundles(project_id, created_at DESC);
+      `,
+    },
+    {
+      version: 11,
+      sql: `
+        CREATE TABLE IF NOT EXISTS experiments (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          job_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+          FOREIGN KEY (job_id) REFERENCES analysis_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS decision_log (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          job_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+          FOREIGN KEY (job_id) REFERENCES analysis_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS experiments_project
+          ON experiments(project_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS decision_log_project
+          ON decision_log(project_id, created_at DESC);
+      `,
+    },
+    {
+      version: 12,
+      sql: `
+        CREATE TABLE IF NOT EXISTS simulation_providers (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          base_url TEXT NOT NULL,
+          api_key TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS simulation_providers_updated
+          ON simulation_providers(updated_at DESC);
+      `,
+    },
+    {
+      version: 13,
+      // Free-tier usage ledger: one row per completed real (non-mock) analysis.
+      // Deliberately has no foreign keys, so deleting a project or its jobs does
+      // not hand the free analyses back.
+      sql: `
+        CREATE TABLE IF NOT EXISTS analysis_usage (
+          job_id TEXT PRIMARY KEY,
+          completed_at TEXT NOT NULL
+        );
+      `,
+    },
+  ];
+
+  if (version >= CURRENT_SCHEMA_VERSION) {
+    return;
+  }
+
+  for (const migration of migrations) {
+    if (migration.version > version) {
+      db.exec(migration.sql);
+      db.pragma(`user_version = ${migration.version}`);
+    }
+  }
+};
+
+export const applyMigrationsForTest = (db: Database.Database) => {
+  runMigrations(db);
+  verifySchema(db);
+};
+
+const verifySchema = (db: Database.Database) => {
+  const required = [
+    "projects",
+    "idea_drafts",
+    "parsed_ideas",
+    "analysis_runs",
+    "analysis_jobs",
+    "evidence",
+    "project_settings",
+    "analysis_reports",
+    "report_media",
+    "patent_cache",
+    "simulation_attempts",
+    "export_bundles",
+    "experiments",
+    "decision_log",
+    "simulation_providers",
+    "analysis_usage",
+  ];
+
+  const rows = db
+    .prepare(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${required
+        .map(() => "?")
+        .join(",")})`
+    )
+    .all(...required) as { name: string }[];
+
+  const present = new Set(rows.map((row) => row.name));
+  const missing = required.filter((table) => !present.has(table));
+  if (missing.length > 0) {
+    throw new Error(`Missing tables: ${missing.join(", ")}`);
+  }
+
+  const integrity = db.pragma("integrity_check", { simple: true });
+  if (integrity !== "ok") {
+    throw new Error("Database integrity check failed");
+  }
+};
+
+export const listProjects = (db: Database.Database): ProjectSummary[] => {
+  const rows = db
+    .prepare(
+      `SELECT
+        p.id,
+        p.name,
+        p.created_at,
+        p.updated_at,
+        d.updated_at AS draft_updated_at,
+        r.last_run_at AS last_run_at
+      FROM projects p
+      LEFT JOIN idea_drafts d ON d.project_id = p.id
+      LEFT JOIN (
+        SELECT project_id, MAX(started_at) AS last_run_at
+        FROM analysis_runs
+        GROUP BY project_id
+      ) r ON r.project_id = p.id
+      ORDER BY p.updated_at DESC`
+    )
+    .all() as {
+    id: string;
+    name: string;
+    created_at: string;
+    updated_at: string;
+    draft_updated_at: string | null;
+    last_run_at: string | null;
+  }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    draftUpdatedAt: row.draft_updated_at,
+    lastRunAt: row.last_run_at,
+  }));
+};
+
+export const createProject = (db: Database.Database, name: string): ProjectSummary => {
+  const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const trimmed = name.trim() || "Untitled project";
+
+  db.prepare(
+    "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)"
+  ).run(id, trimmed, now, now);
+
+  return {
+    id,
+    name: trimmed,
+    createdAt: now,
+    updatedAt: now,
+    draftUpdatedAt: null,
+    lastRunAt: null,
+  };
+};
+
+export const deleteProject = (db: Database.Database, projectId: string) => {
+  db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+};
+
+export const renameProject = (
+  db: Database.Database,
+  projectId: string,
+  name: string
+): ProjectSummary => {
+  const trimmed = name.trim() || "Untitled project";
+  const now = new Date().toISOString();
+
+  db.prepare("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?").run(
+    trimmed,
+    now,
+    projectId
+  );
+
+  const summary = listProjects(db).find((project) => project.id === projectId);
+  if (!summary) {
+    throw new Error("Project not found");
+  }
+  return summary;
+};
+
+export const recordRun = (
+  db: Database.Database,
+  projectId: string,
+  status: string
+): RunRecord => {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  db.prepare(
+    "INSERT INTO analysis_runs (id, project_id, started_at, ended_at, status) VALUES (?, ?, ?, ?, ?)"
+  ).run(id, projectId, now, now, status);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, projectId);
+
+  return {
+    id,
+    projectId,
+    startedAt: now,
+    endedAt: now,
+    status,
+  };
+};
+
+export const createJob = (
+  db: Database.Database,
+  projectId: string,
+  stageIds: string[]
+): JobRecord => {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const stages = Object.fromEntries(stageIds.map((stageId) => [stageId, "pending"]));
+  const logs: JobLogEntry[] = [];
+
+  db.prepare(
+    `INSERT INTO analysis_jobs
+      (id, project_id, status, started_at, ended_at, logs_json, stages_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, projectId, "running", now, null, JSON.stringify(logs), JSON.stringify(stages));
+
+  return {
+    id,
+    projectId,
+    status: "running",
+    startedAt: now,
+    endedAt: null,
+    logs,
+    stages,
+  };
+};
+
+export const appendJobLog = (
+  db: Database.Database,
+  jobId: string,
+  entry: JobLogEntry
+): JobRecord => {
+  const job = getJob(db, jobId);
+  const nextLogs = [...job.logs, entry];
+  db.prepare("UPDATE analysis_jobs SET logs_json = ? WHERE id = ?").run(
+    JSON.stringify(nextLogs),
+    jobId
+  );
+  return { ...job, logs: nextLogs };
+};
+
+export const updateJobStage = (
+  db: Database.Database,
+  jobId: string,
+  stageId: string,
+  status: string
+): JobRecord => {
+  const job = getJob(db, jobId);
+  const nextStages = { ...job.stages, [stageId]: status };
+  db.prepare("UPDATE analysis_jobs SET stages_json = ? WHERE id = ?").run(
+    JSON.stringify(nextStages),
+    jobId
+  );
+  return { ...job, stages: nextStages };
+};
+
+export const completeJob = (
+  db: Database.Database,
+  jobId: string,
+  status: string
+): JobRecord => {
+  const job = getJob(db, jobId);
+  const now = new Date().toISOString();
+  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ? WHERE id = ?").run(
+    status,
+    now,
+    jobId
+  );
+  return { ...job, status, endedAt: now };
+};
+
+export const getLatestJob = (
+  db: Database.Database,
+  projectId: string
+): JobRecord | null => {
+  const row = db
+    .prepare(
+      `SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json
+       FROM analysis_jobs
+       WHERE project_id = ?
+       ORDER BY started_at DESC
+       LIMIT 1`
+    )
+    .get(projectId) as
+    | {
+        id: string;
+        project_id: string;
+        status: string;
+        started_at: string;
+        ended_at: string | null;
+        logs_json: string;
+        stages_json: string;
+      }
+    | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  return parseJobRow(row);
+};
+
+export const listJobs = (
+  db: Database.Database,
+  projectId: string
+): JobSummary[] => {
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, status, started_at, ended_at
+       FROM analysis_jobs
+       WHERE project_id = ?
+       ORDER BY started_at DESC`
+    )
+    .all(projectId) as {
+    id: string;
+    project_id: string;
+    status: string;
+    started_at: string;
+    ended_at: string | null;
+  }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.project_id,
+    status: row.status,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+  }));
+};
+
+export const getJobById = (
+  db: Database.Database,
+  jobId: string
+): JobRecord | null => {
+  const row = db
+    .prepare(
+      "SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json FROM analysis_jobs WHERE id = ?"
+    )
+    .get(jobId) as
+    | {
+        id: string;
+        project_id: string;
+        status: string;
+        started_at: string;
+        ended_at: string | null;
+        logs_json: string;
+        stages_json: string;
+      }
+    | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  return parseJobRow(row);
+};
+
+export const getJob = (db: Database.Database, jobId: string): JobRecord => {
+  const row = db
+    .prepare(
+      "SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json FROM analysis_jobs WHERE id = ?"
+    )
+    .get(jobId) as {
+    id: string;
+    project_id: string;
+    status: string;
+    started_at: string;
+    ended_at: string | null;
+    logs_json: string;
+    stages_json: string;
+  };
+
+  if (!row) {
+    throw new Error("Job not found");
+  }
+
+  return parseJobRow(row);
+};
+
+const parseJobRow = (row: {
+  id: string;
+  project_id: string;
+  status: string;
+  started_at: string;
+  ended_at: string | null;
+  logs_json: string;
+  stages_json: string;
+}): JobRecord => {
+  let logs: JobLogEntry[] = [];
+  let stages: Record<string, string> = {};
+
+  try {
+    logs = JSON.parse(row.logs_json) as JobLogEntry[];
+  } catch {
+    logs = [];
+  }
+
+  try {
+    stages = JSON.parse(row.stages_json) as Record<string, string>;
+  } catch {
+    stages = {};
+  }
+
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    status: row.status,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+    logs,
+    stages,
+  };
+};
+
+export const getDraft = (
+  db: Database.Database,
+  projectId: string
+): DraftRecord | null => {
+  const row = db
+    .prepare("SELECT data_json, updated_at FROM idea_drafts WHERE project_id = ?")
+    .get(projectId) as { data_json: string; updated_at: string } | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  let parsed: DraftInput = {
+    title: "",
+    summary: "",
+    description: "",
+    constraints: "",
+    assumptions: "",
+    targetUsers: "",
+    environment: "",
+  };
+
+  try {
+    parsed = JSON.parse(row.data_json) as DraftInput;
+  } catch {
+    return null;
+  }
+
+  return {
+    id: projectId,
+    projectId,
+    updatedAt: row.updated_at,
+    ...parsed,
+  };
+};
+
+export const getParsedIdea = (
+  db: Database.Database,
+  projectId: string
+): ParsedIdeaRecord | null => {
+  const row = db
+    .prepare("SELECT data_json, updated_at FROM parsed_ideas WHERE project_id = ?")
+    .get(projectId) as { data_json: string; updated_at: string } | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  let parsed: ParsedIdeaInput = {
+    title: "",
+    summary: "",
+    constraints: [],
+    assumptions: [],
+    targetUsers: [],
+    environment: [],
+    risks: [],
+  };
+
+  try {
+    parsed = JSON.parse(row.data_json) as ParsedIdeaInput;
+  } catch {
+    return null;
+  }
+
+  return {
+    projectId,
+    updatedAt: row.updated_at,
+    ...parsed,
+  };
+};
+
+export const saveParsedIdea = (
+  db: Database.Database,
+  projectId: string,
+  input: ParsedIdeaInput
+): ParsedIdeaRecord => {
+  const now = new Date().toISOString();
+  const dataJson = JSON.stringify(input);
+
+  db.prepare(
+    `INSERT INTO parsed_ideas (project_id, data_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(project_id)
+     DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`
+  ).run(projectId, dataJson, now);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, projectId);
+
+  return {
+    projectId,
+    updatedAt: now,
+    ...input,
+  };
+};
+
+export const saveEvidence = (
+  db: Database.Database,
+  projectId: string,
+  payload: unknown
+): EvidenceRecord => {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const dataJson = JSON.stringify(payload);
+
+  db.prepare(
+    "INSERT INTO evidence (id, project_id, data_json, created_at) VALUES (?, ?, ?, ?)"
+  ).run(id, projectId, dataJson, now);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, projectId);
+
+  return {
+    id,
+    projectId,
+    dataJson,
+    createdAt: now,
+  };
+};
+
+const parseReportPayload = (dataJson: string): ReportPayload | null => {
+  try {
+    const parsed = JSON.parse(dataJson) as ReportPayload;
+    if (!parsed || parsed.reportVersion !== 1) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+export const saveReport = (
+  db: Database.Database,
+  projectId: string,
+  jobId: string,
+  payload: ReportPayload
+): ReportSnapshot => {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const dataJson = JSON.stringify(payload);
+
+  db.prepare(
+    "INSERT INTO analysis_reports (id, project_id, job_id, data_json, created_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(id, projectId, jobId, dataJson, createdAt);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(
+    createdAt,
+    projectId
+  );
+
+  return {
+    id,
+    projectId,
+    jobId,
+    createdAt,
+    payload,
+  };
+};
+
+export const getLatestReport = (
+  db: Database.Database,
+  projectId: string
+): ReportSnapshot | null => {
+  const row = db
+    .prepare(
+      `SELECT id, job_id, data_json, created_at
+       FROM analysis_reports
+       WHERE project_id = ?
+       ORDER BY created_at DESC
+       LIMIT 1`
+    )
+    .get(projectId) as
+    | { id: string; job_id: string; data_json: string; created_at: string }
+    | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  const payload = parseReportPayload(row.data_json);
+  if (!payload) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    projectId,
+    jobId: row.job_id,
+    createdAt: row.created_at,
+    payload,
+  };
+};
+
+export const getReportByJob = (
+  db: Database.Database,
+  jobId: string
+): ReportSnapshot | null => {
+  const row = db
+    .prepare(
+      "SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports WHERE job_id = ?"
+    )
+    .get(jobId) as
+    | {
+        id: string;
+        project_id: string;
+        job_id: string;
+        data_json: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (!row) {
+    return null;
+  }
+
+  const payload = parseReportPayload(row.data_json);
+  if (!payload) {
+    return null;
+  }
+
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    jobId: row.job_id,
+    createdAt: row.created_at,
+    payload,
+  };
+};
+
+export const saveReportMedia = (
+  db: Database.Database,
+  input: Omit<ReportMediaRecord, "id" | "createdAt">
+): ReportMediaRecord => {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO report_media
+     (id, project_id, job_id, kind, label, mime, file_path, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    input.projectId,
+    input.jobId,
+    input.kind,
+    input.label,
+    input.mime,
+    input.filePath,
+    createdAt
+  );
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(
+    createdAt,
+    input.projectId
+  );
+
+  return {
+    id,
+    projectId: input.projectId,
+    jobId: input.jobId,
+    kind: input.kind,
+    label: input.label,
+    mime: input.mime,
+    filePath: input.filePath,
+    createdAt,
+  };
+};
+
+export const listReportMedia = (
+  db: Database.Database,
+  jobId: string
+): ReportMediaRecord[] => {
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, job_id, kind, label, mime, file_path, created_at
+       FROM report_media
+       WHERE job_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(jobId) as {
+    id: string;
+    project_id: string;
+    job_id: string;
+    kind: "image" | "video" | "model";
+    label: string;
+    mime: string;
+    file_path: string;
+    created_at: string;
+  }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.project_id,
+    jobId: row.job_id,
+    kind: row.kind as ReportMediaRecord["kind"],
+    label: row.label,
+    mime: row.mime,
+    filePath: row.file_path,
+    createdAt: row.created_at,
+  }));
+};
+
+export const listProjectMedia = (
+  db: Database.Database,
+  projectId: string
+): ReportMediaRecord[] => {
+  if (!projectId) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, job_id, kind, label, mime, file_path, created_at
+       FROM report_media
+       WHERE project_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(projectId) as {
+    id: string;
+    project_id: string;
+    job_id: string;
+    kind: "image" | "video" | "model";
+    label: string;
+    mime: string;
+    file_path: string;
+    created_at: string;
+  }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.project_id,
+    jobId: row.job_id,
+    kind: row.kind as ReportMediaRecord["kind"],
+    label: row.label,
+    mime: row.mime,
+    filePath: row.file_path,
+    createdAt: row.created_at,
+  }));
+};
+
+export const saveExportBundle = (
+  db: Database.Database,
+  input: { projectId: string; jobId: string; format: "zip" | "folder"; filePath: string }
+): ExportBundleRecord => {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO export_bundles (id, project_id, job_id, format, file_path, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, input.projectId, input.jobId, input.format, input.filePath, createdAt);
+  return {
+    id,
+    projectId: input.projectId,
+    jobId: input.jobId,
+    format: input.format,
+    filePath: input.filePath,
+    createdAt,
+  };
+};
+
+export const listExportBundles = (
+  db: Database.Database,
+  projectId: string
+): ExportBundleRecord[] => {
+  if (!projectId) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, job_id, format, file_path, created_at
+       FROM export_bundles
+       WHERE project_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(projectId) as {
+    id: string;
+    project_id: string;
+    job_id: string;
+    format: "zip" | "folder";
+    file_path: string;
+    created_at: string;
+  }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId: row.project_id,
+    jobId: row.job_id,
+    format: row.format,
+    filePath: row.file_path,
+    createdAt: row.created_at,
+  }));
+};
+
+const buildAttemptSignature = (label: string, approach: string) => {
+  const normalized = `${label}::${approach}`.toLowerCase().trim();
+  return crypto.createHash("sha256").update(normalized).digest("hex");
+};
+
+export const listSimulationAttempts = (
+  db: Database.Database,
+  projectId: string
+): SimulationAttemptRecord[] => {
+  if (!projectId) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, signature, data_json, created_at
+       FROM simulation_attempts
+       WHERE project_id = ?
+       ORDER BY created_at DESC`
+    )
+    .all(projectId) as {
+    id: string;
+    project_id: string;
+    signature: string;
+    data_json: string;
+    created_at: string;
+  }[];
+  return rows.map((row) => {
+    const parsed = JSON.parse(row.data_json) as {
+      label: string;
+      hypothesis: string;
+      approach: string;
+      viability: number;
+      blockers: string[];
+      nextSteps: string[];
+    };
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      signature: row.signature,
+      createdAt: row.created_at,
+      label: parsed.label,
+      hypothesis: parsed.hypothesis,
+      approach: parsed.approach,
+      viability: parsed.viability,
+      blockers: parsed.blockers ?? [],
+      nextSteps: parsed.nextSteps ?? [],
+    };
+  });
+};
+
+export const saveSimulationAttempts = (
+  db: Database.Database,
+  projectId: string,
+  attempts: {
+    label: string;
+    hypothesis: string;
+    approach: string;
+    viability: number;
+    blockers: string[];
+    nextSteps: string[];
+  }[]
+) => {
+  if (!projectId || attempts.length === 0) {
+    return;
+  }
+  const now = new Date().toISOString();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO simulation_attempts
+      (id, project_id, signature, data_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  );
+  const transaction = db.transaction(() => {
+    for (const attempt of attempts) {
+      const signature = buildAttemptSignature(attempt.label, attempt.approach);
+      const id = crypto.randomUUID();
+      insert.run(id, projectId, signature, JSON.stringify(attempt), now);
+    }
+  });
+  transaction();
+};
+
+export const listSimulationProviders = (db: Database.Database): SimulationProviderRecord[] => {
+  const rows = db
+    .prepare(
+      `SELECT id, name, base_url, api_key, created_at, updated_at
+       FROM simulation_providers
+       ORDER BY updated_at DESC`
+    )
+    .all() as {
+    id: string;
+    name: string;
+    base_url: string;
+    api_key: string | null;
+    created_at: string;
+    updated_at: string;
+  }[];
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    baseUrl: row.base_url,
+    apiKey: revealLocalSecret(row.api_key ?? undefined),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+};
+
+export const getSimulationProvider = (
+  db: Database.Database,
+  id: string
+): SimulationProviderRecord | null => {
+  if (!id) {
+    return null;
+  }
+  const row = db
+    .prepare(
+      `SELECT id, name, base_url, api_key, created_at, updated_at
+       FROM simulation_providers
+       WHERE id = ?`
+    )
+    .get(id) as
+    | {
+        id: string;
+        name: string;
+        base_url: string;
+        api_key: string | null;
+        created_at: string;
+        updated_at: string;
+      }
+    | undefined;
+  if (!row) {
+    return null;
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    baseUrl: row.base_url,
+    apiKey: revealLocalSecret(row.api_key ?? undefined),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
+
+export const saveSimulationProvider = (
+  db: Database.Database,
+  input: {
+    id?: string;
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+  }
+): SimulationProviderRecord => {
+  const now = new Date().toISOString();
+  const id = input.id ?? crypto.randomUUID();
+  const existing = db
+    .prepare(`SELECT created_at FROM simulation_providers WHERE id = ?`)
+    .get(id) as { created_at: string } | undefined;
+  const createdAt = existing?.created_at ?? now;
+  db.prepare(
+    `INSERT OR REPLACE INTO simulation_providers
+      (id, name, base_url, api_key, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, input.name, input.baseUrl, protectLocalSecret(input.apiKey) ?? null, createdAt, now);
+  return {
+    id,
+    name: input.name,
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+    createdAt,
+    updatedAt: now,
+  };
+};
+
+export const deleteSimulationProvider = (db: Database.Database, id: string) => {
+  if (!id) {
+    return;
+  }
+  db.prepare(`DELETE FROM simulation_providers WHERE id = ?`).run(id);
+};
+
+export const listExperiments = (
+  db: Database.Database,
+  projectId: string,
+  jobId?: string
+): ExperimentEntry[] => {
+  if (!projectId) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, job_id, data_json, created_at, updated_at
+       FROM experiments
+       WHERE project_id = ? ${jobId ? "AND job_id = ?" : ""}
+       ORDER BY updated_at DESC`
+    )
+    .all(jobId ? [projectId, jobId] : [projectId]) as {
+    id: string;
+    project_id: string;
+    job_id: string;
+    data_json: string;
+    created_at: string;
+    updated_at: string;
+  }[];
+  return rows.map((row) => {
+    const parsed = JSON.parse(row.data_json) as Omit<
+      ExperimentEntry,
+      "id" | "projectId" | "jobId" | "createdAt" | "updatedAt"
+    >;
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      jobId: row.job_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      title: parsed.title,
+      status: parsed.status,
+      hypothesis: parsed.hypothesis,
+      approach: parsed.approach,
+      successCriteria: parsed.successCriteria,
+      costEstimate: parsed.costEstimate,
+      outcome: parsed.outcome,
+      impact: parsed.impact,
+      notes: parsed.notes,
+    };
+  });
+};
+
+export const saveExperiment = (
+  db: Database.Database,
+  entry: Omit<ExperimentEntry, "createdAt" | "updatedAt">
+): ExperimentEntry => {
+  const now = new Date().toISOString();
+  const existing = db
+    .prepare(
+      "SELECT id, created_at FROM experiments WHERE id = ? AND project_id = ?"
+    )
+    .get(entry.id, entry.projectId) as { id: string; created_at: string } | undefined;
+  const createdAt = existing?.created_at ?? now;
+  const payload = JSON.stringify({
+    title: entry.title,
+    status: entry.status,
+    hypothesis: entry.hypothesis,
+    approach: entry.approach,
+    successCriteria: entry.successCriteria,
+    costEstimate: entry.costEstimate,
+    outcome: entry.outcome,
+    impact: entry.impact,
+    notes: entry.notes,
+  });
+  db.prepare(
+    `INSERT INTO experiments (id, project_id, job_id, data_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       data_json = excluded.data_json,
+       updated_at = excluded.updated_at`
+  ).run(entry.id, entry.projectId, entry.jobId, payload, createdAt, now);
+  return {
+    ...entry,
+    createdAt,
+    updatedAt: now,
+  };
+};
+
+export const listDecisionLog = (
+  db: Database.Database,
+  projectId: string,
+  jobId?: string
+): DecisionLogEntry[] => {
+  if (!projectId) {
+    return [];
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, project_id, job_id, data_json, created_at
+       FROM decision_log
+       WHERE project_id = ? ${jobId ? "AND job_id = ?" : ""}
+       ORDER BY created_at DESC`
+    )
+    .all(jobId ? [projectId, jobId] : [projectId]) as {
+    id: string;
+    project_id: string;
+    job_id: string;
+    data_json: string;
+    created_at: string;
+  }[];
+  return rows.map((row) => {
+    const parsed = JSON.parse(row.data_json) as Omit<
+      DecisionLogEntry,
+      "id" | "projectId" | "jobId" | "createdAt"
+    >;
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      jobId: row.job_id,
+      createdAt: row.created_at,
+      decision: parsed.decision,
+      owner: parsed.owner,
+      status: parsed.status,
+      rationale: parsed.rationale,
+    };
+  });
+};
+
+export const addDecisionLogEntry = (
+  db: Database.Database,
+  entry: Omit<DecisionLogEntry, "id" | "createdAt">
+): DecisionLogEntry => {
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  const payload = JSON.stringify({
+    decision: entry.decision,
+    owner: entry.owner,
+    status: entry.status,
+    rationale: entry.rationale,
+  });
+  db.prepare(
+    `INSERT INTO decision_log (id, project_id, job_id, data_json, created_at)
+     VALUES (?, ?, ?, ?, ?)`
+  ).run(id, entry.projectId, entry.jobId, payload, createdAt);
+  return {
+    id,
+    createdAt,
+    ...entry,
+  };
+};
+
+export const getPatentCache = (
+  db: Database.Database,
+  query: string,
+  maxAgeHours = 72
+): EvidenceHit[] | null => {
+  const row = db
+    .prepare(
+      `SELECT results_json, created_at
+       FROM patent_cache
+       WHERE query = ?`
+    )
+    .get(query) as { results_json: string; created_at: string } | undefined;
+  if (!row) {
+    return null;
+  }
+  const createdAt = new Date(row.created_at).getTime();
+  if (Number.isNaN(createdAt)) {
+    return null;
+  }
+  const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
+  if (Date.now() - createdAt > maxAgeMs) {
+    return null;
+  }
+  const now = new Date().toISOString();
+  db.prepare("UPDATE patent_cache SET last_used_at = ? WHERE query = ?").run(
+    now,
+    query
+  );
+  return parseEvidenceHits(row.results_json);
+};
+
+export const savePatentCache = (
+  db: Database.Database,
+  query: string,
+  results: EvidenceHit[]
+) => {
+  const now = new Date().toISOString();
+  const data = JSON.stringify(results ?? []);
+  db.prepare(
+    `INSERT INTO patent_cache (query, results_json, created_at, last_used_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(query) DO UPDATE SET
+       results_json = excluded.results_json,
+       last_used_at = excluded.last_used_at`
+  ).run(query, data, now, now);
+};
+
+const parseEvidenceHits = (dataJson: string): EvidenceHit[] => {
+  try {
+    const parsed = JSON.parse(dataJson);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed
+      .map((item): EvidenceHit | null => {
+        if (!item || typeof item !== "object") {
+          return null;
+        }
+        const hit = item as EvidenceHit;
+        if (!hit.id || !hit.title) {
+          return null;
+        }
+        return {
+          id: hit.id,
+          title: hit.title,
+          snippet: hit.snippet ?? "",
+          ...(hit.url ? { url: hit.url } : {}),
+          score: hit.score ?? 0,
+        };
+      })
+      .filter((item): item is EvidenceHit => item !== null);
+  } catch {
+    return [];
+  }
+};
+
+export const listEvidenceSnapshots = (
+  db: Database.Database,
+  projectId: string
+): EvidenceSnapshot[] => {
+  const rows = db
+    .prepare(
+      "SELECT id, data_json, created_at FROM evidence WHERE project_id = ? ORDER BY created_at DESC"
+    )
+    .all(projectId) as { id: string; data_json: string; created_at: string }[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    projectId,
+    createdAt: row.created_at,
+    hits: parseEvidenceHits(row.data_json),
+  }));
+};
+
+/**
+ * Records that a real (non-mock) analysis job completed. Idempotent per job id,
+ * so a job can never be counted twice. Returns true when a new row was added.
+ */
+export const recordRealAnalysisCompleted = (db: Database.Database, jobId: string): boolean => {
+  const result = db
+    .prepare("INSERT OR IGNORE INTO analysis_usage (job_id, completed_at) VALUES (?, ?)")
+    .run(jobId, new Date().toISOString());
+  return result.changes > 0;
+};
+
+/** Number of completed real (non-mock) analyses — the free-tier usage count. */
+export const countRealAnalysesCompleted = (db: Database.Database): number => {
+  const row = db.prepare("SELECT COUNT(*) AS count FROM analysis_usage").get() as
+    | { count: number }
+    | undefined;
+  return row?.count ?? 0;
+};
+
+export const getProjectSettings = (
+  db: Database.Database,
+  projectId: string
+): ProjectSettingsRecord => {
+  const row = db
+    .prepare("SELECT disclaimer_accepted_at FROM project_settings WHERE project_id = ?")
+    .get(projectId) as { disclaimer_accepted_at: string | null } | undefined;
+
+  return {
+    projectId,
+    disclaimerAcceptedAt: row?.disclaimer_accepted_at ?? null,
+  };
+};
+
+export const acceptDisclaimer = (
+  db: Database.Database,
+  projectId: string
+): ProjectSettingsRecord => {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO project_settings (project_id, disclaimer_accepted_at)
+     VALUES (?, ?)
+     ON CONFLICT(project_id)
+     DO UPDATE SET disclaimer_accepted_at = excluded.disclaimer_accepted_at`
+  ).run(projectId, now);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, projectId);
+
+  return {
+    projectId,
+    disclaimerAcceptedAt: now,
+  };
+};
+
+export const saveDraft = (
+  db: Database.Database,
+  projectId: string,
+  input: DraftInput
+): DraftRecord => {
+  const now = new Date().toISOString();
+  const dataJson = JSON.stringify(input);
+
+  db.prepare(
+    `INSERT INTO idea_drafts (project_id, data_json, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(project_id)
+     DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`
+  ).run(projectId, dataJson, now);
+
+  db.prepare("UPDATE projects SET updated_at = ? WHERE id = ?").run(now, projectId);
+
+  return {
+    id: projectId,
+    projectId,
+    updatedAt: now,
+    ...input,
+  };
+};

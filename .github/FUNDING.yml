@@ -1,0 +1,9 @@
+# Sponsor button configuration. Everything is commented out, so no button
+# is shown. OWNER: uncomment and fill in only the lines you use.
+# FeasibilityAI is sold as a product; a sponsor button is optional.
+#
+# github: [YOUR_GITHUB_USERNAME]
+# polar: YOUR_POLAR_ORGANISATION
+# ko_fi: YOUR_KOFI_NAME
+# buy_me_a_coffee: YOUR_BMC_NAME
+# custom: ["https://YOUR_GITHUB_USERNAME.github.io/feasibilityai/#pricing"]

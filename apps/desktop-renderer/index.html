@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: feasibility-media:; media-src 'self' blob: feasibility-media:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; font-src 'self' data:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#11141a" />
+    <meta
+      name="description"
+      content="Turn an invention idea into an evidence-backed feasibility decision and prototype plan."
+    />
+    <title>FeasibilityAI</title>
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <!-- Sets data-theme before first paint. External because the CSP forbids inline scripts. -->
+    <script src="./theme-init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/index.tsx"></script>
+  </body>
+</html>

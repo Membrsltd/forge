@@ -1,0 +1,565 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import "@fontsource/ibm-plex-sans/400.css";
+import "@fontsource/ibm-plex-sans/500.css";
+import "@fontsource/ibm-plex-sans/600.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
+import "./design/tokens.css";
+import "./design/globals.css";
+import "./app.css";
+import "./design/overrides.css";
+import "./design/theme.css";
+import { IdeaBrief } from "./features/idea-wizard/IdeaBrief";
+import { Home } from "./features/home/Home";
+import { ProjectDetails } from "./features/projects/ProjectDetails";
+import { ProjectResult } from "./features/projects/ProjectResult";
+import { AnalysisProgress } from "./features/analysis/AnalysisProgress";
+import { ReportViewer } from "./features/report/ReportViewer";
+import { Settings, SettingsSection } from "./features/settings/Settings";
+import { Sidebar } from "./features/shell/Sidebar";
+import { DisclaimerDialog } from "./features/shell/DisclaimerDialog";
+import { Toaster } from "./features/shell/Toaster";
+import { Icon } from "./features/common/Icon";
+import { createDemoProject } from "./features/projects/demoProject";
+import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
+import { ensureProjectDisclaimer, acceptDisclaimerFor } from "./lib/disclaimer";
+import { LicenseStatus, licenseApi } from "./lib/license";
+import { resolveVerdict, Verdict } from "./lib/verdict";
+
+export type Project = {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  draftUpdatedAt: string | null;
+  lastRunAt: string | null;
+};
+
+export type ProjectSummary = {
+  projectId: string;
+  verdict: Verdict;
+  score?: number;
+  confidence?: number;
+  summary?: string;
+  nextStep?: string;
+  topRisk?: string;
+  evidenceCount?: number;
+  updatedAt?: string;
+};
+
+type View = "home" | "brief" | "details" | "workshop" | "progress" | "report" | "settings";
+
+type AnalysisOptions = { forceReparse?: boolean; mode?: "analysis" | "simulation" };
+
+const loadSummaries = async (items: Project[]) => {
+  const api = window.feasibility;
+  if (!api?.getLatestReport) {
+    return {};
+  }
+  const results = await Promise.allSettled(
+    items
+      .filter((project) => project.lastRunAt)
+      .map(async (project) => {
+        const report = await api.getLatestReport(project.id);
+        if (!report) {
+          return null;
+        }
+        const payload = report.payload as typeof report.payload & {
+          decision?: { verdict?: string; confidence?: number };
+          risks?: string[];
+        };
+        const score = payload.scorecard?.overall;
+        return {
+          projectId: project.id,
+          verdict: resolveVerdict(payload.decision?.verdict, score),
+          score,
+          confidence: payload.decision?.confidence,
+          summary: payload.summary,
+          nextStep: payload.prototypePlan?.[0],
+          topRisk: payload.risks?.[0],
+          evidenceCount: payload.evidence?.count,
+          updatedAt: payload.generatedAt,
+        } satisfies ProjectSummary;
+      })
+  );
+  const next: Record<string, ProjectSummary> = {};
+  results.forEach((result) => {
+    if (result.status === "fulfilled" && result.value) {
+      next[result.value.projectId] = result.value;
+    }
+  });
+  return next;
+};
+
+export const App = () => {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [summaries, setSummaries] = useState<Record<string, ProjectSummary>>({});
+  const [projectsLoading, setProjectsLoading] = useState(true);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const [view, setView] = useState<View>("home");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("ai");
+  const [analysisOptions, setAnalysisOptions] = useState<AnalysisOptions>({ mode: "analysis" });
+  const [runKey, setRunKey] = useState(0);
+  const [skipAutoConceptByProject, setSkipAutoConceptByProject] = useState<Record<string, boolean>>({});
+  const [reportTarget, setReportTarget] = useState<{ projectId: string; jobId?: string } | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>(CHECKING);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [update, setUpdate] = useState<{ latest: string; url: string } | null>(null);
+
+  // One quiet check a few seconds after launch; the backend honours the opt-out.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void window.feasibility
+        ?.checkForUpdate?.()
+        .then((info) => {
+          if (info?.status === "available" && info.latest && info.url) {
+            setUpdate({ latest: info.latest, url: info.url });
+          }
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const [pendingRun, setPendingRun] = useState<{
+    projectId: string;
+    options: AnalysisOptions;
+    skipAutoConcept?: boolean;
+  } | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
+  const [reportReturn, setReportReturn] = useState<"details" | "workshop">("details");
+  // Analyses keep running in the main process when you navigate away, so the
+  // shell tracks them: the sidebar shows what is running and re-opening the
+  // idea shows the same run instead of starting another.
+  const [activeRuns, setActiveRuns] = useState<Record<string, string>>({});
+  const [attachJobId, setAttachJobId] = useState<string | undefined>(undefined);
+  const projectsRef = useRef<Project[]>([]);
+  projectsRef.current = projects;
+  const mainRef = useRef<HTMLElement | null>(null);
+  const hasMountedRef = useRef(false);
+
+  const reloadProjects = useCallback(async () => {
+    setProjectsError(null);
+    try {
+      if (!window.feasibility?.listProjects) {
+        throw new Error("unavailable");
+      }
+      const items = await window.feasibility.listProjects();
+      setProjects(items);
+      setActiveProject((current) => (current ? items.find((item) => item.id === current.id) ?? current : current));
+      setSummaries(await loadSummaries(items));
+    } catch {
+      setProjectsError("Your projects could not be loaded. Try again.");
+    } finally {
+      setProjectsLoading(false);
+    }
+  }, []);
+
+  const reloadConnection = useCallback(async () => {
+    try {
+      setConnection(await loadConnection());
+    } catch {
+      setConnection({ kind: "none", label: "No AI connected", detail: "The AI connection could not be checked." });
+    }
+  }, []);
+
+  const reloadLicense = useCallback(async () => {
+    try {
+      const status = await licenseApi().getLicense?.();
+      setLicense(status ?? null);
+    } catch {
+      setLicense(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadProjects();
+    void reloadConnection();
+    void reloadLicense();
+  }, [reloadProjects, reloadConnection, reloadLicense]);
+
+  useEffect(() => {
+    const api = window.feasibility;
+    if (!api?.onAnalysisStatus) return undefined;
+    return api.onAnalysisStatus((payload) => {
+      const data = payload as { jobId?: string; projectId?: string; jobStatus?: string };
+      if (!data?.jobId || !data.projectId || !data.jobStatus) return;
+      const projectId = data.projectId;
+      const jobId = data.jobId;
+      if (data.jobStatus === "running" || data.jobStatus === "queued") {
+        setActiveRuns((prev) => (prev[projectId] === jobId ? prev : { ...prev, [projectId]: jobId }));
+        return;
+      }
+      setActiveRuns((prev) => {
+        if (prev[projectId] !== jobId) return prev;
+        const next = { ...prev };
+        delete next[projectId];
+        return next;
+      });
+      void reloadProjects();
+      void reloadLicense();
+      if (data.jobStatus === "completed" && document.hidden && "Notification" in window && Notification.permission === "granted") {
+        const name = projectsRef.current.find((item) => item.id === projectId)?.name ?? "Your idea";
+        new Notification("Analysis finished", { body: `${name} is ready to review.` });
+      }
+    });
+  }, [reloadProjects, reloadLicense]);
+
+  const navigate = (update: () => void) => {
+    setNavOpen(false);
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (document.startViewTransition && !reduceMotion) {
+      document.startViewTransition(update);
+    } else {
+      update();
+    }
+  };
+
+  useEffect(() => {
+    const titles: Record<View, string> = {
+      home: "FeasibilityAI",
+      settings: "Settings · FeasibilityAI",
+      brief: `${activeProject?.name ?? "New idea"} · FeasibilityAI`,
+      details: `${activeProject?.name ?? "Project"} · FeasibilityAI`,
+      workshop: `Workshop · ${activeProject?.name ?? "Project"} · FeasibilityAI`,
+      progress: `Analysing ${activeProject?.name ?? "idea"} · FeasibilityAI`,
+      report: `Report · ${activeProject?.name ?? "Project"} · FeasibilityAI`,
+    };
+    document.title = titles[view];
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    mainRef.current?.scrollTo({ top: 0 });
+    mainRef.current?.focus({ preventScroll: true });
+  }, [activeProject?.id, view]);
+
+  const goHome = () => {
+    navigate(() => {
+      setActiveProject(null);
+      setView("home");
+    });
+    void reloadProjects();
+  };
+
+  const openProject = (project: Project) => {
+    const runningJob = activeRuns[project.id];
+    navigate(() => {
+      setActiveProject(project);
+      if (runningJob) {
+        setAttachJobId(runningJob);
+        setAnalysisOptions({ mode: "analysis" });
+        setRunKey((value) => value + 1);
+        setView("progress");
+        return;
+      }
+      // A project with no result yet goes straight to its brief; that is the
+      // only useful thing to do with it.
+      setView(project.lastRunAt ? "details" : "brief");
+    });
+  };
+
+  const openSettings = (section: SettingsSection = "ai") => {
+    navigate(() => {
+      setSettingsSection(section);
+      setView("settings");
+    });
+  };
+
+  const beginRun = (projectId: string, options: AnalysisOptions, skipAutoConcept = false) => {
+    navigate(() => {
+      setAttachJobId(undefined);
+      setAnalysisOptions(options);
+      setRunKey((value) => value + 1);
+      setView("progress");
+    });
+    if (skipAutoConcept && options.forceReparse) {
+      setSkipAutoConceptByProject((prev) => ({ ...prev, [projectId]: true }));
+    }
+  };
+
+  /** Every route into an analysis goes through here so none can dead-end. */
+  const requestRun = async (projectId: string, options: AnalysisOptions, skipAutoConcept = false) => {
+    if (activeRuns[projectId]) {
+      navigate(() => {
+        setAttachJobId(activeRuns[projectId]);
+        setRunKey((value) => value + 1);
+        setView("progress");
+      });
+      return;
+    }
+    if (connection.kind === "none") {
+      // Without an AI there is nothing to run; take them to where they fix that.
+      openSettings("ai");
+      return;
+    }
+    try {
+      if (await ensureProjectDisclaimer(projectId)) {
+        beginRun(projectId, options, skipAutoConcept);
+        return;
+      }
+    } catch {
+      // Fall through and ask; accepting will retry the write.
+    }
+    setPendingRun({ projectId, options, skipAutoConcept });
+  };
+
+  const handleCreateFromIdea = async (ideaText: string, title: string, summary: string) => {
+    const api = window.feasibility;
+    if (!api?.createProject || !api.saveDraft) {
+      throw new Error("Project tools are unavailable in this build.");
+    }
+    const created = await api.createProject(title);
+    try {
+      await api.saveDraft(created.id, {
+        title,
+        summary,
+        description: ideaText,
+        constraints: "",
+        assumptions: "",
+        targetUsers: "",
+        environment: "",
+      });
+    } catch (error) {
+      await api.deleteProject?.(created.id).catch(() => undefined);
+      throw error;
+    }
+    void reloadProjects();
+    navigate(() => {
+      setActiveProject({ ...created, draftUpdatedAt: new Date().toISOString() });
+      setView("brief");
+    });
+  };
+
+  const handleDemo = async () => {
+    const api = window.feasibility as any;
+    const current = (await api?.getConfig?.()) ?? {};
+    await api?.saveConfig?.({ ...current, useMockAgents: true });
+    const project = await createDemoProject();
+    await reloadConnection();
+    void reloadProjects();
+    setActiveProject(project);
+    if (await ensureProjectDisclaimer(project.id).catch(() => false)) {
+      beginRun(project.id, { mode: "analysis" });
+    } else {
+      setPendingRun({ projectId: project.id, options: { mode: "analysis" } });
+    }
+  };
+
+  const handleDeleteProject = async (project: Project) => {
+    await window.feasibility?.deleteProject(project.id);
+    if (activeProject?.id === project.id) {
+      setActiveProject(null);
+      setView("home");
+    }
+    await reloadProjects();
+  };
+
+  const backToProject = () => {
+    navigate(() => setView(activeProject?.lastRunAt ? "details" : "brief"));
+    void reloadProjects();
+  };
+
+  return (
+    <div className={`shell ${navOpen ? "shell--nav-open" : ""}`}>
+      <a className="shell__skip" href="#main-content">
+        Skip to content
+      </a>
+      <Sidebar
+        projects={projects}
+        summaries={summaries}
+        runningProjectIds={Object.keys(activeRuns)}
+        loading={projectsLoading}
+        activeProjectId={view === "home" || view === "settings" ? null : activeProject?.id ?? null}
+        view={view}
+        connection={connection}
+        license={license}
+        onHome={goHome}
+        onOpenProject={openProject}
+        onOpenSettings={openSettings}
+      />
+      <button
+        type="button"
+        className="shell__scrim"
+        aria-label="Close menu"
+        tabIndex={navOpen ? 0 : -1}
+        onClick={() => setNavOpen(false)}
+      />
+      <main
+        id="main-content"
+        ref={mainRef}
+        tabIndex={-1}
+        className="shell__main"
+      >
+        <div className="shell__mobile-bar">
+          <button type="button" className="icon-button" onClick={() => setNavOpen(true)} aria-label="Open menu">
+            <Icon name="menu" />
+          </button>
+          <strong>FeasibilityAI</strong>
+        </div>
+        {update && (
+          <div className="update-bar" role="status">
+            <Icon name="info" size={18} />
+            <span>
+              Version {update.latest} is available.{" "}
+              <a href={update.url} target="_blank" rel="noreferrer">
+                See what’s new and download
+              </a>
+            </span>
+            <button type="button" className="icon-button" onClick={() => setUpdate(null)} aria-label="Dismiss update notice">
+              <Icon name="x" size={16} />
+            </button>
+          </div>
+        )}
+        <div className={`shell__page shell__page--${view}`}>
+          {view === "home" || !activeProject ? (
+            view === "settings" ? (
+              <Settings
+                section={settingsSection}
+                onSectionChange={setSettingsSection}
+                connection={connection}
+                license={license}
+                onConnectionChanged={reloadConnection}
+                onLicenseChanged={reloadLicense}
+                onTryDemo={handleDemo}
+              />
+            ) : (
+              <Home
+                projects={projects}
+                summaries={summaries}
+                loading={projectsLoading}
+                error={projectsError}
+                connection={connection}
+                onRetry={reloadProjects}
+                onCreate={handleCreateFromIdea}
+                onDemo={handleDemo}
+                onOpen={openProject}
+                onDelete={handleDeleteProject}
+                onOpenSettings={openSettings}
+              />
+            )
+          ) : view === "settings" ? (
+            <Settings
+              section={settingsSection}
+              onSectionChange={setSettingsSection}
+              connection={connection}
+              license={license}
+              onConnectionChanged={reloadConnection}
+              onLicenseChanged={reloadLicense}
+              onTryDemo={handleDemo}
+            />
+          ) : view === "brief" ? (
+            <IdeaBrief
+              key={activeProject.id}
+              project={activeProject}
+              connection={connection}
+              license={license}
+              onBack={activeProject.lastRunAt ? () => navigate(() => setView("details")) : goHome}
+              onRenamed={(project) => {
+                setActiveProject(project);
+                void reloadProjects();
+              }}
+              onStart={(options) => beginRun(activeProject.id, { ...options, mode: "analysis" })}
+              onUseDemo={async () => {
+                const api = window.feasibility as any;
+                const current = (await api?.getConfig?.()) ?? {};
+                await api?.saveConfig?.({ ...current, useMockAgents: true });
+                await reloadConnection();
+              }}
+              onOpenSettings={openSettings}
+            />
+          ) : view === "details" ? (
+            <ProjectResult
+              key={activeProject.id}
+              project={activeProject}
+              onBack={goHome}
+              onEditIdea={() => navigate(() => setView("brief"))}
+              onRunAgain={() => void requestRun(activeProject.id, { forceReparse: false, mode: "analysis" })}
+              onRunScenarios={() => void requestRun(activeProject.id, { forceReparse: false, mode: "simulation" })}
+              onOpenReport={(target) => {
+                navigate(() => {
+                  setReportTarget(target);
+                  setReportReturn("details");
+                  setView("report");
+                });
+              }}
+              onOpenWorkshop={() => navigate(() => setView("workshop"))}
+              onOpenSettings={() => openSettings("ai")}
+            />
+          ) : view === "workshop" ? (
+            <ProjectDetails
+              key={activeProject.id}
+              project={activeProject}
+              onBack={() => navigate(() => setView("details"))}
+              onOpenWizard={() => navigate(() => setView("brief"))}
+              onRunAnalysis={(options) => void requestRun(activeProject.id, { ...options, mode: "analysis" }, true)}
+              onRunSimulation={() => void requestRun(activeProject.id, { forceReparse: false, mode: "simulation" })}
+              onViewReport={(target) => {
+                navigate(() => {
+                  setReportTarget(target);
+                  setReportReturn("workshop");
+                  setView("report");
+                });
+              }}
+              onProjectUpdated={(project) => {
+                setActiveProject(project);
+                void reloadProjects();
+              }}
+              onDeleted={goHome}
+              skipAutoConcept={Boolean(skipAutoConceptByProject[activeProject.id])}
+              onConsumeSkipAutoConcept={() => {
+                setSkipAutoConceptByProject((prev) => {
+                  if (!prev[activeProject.id]) {
+                    return prev;
+                  }
+                  const next = { ...prev };
+                  delete next[activeProject.id];
+                  return next;
+                });
+              }}
+            />
+          ) : view === "progress" ? (
+            <AnalysisProgress
+              key={`${activeProject.id}-${runKey}`}
+              projectId={activeProject.id}
+              projectName={activeProject.name}
+              forceReparse={analysisOptions.forceReparse}
+              mode={analysisOptions.mode}
+              attachJobId={attachJobId}
+              license={license}
+              onBack={backToProject}
+              onViewResult={() => {
+                void reloadProjects();
+                navigate(() => setView("details"));
+              }}
+              onEditIdea={() => navigate(() => setView("brief"))}
+              onOpenSettings={openSettings}
+              onComplete={() => {
+                void reloadProjects();
+                void reloadLicense();
+              }}
+            />
+          ) : view === "report" && reportTarget ? (
+            <ReportViewer
+              projectId={reportTarget.projectId}
+              jobId={reportTarget.jobId}
+              onBack={() => navigate(() => setView(reportReturn))}
+            />
+          ) : null}
+        </div>
+      </main>
+      <Toaster />
+      {pendingRun && (
+        <DisclaimerDialog
+          onCancel={() => setPendingRun(null)}
+          onAccept={async () => {
+            const run = pendingRun;
+            await acceptDisclaimerFor(run.projectId);
+            setPendingRun(null);
+            beginRun(run.projectId, run.options, run.skipAutoConcept);
+          }}
+        />
+      )}
+    </div>
+  );
+};

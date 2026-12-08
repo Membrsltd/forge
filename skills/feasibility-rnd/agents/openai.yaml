@@ -1,0 +1,4 @@
+interface:
+  display_name: "Feasibility R&D"
+  short_description: "Turn ideas into evidence-backed build decisions"
+  default_prompt: "Use $feasibility-rnd to research this idea, test feasibility, and produce a build-ready decision brief."

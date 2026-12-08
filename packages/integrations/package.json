@@ -1,0 +1,8 @@
+{
+  "name": "@feasibilityai/integrations",
+  "private": true,
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "echo \"TODO: wire integrations build\""
+  }
+}

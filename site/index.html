@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FeasibilityAI — private feasibility checks for hardware and invention ideas</title>
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+<meta name="description" content="A local-first desktop app that checks whether a hardware or invention idea is feasible and novel before you pay for a patent or a prototype. Your idea stays on your machine.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#121718">
+<meta property="og:title" content="FeasibilityAI — private feasibility checks for invention ideas">
+<meta property="og:description" content="Go, hold or no-go for a hardware idea, with evidence, risks, a prototype plan and a bill of materials. Runs on your computer with your own AI account.">
+<meta property="og:type" content="website">
+<!--
+  OWNER: replace before publishing (see docs/LAUNCH-CHECKLIST.md)
+    YOUR_GITHUB_USERNAME/feasibilityai
+    YOUR_PERSONAL_CHECKOUT_URL, YOUR_PRO_CHECKOUT_URL
+    support@YOUR_DOMAIN
+  and copy the four screenshots into site/screenshots/.
+  This page is self-contained: no scripts, fonts or other external requests.
+-->
+<style>
+  :root {
+    --bg: hsl(195 14% 8%);
+    --bg-raised: hsl(195 12% 11%);
+    --bg-inset: hsl(195 12% 14%);
+    --line: hsl(195 10% 21%);
+    --text: hsl(190 16% 93%);
+    --muted: hsl(192 9% 69%);
+    --accent: hsl(186 70% 44%);
+    --accent-strong: hsl(186 72% 52%);
+    --on-accent: hsl(190 60% 6%);
+    --go: hsl(150 45% 58%);
+    --hold: hsl(42 80% 64%);
+    --nogo: hsl(4 70% 70%);
+    --radius: 10px;
+    --wrap: 1080px;
+    color-scheme: dark;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+  img { max-width: 100%; height: auto; display: block; }
+  a { color: var(--accent-strong); text-underline-offset: 0.18em; }
+  a:hover { color: var(--text); }
+  :focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 3px; border-radius: 4px; }
+  h1, h2, h3 { line-height: 1.2; margin: 0; font-weight: 650; letter-spacing: -0.01em; text-wrap: balance; }
+  h1 { font-size: clamp(2.1rem, 5.2vw, 3.3rem); letter-spacing: -0.025em; }
+  h2 { font-size: clamp(1.55rem, 3.2vw, 2.05rem); }
+  h3 { font-size: 1.125rem; }
+  p { margin: 0; }
+  ul, ol { margin: 0; padding: 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; background: var(--bg-inset); padding: 0.1em 0.35em; border-radius: 4px; }
+
+  .wrap { width: min(100% - 2.5rem, var(--wrap)); margin-inline: auto; }
+  .skip { position: absolute; left: -999px; top: 0; background: var(--accent); color: var(--on-accent); padding: 0.6rem 1rem; z-index: 10; }
+  .skip:focus { left: 0.75rem; top: 0.75rem; }
+
+  header.site { border-bottom: 1px solid var(--line); }
+  header.site .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 0.9rem; flex-wrap: wrap; }
+  .brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: -0.01em; }
+  .brand span { color: var(--accent-strong); }
+  nav ul { display: flex; gap: 1.4rem; list-style: none; flex-wrap: wrap; }
+  nav a { color: var(--muted); text-decoration: none; font-size: 0.95rem; padding-block: 0.4rem; display: inline-block; }
+  nav a:hover { color: var(--text); }
+
+  section { padding-block: clamp(3.5rem, 8vw, 6rem); }
+  section + section { border-top: 1px solid var(--line); }
+  .eyebrow { color: var(--accent-strong); font-size: 0.82rem; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; margin-bottom: 0.9rem; }
+  .lede { color: var(--muted); font-size: 1.15rem; max-width: 46rem; margin-top: 1.1rem; }
+  .section-head { margin-bottom: 2.4rem; }
+  .section-head p { color: var(--muted); max-width: 44rem; margin-top: 0.8rem; }
+
+  .hero { padding-block: clamp(3.5rem, 9vw, 6.5rem) clamp(2.5rem, 6vw, 4rem); }
+  .hero h1 { max-width: 19ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 2rem; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 2.9rem; padding: 0.7rem 1.35rem; border-radius: 8px; font-weight: 600; font-size: 1rem; text-decoration: none; border: 1px solid transparent; transition: background-color 0.15s ease, border-color 0.15s ease; }
+  .btn-primary { background: var(--accent); color: var(--on-accent); }
+  .btn-primary:hover { background: var(--accent-strong); color: var(--on-accent); }
+  .btn-secondary { border-color: var(--line); color: var(--text); background: var(--bg-raised); }
+  .btn-secondary:hover { border-color: var(--accent); color: var(--text); }
+  .hero-note { color: var(--muted); font-size: 0.93rem; margin-top: 1rem; }
+  .verdicts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 1.6rem; list-style: none; font-size: 0.9rem; }
+  .verdicts li { border: 1px solid var(--line); border-radius: 999px; padding: 0.2rem 0.8rem; background: var(--bg-raised); }
+  .verdicts li::before { content: ""; display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.5rem; background: currentColor; }
+  .v-go { color: var(--go); } .v-hold { color: var(--hold); } .v-nogo { color: var(--nogo); }
+
+  figure { margin: 0; }
+  .shot { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--bg-raised); }
+  .shot img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; background: var(--bg-inset); color: var(--muted); font-size: 0.9rem; }
+  figcaption { color: var(--muted); font-size: 0.9rem; padding: 0.75rem 1rem; border-top: 1px solid var(--line); }
+  .hero-shot { margin-top: clamp(2.5rem, 6vw, 4rem); }
+  .shots { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top: 1.25rem; }
+
+  .steps { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); list-style: none; counter-reset: step; }
+  .steps li { counter-increment: step; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; }
+  .steps li::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent-strong); font-weight: 700; font-size: 0.95rem; margin-bottom: 1rem; }
+  .steps p, .grid p, .plan p { color: var(--muted); margin-top: 0.5rem; font-size: 0.98rem; }
+  .stages { color: var(--muted); font-size: 0.95rem; margin-top: 1.75rem; }
+
+  .grid { display: grid; gap: 1.75rem 2.5rem; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); list-style: none; }
+  .grid li { border-top: 2px solid var(--line); padding-top: 1rem; }
+
+  .privacy-cols { display: grid; gap: 2.5rem; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); align-items: start; }
+  .flow { list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg-raised); }
+  .flow li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1rem; padding: 0.85rem 1.1rem; font-size: 0.96rem; }
+  .flow li + li { border-top: 1px solid var(--line); }
+  .flow span:last-child { color: var(--muted); }
+  .note { border-left: 3px solid var(--hold); background: var(--bg-raised); padding: 1rem 1.2rem; border-radius: 0 var(--radius) var(--radius) 0; margin-top: 1.5rem; font-size: 0.98rem; }
+  .note strong { color: var(--hold); }
+  .plain { list-style: none; display: grid; gap: 0.7rem; margin-top: 1.4rem; }
+  .plain li { padding-left: 1.3rem; position: relative; color: var(--muted); }
+  .plain li::before { content: ""; position: absolute; left: 0; top: 0.68em; width: 0.5rem; height: 2px; background: var(--accent); }
+  .plain li strong { color: var(--text); font-weight: 600; }
+
+  .plans { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: stretch; }
+  .plan { background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.75rem; display: flex; flex-direction: column; }
+  .plan.featured { border-color: var(--accent); }
+  .price { font-size: 2.3rem; font-weight: 700; letter-spacing: -0.02em; margin-top: 0.75rem; line-height: 1.1; }
+  .price small { font-size: 0.95rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .plan ul { list-style: none; margin: 1.25rem 0 1.75rem; display: grid; gap: 0.55rem; font-size: 0.97rem; }
+  .plan ul li { padding-left: 1.3rem; position: relative; }
+  .plan ul li::before { content: ""; position: absolute; left: 0.1rem; top: 0.42em; width: 0.42rem; height: 0.7rem; border: solid var(--accent-strong); border-width: 0 2px 2px 0; transform: rotate(40deg); }
+  .plan .btn { margin-top: auto; }
+  .pricing-notes { color: var(--muted); font-size: 0.95rem; margin-top: 1.75rem; max-width: 50rem; }
+  .pricing-notes p + p { margin-top: 0.6rem; }
+
+  .faq { max-width: 48rem; }
+  details { border-bottom: 1px solid var(--line); }
+  details:first-of-type { border-top: 1px solid var(--line); }
+  summary { cursor: pointer; padding: 1.1rem 2rem 1.1rem 0; font-weight: 600; list-style: none; position: relative; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; position: absolute; right: 0.25rem; top: 50%; transform: translateY(-50%); color: var(--accent-strong); font-size: 1.4rem; font-weight: 400; line-height: 1; }
+  details[open] summary::after { content: "\2212"; }
+  details p { color: var(--muted); padding: 0 0 1.2rem; max-width: 44rem; }
+  details p + p { margin-top: -0.5rem; }
+
+  footer { border-top: 1px solid var(--line); padding-block: 2.75rem 3.5rem; color: var(--muted); font-size: 0.9rem; }
+  footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin-bottom: 1.5rem; }
+  footer a { color: var(--muted); }
+  footer a:hover { color: var(--text); }
+  footer p { max-width: 54rem; }
+  footer p + p { margin-top: 0.8rem; }
+
+  @media (max-width: 560px) {
+    body { font-size: 1rem; }
+    .flow li { grid-template-columns: 1fr; gap: 0.15rem; }
+    .actions .btn { flex: 1 1 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="#top">Feasibility<span>AI</span></a>
+    <nav aria-label="Page sections">
+      <ul>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#report">The report</a></li>
+        <li><a href="#privacy">Privacy</a></li>
+        <li><a href="#pricing">Pricing</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="hero" id="top">
+    <div class="wrap">
+      <p class="eyebrow">Local-first desktop app · Windows, macOS, Linux</p>
+      <h1>Find out if your idea can be built, before you pay to find out.</h1>
+      <p class="lede">FeasibilityAI is the private pre-patent, pre-prototype feasibility check for hardware and invention ideas. Your idea stays on your machine and goes only to the AI account you control.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/latest">Download free</a>
+        <a class="btn btn-secondary" href="#pricing">See pricing</a>
+      </div>
+      <p class="hero-note">Free to try: unlimited demo mode and 3 full AI analyses. No account, no card.</p>
+      <ul class="verdicts" aria-label="Possible verdicts">
+        <li class="v-go">Go</li>
+        <li class="v-hold">Hold</li>
+        <li class="v-nogo">No-go</li>
+      </ul>
+
+      <figure class="shot hero-shot">
+        <img src="./screenshots/home.png" width="1600" height="1000" alt="FeasibilityAI home screen, where you describe an idea and start an analysis">
+      </figure>
+    </div>
+  </section>
+
+  <section id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">Three steps from rough idea to a decision</h2>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Describe the idea</h3>
+          <p>Write it in plain language. The app structures it into goals, users, constraints and operating conditions, and you correct anything it got wrong.</p>
+        </li>
+        <li>
+          <h3>Run the analysis</h3>
+          <p>Eight stages run in order while you watch. You can read the log for each stage and cancel at any point.</p>
+        </li>
+        <li>
+          <h3>Review the decision</h3>
+          <p>Go, hold or no-go, with the scores, assumptions and risks that produced it. Export the report when you are ready.</p>
+        </li>
+      </ol>
+      <p class="stages">The stages: parsing → evidence retrieval → technical reasoning → novelty check → scoring → prototype plan → 3D generation → simulation.</p>
+
+      <div class="shots">
+        <figure class="shot">
+          <img src="./screenshots/analysis.png" width="1600" height="1000" loading="lazy" alt="The staged analysis in progress, showing each step and its status">
+          <figcaption>Each stage is visible while it runs.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="./screenshots/result.png" width="1600" height="1000" loading="lazy" alt="A finished analysis showing the verdict and scorecard">
+          <figcaption>The verdict, with the scorecard behind it.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="report" aria-labelledby="report-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">What's in a report</p>
+        <h2 id="report-title">One document you can act on, or hand to someone who can</h2>
+        <p>Every part shows its reasoning, so you can disagree with it.</p>
+      </div>
+      <ul class="grid">
+        <li>
+          <h3>Verdict and scorecard</h3>
+          <p>Go, hold or no-go, with the individual scores that led there.</p>
+        </li>
+        <li>
+          <h3>Technical feasibility</h3>
+          <p>What has to be true for the idea to work, and where it is weakest.</p>
+        </li>
+        <li>
+          <h3>Novelty and prior art</h3>
+          <p>An AI-reasoned novelty assessment. Connect a patent search service to ground it in retrieved patent results.</p>
+        </li>
+        <li>
+          <h3>Ranked risks</h3>
+          <p>The risks that matter most, each with what to test next.</p>
+        </li>
+        <li>
+          <h3>Prototype plan</h3>
+          <p>A staged build roadmap you can track inside the app.</p>
+        </li>
+        <li>
+          <h3>Bill of materials</h3>
+          <p>A first parts list, exportable as CSV for quotes.</p>
+        </li>
+        <li>
+          <h3>CAD starting point</h3>
+          <p>A rough model exported as STL to look at, print or redraw.</p>
+        </li>
+        <li>
+          <h3>Scenario exploration</h3>
+          <p>AI-assisted what-ifs across parameters and operating conditions.</p>
+        </li>
+        <li>
+          <h3>Exports</h3>
+          <p>PDF report and executive brief, plus a ZIP bundle with the data.</p>
+        </li>
+      </ul>
+
+      <figure class="shot" style="margin-top: 2.5rem;">
+        <img src="./screenshots/report.png" width="1600" height="1000" loading="lazy" alt="An exported FeasibilityAI report">
+        <figcaption>The exported report.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="privacy" aria-labelledby="privacy-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Privacy</p>
+        <h2 id="privacy-title">We never see your idea. There is no server to send it to.</h2>
+        <p>FeasibilityAI runs on your computer. The only places your idea can go are the services you choose yourself.</p>
+      </div>
+      <div class="privacy-cols">
+        <ul class="flow" aria-label="Where each kind of data goes">
+          <li><span>Projects and reports</span><span>A local SQLite database on your computer</span></li>
+          <li><span>API keys</span><span>Stored locally, encrypted by your operating system where available</span></li>
+          <li><span>Idea text</span><span>Only the AI provider you select</span></li>
+          <li><span>Prior-art queries</span><span>Only a patent search service you configure, if any</span></li>
+          <li><span>Licence key</span><span>Checked offline. No activation server</span></li>
+          <li><span>Telemetry and analytics</span><span>None</span></li>
+        </ul>
+        <div>
+          <h3>Three ways to keep it as private as you need</h3>
+          <ul class="plain">
+            <li><strong>Demo mode</strong> sends nothing anywhere.</li>
+            <li><strong>A local model</strong> (Ollama, LM Studio or any OpenAI-compatible server on your machine) keeps the whole analysis on your computer.</li>
+            <li><strong>Your own API account</strong> with OpenAI or Anthropic sends idea text to that provider under the terms you agreed with them.</li>
+          </ul>
+          <p class="note"><strong>Not filed yet?</strong> Text sent to an AI provider may count as disclosure before a patent filing. Prefer an API or business account with training on your data switched off, or a local model, and ask a patent attorney if you are unsure.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing" aria-labelledby="pricing-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Pricing</p>
+        <h2 id="pricing-title">Pay once. No subscription.</h2>
+        <p>You bring your own AI account, so there is nothing for us to bill you for each month.</p>
+      </div>
+      <div class="plans">
+        <article class="plan" aria-labelledby="plan-free">
+          <h3 id="plan-free">Free</h3>
+          <p class="price">£0</p>
+          <p>To see whether it is useful to you.</p>
+          <ul>
+            <li>Unlimited demo mode</li>
+            <li>3 full AI analyses</li>
+            <li>All report sections and exports</li>
+            <li>Your reports stay accessible</li>
+          </ul>
+          <a class="btn btn-secondary" href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/latest">Download free</a>
+        </article>
+        <article class="plan featured" aria-labelledby="plan-personal">
+          <h3 id="plan-personal">Personal</h3>
+          <p class="price">£39 <small>one-time</small></p>
+          <p>For individuals working on their own ideas.</p>
+          <ul>
+            <li>Unlimited analyses</li>
+            <li>1 year of updates</li>
+            <li>14-day refund</li>
+            <li>Offline licence key</li>
+          </ul>
+          <a class="btn btn-primary" href="https://YOUR_PERSONAL_CHECKOUT_URL">Buy Personal</a>
+        </article>
+        <article class="plan" aria-labelledby="plan-pro">
+          <h3 id="plan-pro">Pro</h3>
+          <p class="price">£129 <small>one-time</small></p>
+          <p>For commercial and client work.</p>
+          <ul>
+            <li>Unlimited analyses</li>
+            <li>Commercial and client use</li>
+            <li>1 year of updates</li>
+            <li>14-day refund</li>
+          </ul>
+          <a class="btn btn-secondary" href="https://YOUR_PRO_CHECKOUT_URL">Buy Pro</a>
+        </article>
+      </div>
+      <div class="pricing-notes">
+        <p>AI usage is not included: you pay your AI provider directly, or nothing if you run a local model. Prices may have VAT added at checkout depending on where you are.</p>
+        <p>After the update year, the version you have keeps working. Reports you have already made are never locked. Your licence key arrives by email and is entered under Settings → Licence.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-title">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Questions</p>
+        <h2 id="faq-title">Frequently asked</h2>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>Is my idea private?</summary>
+          <p>Your projects and reports are stored only on your computer, and the app has no telemetry. We have no server that receives your idea, so we cannot see it.</p>
+          <p>When you run a real analysis, the idea text is sent to the AI provider you chose, under that provider's terms. If you want nothing to leave your machine, use a local model. If your invention is unfiled, read the disclosure note in the privacy section above first.</p>
+        </details>
+        <details>
+          <summary>Do I need an API key?</summary>
+          <p>Not to try it. Demo mode needs no account at all. For real analyses you can sign in with a ChatGPT account through the Codex CLI, use an OpenAI or Anthropic API key, or point the app at a local OpenAI-compatible server such as Ollama, which needs no key.</p>
+        </details>
+        <details>
+          <summary>Is it a subscription?</summary>
+          <p>No. Personal and Pro are one-time purchases that include a year of updates. The version you have keeps working after that, and your existing reports are never locked. The only ongoing cost is whatever your AI provider charges you.</p>
+        </details>
+        <details>
+          <summary>Is this legal or patent advice?</summary>
+          <p>No. FeasibilityAI is decision support. It is not legal advice, a patent search, a patentability or freedom-to-operate opinion, or engineering certification. The novelty check is a screening aid: finding nothing does not mean nothing exists. The simulation stage is AI-assisted scenario exploration, not validated physics, unless you connect an external engine. Use it to decide what to ask a professional, not to replace one.</p>
+        </details>
+        <details>
+          <summary>Can I build from source?</summary>
+          <p>Yes. The code is source-available under the Functional Source License (FSL-1.1-MIT), which allows you to read, modify and build it for personal or internal use. You may not offer it as a competing product. Each release converts to the MIT licence two years after it is published. A paid licence gets you ready-made builds and supports continued development.</p>
+        </details>
+        <details>
+          <summary>Windows says the installer is from an unknown publisher. Is that expected?</summary>
+          <p>Early Windows builds are not yet code-signed, so SmartScreen shows a warning. Choose "More info", then "Run anyway". Checksums are published with each release, and you can build from source instead if you prefer.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai">Source on GitHub</a></li>
+      <li><a href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/latest">Download</a></li>
+      <li><a href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/blob/main/docs/PRIVACY.md">Privacy</a></li>
+      <li><a href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/blob/main/docs/TERMS.md">Terms</a></li>
+      <li><a href="https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/blob/main/LICENSE">Licence</a></li>
+      <li><a href="mailto:support@YOUR_DOMAIN">support@YOUR_DOMAIN</a></li>
+    </ul>
+    <p><strong>Disclaimer.</strong> FeasibilityAI provides AI-generated decision support. It is not legal, patent, freedom-to-operate, engineering, safety, medical or financial advice, and it does not certify that any idea is feasible, novel or safe. Output can be wrong or incomplete. Check it, and consult qualified professionals before filing, building, selling or investing.</p>
+    <p>Source-available under FSL-1.1-MIT. Copyright © 2026 Rahul Bhavsar. Product names mentioned belong to their owners; FeasibilityAI is not affiliated with OpenAI, Anthropic or any other provider named here.</p>
+  </div>
+</footer>
+
+</body>
+</html>

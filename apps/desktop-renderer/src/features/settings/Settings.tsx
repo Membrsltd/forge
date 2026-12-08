@@ -1,0 +1,909 @@
+import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Icon } from "../common/Icon";
+import type { ConnectionState } from "../../lib/connection";
+import { LicenseStatus, freeAnalysesLeft, licenseApi, tierLabel } from "../../lib/license";
+import { ThemePreference, getThemePreference, setThemePreference, subscribeTheme } from "../../lib/theme";
+
+export type SettingsSection = "ai" | "licence" | "privacy" | "appearance";
+
+type SettingsProps = {
+  section: SettingsSection;
+  onSectionChange: (section: SettingsSection) => void;
+  connection: ConnectionState;
+  license: LicenseStatus | null;
+  onConnectionChanged: () => Promise<void>;
+  onLicenseChanged: () => Promise<void>;
+  onTryDemo: () => Promise<void>;
+};
+
+type CodexStatus = {
+  installed?: boolean;
+  authenticated?: boolean;
+  accountLabel?: string | null;
+  planType?: string | null;
+  message?: string | null;
+};
+
+type Provider = "codex" | "openai" | "anthropic" | "omniroute" | "demo";
+
+type ConfigShape = Record<string, unknown> & {
+  llmProvider?: string;
+  useMockAgents?: boolean;
+  openaiApiKey?: string;
+  anthropicApiKey?: string;
+  omnirouteBaseUrl?: string;
+  omnirouteModel?: string;
+};
+
+const api = () => window.feasibility as any;
+
+const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
+  { id: "ai", label: "AI connection", icon: "cpu" },
+  { id: "licence", label: "Licence", icon: "key" },
+  { id: "privacy", label: "Privacy & data", icon: "lock" },
+  { id: "appearance", label: "Appearance", icon: "spark" },
+];
+
+const THEME_OPTIONS: { value: ThemePreference; label: string; hint: string }[] = [
+  { value: "system", label: "System", hint: "Match this computer’s light or dark setting." },
+  { value: "light", label: "Light", hint: "Light background with dark text." },
+  { value: "dark", label: "Dark", hint: "Dark background with light text." },
+];
+
+// Specific, fixable wording for the mistakes people actually make with keys.
+const keyProblem = (provider: "openai" | "anthropic", value: string) => {
+  const key = value.trim();
+  if (!key) return "Paste your API key first.";
+  if (/\s/.test(key)) return "This key has a space or line break in it. Copy it again in one piece.";
+  if (provider === "openai" && !key.startsWith("sk-")) {
+    return "OpenAI keys start with “sk-”. Check you copied the whole key from platform.openai.com.";
+  }
+  if (provider === "anthropic" && !key.startsWith("sk-ant-")) {
+    return "Anthropic keys start with “sk-ant-”. Check you copied the whole key from console.anthropic.com.";
+  }
+  if (key.length < 30) return "This key looks too short. Check it was copied in full.";
+  return null;
+};
+
+export const Settings = ({
+  section,
+  onSectionChange,
+  connection,
+  license,
+  onConnectionChanged,
+  onLicenseChanged,
+  onTryDemo,
+}: SettingsProps) => {
+  const [config, setConfig] = useState<ConfigShape>({});
+  const [codex, setCodex] = useState<CodexStatus | null>(null);
+  const [codexChecking, setCodexChecking] = useState(false);
+  const [loginPending, setLoginPending] = useState(false);
+  const [openForm, setOpenForm] = useState<Provider | null>(null);
+  const [keyValue, setKeyValue] = useState("");
+  const [localUrl, setLocalUrl] = useState("");
+  const [localModel, setLocalModel] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference);
+
+  const [licenceKey, setLicenceKey] = useState("");
+  const [licenceBusy, setLicenceBusy] = useState(false);
+  const [licenceError, setLicenceError] = useState<string | null>(null);
+  const [licenceMessage, setLicenceMessage] = useState<string | null>(null);
+
+  const selected: Provider | null = config.useMockAgents
+    ? "demo"
+    : config.llmProvider === "codex" ||
+        config.llmProvider === "openai" ||
+        config.llmProvider === "anthropic" ||
+        config.llmProvider === "omniroute"
+      ? config.llmProvider
+      : null;
+
+  const loadConfig = useCallback(async () => {
+    try {
+      const next = ((await api()?.getConfig?.()) ?? {}) as ConfigShape;
+      setConfig(next);
+      setLocalUrl((next.omnirouteBaseUrl as string) || "http://127.0.0.1:11434/v1");
+      setLocalModel((next.omnirouteModel as string) || "");
+      return next;
+    } catch {
+      setError("Settings could not be loaded.");
+      return {} as ConfigShape;
+    }
+  }, []);
+
+  const loadCodex = useCallback(async () => {
+    if (!api()?.getCodexStatus) {
+      setCodex(null);
+      return false;
+    }
+    setCodexChecking(true);
+    try {
+      const status = (await api().getCodexStatus()) as CodexStatus;
+      setCodex(status ?? null);
+      return Boolean(status?.authenticated);
+    } catch {
+      setCodex(null);
+      return false;
+    } finally {
+      setCodexChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+    void loadCodex();
+  }, [loadConfig, loadCodex]);
+
+  const save = async (patch: ConfigShape, done: string) => {
+    const current = ((await api()?.getConfig?.()) ?? {}) as ConfigShape;
+    await api()?.saveConfig?.({ ...current, ...patch });
+    await loadConfig();
+    await onConnectionChanged();
+    setMessage(done);
+    setError(null);
+  };
+
+  const run = async (id: string, task: () => Promise<void>, failure: string) => {
+    setBusy(id);
+    setMessage(null);
+    setError(null);
+    try {
+      await task();
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message && cause.message.length < 160 ? cause.message : failure);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // While the browser sign-in is open, keep checking until it completes.
+  useEffect(() => {
+    if (!loginPending) return;
+    const timer = window.setInterval(() => {
+      void loadCodex().then(async (connected) => {
+        if (connected) {
+          setLoginPending(false);
+          await save({ llmProvider: "codex", useMockAgents: false }, "ChatGPT is connected and will be used for analyses.");
+        }
+      });
+    }, 2500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loginPending, loadCodex]);
+
+  const connectCodex = () =>
+    run(
+      "codex",
+      async () => {
+        if (codex?.authenticated) {
+          await save({ llmProvider: "codex", useMockAgents: false }, "ChatGPT will be used for analyses.");
+          return;
+        }
+        if (!api()?.startCodexLogin) {
+          throw new Error("ChatGPT sign-in is not available in this build. Use an API key instead.");
+        }
+        setMessage("Your browser is opening so you can sign in to ChatGPT. Come back here when you are done.");
+        setLoginPending(true);
+        try {
+          await api().startCodexLogin();
+        } catch (cause) {
+          setLoginPending(false);
+          throw cause;
+        }
+      },
+      "The sign-in could not be started. Try again."
+    );
+
+  const saveKey = (provider: "openai" | "anthropic") => async (event: React.FormEvent) => {
+    event.preventDefault();
+    const problem = keyProblem(provider, keyValue);
+    if (problem) {
+      setFormError(problem);
+      return;
+    }
+    setFormError(null);
+    await run(
+      provider,
+      async () => {
+        await save(
+          provider === "openai"
+            ? { llmProvider: "openai", openaiApiKey: keyValue.trim(), useMockAgents: false }
+            : { llmProvider: "anthropic", anthropicApiKey: keyValue.trim(), useMockAgents: false },
+          `${provider === "openai" ? "OpenAI" : "Claude"} key saved. It will be used for analyses.`
+        );
+        setKeyValue("");
+        setOpenForm(null);
+      },
+      "The key could not be saved. Try again."
+    );
+  };
+
+  const saveLocal = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const address = localUrl.trim();
+    let addressOk = false;
+    try {
+      const parsed = new URL(address);
+      // One clean http(s) address: no spaces and no second address pasted on the end.
+      addressOk =
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        !/\s/.test(address) &&
+        (address.match(/https?:\/\//gi) ?? []).length === 1;
+    } catch {
+      addressOk = false;
+    }
+    if (!addressOk) {
+      setFormError("Enter the address your local AI listens on, for example http://127.0.0.1:11434/v1");
+      return;
+    }
+    setFormError(null);
+    await run(
+      "omniroute",
+      async () => {
+        await save(
+          {
+            llmProvider: "omniroute",
+            omnirouteBaseUrl: localUrl.trim().replace(/\/$/, ""),
+            omnirouteModel: localModel.trim() || "auto",
+            useMockAgents: false,
+          },
+          "Local AI selected. Keep it running while you analyse."
+        );
+        setOpenForm(null);
+      },
+      "Local AI could not be selected. Try again."
+    );
+  };
+
+  const activateLicence = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!licenceKey.trim()) {
+      setLicenceError("Paste your licence key first. It starts with “FAI1.”");
+      return;
+    }
+    setLicenceBusy(true);
+    setLicenceError(null);
+    setLicenceMessage(null);
+    try {
+      const status = await licenseApi().activateLicense?.(licenceKey);
+      await onLicenseChanged();
+      setLicenceKey("");
+      setLicenceMessage(
+        status ? `${tierLabel(status.tier)} licence activated. Thank you for supporting FeasibilityAI.` : "Licence activated."
+      );
+    } catch (cause) {
+      setLicenceError(
+        cause instanceof Error && cause.message ? cause.message : "That key could not be activated. Check it and try again."
+      );
+    } finally {
+      setLicenceBusy(false);
+    }
+  };
+
+  const removeLicence = async () => {
+    setLicenceBusy(true);
+    setLicenceError(null);
+    try {
+      await licenseApi().removeLicense?.();
+      await onLicenseChanged();
+      setLicenceMessage("Licence removed from this computer. You can add it again at any time.");
+    } catch {
+      setLicenceError("The licence could not be removed. Try again.");
+    } finally {
+      setLicenceBusy(false);
+    }
+  };
+
+  const toggleForm = (provider: Provider) => {
+    setFormError(null);
+    setKeyValue("");
+    setOpenForm((current) => (current === provider ? null : provider));
+  };
+
+  const SelectedBadge = () => (
+    <span className="badge badge--go">
+      <Icon name="check" size={13} /> In use
+    </span>
+  );
+
+  const codexInstalled = codex?.installed !== false && codex !== null;
+
+  return (
+    <div className="settings">
+      <header className="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p>Choose which AI does the analysis, manage your licence, see where your data goes, and pick a colour theme.</p>
+        </div>
+      </header>
+
+      <div className="tabs" role="tablist" aria-label="Settings sections">
+        {SECTIONS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`settings-tab-${item.id}`}
+            aria-selected={section === item.id}
+            aria-controls={`settings-panel-${item.id}`}
+            className={`tabs__tab ${section === item.id ? "is-active" : ""}`}
+            onClick={() => onSectionChange(item.id)}
+          >
+            <Icon name={item.icon} size={16} />
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {section === "ai" && (
+        <section id="settings-panel-ai" role="tabpanel" aria-labelledby="settings-tab-ai" className="settings__panel">
+          <div className={`status-banner status-banner--${connection.kind}`} role="status">
+            <span
+              className={`dot dot--${connection.kind === "ready" ? "go" : connection.kind === "demo" ? "hold" : "pending"}`}
+              aria-hidden="true"
+            />
+            <div>
+              <strong>{connection.label}</strong>
+              <p>{connection.detail}</p>
+            </div>
+          </div>
+
+          {message && (
+            <p className="notice notice--good" role="status">
+              <Icon name="circleCheck" size={16} />
+              {message}
+            </p>
+          )}
+          {error && (
+            <p className="notice notice--bad" role="alert">
+              <Icon name="alert" size={16} />
+              {error}
+            </p>
+          )}
+
+          <h2 className="settings__subhead">Choose one</h2>
+          <ul className="provider-list">
+            <li className={`provider ${selected === "codex" ? "is-selected" : ""}`}>
+              <div className="provider__head">
+                <div>
+                  <h3>
+                    ChatGPT account <span className="badge">Easiest</span>
+                  </h3>
+                  <p>
+                    Sign in with the ChatGPT plan you already pay for. No API key and no extra bill. Uses OpenAI’s
+                    Codex helper app.
+                  </p>
+                  <p className="provider__state">
+                    {codexChecking
+                      ? "Checking this computer…"
+                      : !codexInstalled
+                        ? "The Codex helper is not installed yet."
+                        : codex?.authenticated
+                          ? `Signed in${codex.accountLabel ? ` as ${codex.accountLabel}` : ""}${codex.planType ? ` · ${codex.planType}` : ""}`
+                          : "Installed. Not signed in yet."}
+                  </p>
+                </div>
+                <div className="provider__action">
+                  {selected === "codex" && codex?.authenticated ? (
+                    <SelectedBadge />
+                  ) : codexInstalled ? (
+                    <button
+                      type="button"
+                      className="btn btn--primary"
+                      onClick={() => void connectCodex()}
+                      disabled={busy === "codex" || loginPending || codexChecking}
+                    >
+                      {loginPending ? "Waiting for sign-in…" : codex?.authenticated ? "Use ChatGPT" : "Sign in with ChatGPT"}
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn--secondary" onClick={() => toggleForm("codex")} aria-expanded={openForm === "codex"}>
+                      How to install
+                    </button>
+                  )}
+                </div>
+              </div>
+              {openForm === "codex" && !codexInstalled && (
+                <div className="provider__form">
+                  <ol className="steps">
+                    <li>
+                      Install <a href="https://nodejs.org" target="_blank" rel="noreferrer">Node.js</a> if you do not have it.
+                    </li>
+                    <li>
+                      Open a terminal and run: <code>npm install -g @openai/codex</code>
+                    </li>
+                    <li>Come back and press “Check again”.</li>
+                  </ol>
+                  <button type="button" className="btn btn--secondary" onClick={() => void loadCodex()} disabled={codexChecking}>
+                    {codexChecking ? "Checking…" : "Check again"}
+                  </button>
+                </div>
+              )}
+            </li>
+
+            {(["openai", "anthropic"] as const).map((provider) => {
+              const name = provider === "openai" ? "OpenAI API key" : "Claude (Anthropic) API key";
+              const hasKey = Boolean(provider === "openai" ? config.openaiApiKey : config.anthropicApiKey);
+              const inputId = `settings-key-${provider}`;
+              return (
+                <li key={provider} className={`provider ${selected === provider ? "is-selected" : ""}`}>
+                  <div className="provider__head">
+                    <div>
+                      <h3>{name}</h3>
+                      <p>
+                        {provider === "openai"
+                          ? "Pay OpenAI per use. Also enables AI concept images."
+                          : "Pay Anthropic per use for Claude models."}
+                      </p>
+                      <p className="provider__state">{hasKey ? "A key is saved on this computer." : "No key saved."}</p>
+                    </div>
+                    <div className="provider__action">
+                      {selected === provider && hasKey ? (
+                        <>
+                          <SelectedBadge />
+                          <button type="button" className="btn btn--ghost btn--sm" onClick={() => toggleForm(provider)} aria-expanded={openForm === provider}>
+                            Replace key
+                          </button>
+                        </>
+                      ) : hasKey ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn--primary"
+                            disabled={busy === provider}
+                            onClick={() =>
+                              void run(
+                                provider,
+                                () => save({ llmProvider: provider, useMockAgents: false }, `${provider === "openai" ? "OpenAI" : "Claude"} will be used for analyses.`),
+                                "That could not be selected. Try again."
+                              )
+                            }
+                          >
+                            Use this
+                          </button>
+                          <button type="button" className="btn btn--ghost btn--sm" onClick={() => toggleForm(provider)} aria-expanded={openForm === provider}>
+                            Replace key
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="btn btn--secondary" onClick={() => toggleForm(provider)} aria-expanded={openForm === provider}>
+                          Add key
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {openForm === provider && (
+                    <form className="provider__form" onSubmit={saveKey(provider)} noValidate>
+                      <div className="field">
+                        <label htmlFor={inputId}>{provider === "openai" ? "OpenAI" : "Anthropic"} API key</label>
+                        <p className="field__hint" id={`${inputId}-hint`}>
+                          Create one at{" "}
+                          <a
+                            href={provider === "openai" ? "https://platform.openai.com/api-keys" : "https://console.anthropic.com/settings/keys"}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {provider === "openai" ? "platform.openai.com/api-keys" : "console.anthropic.com"}
+                          </a>
+                          . It is stored encrypted on this computer and never shown again.
+                        </p>
+                        <input
+                          id={inputId}
+                          type="password"
+                          value={keyValue}
+                          autoComplete="off"
+                          spellCheck={false}
+                          autoFocus
+                          placeholder={provider === "openai" ? "sk-…" : "sk-ant-…"}
+                          aria-describedby={`${inputId}-hint${formError ? ` ${inputId}-error` : ""}`}
+                          aria-invalid={formError ? true : undefined}
+                          onChange={(event) => {
+                            setKeyValue(event.target.value);
+                            setFormError(null);
+                          }}
+                        />
+                        {formError && (
+                          <p id={`${inputId}-error`} className="field__error" role="alert">
+                            <Icon name="alert" size={14} />
+                            {formError}
+                          </p>
+                        )}
+                      </div>
+                      <div className="provider__form-actions">
+                        <button type="submit" className="btn btn--primary" disabled={busy === provider}>
+                          {busy === provider ? "Saving…" : "Save and use"}
+                        </button>
+                        <button type="button" className="btn btn--ghost" onClick={() => toggleForm(provider)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </li>
+              );
+            })}
+
+            <li className={`provider ${selected === "omniroute" ? "is-selected" : ""}`}>
+              <div className="provider__head">
+                <div>
+                  <h3>
+                    Local AI on this computer <span className="badge">Most private</span>
+                  </h3>
+                  <p>
+                    Use Ollama, LM Studio, OmniRoute or any OpenAI-compatible server running on your machine. Nothing
+                    leaves your computer. Results depend on the model you run.
+                  </p>
+                  {selected === "omniroute" && (
+                    <p className="provider__state">Using {String(config.omnirouteBaseUrl ?? "")}</p>
+                  )}
+                </div>
+                <div className="provider__action">
+                  {selected === "omniroute" && <SelectedBadge />}
+                  <button type="button" className="btn btn--secondary" onClick={() => toggleForm("omniroute")} aria-expanded={openForm === "omniroute"}>
+                    {selected === "omniroute" ? "Change" : "Set up"}
+                  </button>
+                </div>
+              </div>
+              {openForm === "omniroute" && (
+                <form className="provider__form" onSubmit={saveLocal} noValidate>
+                  <div className="field">
+                    <label htmlFor="settings-local-url">Server address</label>
+                    <p className="field__hint">
+                      Ollama: http://127.0.0.1:11434/v1 · LM Studio: http://127.0.0.1:1234/v1 · OmniRoute:
+                      http://127.0.0.1:20128/v1
+                    </p>
+                    <input
+                      id="settings-local-url"
+                      type="url"
+                      value={localUrl}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        setLocalUrl(event.target.value);
+                        setFormError(null);
+                      }}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="settings-local-model">Model name</label>
+                    <p className="field__hint">The model to request, for example llama3.1 or qwen2.5. Leave empty for the server default.</p>
+                    <input
+                      id="settings-local-model"
+                      type="text"
+                      value={localModel}
+                      spellCheck={false}
+                      placeholder="auto"
+                      onChange={(event) => setLocalModel(event.target.value)}
+                    />
+                  </div>
+                  {formError && (
+                    <p className="field__error" role="alert">
+                      <Icon name="alert" size={14} />
+                      {formError}
+                    </p>
+                  )}
+                  <div className="provider__form-actions">
+                    <button type="submit" className="btn btn--primary" disabled={busy === "omniroute"}>
+                      {busy === "omniroute" ? "Saving…" : "Save and use"}
+                    </button>
+                    <button type="button" className="btn btn--ghost" onClick={() => toggleForm("omniroute")}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </li>
+
+            <li className={`provider ${selected === "demo" ? "is-selected" : ""}`}>
+              <div className="provider__head">
+                <div>
+                  <h3>Demo mode</h3>
+                  <p>
+                    See how the app works with built-in sample results. No account, nothing sent anywhere. Not a real
+                    assessment of your idea.
+                  </p>
+                </div>
+                <div className="provider__action">
+                  {selected === "demo" ? (
+                    <SelectedBadge />
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      disabled={busy === "demo"}
+                      onClick={() =>
+                        void run("demo", () => save({ useMockAgents: true }, "Demo mode is on."), "Demo mode could not be turned on.")
+                      }
+                    >
+                      Use demo mode
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy === "sample"}
+                    onClick={() => void run("sample", onTryDemo, "The sample could not be started.")}
+                  >
+                    {busy === "sample" ? "Starting…" : "Watch a sample analysis"}
+                  </button>
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <p className="settings__foot">
+            Patent search, image generation, 3D and simulation engines can be tuned per project under{" "}
+            <strong>Show more detail → Advanced settings</strong>.
+          </p>
+        </section>
+      )}
+
+      {section === "licence" && (
+        <section id="settings-panel-licence" role="tabpanel" aria-labelledby="settings-tab-licence" className="settings__panel">
+          {!license ? (
+            <p className="notice">Licence details are unavailable in this build.</p>
+          ) : license.tier === "free" ? (
+            <>
+              <div className="plan">
+                <div>
+                  <span className="badge">Free plan</span>
+                  <h2>
+                    {freeAnalysesLeft(license)} of {license.freeAnalysesLimit} free analyses left
+                  </h2>
+                  <p>
+                    Demo mode is always unlimited. Reports you have already made stay yours to view and export, whatever
+                    you decide.
+                  </p>
+                </div>
+                <div
+                  className="meter"
+                  role="img"
+                  aria-label={`${license.freeAnalysesUsed} of ${license.freeAnalysesLimit} free analyses used`}
+                >
+                  <span style={{ width: `${Math.min(100, (license.freeAnalysesUsed / Math.max(1, license.freeAnalysesLimit)) * 100)}%` }} />
+                </div>
+              </div>
+
+              <div className="pricing">
+                <article className="pricing__card">
+                  <h3>Personal</h3>
+                  <p className="pricing__price">
+                    £39 <small>one-time</small>
+                  </p>
+                  <ul>
+                    <li>Unlimited analyses</li>
+                    <li>For your own ideas and projects</li>
+                    <li>One year of updates included</li>
+                  </ul>
+                </article>
+                <article className="pricing__card pricing__card--featured">
+                  <h3>Pro</h3>
+                  <p className="pricing__price">
+                    £129 <small>one-time</small>
+                  </p>
+                  <ul>
+                    <li>Everything in Personal</li>
+                    <li>Use for clients and at work</li>
+                    <li>One year of updates included</li>
+                  </ul>
+                </article>
+              </div>
+              <p className="settings__foot">
+                No subscription: you pay your AI provider directly for what you use. The licence keeps working forever
+                on the versions released during your update year.
+              </p>
+              {license.purchaseUrl ? (
+                <a className="btn btn--primary" href={license.purchaseUrl} target="_blank" rel="noreferrer">
+                  Get a licence <Icon name="external" size={15} />
+                </a>
+              ) : (
+                <p className="notice">
+                  <Icon name="info" size={16} />
+                  Licences are not on sale yet. Until they are, keep using the free plan and demo mode.
+                </p>
+              )}
+            </>
+          ) : (
+            <div className="plan plan--active">
+              <div>
+                <span className="badge badge--go">
+                  <Icon name="check" size={13} /> {tierLabel(license.tier)} licence active
+                </span>
+                <h2>Unlimited analyses</h2>
+                <dl className="facts">
+                  {license.name && (
+                    <>
+                      <dt>Licensed to</dt>
+                      <dd>{license.name}</dd>
+                    </>
+                  )}
+                  {license.email && (
+                    <>
+                      <dt>Email</dt>
+                      <dd>{license.email}</dd>
+                    </>
+                  )}
+                  {license.updatesUntil && (
+                    <>
+                      <dt>Updates included until</dt>
+                      <dd>{new Date(license.updatesUntil).toLocaleDateString([], { dateStyle: "long" })}</dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+              <button type="button" className="btn btn--ghost" onClick={() => void removeLicence()} disabled={licenceBusy}>
+                Remove from this computer
+              </button>
+            </div>
+          )}
+
+          {license && (
+            <form className="card licence-form" onSubmit={activateLicence} noValidate>
+              <div className="field">
+                <label htmlFor="licence-key">{license.tier === "free" ? "Already have a licence key?" : "Replace licence key"}</label>
+                <p className="field__hint" id="licence-key-hint">
+                  Paste the whole key from your purchase email. It starts with “FAI1.” and is checked on this computer —
+                  no internet needed.
+                </p>
+                <textarea
+                  id="licence-key"
+                  rows={3}
+                  value={licenceKey}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="FAI1.…"
+                  aria-describedby={`licence-key-hint${licenceError ? " licence-key-error" : ""}`}
+                  aria-invalid={licenceError ? true : undefined}
+                  onChange={(event) => {
+                    setLicenceKey(event.target.value);
+                    setLicenceError(null);
+                  }}
+                />
+                {licenceError && (
+                  <p id="licence-key-error" className="field__error" role="alert">
+                    <Icon name="alert" size={14} />
+                    {licenceError}
+                  </p>
+                )}
+              </div>
+              <button type="submit" className="btn btn--secondary" disabled={licenceBusy}>
+                {licenceBusy ? "Checking…" : "Activate licence"}
+              </button>
+            </form>
+          )}
+          {licenceMessage && (
+            <p className="notice notice--good" role="status">
+              <Icon name="circleCheck" size={16} />
+              {licenceMessage}
+            </p>
+          )}
+        </section>
+      )}
+
+      {section === "privacy" && (
+        <section id="settings-panel-privacy" role="tabpanel" aria-labelledby="settings-tab-privacy" className="settings__panel">
+          <div className="card prose">
+            <h2>Where your ideas go</h2>
+            <ul className="check-list">
+              <li>
+                <Icon name="lock" size={18} />
+                <span>
+                  <strong>Stored on this computer</strong>
+                  <small>Ideas, analyses, reports and generated files live in a local database. There is no FeasibilityAI account or cloud.</small>
+                </span>
+              </li>
+              <li>
+                <Icon name="cpu" size={18} />
+                <span>
+                  <strong>Sent only to the AI you choose</strong>
+                  <small>
+                    During an analysis your idea text goes to the provider selected under AI connection. With Local AI
+                    or demo mode it does not leave your machine.
+                  </small>
+                </span>
+              </li>
+              <li>
+                <Icon name="shield" size={18} />
+                <span>
+                  <strong>No tracking</strong>
+                  <small>The app collects no analytics or usage data. API keys are stored encrypted where your system supports it.</small>
+                </span>
+              </li>
+            </ul>
+          </div>
+          <div className="card prose">
+            <h2>Updates</h2>
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={config.checkForUpdates !== false}
+                onChange={(event) =>
+                  void run(
+                    "updates",
+                    () =>
+                      save(
+                        { checkForUpdates: event.target.checked },
+                        event.target.checked ? "Update checks turned on." : "Update checks turned off."
+                      ),
+                    "That setting could not be saved. Try again."
+                  )
+                }
+              />
+              <span>
+                <strong>Tell me when a new version is available.</strong> When the app starts it asks GitHub for the
+                latest version number. Nothing about you or your ideas is sent, and updates are never installed
+                automatically.
+              </span>
+            </label>
+          </div>
+          <div className="callout callout--hold">
+            <Icon name="alert" size={20} />
+            <div>
+              <strong>Planning to patent this idea?</strong>
+              <p>
+                Sharing an invention before you file can affect whether it can be patented. To be safe, use Local AI, or
+                an API key or business account whose provider does not train on your data, and speak to a patent
+                attorney before you disclose it anywhere else.
+              </p>
+            </div>
+          </div>
+          <div className="card prose">
+            <h2>What the results are — and are not</h2>
+            <p>
+              FeasibilityAI gives decision support. It is not legal, patent, freedom-to-operate, safety, medical or
+              engineering certification advice. “Simulation” means AI-assisted exploration of scenarios unless you have
+              connected an external simulation engine. Verify important findings with a qualified professional before
+              you spend money or file anything.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {section === "appearance" && (
+        <section
+          id="settings-panel-appearance"
+          role="tabpanel"
+          aria-labelledby="settings-tab-appearance"
+          className="settings__panel"
+        >
+          <div className="card">
+            <fieldset className="theme-picker" aria-describedby="theme-picker-hint">
+              <legend>Theme</legend>
+              <p className="theme-picker__hint" id="theme-picker-hint">
+                Choose how FeasibilityAI looks. This is saved on this computer.
+              </p>
+              <div className="theme-picker__options">
+                {THEME_OPTIONS.map((option) => (
+                  <label
+                    key={option.value}
+                    className={`theme-option ${themePreference === option.value ? "is-selected" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="theme-preference"
+                      value={option.value}
+                      checked={themePreference === option.value}
+                      onChange={() => setThemePreference(option.value)}
+                      aria-describedby={`theme-option-${option.value}-hint`}
+                    />
+                    <span className={`theme-option__preview theme-option__preview--${option.value}`} aria-hidden="true">
+                      <span />
+                      <span />
+                    </span>
+                    <span className="theme-option__text">
+                      <strong>{option.label}</strong>
+                      <small id={`theme-option-${option.value}-hint`}>{option.hint}</small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

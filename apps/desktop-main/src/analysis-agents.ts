@@ -1,0 +1,748 @@
+import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
+import { createPatentSearchClient } from "./integrations/patentSearch.js";
+import type { DraftRecord, ParsedIdeaInput } from "./db.js";
+import { loadConfig } from "./env.js";
+import { runSimulation } from "./simulation-manager.js";
+import { buildCadSummary } from "./cad-engine.js";
+
+export type EvidenceHit = {
+  id: string;
+  title: string;
+  snippet: string;
+  url?: string;
+  score: number;
+};
+
+export type TechnicalAnalysis = {
+  feasibilityScore: number;
+  trlLevel: number;
+  keySubproblems: string[];
+  engineeringRisks: string[];
+  rationale: string;
+};
+
+export type NoveltyAnalysis = {
+  noveltyScore: number;
+  ftoStatus: "clear" | "caution" | "blocked";
+  differentiators: string[];
+  conflictsFound: {
+    title: string;
+    overlapLevel: "low" | "medium" | "high";
+    note: string;
+  }[];
+  rationale: string;
+};
+
+export type AgentScorecard = {
+  overall: number;
+  technicalPlausibility: number;
+  noveltyRisk: number;
+  complexity: number;
+  costRealism: number;
+  assumptionImpact: number;
+  rationale: Record<string, string>;
+};
+
+type EvidenceCache = {
+  get: (query: string) => EvidenceHit[] | null;
+  set: (query: string, hits: EvidenceHit[]) => void;
+};
+
+const parseDraftWithLLM = async (
+  draft: DraftRecord,
+  llm: LLMResolution,
+  signal?: AbortSignal
+) => {
+  const client = createLLMClient({
+    provider: llm.provider,
+    apiKey: llm.apiKey,
+    model: llm.model,
+    baseUrl: llm.baseUrl,
+    signal,
+  });
+  const prompt = `Parse this invention into JSON with keys: title, summary, constraints[], assumptions[], targetUsers[], environment[], risks[].\n\nTitle: ${draft.title}\nSummary: ${draft.summary}\nDescription: ${draft.description}\nConstraints: ${draft.constraints}\nAssumptions: ${draft.assumptions}\nTarget users: ${draft.targetUsers}\nEnvironment: ${draft.environment}\n\nReturn JSON only.`;
+  const response = await client.chat([
+    { role: "system", content: "You are a structured data parser." },
+    { role: "user", content: prompt },
+  ]);
+
+  const parsed = parseJsonFromResponse<ParsedIdeaInput>(response);
+  return parsed;
+};
+
+const splitList = (value: string) =>
+  value
+    .split(/[\n,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+const parseDraftOffline = (draft: DraftRecord): ParsedIdeaInput => {
+  const summary = draft.summary?.trim() || draft.description?.split("\n")[0]?.trim() || "";
+  return {
+    title: draft.title?.trim() || "Untitled idea",
+    summary: summary || "No summary provided.",
+    constraints: splitList(draft.constraints || ""),
+    assumptions: splitList(draft.assumptions || ""),
+    targetUsers: splitList(draft.targetUsers || ""),
+    environment: splitList(draft.environment || ""),
+    risks: [],
+  };
+};
+
+const fetchEvidence = async (
+  summary: string,
+  apiKey: string,
+  baseUrl: string,
+  signal?: AbortSignal
+) => {
+  const client = createPatentSearchClient({ apiKey, baseUrl });
+  return client.search(summary, { signal });
+};
+
+const parseJsonFromResponse = <T>(response: string): T => {
+  let parsedJson = response;
+  const firstBrace = response.indexOf("{");
+  const lastBrace = response.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    parsedJson = response.slice(firstBrace, lastBrace + 1);
+  }
+  return JSON.parse(parsedJson) as T;
+};
+
+const buildMockEvidenceHits = (parsedIdea: ParsedIdeaInput): EvidenceHit[] => {
+  const base = parsedIdea.title || parsedIdea.summary || "Concept";
+  return [
+    {
+      id: `mock-${base.toLowerCase().replace(/\s+/g, "-")}-1`,
+      title: `Sample source A: earlier concept similar to “${base}”`,
+      snippet: "Sample entry shown in demo mode. A real analysis lists what your connected patent search returns.",
+      url: undefined,
+      score: 62,
+    },
+    {
+      id: `mock-${base.toLowerCase().replace(/\s+/g, "-")}-2`,
+      title: `Sample source B: product with overlapping features`,
+      snippet: "Sample entry shown in demo mode. Real sources link to the original document.",
+      url: undefined,
+      score: 55,
+    },
+    {
+      id: `mock-${base.toLowerCase().replace(/\s+/g, "-")}-3`,
+      title: `Sample source C: adjacent technology`,
+      snippet: "Sample entry shown in demo mode.",
+      url: undefined,
+      score: 48,
+    },
+  ];
+};
+
+const buildMockTechnicalAnalysis = (parsedIdea: ParsedIdeaInput): TechnicalAnalysis => {
+  const constraintCount = parsedIdea.constraints.length;
+  const riskCount = parsedIdea.risks.length;
+  const feasibilityScore = Math.max(40, Math.min(85, 78 - constraintCount * 4 - riskCount * 5));
+  return {
+    feasibilityScore,
+    trlLevel: 3,
+    keySubproblems: [
+      "Validate core mechanism under operating conditions",
+      "Confirm material compatibility with environment constraints",
+      "Verify manufacturing tolerances are achievable at scale",
+    ],
+    engineeringRisks: [
+      "Integration complexity between subsystems",
+      "Thermal or mechanical stress under extreme conditions",
+      "Supply chain availability for specialised components",
+    ],
+    rationale:
+      "Sample assessment from demo mode: the concept uses established components, so the main work is integration and proving the core mechanism under real conditions. Connect an AI for an assessment of your actual idea.",
+  };
+};
+
+const buildMockNoveltyAnalysis = (
+  parsedIdea: ParsedIdeaInput,
+  evidenceHits: EvidenceHit[]
+): NoveltyAnalysis => {
+  const noveltyScore = Math.max(40, Math.min(88, 88 - evidenceHits.length * 6));
+  return {
+    noveltyScore,
+    ftoStatus: evidenceHits.length > 3 ? "caution" : "clear",
+    differentiators: [
+      "Applies an established mechanism to a new use case",
+      "Unique combination of functional elements not found in prior art",
+      "Distinctive user interaction model compared to existing solutions",
+    ],
+    conflictsFound: evidenceHits.slice(0, 2).map((hit) => ({
+      title: hit.title,
+      overlapLevel: hit.score > 60 ? "medium" : "low",
+      note: "Sample comparison shown in demo mode.",
+    })),
+    rationale:
+      "Sample assessment from demo mode: similar products exist, but none of the sample sources combine the same features. Connect an AI and a patent search for a real comparison.",
+  };
+};
+
+const buildMockAgentScorecard = (
+  parsedIdea: ParsedIdeaInput,
+  technicalAnalysis: TechnicalAnalysis | null,
+  noveltyAnalysis: NoveltyAnalysis | null
+): AgentScorecard => {
+  const technicalPlausibility = technicalAnalysis?.feasibilityScore ?? 72;
+  const noveltyRisk = noveltyAnalysis?.noveltyScore ?? 70;
+  const complexity = Math.max(40, Math.min(85, 82 - parsedIdea.constraints.length * 5));
+  const costRealism = Math.max(40, Math.min(85, 78 - parsedIdea.assumptions.length * 4));
+  const assumptionImpact = Math.max(40, Math.min(90, 88 - parsedIdea.assumptions.length * 6));
+  const overall = Math.round(
+    technicalPlausibility * 0.3 +
+      noveltyRisk * 0.25 +
+      complexity * 0.2 +
+      costRealism * 0.15 +
+      assumptionImpact * 0.1
+  );
+  return {
+    overall,
+    technicalPlausibility,
+    noveltyRisk,
+    complexity,
+    costRealism,
+    assumptionImpact,
+    rationale: {
+      overall: "Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as the open questions.",
+      technicalPlausibility: `Sample score: estimated from the ${parsedIdea.constraints.length} limit(s) in the brief and an early technology readiness level.`,
+      noveltyRisk: `Sample score: ${parsedIdea.constraints.length > 2 ? "moderate" : "low"} overlap with the sample sources.`,
+      complexity: `Sample score: ${parsedIdea.constraints.length} stated limit(s) suggest a moderately complex build.`,
+      costRealism: `Sample score: ${parsedIdea.assumptions.length} open assumption(s) affect the cost estimate.`,
+      assumptionImpact: `Sample score: ${parsedIdea.assumptions.length} assumption(s) could change the outcome if they prove wrong.`,
+    },
+  };
+};
+
+const buildMockPrototypePlan = (parsedIdea: ParsedIdeaInput): string[] => {
+  const title = parsedIdea.title || "the invention";
+  return [
+    `Define the minimum viable prototype (MVP) scope for ${title}.`,
+    `Source initial materials and components from local suppliers or distributors.`,
+    `Build a benchtop proof-of-concept addressing the primary functional requirement.`,
+    `Run a structured test against success criteria: measure key performance metrics.`,
+    `Document failure modes encountered and iterate on design.`,
+    `Estimate bill-of-materials cost and identify supply chain risks.`,
+    `Prepare a short demo video and summary for stakeholder review.`,
+  ];
+};
+
+export const createAnalysisAgents = (options?: {
+  cache?: EvidenceCache;
+  signal?: AbortSignal;
+  onSimulationEvent?: (message: string) => void;
+  listSimulationAttempts?: () => {
+    label: string;
+    hypothesis: string;
+    approach: string;
+    viability: number;
+    blockers: string[];
+    nextSteps: string[];
+    signature: string;
+  }[];
+  saveSimulationAttempts?: (attempts: {
+    label: string;
+    hypothesis: string;
+    approach: string;
+    viability: number;
+    blockers: string[];
+    nextSteps: string[];
+  }[]) => void;
+}) => {
+  const config = loadConfig();
+  const useMock = Boolean(config.useMockAgents);
+  const cache = options?.cache;
+  const signal = options?.signal;
+  const onSimulationEvent = options?.onSimulationEvent;
+  const listSimulationAttempts = options?.listSimulationAttempts;
+  const saveSimulationAttempts = options?.saveSimulationAttempts;
+
+  const parse = async (
+    draft: DraftRecord,
+    currentParsed: ParsedIdeaInput | null,
+    forceReparse: boolean
+  ) => {
+    if (currentParsed && !forceReparse) {
+      return { parsedIdea: currentParsed, message: "Parsed idea loaded from storage." };
+    }
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      const parsed = parseDraftOffline(draft);
+      return {
+        parsedIdea: parsed,
+        message: useMock
+          ? "Parsed idea generated with offline mock mode."
+          : "Parsed idea generated offline (LLM key missing).",
+      };
+    }
+    const parsed = await parseDraftWithLLM(draft, llm, signal);
+    const providerLabel =
+      llm.provider === "anthropic"
+        ? "Claude"
+        : llm.provider === "codex"
+          ? "ChatGPT"
+          : llm.provider === "openai"
+            ? "OpenAI"
+            : "your local AI";
+    return {
+      parsedIdea: parsed,
+      message: forceReparse
+        ? `Draft re-parsed with ${providerLabel}.`
+        : `Draft parsed with ${providerLabel}.`,
+    };
+  };
+
+  const evidence = async (parsedIdea: ParsedIdeaInput | null) => {
+    if (!parsedIdea) {
+      throw new Error("Parsed idea missing.");
+    }
+    const query = parsedIdea.summary.trim();
+    if (useMock) {
+      const hits = buildMockEvidenceHits(parsedIdea);
+      return { hits, message: `Mock evidence generated (${hits.length} hits).` };
+    }
+    if (cache?.get) {
+      const cached = cache.get(query);
+      if (cached && cached.length > 0) {
+        return { hits: cached, message: `Loaded ${cached.length} cached evidence hits.` };
+      }
+    }
+    if (!config.patentApiKey || !config.patentBaseUrl) {
+      return { hits: [], message: "Patent API not configured. Skipping evidence." };
+    }
+    try {
+      const hits = await fetchEvidence(
+        parsedIdea.summary,
+        config.patentApiKey,
+        config.patentBaseUrl,
+        signal
+      );
+      if (cache?.set) {
+        cache.set(query, hits);
+      }
+      return { hits, message: `Retrieved ${hits.length} evidence hits.` };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      if (cache?.get) {
+        const cached = cache.get(query);
+        if (cached && cached.length > 0) {
+          return {
+            hits: cached,
+            message: `Evidence fetch failed; using cached hits. ${message}`,
+          };
+        }
+      }
+      return { hits: [], message: `Evidence fetch failed. ${message}` };
+    }
+  };
+
+  const technical = async (
+    parsedIdea: ParsedIdeaInput | null,
+    evidenceHits: EvidenceHit[]
+  ): Promise<{ message: string; technicalAnalysis?: TechnicalAnalysis }> => {
+    if (!parsedIdea) {
+      return { message: "Technical analysis skipped: parsed idea missing." };
+    }
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      return {
+        message: "Technical feasibility analysis complete (mock mode).",
+        technicalAnalysis: buildMockTechnicalAnalysis(parsedIdea),
+      };
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+      signal,
+    });
+    const evidenceSummary =
+      evidenceHits.length > 0
+        ? evidenceHits
+            .slice(0, 6)
+            .map((h) => `• "${h.title}": ${h.snippet}`)
+            .join("\n")
+        : "No prior art evidence retrieved.";
+
+    const prompt = `You are a senior systems engineer assessing technical feasibility of an invention.
+
+INVENTION:
+Title: ${parsedIdea.title}
+Summary: ${parsedIdea.summary}
+Constraints: ${parsedIdea.constraints.join("; ") || "none stated"}
+Assumptions: ${parsedIdea.assumptions.join("; ") || "none stated"}
+Environment: ${parsedIdea.environment.join("; ") || "not specified"}
+Known risks: ${parsedIdea.risks.join("; ") || "none identified"}
+
+PRIOR ART EVIDENCE:
+${evidenceSummary}
+
+Reason through the physics and engineering feasibility. Consider:
+1. Does this concept violate physical laws or fundamental engineering limits?
+2. What is the Technology Readiness Level (TRL 1–9)?
+3. What are the hardest unsolved sub-problems that must be solved first?
+4. What engineering risks could block development?
+
+Return JSON only with exactly this structure:
+{
+  "feasibilityScore": <integer 0–100, 100 = fully proven technology>,
+  "trlLevel": <integer 1–9>,
+  "keySubproblems": ["<sub-problem>", "<sub-problem>"],
+  "engineeringRisks": ["<risk>", "<risk>"],
+  "rationale": "<2–3 sentence engineering assessment>"
+}`;
+
+    try {
+      const response = await client.chat(
+        [
+          {
+            role: "system",
+            content: "You are a senior systems engineer. Return only valid JSON.",
+          },
+          { role: "user", content: prompt },
+        ],
+        { signal }
+      );
+      const analysis = parseJsonFromResponse<TechnicalAnalysis>(response);
+      return {
+        message: `Technical feasibility analysis complete. TRL ${analysis.trlLevel ?? "—"}, score ${analysis.feasibilityScore ?? "—"}/100.`,
+        technicalAnalysis: analysis,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      return { message: `Technical analysis failed: ${message}` };
+    }
+  };
+
+  const novelty = async (
+    parsedIdea: ParsedIdeaInput | null,
+    evidenceHits: EvidenceHit[]
+  ): Promise<{ message: string; noveltyAnalysis?: NoveltyAnalysis }> => {
+    if (!parsedIdea) {
+      return { message: "Novelty assessment skipped: parsed idea missing." };
+    }
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      return {
+        message: "Novelty and FTO assessment complete (mock mode).",
+        noveltyAnalysis: buildMockNoveltyAnalysis(parsedIdea, evidenceHits),
+      };
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+      signal,
+    });
+    const evidenceSummary =
+      evidenceHits.length > 0
+        ? evidenceHits
+            .slice(0, 8)
+            .map(
+              (h, i) =>
+                `[${i + 1}] Title: "${h.title}" (relevance: ${h.score}/100)\n    Summary: ${h.snippet}`
+            )
+            .join("\n\n")
+        : "No prior art evidence available — novelty cannot be fully assessed without search results.";
+
+    const prompt = `You are a patent analyst assessing novelty and freedom-to-operate (FTO) for an invention.
+
+INVENTION:
+Title: ${parsedIdea.title}
+Summary: ${parsedIdea.summary}
+Constraints: ${parsedIdea.constraints.join("; ") || "none stated"}
+
+PRIOR ART EVIDENCE (${evidenceHits.length} hits):
+${evidenceSummary}
+
+Analyse each prior art item against the invention claims. Assess:
+1. Is the core inventive concept genuinely novel over the prior art?
+2. For each prior art hit, does it cover the same functional territory?
+3. What are the key differentiators that clearly distinguish this invention?
+4. Is the invention free to operate (no blocking patents found)?
+
+Return JSON only with exactly this structure:
+{
+  "noveltyScore": <integer 0–100, 100 = highly novel with no close prior art>,
+  "ftoStatus": "<clear|caution|blocked>",
+  "differentiators": ["<differentiator>", "<differentiator>"],
+  "conflictsFound": [
+    {"title": "<prior art title>", "overlapLevel": "<low|medium|high>", "note": "<brief explanation>"}
+  ],
+  "rationale": "<2–3 sentence novelty and FTO summary>"
+}`;
+
+    try {
+      const response = await client.chat(
+        [
+          {
+            role: "system",
+            content: "You are a patent analyst. Return only valid JSON.",
+          },
+          { role: "user", content: prompt },
+        ],
+        { signal }
+      );
+      const analysis = parseJsonFromResponse<NoveltyAnalysis>(response);
+      return {
+        message: `Novelty and FTO assessment complete. Score ${analysis.noveltyScore ?? "—"}/100, FTO: ${analysis.ftoStatus ?? "unknown"}.`,
+        noveltyAnalysis: analysis,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      return { message: `Novelty assessment failed: ${message}` };
+    }
+  };
+
+  const scoring = async (
+    parsedIdea: ParsedIdeaInput | null,
+    evidenceHits: EvidenceHit[],
+    technicalAnalysis: TechnicalAnalysis | null,
+    noveltyAnalysis: NoveltyAnalysis | null
+  ): Promise<{ message: string; agentScorecard?: AgentScorecard }> => {
+    if (!parsedIdea) {
+      return { message: "Scorecard generation skipped: parsed idea missing." };
+    }
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      return {
+        message: "AI scorecard generated (mock mode).",
+        agentScorecard: buildMockAgentScorecard(parsedIdea, technicalAnalysis, noveltyAnalysis),
+      };
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+      signal,
+    });
+
+    const techSection = technicalAnalysis
+      ? `Feasibility score: ${technicalAnalysis.feasibilityScore}/100 (TRL ${technicalAnalysis.trlLevel})\nKey risks: ${technicalAnalysis.engineeringRisks.slice(0, 3).join("; ")}\nAssessment: ${technicalAnalysis.rationale}`
+      : "Technical analysis not available.";
+
+    const noveltySection = noveltyAnalysis
+      ? `Novelty score: ${noveltyAnalysis.noveltyScore}/100\nFTO status: ${noveltyAnalysis.ftoStatus}\nDifferentiators: ${noveltyAnalysis.differentiators.slice(0, 3).join("; ")}\nAssessment: ${noveltyAnalysis.rationale}`
+      : "Novelty analysis not available.";
+
+    const prompt = `You are a feasibility analyst scoring an invention across 6 dimensions.
+
+INVENTION: "${parsedIdea.title}"
+Summary: ${parsedIdea.summary}
+Constraints (${parsedIdea.constraints.length}): ${parsedIdea.constraints.join("; ") || "none"}
+Assumptions (${parsedIdea.assumptions.length}): ${parsedIdea.assumptions.join("; ") || "none"}
+Evidence hits: ${evidenceHits.length}
+
+TECHNICAL ANALYSIS:
+${techSection}
+
+NOVELTY ANALYSIS:
+${noveltySection}
+
+Score each dimension 0–100 (higher = better/less risky):
+- technicalPlausibility: Can this actually be engineered with known methods?
+- noveltyRisk: How differentiated from prior art? (100 = highly novel, no blocking IP)
+- complexity: How manageable is build complexity? (100 = simple to build)
+- costRealism: How realistic are the cost assumptions? (100 = well-grounded)
+- assumptionImpact: How robust if key assumptions prove wrong? (100 = very resilient)
+- overall: Weighted composite reflecting the true go/no-go signal
+
+Return JSON only with exactly this structure:
+{
+  "overall": <integer 0–100>,
+  "technicalPlausibility": <integer 0–100>,
+  "noveltyRisk": <integer 0–100>,
+  "complexity": <integer 0–100>,
+  "costRealism": <integer 0–100>,
+  "assumptionImpact": <integer 0–100>,
+  "rationale": {
+    "overall": "<1–2 sentences>",
+    "technicalPlausibility": "<1–2 sentences>",
+    "noveltyRisk": "<1–2 sentences>",
+    "complexity": "<1–2 sentences>",
+    "costRealism": "<1–2 sentences>",
+    "assumptionImpact": "<1–2 sentences>"
+  }
+}`;
+
+    try {
+      const response = await client.chat(
+        [
+          {
+            role: "system",
+            content: "You are a feasibility analyst. Return only valid JSON.",
+          },
+          { role: "user", content: prompt },
+        ],
+        { signal }
+      );
+      const scorecard = parseJsonFromResponse<AgentScorecard>(response);
+      return {
+        message: `AI-reasoned scorecard generated. Overall score: ${scorecard.overall ?? "—"}/100.`,
+        agentScorecard: scorecard,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      return { message: `Scorecard generation failed: ${message}` };
+    }
+  };
+
+  const prototype = async (
+    parsedIdea: ParsedIdeaInput | null,
+    technicalAnalysis: TechnicalAnalysis | null
+  ): Promise<{ message: string; agentPrototypePlan?: string[] }> => {
+    if (!parsedIdea) {
+      return { message: "Prototype plan skipped: parsed idea missing." };
+    }
+    const llm = resolveLlm(config);
+    if (useMock || !llm) {
+      return {
+        message: "Prototype plan generated (mock mode).",
+        agentPrototypePlan: buildMockPrototypePlan(parsedIdea),
+      };
+    }
+    const client = createLLMClient({
+      provider: llm.provider,
+      apiKey: llm.apiKey,
+      model: llm.model,
+      baseUrl: llm.baseUrl,
+      signal,
+    });
+
+    const techContext = technicalAnalysis
+      ? `Key sub-problems to solve: ${technicalAnalysis.keySubproblems.slice(0, 3).join("; ")}\nEngineering risks to mitigate: ${technicalAnalysis.engineeringRisks.slice(0, 3).join("; ")}`
+      : "";
+
+    const prompt = `You are a product engineer creating a practical prototype plan for an invention.
+
+INVENTION: "${parsedIdea.title}"
+Summary: ${parsedIdea.summary}
+Constraints: ${parsedIdea.constraints.join("; ") || "none stated"}
+Environment: ${parsedIdea.environment.join("; ") || "not specified"}
+Target users: ${parsedIdea.targetUsers.join("; ") || "not specified"}${techContext ? `\n\nTECHNICAL CONTEXT:\n${techContext}` : ""}
+
+Generate a concrete, ordered prototype plan. Each step must be specific and actionable — name real materials or methods, and include a validation test or success criterion.
+
+Return JSON only with exactly this structure:
+{
+  "steps": [
+    "<Step 1: action — success criterion>",
+    "<Step 2: action — success criterion>",
+    "<Step 3: action — success criterion>"
+  ]
+}
+
+Aim for 5–8 steps covering: materials sourcing, initial build, core function test, iteration, and cost estimation.`;
+
+    try {
+      const response = await client.chat(
+        [
+          {
+            role: "system",
+            content: "You are a product engineer. Return only valid JSON.",
+          },
+          { role: "user", content: prompt },
+        ],
+        { signal }
+      );
+      const plan = parseJsonFromResponse<{ steps: string[] }>(response);
+      const steps = Array.isArray(plan.steps) ? plan.steps.filter(Boolean) : [];
+      return {
+        message: `Prototype plan generated: ${steps.length} step${steps.length !== 1 ? "s" : ""}.`,
+        agentPrototypePlan: steps,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown error";
+      return { message: `Prototype plan generation failed: ${message}` };
+    }
+  };
+
+  const cad = async (parsedIdea: ParsedIdeaInput | null) => {
+    if (!parsedIdea) {
+      return { message: "CAD skipped: parsed idea missing." };
+    }
+    const result = await buildCadSummary(parsedIdea, { signal });
+    return { message: result.message, cadSummary: result.cadSummary };
+  };
+
+  const simulation = async (parsedIdea: ParsedIdeaInput | null) => {
+    if (!parsedIdea) {
+      return {
+        message: "Simulation skipped: parsed idea missing.",
+        simulation: {
+          summary: "Simulation skipped because parsed idea data is missing.",
+          findings: [],
+          confidence: 0,
+          validationPlan: [
+            "Complete idea parsing before running simulation.",
+            "Capture constraints and environment assumptions.",
+          ],
+        },
+      };
+    }
+    try {
+      const priorAttempts = listSimulationAttempts ? listSimulationAttempts() : [];
+      const result = await runSimulation(
+        parsedIdea,
+        // Pass the whole configuration: the scenario stage must use the same AI
+        // connection (provider, keys, local address) as every other stage.
+        config,
+        {
+          signal,
+          onAttempt: onSimulationEvent,
+          attempts: 3,
+          previousAttempts: priorAttempts,
+        }
+      );
+      if (result.simulation.attempts?.length && saveSimulationAttempts) {
+        saveSimulationAttempts(result.simulation.attempts);
+      }
+      return { message: result.message, simulation: result.simulation };
+    } catch (error) {
+      const isAbort =
+        error &&
+        typeof error === "object" &&
+        "name" in error &&
+        (error as { name?: string }).name === "AbortError";
+      if (isAbort) {
+        throw error;
+      }
+      const message = error instanceof Error ? error.message : "Unknown error";
+      const hint = message.toLowerCase().includes("timed out")
+        ? " Increase the simulation timeout in settings."
+        : "";
+      return {
+        message: `Simulation fallback used: ${message}${hint}`,
+        simulation: {
+          summary: `Simulation failed to generate. Review configuration and try again.${hint}`,
+          findings: [],
+          confidence: 0,
+          engine: "disabled",
+          engineLabel: "Not run",
+          validationPlan: [
+            "Validate API configuration and retry.",
+            "Confirm required inputs are available for simulation.",
+          ],
+        },
+      };
+    }
+  };
+
+  return {
+    /** How the results were produced, recorded in the report so the UI can be honest about it. */
+    mode: (useMock ? "demo" : resolveLlm(config) ? "ai" : "offline") as "demo" | "ai" | "offline",
+    parse,
+    evidence,
+    technical,
+    novelty,
+    scoring,
+    prototype,
+    cad,
+    simulation,
+  };
+};

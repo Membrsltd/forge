@@ -1,0 +1,87 @@
+/* =====================================================================
+ * 3D model viewer dialog (MeshViewer.tsx)
+ *
+ * The frame follows the app theme. The stage (.mesh-viewer__canvas) is
+ * ALWAYS dark, in both themes, on purpose: the model is drawn on a canvas
+ * with fixed dark-background colours. design/tokens.css re-applies the
+ * dark token set to .mesh-viewer__canvas so its overlay labels stay
+ * readable on a light page.
+ * ===================================================================== */
+
+.mesh-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.mesh-viewer__backdrop { position: absolute; inset: 0; background: var(--color-scrim); }
+
+.mesh-viewer__panel {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(1100px, 100%);
+  height: min(720px, 100%);
+  border: 1px solid var(--color-stroke);
+  border-radius: 16px;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-5);
+  overflow: hidden;
+}
+
+.mesh-viewer__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 18px 20px 14px;
+}
+.mesh-viewer__kicker { font-size: 0.8125rem; color: var(--color-ink-lo); }
+.mesh-viewer__header h3 { margin: 2px 0 0; font-size: 1.1875rem; font-weight: 600; color: var(--color-ink-hi); overflow-wrap: anywhere; }
+.mesh-viewer__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.mesh-viewer__body { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+
+.mesh-viewer__canvas {
+  position: relative;
+  margin: 0 16px;
+  border: 1px solid var(--color-stroke);
+  border-radius: 12px;
+  background: var(--color-surface-inset);
+  overflow: hidden;
+}
+.mesh-viewer__canvas canvas { display: block; width: 100%; height: 100%; }
+
+.mesh-viewer__status {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  max-width: calc(100% - 28px);
+  padding: 8px 12px;
+  border: 1px solid var(--color-stroke);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+}
+.mesh-viewer__status--error { border-color: var(--color-bad-border); color: var(--color-bad-ink); }
+
+.mesh-viewer__footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 16px;
+  font-size: 0.8125rem;
+  color: var(--color-ink-lo);
+}
+.mesh-viewer__path { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 0.75rem; text-align: right; }
+
+@media (max-width: 700px) {
+  .mesh-viewer { padding: 12px; }
+  .mesh-viewer__footer { flex-direction: column; gap: 4px; }
+  .mesh-viewer__path { max-width: 100%; text-align: left; }
+}

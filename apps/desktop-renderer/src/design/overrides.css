@@ -1,0 +1,16 @@
+/* =====================================================================
+ * Shared error message style for the older screens.
+ * (This file used to tone down the old animated background; that
+ * background no longer exists, so only the error style remains.)
+ * ===================================================================== */
+
+.progress__error,
+.report__error,
+.details__error {
+  padding: 10px 14px;
+  border: 1px solid var(--color-bad-border);
+  border-radius: 10px;
+  background: var(--color-bad-soft);
+  color: var(--color-bad-ink);
+  font-size: 0.875rem;
+}

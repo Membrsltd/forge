@@ -1,0 +1,77 @@
+/* =====================================================================
+ * Analysis run: the "Prototype files and exports" section.
+ *
+ * The run screen itself (stages, outcome, log) is styled by the run__*
+ * rules in design/theme.css. This file only covers the older
+ * progress__* markup that is still rendered once a run has finished.
+ * All colours are tokens from design/tokens.css.
+ * ===================================================================== */
+
+.progress__results {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 14px;
+  background: var(--color-surface-1);
+}
+.progress__results h3 { margin: 0; font-size: 1.0625rem; font-weight: 600; color: var(--color-ink-hi); }
+.progress__results h4 { margin: 0; font-size: 0.9375rem; font-weight: 600; color: var(--color-ink-hi); }
+.progress__results p { margin: 0; }
+
+.progress__results-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 24px; flex-wrap: wrap; }
+.progress__results-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.progress__results-body { padding: 8px 0; }
+
+.progress__chip {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--color-surface-3);
+  color: var(--color-ink-lo);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.progress__chip.is-ready { background: var(--color-good-soft); color: var(--color-good); }
+.progress__chip.is-alert { background: var(--color-warn-soft); color: var(--color-warn); }
+
+.shell .progress__toggle.is-active,
+.shell .progress__toggle.is-active:hover:not(:disabled) { border-color: var(--color-accent-border); background: var(--color-accent-soft); color: var(--color-accent-text); }
+
+.progress__note { flex-basis: 100%; font-size: 0.8125rem; color: var(--color-ink-lo); }
+.progress__muted { color: var(--color-ink-lo); }
+
+.progress__results-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.progress__result-panel {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 12px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.progress__result-panel :is(ul, ol) { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.progress__result-panel li::marker { color: var(--color-ink-dim); }
+.progress__attempts { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--color-stroke-subtle); }
+.progress__attempts > .progress__muted { font-size: 0.8125rem; font-weight: 600; color: var(--color-ink-hi); }
+
+.progress__blueprint { display: block; width: 100%; border: 1px solid var(--color-stroke); border-radius: 10px; background: var(--color-surface-3); }
+.progress__placeholder {
+  display: grid;
+  place-items: center;
+  min-height: 140px;
+  padding: 12px;
+  border: 1px dashed var(--color-stroke);
+  border-radius: 10px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  text-align: center;
+}
