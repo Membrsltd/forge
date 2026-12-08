@@ -18,6 +18,28 @@ describe("guided setup", () => {
     expect(JSON.stringify(found)).not.toContain("sk-secret");
   });
 
+  it("offers Claude sign-in only when it can actually be used", async () => {
+    const offline = (async () => {
+      throw new Error("ECONNREFUSED");
+    }) as unknown as typeof fetch;
+    const scan = (status: { gatewayInstalled: boolean; claudeInstalled: boolean; signedIn: boolean; running: boolean }) =>
+      detectConnections({
+        codexStatus: async () => ({ installed: false, authenticated: false }),
+        claudeStatus: async () => status,
+        env: {},
+        fetchImpl: offline,
+      }).then((found) => found.map((item) => item.id));
+    expect(await scan({ gatewayInstalled: true, claudeInstalled: true, signedIn: true, running: false })).toEqual([
+      "claude-signin",
+    ]);
+    expect(await scan({ gatewayInstalled: true, claudeInstalled: true, signedIn: false, running: false })).toEqual([]);
+    expect(await scan({ gatewayInstalled: false, claudeInstalled: true, signedIn: true, running: false })).toEqual([]);
+    expect(resolveCandidate({ kind: "claude-signin" }, {})).toMatchObject({
+      provider: "meridian",
+      baseUrl: "http://127.0.0.1:3456",
+    });
+  });
+
   it("finds nothing on a clean machine", async () => {
     const found = await detectConnections({
       codexStatus: async () => ({ installed: false, authenticated: false }),

@@ -3,10 +3,11 @@
 // Nothing here ever switches provider on its own.
 
 import { createLLMClient, type LLMProvider } from "./integrations/llm.js";
+import { CLAUDE_GATEWAY_URL, type ClaudeSigninStatus } from "./integrations/claude-signin.js";
 
 export type DetectedConnection = {
   /** What the renderer sends back to choose this connection. */
-  id: "codex" | "openai-env" | "anthropic-env" | "ollama" | "lmstudio";
+  id: "codex" | "claude-signin" | "openai-env" | "anthropic-env" | "ollama" | "lmstudio";
   label: string;
   detail: string;
   /** Local servers only: models that are installed and ready. */
@@ -15,7 +16,7 @@ export type DetectedConnection = {
 };
 
 export type SetupCandidate = {
-  kind: "codex" | "openai" | "anthropic" | "local";
+  kind: "codex" | "claude-signin" | "openai" | "anthropic" | "local";
   /** Typed by the user. Ignored when `useEnvKey` is set. */
   apiKey?: string;
   /** Use the key from OPENAI_API_KEY / ANTHROPIC_API_KEY instead of a typed one. */
@@ -54,14 +55,16 @@ export const detectConnections = async (input: {
   codexStatus: () => Promise<{ installed?: boolean; authenticated?: boolean; accountLabel?: string | null }>;
   env: Record<string, string | undefined>;
   fetchImpl?: FetchLike;
+  claudeStatus?: () => Promise<ClaudeSigninStatus>;
 }): Promise<DetectedConnection[]> => {
   const fetchImpl = input.fetchImpl ?? fetch;
   const found: DetectedConnection[] = [];
 
-  const [codex, ollama, lmstudio] = await Promise.allSettled([
+  const [codex, ollama, lmstudio, claude] = await Promise.allSettled([
     input.codexStatus(),
     getJson(fetchImpl, `${OLLAMA_URL}/api/tags`, 1500),
     getJson(fetchImpl, `${LMSTUDIO_URL}/v1/models`, 1500),
+    input.claudeStatus ? input.claudeStatus() : Promise.reject(new Error("not checked")),
   ]);
 
   if (codex.status === "fulfilled" && codex.value.installed && codex.value.authenticated) {
@@ -71,6 +74,17 @@ export const detectConnections = async (input: {
       detail: codex.value.accountLabel
         ? `Already signed in as ${codex.value.accountLabel}. Uses your ChatGPT plan.`
         : "Already signed in on this computer. Uses your ChatGPT plan.",
+    });
+  }
+  // Usable when the gateway is already answering, or can be started and a sign-in exists.
+  if (
+    claude.status === "fulfilled" &&
+    (claude.value.running || (claude.value.gatewayInstalled && claude.value.signedIn !== false))
+  ) {
+    found.push({
+      id: "claude-signin",
+      label: "Claude sign-in",
+      detail: "Uses the Claude plan you already pay for, through Claude Code on this computer. No API key.",
     });
   }
   if (ollama.status === "fulfilled") {
@@ -130,6 +144,9 @@ export const resolveCandidate = (
 ): { provider: LLMProvider; apiKey: string; baseUrl?: string; model?: string } => {
   const model = candidate.model?.trim() || undefined;
   if (candidate.kind === "codex") return { provider: "codex", apiKey: "", model };
+  if (candidate.kind === "claude-signin") {
+    return { provider: "meridian", apiKey: "meridian", baseUrl: CLAUDE_GATEWAY_URL, model };
+  }
   if (candidate.kind === "openai" || candidate.kind === "anthropic") {
     const envName = candidate.kind === "openai" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
     const apiKey = (candidate.useEnvKey ? env[envName] : candidate.apiKey)?.trim() ?? "";
@@ -164,13 +181,18 @@ const explain = (raw: string): string => {
 export const testCandidate = async (
   candidate: SetupCandidate,
   env: Record<string, string | undefined>,
-  options?: { timeoutMs?: number; createClient?: typeof createLLMClient }
+  options?: { timeoutMs?: number; createClient?: typeof createLLMClient; prepare?: () => Promise<void> }
 ): Promise<SetupTestResult> => {
   let resolved: ReturnType<typeof resolveCandidate>;
   try {
     resolved = resolveCandidate(candidate, env);
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : "That connection is incomplete." };
+  }
+  try {
+    await options?.prepare?.();
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "The connection could not be started." };
   }
   const startedAt = Date.now();
   try {

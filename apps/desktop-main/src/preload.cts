@@ -88,6 +88,7 @@ contextBridge.exposeInMainWorld("feasibility", {
   }) => ipcRenderer.invoke("config:save", config),
   getCodexStatus: () => ipcRenderer.invoke("codex:status"),
   detectConnections: () => ipcRenderer.invoke("setup:detect"),
+  getClaudeSigninStatus: () => ipcRenderer.invoke("claude:status"),
   connectAi: (payload: unknown) => invokeWithPlainError("setup:connect", payload),
   startCodexLogin: () => ipcRenderer.invoke("codex:login"),
   logoutCodex: () => ipcRenderer.invoke("codex:logout"),

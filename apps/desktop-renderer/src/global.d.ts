@@ -92,6 +92,12 @@ declare global {
       detectConnections?: () => Promise<
         { id: string; label: string; detail: string; models?: string[]; baseUrl?: string }[]
       >;
+      getClaudeSigninStatus?: () => Promise<{
+        gatewayInstalled: boolean;
+        claudeInstalled: boolean;
+        signedIn: boolean | "unknown";
+        running: boolean;
+      }>;
       connectAi?: (payload: unknown) => Promise<{
         ok: boolean;
         saved?: boolean;

@@ -69,8 +69,14 @@ export const loadConnection = async (): Promise<ConnectionState> => {
       return config.anthropicApiKey
         ? { kind: "ready", label: "Claude connected", detail: "Analyses use your Anthropic API key.", provider: "anthropic" }
         : { kind: "none", label: "API key needed", detail: "Anthropic is selected but no API key is saved.", provider: "anthropic" };
-    case "omniroute":
     case "meridian":
+      return {
+        kind: "ready",
+        label: "Claude sign-in",
+        detail: "Analyses use your Claude plan through Claude Code on this computer.",
+        provider: "meridian",
+      };
+    case "omniroute":
       return {
         kind: "ready",
         label: "Local AI",

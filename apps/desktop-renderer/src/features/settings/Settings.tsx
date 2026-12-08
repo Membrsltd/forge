@@ -25,7 +25,7 @@ type CodexStatus = {
   message?: string | null;
 };
 
-type Provider = "codex" | "openai" | "anthropic" | "omniroute" | "demo";
+type Provider = "codex" | "meridian" | "openai" | "anthropic" | "omniroute" | "demo";
 
 type ConfigShape = Record<string, unknown> & {
   llmProvider?: string;
@@ -101,7 +101,8 @@ export const Settings = ({
     : config.llmProvider === "codex" ||
         config.llmProvider === "openai" ||
         config.llmProvider === "anthropic" ||
-        config.llmProvider === "omniroute"
+        config.llmProvider === "omniroute" ||
+        config.llmProvider === "meridian"
       ? config.llmProvider
       : null;
 
@@ -540,6 +541,36 @@ export const Settings = ({
                 </li>
               );
             })}
+
+            <li className={`provider ${selected === "meridian" ? "is-selected" : ""}`}>
+              <div className="provider__head">
+                <div>
+                  <h3>Claude account</h3>
+                  <p>
+                    Sign in with the Claude plan you already pay for. No API key. Works through Claude Code and the
+                    Meridian helper on this computer.
+                  </p>
+                  <p className="provider__state">
+                    {selected === "meridian"
+                      ? "In use. The helper starts automatically when an analysis runs."
+                      : "Guided setup checks the helpers are installed and tests the sign-in."}
+                  </p>
+                </div>
+                <div className="provider__action">
+                  {selected === "meridian" ? (
+                    <span className="badge badge--go">
+                      <Icon name="check" size={12} /> In use
+                    </span>
+                  ) : (
+                    onGuidedSetup && (
+                      <button type="button" className="btn btn--secondary" onClick={onGuidedSetup}>
+                        Set up
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            </li>
 
             <li className={`provider ${selected === "omniroute" ? "is-selected" : ""}`}>
               <div className="provider__head">

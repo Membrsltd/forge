@@ -1,3 +1,4 @@
+import { disposeClaudeGateway } from "./integrations/claude-signin.js";
 import { app, BrowserWindow, Menu, nativeTheme, protocol, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import fs from "node:fs";
@@ -245,4 +246,5 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   void disposeCodexAppServer();
+  disposeClaudeGateway();
 });

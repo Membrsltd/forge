@@ -85,6 +85,7 @@ import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
+import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 
 export const registerIpcHandlers = (db: Database.Database) => {
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
@@ -1906,6 +1907,13 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const status = getLicenseStatus(config);
     return !status.valid && status.freeAnalysesUsed >= status.freeAnalysesLimit;
   };
+  // Claude sign-in: make sure the local helper is answering before an AI call.
+  const prepareClaudeSignin = async (config: AppConfig) => {
+    if (!config.useMockAgents && config.llmProvider === "meridian") {
+      await ensureClaudeGateway(config.meridianBaseUrl?.trim() || undefined);
+    }
+  };
+
   const assertFollowUpAiAllowed = (config: AppConfig) => {
     if (freeAiExhausted(config)) {
       throw new Error(
@@ -1967,8 +1975,14 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   // Guided setup: a read-only scan for connections that already exist here.
   ipcMain.handle("setup:detect", () =>
-    detectConnections({ codexStatus: () => getCodexAppServer().getStatus(), env: process.env })
+    detectConnections({
+      codexStatus: () => getCodexAppServer().getStatus(),
+      claudeStatus: () => getClaudeSigninStatus(),
+      env: process.env,
+    })
   );
+
+  ipcMain.handle("claude:status", () => getClaudeSigninStatus());
 
   // Test a chosen connection with one real reply, and save it only if asked.
   // `test: false` saves without testing (the user chose "use it anyway").
@@ -1976,13 +1990,15 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     "setup:connect",
     async (_event, payload: { candidate: SetupCandidate; test?: boolean; save?: boolean }) => {
       const candidate = payload?.candidate;
-      if (!candidate || !["codex", "openai", "anthropic", "local"].includes(candidate.kind)) {
+      if (!candidate || !["codex", "claude-signin", "openai", "anthropic", "local"].includes(candidate.kind)) {
         throw new Error("Choose a connection first.");
       }
       const result =
         payload.test === false
           ? ({ ok: true, ms: 0, reply: "" } as const)
-          : await testCandidate(candidate, process.env);
+          : await testCandidate(candidate, process.env, {
+              prepare: candidate.kind === "claude-signin" ? () => ensureClaudeGateway() : undefined,
+            });
       if (!result.ok || !payload.save) return { ...result, saved: false };
 
       const resolved = resolveCandidate(candidate, process.env);
@@ -1996,6 +2012,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (resolved.model) next.anthropicModel = resolved.model;
       } else if (resolved.provider === "codex") {
         if (resolved.model) next.codexModel = resolved.model;
+      } else if (resolved.provider === "meridian") {
+        next.meridianBaseUrl = resolved.baseUrl;
+        if (resolved.model) next.meridianModel = resolved.model;
       } else {
         next.omnirouteBaseUrl = resolved.baseUrl;
         next.omnirouteModel = resolved.model ?? "auto";
@@ -2409,6 +2428,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       const config = loadConfig();
       assertFollowUpAiAllowed(config);
+      await prepareClaudeSignin(config);
       const llm = resolveLlm(config, { model: config.simulationModel });
       const shouldUseAi = Boolean(llm) && !config.useMockAgents;
       const client = shouldUseAi && llm
@@ -3925,6 +3945,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         throw new Error("This tool needs a connected AI. Connect one in Settings, then try again.");
       }
       assertFollowUpAiAllowed(config);
+      await prepareClaudeSignin(config);
       const client = createLLMClient({
         provider: llm.provider,
         apiKey: llm.apiKey,
@@ -4261,6 +4282,7 @@ ${evidenceList || "No evidence"}\n`;
       }
 
       const currentConfig = loadConfig();
+      await prepareClaudeSignin(currentConfig);
       if (!currentConfig.useMockAgents && !resolveLlm(currentConfig)) {
         throw new Error(
           "No AI is connected. Connect one in Settings, or switch to demo mode to see sample results."
@@ -4402,6 +4424,7 @@ ${evidenceList || "No evidence"}\n`;
 
     const currentConfig = loadConfig();
     assertFollowUpAiAllowed(currentConfig);
+    await prepareClaudeSignin(currentConfig);
     const externalProvider = resolveExternalProvider(currentConfig);
     const job = createJob(db, projectId, ["simulation"]);
     const controller = new AbortController();

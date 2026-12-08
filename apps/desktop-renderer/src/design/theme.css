@@ -1335,3 +1335,9 @@ body {
   color: var(--color-ink-hi);
   font: inherit;
 }
+.setup-steps { display: grid; gap: 8px; font-size: 0.875rem; color: var(--color-ink-lo); }
+.setup-steps p { margin: 0; }
+.setup-steps ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.setup-steps li.is-done { color: var(--color-good); }
+.setup-steps li.is-done::after { content: " — done"; font-weight: 600; }
+.setup-steps code { font-family: var(--font-mono); font-size: 0.8125rem; padding: 1px 5px; border-radius: 4px; background: var(--color-surface-2, var(--color-surface-1)); border: 1px solid var(--color-stroke); color: var(--color-ink-hi); overflow-wrap: anywhere; }

@@ -138,6 +138,7 @@ const installed = (() => {
     saveConfig: (config: unknown) => invoke("config:save", config),
     getCodexStatus: () => invoke("codex:status"),
     detectConnections: () => invoke("setup:detect"),
+    getClaudeSigninStatus: () => invoke("claude:status"),
     connectAi: (payload: unknown) => invoke("setup:connect", payload),
     startCodexLogin: async () => {
       const authWindow = window.open("about:blank", "_blank");

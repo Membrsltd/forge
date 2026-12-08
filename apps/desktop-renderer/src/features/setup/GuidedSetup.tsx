@@ -7,7 +7,7 @@ import { Icon } from "../common/Icon";
 // every step can be skipped and changed later in Settings.
 
 type Detected = {
-  id: "codex" | "openai-env" | "anthropic-env" | "ollama" | "lmstudio";
+  id: "codex" | "claude-signin" | "openai-env" | "anthropic-env" | "ollama" | "lmstudio";
   label: string;
   detail: string;
   models?: string[];
@@ -15,7 +15,7 @@ type Detected = {
 };
 
 type Candidate = {
-  kind: "codex" | "openai" | "anthropic" | "local";
+  kind: "codex" | "claude-signin" | "openai" | "anthropic" | "local";
   apiKey?: string;
   useEnvKey?: boolean;
   baseUrl?: string;
@@ -29,11 +29,17 @@ type SetupApi = {
   connectAi?: (payload: { candidate: Candidate; test?: boolean; save?: boolean }) => Promise<TestResult>;
   getCodexStatus?: () => Promise<{ installed?: boolean; authenticated?: boolean }>;
   startCodexLogin?: () => Promise<unknown>;
+  getClaudeSigninStatus?: () => Promise<{
+    gatewayInstalled: boolean;
+    claudeInstalled: boolean;
+    signedIn: boolean | "unknown";
+    running: boolean;
+  }>;
 };
 
 const api = () => window.feasibility as unknown as SetupApi | undefined;
 
-type ChoiceId = Detected["id"] | "codex-signin" | "openai-key" | "anthropic-key" | "custom";
+type ChoiceId = Detected["id"] | "claude-setup" | "codex-signin" | "openai-key" | "anthropic-key" | "custom";
 
 type GuidedSetupProps = {
   /** First launch shows a welcome; from Settings it is just "Guided setup". */
@@ -48,6 +54,7 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
   const [scanning, setScanning] = useState(true);
   const [detected, setDetected] = useState<Detected[]>([]);
   const [codexInstalled, setCodexInstalled] = useState(false);
+  const [claude, setClaude] = useState<{ gatewayInstalled: boolean; claudeInstalled: boolean; signedIn: boolean | "unknown" } | null>(null);
   const [choice, setChoice] = useState<ChoiceId | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [address, setAddress] = useState("http://127.0.0.1:11434/v1");
@@ -61,10 +68,12 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
   const scan = useCallback(async (preferred?: ChoiceId) => {
     setScanning(true);
     try {
-      const [found, codex] = await Promise.all([
+      const [found, codex, claudeStatus] = await Promise.all([
         api()?.detectConnections?.() ?? Promise.resolve([]),
         api()?.getCodexStatus?.().catch(() => null) ?? Promise.resolve(null),
+        api()?.getClaudeSigninStatus?.().catch(() => null) ?? Promise.resolve(null),
       ]);
+      setClaude(claudeStatus ?? null);
       setDetected(found ?? []);
       setCodexInstalled(Boolean(codex?.installed));
       // Preselect the first thing found: one click to finish, but still the person's choice.
@@ -112,6 +121,8 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
     switch (choice) {
       case "codex":
         return { kind: "codex" };
+      case "claude-signin":
+        return { kind: "claude-signin" };
       case "openai-env":
         return { kind: "openai", useEnvKey: true };
       case "anthropic-env":
@@ -177,7 +188,9 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
 
   const chosenLabel =
     detected.find((item) => item.id === choice)?.label ??
-    (choice === "openai-key"
+    (choice === "claude-setup"
+      ? "Claude"
+      : choice === "openai-key"
       ? "OpenAI"
       : choice === "anthropic-key"
         ? "Claude"
@@ -195,6 +208,15 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
               ? "Use the ChatGPT plan you already pay for. No API key and no extra bill."
               : "Needs OpenAI’s free Codex helper app, which is not installed yet. Settings shows how to add it.",
             badge: "Easiest",
+          },
+        ]
+      : []),
+    ...(!detected.some((item) => item.id === "claude-signin")
+      ? [
+          {
+            id: "claude-setup" as const,
+            label: "Sign in with Claude",
+            detail: "Use the Claude plan you already pay for, through Claude Code. Needs two free helper tools.",
           },
         ]
       : []),
@@ -297,6 +319,25 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
                 </p>
               </div>
             </>
+          )}
+          {item.id === "claude-setup" && (
+            <div className="setup-steps">
+              <p>Do these once in a terminal, then choose “Look again”:</p>
+              <ol>
+                <li className={claude?.claudeInstalled ? "is-done" : ""}>
+                  Install Claude Code: <code>npm install -g @anthropic-ai/claude-code</code>
+                </li>
+                <li className={claude?.signedIn === true ? "is-done" : ""}>
+                  Sign in: run <code>claude</code> and follow the sign-in prompt
+                </li>
+                <li className={claude?.gatewayInstalled ? "is-done" : ""}>
+                  Install the Meridian helper: <code>npm install -g @rynfar/meridian</code>
+                </li>
+              </ol>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => void scan()}>
+                Look again
+              </button>
+            </div>
           )}
           {item.id === "codex-signin" && !codexInstalled && (
             <button type="button" className="btn btn--secondary btn--sm" onClick={onOpenSettings}>
@@ -438,7 +479,7 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
       )}
 
       <div className="setup__footer">
-        <button type="submit" className="btn btn--primary btn--lg" disabled={!choice || scanning}>
+        <button type="submit" className="btn btn--primary btn--lg" disabled={!choice || scanning || choice === "claude-setup"}>
           {choice === "codex-signin" ? "Sign in with ChatGPT" : "Test and connect"}
           <Icon name="arrowRight" size={18} />
         </button>

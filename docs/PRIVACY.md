@@ -71,7 +71,9 @@ The app makes outbound connections only as follows:
 | A 3D generation or external simulation service you configure | Prompts, images or parameters for that feature | Only if you configure one |
 | GitHub (api.github.com) | An anonymous request for the latest release number of this app. No account, licence, idea or usage data is included; GitHub sees your IP address, as with any web request | Once each time the app starts, unless you switch off "Tell me when a new version is available" in Settings → Privacy & data. Updates are never downloaded or installed automatically |
 
-Guided setup looks for AI that is already on your computer. It only checks this computer (the local addresses Ollama and LM Studio use, your existing ChatGPT sign-in, and whether an API key is set in your environment) and contacts no outside service. Testing a connection you choose sends one short message ("Reply with the single word: ready") to that AI and nothing else.
+If you choose Claude sign-in, the app talks only to the Meridian helper on your own computer (127.0.0.1); that helper sends your idea to Anthropic using your Claude Code sign-in. The app never reads or stores the sign-in itself.
+
+Guided setup looks for AI that is already on your computer. It only checks this computer (the local addresses Ollama and LM Studio use, your existing ChatGPT and Claude Code sign-ins, and whether an API key is set in your environment) and contacts no outside service. Testing a connection you choose sends one short message ("Reply with the single word: ready") to that AI and nothing else.
 
 These third parties are independent controllers of whatever you send them.
 Their own privacy policies and terms apply. We have no contract with them on
