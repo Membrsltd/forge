@@ -30,6 +30,8 @@ export type AppConfig = {
   researchMode?: "off" | "basic" | "browser" | "web";
   /** The person's own Tavily key, for "web" research. */
   searchApiKey?: string;
+  /** Desktop app: show the research browser window while it works. On unless set to false. */
+  researchBrowserVisible?: boolean;
   autoExportFormat?: "zip" | "folder";
   autoExportSkipPdfWhenHeadless?: boolean;
   forceIpv4?: boolean;

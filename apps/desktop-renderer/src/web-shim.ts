@@ -185,6 +185,7 @@ const installed = (() => {
     checkForUpdate: () => invoke("app:check-update"),
     testResearch: (query: string) => invoke("research:test", query),
     openResearchBrowser: () => invoke("research:open"),
+    getResearchBrowser: () => invoke("research:browser"),
 
     // Settings
     getProjectSettings: (projectId: string) => invoke("settings:get", projectId),

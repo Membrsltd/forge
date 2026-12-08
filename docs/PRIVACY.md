@@ -76,6 +76,8 @@ The app makes outbound connections only as follows:
 
 If you choose Claude sign-in, the app talks only to the Meridian helper on your own computer (127.0.0.1); that helper sends your idea to Anthropic using your Claude Code sign-in. The app never reads or stores the sign-in itself.
 
+If Lily Browser (a separate browser built for an AI to drive) is running on your computer, built-in web search uses it instead of the app's own research browser. The app talks to it only on your own computer, reads its access key from Lily Browser's own folder each time without storing it, opens pages in one tab of its own, and leaves your other tabs alone. In the desktop app the built-in research browser also shows its window while it works, so you can see which pages are read; you can switch that off in Settings → AI connection.
+
 Guided setup looks for AI that is already on your computer. It only checks this computer (the local addresses Ollama and LM Studio use, your existing ChatGPT and Claude Code sign-ins, and whether an API key is set in your environment) and contacts no outside service. Testing a connection you choose sends one short message ("Reply with the single word: ready") to that AI and nothing else.
 
 These third parties are independent controllers of whatever you send them.

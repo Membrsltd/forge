@@ -18,6 +18,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResearchHit } from "./research.js";
+import { lilyAvailable, lilyReadPage, lilySearch } from "./research-lily.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
@@ -73,9 +74,9 @@ const createDesktopLoader = (): PageLoader => {
     if (win && !win.isDestroyed()) return win;
     win = new BrowserWindow({
       show: false,
-      width: 1200,
-      height: 900,
-      title: "FeasibilityAI research browser",
+      width: 1100,
+      height: 800,
+      title: "FeasibilityAI research browser — the AI is researching your idea",
       webPreferences: { partition: "persist:research", sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = win.webContents;
@@ -91,6 +92,8 @@ const createDesktopLoader = (): PageLoader => {
     win.on("closed", () => {
       win = null;
     });
+    // A headed browser: the person can watch what the AI looks at. It never takes focus.
+    if (headed) win.showInactive();
     return win;
   };
   return {
@@ -267,6 +270,17 @@ const createChromeLoader = (executable: string): PageLoader => {
 
 // ------------------------------------------------------------------- shared
 
+let headed = true;
+
+/** Whether the desktop research browser shows its window while it works (on unless switched off). */
+export const setResearchBrowserHeaded = (value: boolean) => {
+  headed = value;
+};
+
+/** Which browser did the last piece of research: "lily", "desktop" or "chrome". */
+let lastUsed: "lily" | "desktop" | "chrome" | null = null;
+export const lastResearchBrowser = () => lastUsed;
+
 let loader: PageLoader | null = null;
 let closeTimer: NodeJS.Timeout | null = null;
 let lastAt = 0;
@@ -288,6 +302,10 @@ export const researchBrowserKind = (): "desktop" | "chrome" | null =>
   process.versions.electron ? "desktop" : findInstalledBrowser() ? "chrome" : null;
 
 export const browserSearchAvailable = () => researchBrowserKind() !== null;
+
+/** What research will use right now, checking for Lily Browser first. */
+export const currentResearchBrowser = async (): Promise<"lily" | "desktop" | "chrome" | null> =>
+  (await lilyAvailable()) ? "lily" : researchBrowserKind();
 
 const serial = <T>(task: (active: PageLoader) => Promise<T>): Promise<T> => {
   const run = queue.then(async () => {
@@ -311,7 +329,34 @@ export const browserSearch = (
   query: string,
   options?: { limit?: number; signal?: AbortSignal }
 ): Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }> =>
+  viaLily(
+    () => lilySearch(query, options?.limit ?? 6),
+    (found) => found.hits.length > 0,
+    () => builtInSearch(query, options)
+  );
+
+const viaLily = async <T>(lily: () => Promise<T>, good: (value: T) => boolean, fallback: () => Promise<T>): Promise<T> => {
+  // Prefer Lily Browser when it is running; fall back to the built-in browser if it is not, or finds nothing.
+  if (await lilyAvailable()) {
+    try {
+      const value = await lily();
+      if (good(value)) {
+        lastUsed = "lily";
+        return value;
+      }
+    } catch {
+      // Fall through to the built-in browser.
+    }
+  }
+  return fallback();
+};
+
+const builtInSearch = (
+  query: string,
+  options?: { limit?: number; signal?: AbortSignal }
+): Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }> =>
   serial(async (active) => {
+    lastUsed = active.kind;
     const limit = options?.limit ?? 6;
     const wait = 1500 - (Date.now() - lastAt);
     if (wait > 0) await sleep(wait + rand(0, 600));
@@ -363,6 +408,13 @@ export const browserSearch = (
 
 /** Opens a page and returns its readable text ("" if it cannot be read). */
 export const browserReadPage = (url: string, options?: { maxChars?: number; signal?: AbortSignal }): Promise<string> =>
+  viaLily(
+    () => (isPublicWebAddress(url) ? lilyReadPage(url, options?.maxChars ?? 900) : Promise.resolve("")),
+    (text) => text.length >= 120,
+    () => builtInReadPage(url, options)
+  );
+
+const builtInReadPage = (url: string, options?: { maxChars?: number; signal?: AbortSignal }): Promise<string> =>
   serial(async (active) => {
     if (!isPublicWebAddress(url) || /\.(pdf|zip|docx?|xlsx?|pptx?|exe|dmg)(\?|$)/i.test(url)) return "";
     await sleep(rand(300, 700));

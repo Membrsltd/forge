@@ -1349,3 +1349,5 @@ body {
 .research__trial p { margin: 0; }
 .research__hits { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.875rem; }
 .research__hits a { color: var(--color-accent-text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.research__browser { display: grid; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--color-surface-2, var(--color-surface-1)); border: 1px solid var(--color-stroke); }
+.research__browser p { margin: 0; font-size: 0.875rem; }

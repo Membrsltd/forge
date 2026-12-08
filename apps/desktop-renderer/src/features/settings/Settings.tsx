@@ -78,6 +78,14 @@ export const Settings = ({
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
   const [searchKey, setSearchKey] = useState("");
+  const [researchBrowser, setResearchBrowser] = useState<string | null>(null);
+  useEffect(() => {
+    if (section !== "ai") return;
+    void (api() as any)
+      ?.getResearchBrowser?.()
+      .then((kind: string | null) => setResearchBrowser(kind ?? null))
+      .catch(() => setResearchBrowser(null));
+  }, [section, config.researchMode]);
   const researchMode =
     config.researchMode === "off" || config.researchMode === "basic" || config.researchMode === "web"
       ? config.researchMode
@@ -730,6 +738,49 @@ export const Settings = ({
                 </label>
               ))}
             </div>
+            {researchMode === "browser" && (
+              <div className="research__browser">
+                <p>
+                  <strong>
+                    {researchBrowser === "lily"
+                      ? "Using Lily Browser."
+                      : researchBrowser === "chrome"
+                        ? "Using the Chrome, Edge or Chromium installed on this computer, without a window."
+                        : researchBrowser === "desktop"
+                          ? "Using the app’s own research browser."
+                          : "No browser was found for research, so only the free sources will be used."}
+                  </strong>{" "}
+                  {researchBrowser === "lily"
+                    ? "It is running on this computer, so the AI browses in its window where you can watch and take over."
+                    : "If Lily Browser is running on this computer, it is used instead."}
+                </p>
+                {researchBrowser === "desktop" && (
+                  <label className="consent">
+                    <input
+                      type="checkbox"
+                      checked={config.researchBrowserVisible !== false}
+                      onChange={(event) =>
+                        void run(
+                          "research-visible",
+                          () =>
+                            save(
+                              { researchBrowserVisible: event.target.checked },
+                              event.target.checked
+                                ? "The research browser will be shown while it works."
+                                : "The research browser will work out of sight."
+                            ),
+                          "That setting could not be saved. Try again."
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>Show the research browser while it works.</strong> A window opens beside the app so you
+                      can watch which pages the AI reads. It never takes over your keyboard.
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
             {researchMode !== "off" && (
               <div className="research__trial">
                 <button

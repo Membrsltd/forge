@@ -89,7 +89,9 @@ import {
   browserReadPage,
   browserSearch,
   browserSearchAvailable,
-  researchBrowserKind,
+  currentResearchBrowser,
+  lastResearchBrowser,
+  setResearchBrowserHeaded,
   showResearchBrowser,
 } from "./research-browser.js";
 import { checkForUpdate } from "./updates.js";
@@ -1853,6 +1855,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
       researchMode: effectiveResearchMode(config ?? {}),
+      researchBrowserVisible: config?.researchBrowserVisible !== false,
       searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
@@ -1951,6 +1954,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   ipcMain.handle("research:test", async (_event, query: string) => {
     const config = loadConfig();
     const mode = effectiveResearchMode(config);
+    setResearchBrowserHeaded(config.researchBrowserVisible !== false);
     const found = await researchOnline({
       queries: [String(query ?? "").slice(0, 120)],
       mode,
@@ -1960,7 +1964,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     });
     return {
       mode,
-      browser: researchBrowserKind(),
+      browser: mode === "browser" ? lastResearchBrowser() ?? (await currentResearchBrowser()) : null,
       sources: found.sources,
       problems: found.problems,
       pagesRead: found.hits.filter((hit) => hit.snippet.includes("— From the page:")).length,
@@ -1970,6 +1974,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   // Desktop app: show the research browser so a person can pass a "prove you are human" check.
   ipcMain.handle("research:open", () => showResearchBrowser());
+
+  // Which browser research will use right now: "lily", "desktop", "chrome" or null.
+  ipcMain.handle("research:browser", () => currentResearchBrowser());
 
   ipcMain.handle("app:check-update", () =>
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })
@@ -4324,6 +4331,7 @@ ${evidenceList || "No evidence"}\n`;
 
       const currentConfig = loadConfig();
       await prepareClaudeSignin(currentConfig);
+      setResearchBrowserHeaded(currentConfig.researchBrowserVisible !== false);
       if (!currentConfig.useMockAgents && !resolveLlm(currentConfig)) {
         throw new Error(
           "No AI is connected. Connect one in Settings, or switch to demo mode to see sample results."
