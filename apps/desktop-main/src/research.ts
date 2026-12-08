@@ -88,7 +88,7 @@ const searchWikipedia = async (fetchImpl: FetchLike, query: string, signal?: Abo
   return rows.map((row) => {
     const link = `https://en.wikipedia.org/?curid=${row.pageid}`;
     const title = clean(row.title, 160);
-    return { id: hitId(link, title), title: `${title} (Wikipedia)`, snippet: clean(row.snippet), url: link, score: 0.5 };
+    return { id: hitId(link, title), title: `${title} (Wikipedia)`, snippet: clean(row.snippet), url: link, score: 50 };
   });
 };
 
@@ -105,7 +105,7 @@ const searchCrossref = async (fetchImpl: FetchLike, query: string, signal?: Abor
       const link = row.DOI ? `https://doi.org/${row.DOI}` : "";
       const abstract = clean(row.abstract, 260);
       const snippet = [abstract, [journal, year].filter(Boolean).join(", ")].filter(Boolean).join(" — ");
-      return { id: hitId(link, title), title, snippet: snippet || "Published research.", url: link || undefined, score: 0.4 };
+      return { id: hitId(link, title), title, snippet: snippet || "Published research.", url: link || undefined, score: 40 };
     })
     // Crossref matches loosely; keep papers whose title shares at least two words with the search.
     .filter((hit) => hit.title && words(hit.title).filter((word) => wanted.includes(word)).length >= Math.min(2, wanted.length))
@@ -136,7 +136,7 @@ const searchTavily = async (
       title: clean(row.title, 200) || row.url,
       snippet: clean(row.content),
       url: row.url,
-      score: typeof row.score === "number" ? Math.max(0.5, Math.min(1, row.score)) : 0.7,
+      score: typeof row.score === "number" ? Math.round(Math.max(0.5, Math.min(1, row.score)) * 100) : 70,
     }));
 };
 
@@ -156,6 +156,10 @@ export const researchOnline = async (input: {
   signal?: AbortSignal;
   /** The built-in research browser, when running in the desktop app. */
   browserSearch?: (query: string) => Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }>;
+  /** Opens a found page and returns its readable text, to give the AI more than a one-line snippet. */
+  readPage?: (url: string) => Promise<string>;
+  /** Skip the free reference sources (used for follow-up searches). */
+  webOnly?: boolean;
 }): Promise<ResearchResult> => {
   const queries = tidyQueries(input.queries);
   if (input.mode === "off" || queries.length === 0) return { hits: [], sources: [], problems: [] };
@@ -183,12 +187,14 @@ export const researchOnline = async (input: {
         });
       }
     } else {
-      extraProblems.push("Built-in web search only works in the desktop app, so only the free sources were used.");
+      extraProblems.push("Built-in web search needs the desktop app, or Chrome, Edge or Chromium installed, so only the free sources were used.");
     }
   }
-  jobs.push({ source: "Wikipedia", run: searchWikipedia(fetchImpl, queries[0], input.signal) });
-  for (const query of queries.slice(0, 2)) {
-    jobs.push({ source: "Published research", run: searchCrossref(fetchImpl, query, input.signal) });
+  if (!input.webOnly) {
+    jobs.push({ source: "Wikipedia", run: searchWikipedia(fetchImpl, queries[0], input.signal) });
+    for (const query of queries.slice(0, 2)) {
+      jobs.push({ source: "Published research", run: searchCrossref(fetchImpl, query, input.signal) });
+    }
   }
 
   const settled = await Promise.allSettled(jobs.map((job) => job.run));
@@ -196,6 +202,7 @@ export const researchOnline = async (input: {
   const sources = new Set<string>();
   const problems = new Set<string>(extraProblems);
   const seen = new Set<string>();
+  const webIds = new Set<string>();
   settled.forEach((outcome, index) => {
     const source = jobs[index].source;
     if (outcome.status === "rejected") {
@@ -203,6 +210,7 @@ export const researchOnline = async (input: {
       return;
     }
     if (outcome.value.length > 0) sources.add(source);
+    if (source === "Web search") outcome.value.forEach((hit) => webIds.add(hit.id));
     for (const hit of outcome.value) {
       const byUrl = (hit.url ?? "").toLowerCase();
       const byTitle = hit.title.toLowerCase();
@@ -213,5 +221,19 @@ export const researchOnline = async (input: {
     }
   });
   hits.sort((a, b) => b.score - a.score);
-  return { hits: hits.slice(0, MAX_HITS), sources: [...sources], problems: [...problems] };
+  const top = hits.slice(0, MAX_HITS);
+  // Open the most promising web pages and read them, one at a time.
+  if (input.readPage) {
+    let read = 0;
+    for (const hit of top) {
+      if (read >= 4 || input.signal?.aborted) break;
+      if (!hit.url || !webIds.has(hit.id)) continue;
+      const page = await input.readPage(hit.url).catch(() => "");
+      if (page.length >= 120) {
+        hit.snippet = `${hit.snippet} — From the page: ${page}`.slice(0, 1300);
+        read += 1;
+      }
+    }
+  }
+  return { hits: top, sources: [...sources], problems: [...problems] };
 };

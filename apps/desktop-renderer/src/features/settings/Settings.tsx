@@ -85,6 +85,8 @@ export const Settings = ({
   const [trial, setTrial] = useState<{
     sources: string[];
     problems: string[];
+    pagesRead?: number;
+    browser?: string | null;
     hits: { title: string; url?: string; snippet: string }[];
   } | null>(null);
   const [codex, setCodex] = useState<CodexStatus | null>(null);
@@ -703,7 +705,7 @@ export const Settings = ({
                   [
                     "browser",
                     "Built-in web search",
-                    "Adds live web results for products and competitors using the app’s own research browser (DuckDuckGo and Bing). No account or key. Desktop app only.",
+                    "Searches the web and reads the most relevant pages using the app’s own research browser. No account or key.",
                   ],
                   ["web", "Web search with a key", "Live web results through Tavily, a search service for AI. Needs your own Tavily key."],
                 ] as const
@@ -755,11 +757,25 @@ export const Settings = ({
                     <p>
                       <strong>
                         {trial.hits.length > 0
-                          ? `Found ${trial.hits.length} results from ${trial.sources.join(", ")}.`
+                          ? `Found ${trial.hits.length} results from ${trial.sources.join(", ")}${
+                              trial.pagesRead ? `, and read ${trial.pagesRead} of the pages` : ""
+                            }.`
                           : "Nothing came back."}
                       </strong>{" "}
                       {trial.problems.join(" ")}
                     </p>
+                    {trial.browser === "desktop" && trial.problems.some((problem) => /blocked/.test(problem)) && (
+                      <p>
+                        <button
+                          type="button"
+                          className="link-button"
+                          onClick={() => void (api() as any)?.openResearchBrowser?.()}
+                        >
+                          Open the research browser
+                        </button>{" "}
+                        If a search engine asks you to prove you are human, do it once there, then try again.
+                      </p>
+                    )}
                     <ul className="research__hits">
                       {trial.hits.slice(0, 5).map((hit) => (
                         <li key={hit.url ?? hit.title}>

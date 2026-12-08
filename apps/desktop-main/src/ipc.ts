@@ -28,6 +28,7 @@ import {
   listEvidenceSnapshots,
   listJobs,
   listProjects,
+  failInterruptedJobs,
   listProjectMedia,
   listReportMedia,
   listExportBundles,
@@ -84,12 +85,24 @@ import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 import { researchOnline } from "./research.js";
-import { browserSearch, browserSearchAvailable } from "./research-browser.js";
+import {
+  browserReadPage,
+  browserSearch,
+  browserSearchAvailable,
+  researchBrowserKind,
+  showResearchBrowser,
+} from "./research-browser.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 
 export const registerIpcHandlers = (db: Database.Database) => {
+  // Nothing can be running yet, so anything still marked as running was cut off last time.
+  try {
+    failInterruptedJobs(db);
+  } catch {
+    // Older databases without the jobs table: nothing to tidy.
+  }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
   const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
     BrowserWindow.getAllWindows().forEach((window) => {
@@ -1946,15 +1959,20 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       mode,
       searchApiKey: config.searchApiKey,
       browserSearch: browserSearchAvailable() ? (q) => browserSearch(q) : undefined,
+      readPage: mode === "browser" && browserSearchAvailable() ? (url) => browserReadPage(url) : undefined,
     });
     return {
       mode,
-      desktop: browserSearchAvailable(),
+      browser: researchBrowserKind(),
       sources: found.sources,
       problems: found.problems,
+      pagesRead: found.hits.filter((hit) => hit.snippet.includes("— From the page:")).length,
       hits: found.hits.slice(0, 8).map((hit) => ({ title: hit.title, url: hit.url, snippet: hit.snippet })),
     };
   });
+
+  // Desktop app: show the research browser so a person can pass a "prove you are human" check.
+  ipcMain.handle("research:open", () => showResearchBrowser());
 
   ipcMain.handle("app:check-update", () =>
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })

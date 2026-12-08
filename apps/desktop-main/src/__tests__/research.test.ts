@@ -1,5 +1,5 @@
 import { researchOnline, tidyQueries } from "../research.js";
-import { isRelevant } from "../research-browser.js";
+import { extractPageText, isRelevant, parseSearchHtml, unwrapUrl } from "../research-parse.js";
 
 const respond = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
 
@@ -84,14 +84,16 @@ describe("online research", () => {
       browserSearch: async (query) => {
         asked.push(query);
         return {
-          hits: [{ id: "1", title: "Sensor shop", snippet: "Buy", url: "https://shop.example/x", score: 0.95 }],
+          hits: [{ id: "1", title: "Sensor shop", snippet: "Buy", url: "https://shop.example/x", score: 95 }],
           engines: ["DuckDuckGo"],
           blocked: [],
         };
       },
+      readPage: async (url) => (url.includes("shop.example") ? "This cap flashes red when pressure is low, fits Schrader valves, and is sold in pairs for motorcycles and bicycles with a replaceable battery." : ""),
     });
     expect(asked).toEqual(["bicycle tyre pressure sensor"]);
     expect(withBrowser.hits[0].title).toBe("Sensor shop");
+    expect(withBrowser.hits[0].snippet).toBe("Buy — From the page: This cap flashes red when pressure is low, fits Schrader valves, and is sold in pairs for motorcycles and bicycles with a replaceable battery.");
     expect(withBrowser.sources).toContain("Web search");
 
     const blocked = await researchOnline({
@@ -114,6 +116,43 @@ describe("online research", () => {
     expect(isRelevant(query, "Ultra-low-power MEMS pressure sensors for coin-cell devices")).toBe(true);
     expect(isRelevant("valve cap tyre pressure monitor", "About Us - Valve Corporation")).toBe(false);
     expect(isRelevant("valve cap tyre pressure monitor", "Bike It Pressure Alert Valve Cap")).toBe(true);
+  });
+
+  it("reads results off a results page without relying on its layout", () => {
+    const page = `<html><body><nav><a href="https://duckduckgo.com/settings">Settings</a></nav>
+      <article><a href="https://shop.example/cap">shop.example › cap</a>
+        <h2><a href="https://shop.example/cap"><span>Pressure Alert Valve Cap for bikes</span></a></h2>
+        <div>Valve caps that monitor tyre pressure and show a red ring when it drops.</div></article>
+      <article><h2><a href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fmaker.example%2Ftpms">Bike tyre pressure monitor kit</a></h2>
+        <div>A valve mounted monitor &amp; sensor kit.</div></article>
+      <article><h2><a href="https://music.example/low">Flo Rida - Low (Official Video)</a></h2><div>Music video.</div></article>
+      <script>var x = '<a href="https://evil.example">valve cap tyre pressure monitor</a>'</script>
+      </body></html>`;
+    const parsed = parseSearchHtml(page, "valve cap tyre pressure monitor for bikes");
+    expect(parsed.challenge).toBe(false);
+    expect(parsed.results.map((row) => row.url)).toEqual(["https://shop.example/cap", "https://maker.example/tpms"]);
+    expect(parsed.results[0].title).toBe("Pressure Alert Valve Cap for bikes");
+    expect(parsed.results[0].snippet).toContain("red ring");
+    expect(parsed.results[1].snippet).toContain("monitor & sensor kit");
+  });
+
+  it("recognises a prove-you-are-human page and unwraps redirect links", () => {
+    expect(parseSearchHtml("<html><body><form id='challenge-form'>Select all squares</form></body></html>", "x y").challenge).toBe(true);
+    expect(unwrapUrl("https://www.bing.com/ck/a?u=a1aHR0cHM6Ly9leGFtcGxlLmNvbS9h&ntb=1")).toBe("https://example.com/a");
+    expect(unwrapUrl("javascript:alert(1)")).toBe("javascript:alert(1)");
+  });
+
+  it("extracts readable article text and drops menus and scripts", () => {
+    const sentence = "A tyre pressure monitoring system reports the air pressure inside each tyre to the rider in real time.";
+    const page = `<html><body><nav><p>${"Home Shop Basket Account Help Contact ".repeat(3)}</p></nav>
+      <main><h1>TPMS</h1><p>${sentence}</p><p>${sentence}</p><p>Accept all cookies to continue using this website and its features today.</p>
+      <p>Direct systems use a sensor on each valve; indirect systems infer pressure from wheel speed sensors instead.</p>
+      <script>ignore("me")</script></main><footer><p>${"Copyright terms sitemap careers ".repeat(4)}</p></footer></body></html>`;
+    const text = extractPageText(page, 600);
+    expect(text.startsWith(sentence)).toBe(true);
+    expect(text.split(sentence).length).toBe(2);
+    expect(text).toContain("Direct systems use a sensor");
+    expect(text).not.toMatch(/Basket|cookies|Copyright|ignore/);
   });
 
   it("tidies search phrases", () => {

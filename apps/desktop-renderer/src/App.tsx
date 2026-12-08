@@ -173,6 +173,29 @@ export const App = () => {
     }
   }, []);
 
+  // After a reload, find analyses that are still running so they are shown as running, not as drafts.
+  const restoredRuns = useRef(false);
+  useEffect(() => {
+    if (restoredRuns.current || projects.length === 0) return;
+    restoredRuns.current = true;
+    const api = window.feasibility as any;
+    if (!api?.getLatestJob) return;
+    void Promise.all(
+      projects.slice(0, 40).map(async (project) => {
+        try {
+          const job = await api.getLatestJob(project.id);
+          return job && (job.status === "running" || job.status === "queued") ? ([project.id, job.id] as const) : null;
+        } catch {
+          return null;
+        }
+      })
+    ).then((found) => {
+      const running = found.filter((entry): entry is readonly [string, string] => entry !== null);
+      if (running.length === 0) return;
+      setActiveRuns((prev) => ({ ...Object.fromEntries(running), ...prev }));
+    });
+  }, [projects]);
+
   const [setupFirstRun, setSetupFirstRun] = useState(false);
   useEffect(() => {
     void reloadLicense();

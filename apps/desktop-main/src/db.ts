@@ -936,6 +936,37 @@ export const completeJob = (
   return { ...job, status, endedAt: now };
 };
 
+/**
+ * Called once when the app starts, before anything can be running: any analysis
+ * still marked as running was cut off when the app last closed. Returns how many.
+ */
+export const failInterruptedJobs = (db: Database.Database): number => {
+  const rows = db
+    .prepare("SELECT id, logs_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
+    .all() as { id: string; logs_json: string | null }[];
+  const now = new Date().toISOString();
+  for (const row of rows) {
+    let logs: unknown[] = [];
+    try {
+      logs = JSON.parse(row.logs_json ?? "[]");
+    } catch {
+      logs = [];
+    }
+    logs.push({
+      timestamp: now,
+      stage: "pipeline",
+      status: "failed",
+      message: "The app was closed while this analysis was running. Run it again to finish.",
+    });
+    db.prepare("UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ? WHERE id = ?").run(
+      now,
+      JSON.stringify(logs),
+      row.id
+    );
+  }
+  return rows.length;
+};
+
 export const getLatestJob = (
   db: Database.Database,
   projectId: string

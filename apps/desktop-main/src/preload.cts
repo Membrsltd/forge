@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld("feasibility", {
   removeLicense: () => invokeWithPlainError("license:remove"),
   checkForUpdate: () => ipcRenderer.invoke("app:check-update"),
   testResearch: (query: string) => ipcRenderer.invoke("research:test", query),
+  openResearchBrowser: () => ipcRenderer.invoke("research:open"),
   getConfig: () => ipcRenderer.invoke("config:get"),
   saveConfig: (config: {
     llmProvider?: "meridian" | "anthropic" | "openai" | "codex" | "omniroute";

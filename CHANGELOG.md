@@ -14,7 +14,8 @@ First public, source-available release.
 ### Added
 
 - Guided setup on first launch, and from Settings → AI connection. It scans this computer for AI that is already set up (a ChatGPT sign-in, Ollama, LM Studio, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`), lets you pick one or add another, and sends one test message before saving. A failed test saves nothing and never switches to another AI. You can skip it or start in demo mode.
-- Built-in research browser (desktop app): live web search with no account or key. The app opens search results in a hidden browser window of its own, reads them, and discards anything that does not match the search. Settings has a "Try a search" button that shows what the analysis will see. The approach comes from the Lily Browser project.
+- Built-in research browser: live web search with no account or key. It searches, opens the most relevant pages and reads them, and lets the AI run one follow-up round of searches for whatever is still missing. Results that do not match the search are discarded, several search engines are tried in turn, and the reader does not depend on any one site's page layout. Works in the desktop app (a hidden window of its own) and in the browser version (a windowless copy of Chrome, Edge or Chromium already installed). Settings has a "Try a search" button, and a way to open the research browser if a search engine asks for a human check. The approach comes from the Lily Browser project.
+- Text collected from the web is marked as untrusted reference material in every AI prompt, so a web page cannot give the analysis instructions.
 - Online research (off by default, Settings → AI connection). "Free sources" looks up Wikipedia and published research with no account; "Web search with a key" adds live web results with your own Tavily key. The AI writes up to three short search phrases; the full idea text is never sent to a search service. Results feed the originality check and are counted on the result page.
 - Claude sign-in: use the Claude plan you already pay for, through Claude Code and the Meridian helper on your computer. Guided setup detects it, starts the helper for you and tests it; the helper is started automatically before each analysis and stopped when the app closes.
 - "Another AI server" accepts any OpenAI-compatible address with an optional API key (for example OpenRouter). The key is stored with the other keys and is dropped if the address changes.
@@ -62,6 +63,7 @@ First public, source-available release.
 - The report labelled the originality score as "higher = more concern" when higher means more original.
 - Typing a comma in the idea description no longer splits it into separate constraints.
 - The browser version no longer depends on a hard-coded install path.
+- An analysis that was still running disappeared from view after a page reload and showed as a draft. Running analyses are now restored, and one cut off by closing the app is marked as stopped instead of running forever.
 - The browser version's live progress stream was rejected by its own same-origin check, so progress relied on polling.
 - `npm run dist` now explains that it needs Node.js 22.12 or newer instead of failing with a module error, and can start its tools on Windows.
 

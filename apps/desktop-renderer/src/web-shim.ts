@@ -184,6 +184,7 @@ const installed = (() => {
     removeLicense: () => invoke("license:remove"),
     checkForUpdate: () => invoke("app:check-update"),
     testResearch: (query: string) => invoke("research:test", query),
+    openResearchBrowser: () => invoke("research:open"),
 
     // Settings
     getProjectSettings: (projectId: string) => invoke("settings:get", projectId),
