@@ -676,12 +676,12 @@ export const ProjectDetails = ({
   const scoreBreakdown = report
     ? [
         {
-          label: "Technical",
+          label: "Buildable",
           value: report.payload.scorecard.technicalPlausibility,
         },
-        { label: "Novelty", value: report.payload.scorecard.noveltyRisk },
-        { label: "Complexity", value: report.payload.scorecard.complexity },
-        { label: "Cost", value: report.payload.scorecard.costRealism },
+        { label: "Original", value: report.payload.scorecard.noveltyRisk },
+        { label: "Simple to build", value: report.payload.scorecard.complexity },
+        { label: "Cost realistic", value: report.payload.scorecard.costRealism },
       ]
     : [];
   const gaugeValue = verdictScore ?? 0;
@@ -1144,10 +1144,10 @@ export const ProjectDetails = ({
     "Run analysis to generate next steps.";
   const readinessLabel =
     readinessTone === "ready"
-      ? "Launch-ready"
+      ? "All steps done"
       : readinessTone === "steady"
-        ? "On track"
-        : "Needs attention";
+        ? "Most steps done"
+        : "Steps remaining";
 
   useEffect(() => {
     setName(project.name);
@@ -3974,7 +3974,7 @@ export const ProjectDetails = ({
         </div>
         <div className="details__build-mode-grid">
           <div className="details__build-card">
-            <span className="details__label">Readiness score</span>
+            <span className="details__label">Workshop progress</span>
             <div className="details__readiness">
               <div className={`details__readiness-score is-${readinessTone}`}>
                 {readinessScore}
