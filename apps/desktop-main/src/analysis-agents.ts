@@ -1,4 +1,5 @@
 import { researchOnline, tidyQueries } from "./research.js";
+import { browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { createPatentSearchClient } from "./integrations/patentSearch.js";
 import type { DraftRecord, ParsedIdeaInput } from "./db.js";
@@ -349,7 +350,13 @@ ${parsedIdea.summary}`,
         return { hits: [], message: "Patent API not configured. Skipping evidence." };
       }
       const queries = await researchQueries(parsedIdea);
-      const found = await researchOnline({ queries, mode, searchApiKey: config.searchApiKey, signal });
+      const found = await researchOnline({
+        queries,
+        mode,
+        searchApiKey: config.searchApiKey,
+        signal,
+        browserSearch: browserSearchAvailable() ? (q) => browserSearch(q, { signal }) : undefined,
+      });
       if (found.hits.length > 0 && cache?.set) {
         cache.set(query, found.hits);
       }

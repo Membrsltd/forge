@@ -183,6 +183,7 @@ const installed = (() => {
     activateLicense: (key: string) => invoke("license:activate", key),
     removeLicense: () => invoke("license:remove"),
     checkForUpdate: () => invoke("app:check-update"),
+    testResearch: (query: string) => invoke("research:test", query),
 
     // Settings
     getProjectSettings: (projectId: string) => invoke("settings:get", projectId),

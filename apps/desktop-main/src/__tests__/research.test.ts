@@ -1,4 +1,5 @@
 import { researchOnline, tidyQueries } from "../research.js";
+import { isRelevant } from "../research-browser.js";
 
 const respond = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
 
@@ -72,6 +73,47 @@ describe("online research", () => {
     });
     expect(result.problems).toEqual(["Web search rejected the search key."]);
     expect(result.hits.length).toBe(2);
+  });
+
+  it("browser mode uses the built-in browser, and says so when it is not available", async () => {
+    const asked: string[] = [];
+    const withBrowser = await researchOnline({
+      queries: ["bicycle tyre pressure sensor"],
+      mode: "browser",
+      fetchImpl: fakeFetch([]),
+      browserSearch: async (query) => {
+        asked.push(query);
+        return {
+          hits: [{ id: "1", title: "Sensor shop", snippet: "Buy", url: "https://shop.example/x", score: 0.95 }],
+          engines: ["DuckDuckGo"],
+          blocked: [],
+        };
+      },
+    });
+    expect(asked).toEqual(["bicycle tyre pressure sensor"]);
+    expect(withBrowser.hits[0].title).toBe("Sensor shop");
+    expect(withBrowser.sources).toContain("Web search");
+
+    const blocked = await researchOnline({
+      queries: ["bicycle tyre pressure sensor"],
+      mode: "browser",
+      fetchImpl: fakeFetch([]),
+      browserSearch: async () => ({ hits: [], engines: [], blocked: ["DuckDuckGo", "Bing"] }),
+    });
+    expect(blocked.problems).toEqual(["Web search was blocked by the search engines this time."]);
+    expect(blocked.hits.length).toBe(2);
+
+    const noDesktop = await researchOnline({ queries: ["bicycle tyre pressure sensor"], mode: "browser", fetchImpl: fakeFetch([]) });
+    expect(noDesktop.problems[0]).toMatch(/desktop app/);
+    expect(noDesktop.hits.length).toBe(2);
+  });
+
+  it("rejects search results that ignore most of the query", () => {
+    const query = "low power MEMS pressure sensor coin cell";
+    expect(isRelevant(query, "Flo Rida - Low (feat. T-Pain) [Official Video] - YouTube")).toBe(false);
+    expect(isRelevant(query, "Ultra-low-power MEMS pressure sensors for coin-cell devices")).toBe(true);
+    expect(isRelevant("valve cap tyre pressure monitor", "About Us - Valve Corporation")).toBe(false);
+    expect(isRelevant("valve cap tyre pressure monitor", "Bike It Pressure Alert Valve Cap")).toBe(true);
   });
 
   it("tidies search phrases", () => {

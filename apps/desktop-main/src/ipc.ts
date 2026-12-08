@@ -83,6 +83,8 @@ import { checkExternalSimulation } from "./integrations/simulationExternal.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { researchOnline } from "./research.js";
+import { browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
@@ -1838,7 +1840,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
       researchMode:
-        config?.researchMode === "basic" || config?.researchMode === "web" ? config.researchMode : "off",
+        config?.researchMode === "basic" || config?.researchMode === "browser" || config?.researchMode === "web"
+          ? config.researchMode
+          : "off",
       searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
@@ -1932,6 +1936,25 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       return {};
     }
   };
+
+  // Settings → "Try a search": run one search with the saved research setting and report what came back.
+  ipcMain.handle("research:test", async (_event, query: string) => {
+    const config = loadConfig();
+    const mode = config.researchMode ?? "off";
+    const found = await researchOnline({
+      queries: [String(query ?? "").slice(0, 120)],
+      mode,
+      searchApiKey: config.searchApiKey,
+      browserSearch: browserSearchAvailable() ? (q) => browserSearch(q) : undefined,
+    });
+    return {
+      mode,
+      desktop: browserSearchAvailable(),
+      sources: found.sources,
+      problems: found.problems,
+      hits: found.hits.slice(0, 8).map((hit) => ({ title: hit.title, url: hit.url, snippet: hit.snippet })),
+    };
+  });
 
   ipcMain.handle("app:check-update", () =>
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })

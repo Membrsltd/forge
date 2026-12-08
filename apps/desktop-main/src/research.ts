@@ -3,11 +3,12 @@
 //
 // Only short search phrases leave the computer, never the full idea text.
 // "basic" uses free public sources with no account (Wikipedia, Crossref).
+// "browser" adds web search through the app's own built-in research browser (desktop app only).
 // "web" adds a general web search through Tavily with the person's own key.
 
 import crypto from "node:crypto";
 
-export type ResearchMode = "off" | "basic" | "web";
+export type ResearchMode = "off" | "basic" | "browser" | "web";
 
 export type ResearchHit = {
   id: string;
@@ -142,6 +143,7 @@ const searchTavily = async (
 const explainFailure = (source: string, error: unknown) => {
   const text = error instanceof Error ? error.message : String(error);
   if (/401|403/.test(text)) return `${source} rejected the search key.`;
+  if (/blocked/.test(text)) return `${source} was blocked by the search engines this time.`;
   if (/429|432|433/.test(text)) return `${source} says the search allowance has run out.`;
   return `${source} could not be reached.`;
 };
@@ -152,6 +154,8 @@ export const researchOnline = async (input: {
   searchApiKey?: string;
   fetchImpl?: FetchLike;
   signal?: AbortSignal;
+  /** The built-in research browser, when running in the desktop app. */
+  browserSearch?: (query: string) => Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }>;
 }): Promise<ResearchResult> => {
   const queries = tidyQueries(input.queries);
   if (input.mode === "off" || queries.length === 0) return { hits: [], sources: [], problems: [] };
@@ -162,6 +166,26 @@ export const researchOnline = async (input: {
   if (input.mode === "web" && key) {
     for (const query of queries) jobs.push({ source: "Web search", run: searchTavily(fetchImpl, query, key, input.signal) });
   }
+  const extraProblems: string[] = [];
+  if (input.mode === "browser") {
+    if (input.browserSearch) {
+      const search = input.browserSearch;
+      // The browser queues these itself and runs them one at a time.
+      for (const query of queries) {
+        jobs.push({
+          source: "Web search",
+          run: search(query).then((found) => {
+            if (found.hits.length === 0 && found.blocked.length > 0) {
+              throw new Error("blocked");
+            }
+            return found.hits;
+          }),
+        });
+      }
+    } else {
+      extraProblems.push("Built-in web search only works in the desktop app, so only the free sources were used.");
+    }
+  }
   jobs.push({ source: "Wikipedia", run: searchWikipedia(fetchImpl, queries[0], input.signal) });
   for (const query of queries.slice(0, 2)) {
     jobs.push({ source: "Published research", run: searchCrossref(fetchImpl, query, input.signal) });
@@ -170,7 +194,7 @@ export const researchOnline = async (input: {
   const settled = await Promise.allSettled(jobs.map((job) => job.run));
   const hits: ResearchHit[] = [];
   const sources = new Set<string>();
-  const problems = new Set<string>();
+  const problems = new Set<string>(extraProblems);
   const seen = new Set<string>();
   settled.forEach((outcome, index) => {
     const source = jobs[index].source;

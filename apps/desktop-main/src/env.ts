@@ -27,7 +27,7 @@ export type AppConfig = {
   /** Ask GitHub once per launch whether a newer version exists. Default on. */
   checkForUpdates?: boolean;
   /** Online research: "off", "basic" (free public sources) or "web" (adds web search with searchApiKey). */
-  researchMode?: "off" | "basic" | "web";
+  researchMode?: "off" | "basic" | "browser" | "web";
   /** The person's own Tavily key, for "web" research. */
   searchApiKey?: string;
   autoExportFormat?: "zip" | "folder";

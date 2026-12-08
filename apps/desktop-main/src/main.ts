@@ -1,3 +1,4 @@
+import { disposeResearchBrowser } from "./research-browser.js";
 import { disposeClaudeGateway } from "./integrations/claude-signin.js";
 import { app, BrowserWindow, Menu, nativeTheme, protocol, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
@@ -247,4 +248,5 @@ app.on("window-all-closed", () => {
 app.on("before-quit", () => {
   void disposeCodexAppServer();
   disposeClaudeGateway();
+  disposeResearchBrowser();
 });

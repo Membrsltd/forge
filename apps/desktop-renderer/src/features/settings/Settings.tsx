@@ -78,7 +78,15 @@ export const Settings = ({
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
   const [searchKey, setSearchKey] = useState("");
-  const researchMode = config.researchMode === "basic" || config.researchMode === "web" ? config.researchMode : "off";
+  const researchMode =
+    config.researchMode === "basic" || config.researchMode === "browser" || config.researchMode === "web"
+      ? config.researchMode
+      : "off";
+  const [trial, setTrial] = useState<{
+    sources: string[];
+    problems: string[];
+    hits: { title: string; url?: string; snippet: string }[];
+  } | null>(null);
   const [codex, setCodex] = useState<CodexStatus | null>(null);
   const [codexChecking, setCodexChecking] = useState(false);
   const [loginPending, setLoginPending] = useState(false);
@@ -692,7 +700,12 @@ export const Settings = ({
                 [
                   ["off", "Off", "Nothing is looked up. The AI relies on its own knowledge."],
                   ["basic", "Free sources", "Wikipedia and published research (Crossref). No account needed."],
-                  ["web", "Full web search", "Adds live web results for products and competitors. Needs your own Tavily key."],
+                  [
+                    "browser",
+                    "Built-in web search",
+                    "Adds live web results for products and competitors using the app’s own research browser (DuckDuckGo and Bing). No account or key. Desktop app only.",
+                  ],
+                  ["web", "Web search with a key", "Live web results through Tavily, a search service for AI. Needs your own Tavily key."],
                 ] as const
               ).map(([value, label, detail]) => (
                 <label key={value} className={`setup-option ${researchMode === value ? "is-selected" : ""}`}>
@@ -715,6 +728,55 @@ export const Settings = ({
                 </label>
               ))}
             </div>
+            {researchMode !== "off" && (
+              <div className="research__trial">
+                <button
+                  type="button"
+                  className="btn btn--secondary"
+                  disabled={busy === "trial"}
+                  onClick={() =>
+                    void run(
+                      "trial",
+                      async () => {
+                        setTrial(null);
+                        const result = await (api() as any)?.testResearch?.("bicycle tyre pressure sensor");
+                        if (!result) throw new Error("The test search is not available in this build.");
+                        setTrial(result);
+                      },
+                      "The test search could not be run."
+                    )
+                  }
+                >
+                  {busy === "trial" ? "Searching…" : "Try a search"}
+                </button>
+                <span className="field__hint">Searches for “bicycle tyre pressure sensor” to show what the analysis will see.</span>
+                {trial && (
+                  <div role="status">
+                    <p>
+                      <strong>
+                        {trial.hits.length > 0
+                          ? `Found ${trial.hits.length} results from ${trial.sources.join(", ")}.`
+                          : "Nothing came back."}
+                      </strong>{" "}
+                      {trial.problems.join(" ")}
+                    </p>
+                    <ul className="research__hits">
+                      {trial.hits.slice(0, 5).map((hit) => (
+                        <li key={hit.url ?? hit.title}>
+                          {hit.url ? (
+                            <a href={hit.url} target="_blank" rel="noreferrer">
+                              {hit.title}
+                            </a>
+                          ) : (
+                            hit.title
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
             {researchMode === "web" && (
               <form
                 className="research__key"

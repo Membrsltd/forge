@@ -1345,3 +1345,7 @@ body {
 .research__options { display: grid; gap: 10px; }
 .research__key { display: grid; gap: 10px; justify-items: start; max-width: 460px; }
 .research__key .field { width: 100%; }
+.research__trial { display: grid; gap: 8px; justify-items: start; }
+.research__trial p { margin: 0; }
+.research__hits { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.875rem; }
+.research__hits a { color: var(--color-accent-text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
