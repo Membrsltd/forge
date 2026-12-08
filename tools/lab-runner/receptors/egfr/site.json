@@ -1,0 +1,29 @@
+{
+  "key": "egfr",
+  "uniprot": "P00533",
+  "pdb": "1M17",
+  "label": "Epidermal growth factor receptor kinase (EGFR)",
+  "description": "A protein kinase that drives several cancers. Target of erlotinib, gefitinib, osimertinib and other targeted cancer therapies.",
+  "disease_hints": [
+    "cancer",
+    "oncology",
+    "tumor",
+    "tumour",
+    "lung cancer",
+    "kinase",
+    "egfr"
+  ],
+  "box_center": [
+    22.01,
+    0.25,
+    52.79
+  ],
+  "box_size": [
+    23.7,
+    22,
+    22
+  ],
+  "reference_ligand": "erlotinib",
+  "reference_ligand_smiles": "COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+  "license_note": "Receptor derived from PDB entry 1M17 (public domain)."
+}

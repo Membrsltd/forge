@@ -15,7 +15,7 @@ const pipelineStages = [
   { id: "technical", label: "Checking whether it can be built", detail: "Physics, components and manufacturing limits" },
   { id: "novelty", label: "Comparing against existing work", detail: "How different your idea is from what we found" },
   { id: "modelling", label: "Running numerical tests", detail: "Thousands of calculated trials against your targets, plus real compound data" },
-  { id: "realworld", label: "Real-world simulations", detail: "Molecular docking, measured bioactivity, clinical trials, known biology" },
+  { id: "realworld", label: "Real-world simulations", detail: "Molecular docking, circuit simulation, physics/units check, real databases" },
   { id: "scoring", label: "Scoring the idea", detail: "Feasibility, complexity, cost and assumptions" },
   { id: "review", label: "Critical review", detail: "A sceptical reviewer attacks the result; an adjudicator rules" },
   { id: "prototype", label: "Planning a first prototype", detail: "Steps, parts and what to test first" },

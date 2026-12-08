@@ -483,17 +483,23 @@ export const ProjectResult = ({
           </section>
         )}
 
-        {labs && (labs.compounds.length > 0 || labs.clinicalTrials || labs.diseaseTargets) && (
+        {labs && (
           <section className="card" aria-labelledby="labs-title">
             <h2 id="labs-title">Real-world simulations</h2>
             <p className="tests__intro">
-              Actual tools and public databases, not AI opinion:
+              Domain: <strong>{labs.domain ?? "general"}</strong>. Actual tools and public databases, not AI opinion:
               {labs.ran.docking && " AutoDock Vina molecular docking,"}
               {labs.ran.cheminfo && " RDKit cheminformatics,"}
-              {labs.ran.bioactivity && " ChEMBL measured bioactivity,"}
+              {labs.ran.bioactivity && " ChEMBL bioactivity,"}
+              {labs.ran.fda && " openFDA,"}
+              {labs.ran.protein && " UniProt,"}
+              {labs.ran.circuit && " Modified Nodal Analysis circuit solver,"}
+              {labs.ran.physics && " SymPy physics checks,"}
               {labs.ran.trials && " ClinicalTrials.gov,"}
-              {labs.ran.targets && " Open Targets disease–target evidence."}
+              {labs.ran.targets && " Open Targets,"}
+              {labs.ran.papers && " CrossRef/arXiv papers."}
             </p>
+
             {labs.compounds.map((compound: any) => (
               <div key={compound.name} style={{ marginBottom: 18 }}>
                 <h3 className="review__sub">{compound.name}</h3>
@@ -511,7 +517,7 @@ export const ProjectResult = ({
                         Five poses: {dock.poses.map((p: number) => p.toFixed(2)).join(", ")} kcal/mol. Vina took {dock.seconds.toFixed(1)} s at exhaustiveness {dock.exhaustiveness}.
                         {dock.referenceAffinity !== undefined && (
                           <>
-                            {" "}The known reference ligand {dock.referenceName} docks at {dock.referenceAffinity} kcal/mol —{" "}
+                            {" "}Reference ligand {dock.referenceName}: {dock.referenceAffinity} kcal/mol —{" "}
                             {refGap !== null && refGap > 1
                               ? `this compound binds ~${refGap.toFixed(1)} kcal/mol weaker, roughly ${Math.round(Math.pow(10, refGap / 1.4))}× lower potency if the model were a perfect predictor.`
                               : "comparable or stronger."}
@@ -524,8 +530,7 @@ export const ProjectResult = ({
                 {compound.cheminfo && (
                   <div className="tests__intro" style={{ marginTop: 6 }}>
                     <strong>RDKit cheminformatics:</strong> QED {compound.cheminfo.qedDrugLikeness}, logP {compound.cheminfo.logP},
-                    MW {compound.cheminfo.molecularWeight}, PSA {compound.cheminfo.polarSurfaceArea} Å²,
-                    rotatable bonds {compound.cheminfo.rotatableBonds}.
+                    MW {compound.cheminfo.molecularWeight}, PSA {compound.cheminfo.polarSurfaceArea} Å², rotatable bonds {compound.cheminfo.rotatableBonds}.
                     Predicted log BB {compound.cheminfo.predictedLogBb}
                     {" — "}{compound.cheminfo.likelyCrossesBloodBrainBarrier ? "likely crosses the blood–brain barrier." : "unlikely to cross the blood–brain barrier."}
                     {compound.cheminfo.structuralAlerts.length > 0 && (
@@ -543,17 +548,12 @@ export const ProjectResult = ({
                 {compound.chembl && (
                   <div className="tests__intro" style={{ marginTop: 6 }}>
                     <strong>
-                      <a href={compound.chembl.url} target="_blank" rel="noreferrer">
-                        ChEMBL {compound.chembl.chemblId}
-                      </a>
-                    </strong>
-                    {" "}— {compound.chembl.activityCount} measured bioactivities.
+                      <a href={compound.chembl.url} target="_blank" rel="noreferrer">ChEMBL {compound.chembl.chemblId}</a>
+                    </strong>{" "}— {compound.chembl.activityCount} measured bioactivities.
                     {compound.chembl.topTargets.length > 0 && (
                       <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
                         {compound.chembl.topTargets.slice(0, 5).map((target: any, index: number) => (
-                          <li key={index}>
-                            {target.target} · {target.measurement} = {target.value} {target.units}
-                          </li>
+                          <li key={index}>{target.target} · {target.measurement} = {target.value} {target.units}</li>
                         ))}
                       </ul>
                     )}
@@ -561,8 +561,92 @@ export const ProjectResult = ({
                 )}
               </div>
             ))}
+
+            {labs.circuits && labs.circuits.length > 0 && labs.circuits.map((circuit: any, i: number) => (
+              <div key={i} style={{ marginTop: 14 }}>
+                <h3 className="review__sub">DC circuit simulation</h3>
+                <p className="tests__intro">{circuit.description}</p>
+                <table style={{ width: "100%", marginTop: 8, borderCollapse: "collapse", fontSize: "0.9rem" }}>
+                  <thead>
+                    <tr><th scope="col" style={{ textAlign: "left" }}>Node</th><th scope="col" style={{ textAlign: "right" }}>Voltage (V)</th></tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(circuit.nodeVoltages).map(([node, v]: [string, any]) => (
+                      <tr key={node}>
+                        <th scope="row" style={{ textAlign: "left", fontWeight: 400 }}>{node}</th>
+                        <td style={{ textAlign: "right" }}>{Number(v).toFixed(4)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="tests__fine" style={{ marginTop: 8 }}>
+                  Total resistor power dissipation: <strong>{(circuit.totalResistorPowerW * 1000).toFixed(3)} mW</strong>.
+                </p>
+              </div>
+            ))}
+
+            {labs.physicsChecks && labs.physicsChecks.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Physics / unit checks</h3>
+                <ul className="overlap-list">
+                  {labs.physicsChecks.map((check: any, i: number) => {
+                    const tone = check.error ? "overlap-high" : check.withinTolerance ? "go" : check.dimensionsMatch === false ? "overlap-high" : "overlap-medium";
+                    const label = check.error ? "Error" : check.withinTolerance ? "Matches" : check.dimensionsMatch === false ? "Dimensions wrong" : `Off by ${check.ratioActualOverTarget}×`;
+                    return (
+                      <li key={i}>
+                        <span className={`badge badge--${tone}`}>{label}</span>
+                        <strong>{check.claim}</strong>
+                        <p>
+                          {check.formula && <>Formula: <code>{check.formula}</code>. </>}
+                          {check.siValue && <>SI result: <code>{check.siValue}</code>. </>}
+                          {check.target && <>Target: <code>{check.target}</code>. </>}
+                          {check.error && <>Error: {check.error}</>}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {labs.fda && labs.fda.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">openFDA</h3>
+                {labs.fda.map((fda: any, i: number) => (
+                  <div key={i} className="tests__intro">
+                    <strong>{fda.brandName || fda.genericName || "Unknown"}</strong>
+                    {fda.indications && <p><strong>Approved indications:</strong> {fda.indications.slice(0, 500)}{fda.indications.length > 500 ? "…" : ""}</p>}
+                    {fda.warnings && <p><strong>Warnings:</strong> {fda.warnings.slice(0, 400)}{fda.warnings.length > 400 ? "…" : ""}</p>}
+                    {fda.totalAdverseReports !== undefined && (
+                      <p>
+                        <strong>{fda.totalAdverseReports.toLocaleString("en-GB")}</strong> adverse-event reports on FAERS.
+                        {fda.topReactions && fda.topReactions.length > 0 && (
+                          <> Top reactions: {fda.topReactions.slice(0, 5).map((r: any) => `${r.term} (${r.count.toLocaleString("en-GB")})`).join(", ")}.</>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {labs.proteins && labs.proteins.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">UniProt protein data</h3>
+                <ul className="overlap-list">
+                  {labs.proteins.map((protein: any) => (
+                    <li key={protein.accession}>
+                      <span className="badge badge--go">{protein.id}</span>
+                      <strong><a href={protein.url} target="_blank" rel="noreferrer">{protein.accession}</a></strong>
+                      <p>{protein.name}{protein.length ? ` · ${protein.length} residues` : ""}{protein.organism ? ` · ${protein.organism}` : ""}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {labs.clinicalTrials && (
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginTop: 14 }}>
                 <h3 className="review__sub">ClinicalTrials.gov</h3>
                 <p className="tests__intro">
                   <strong>{labs.clinicalTrials.totalCount}</strong> studies found for{" "}
@@ -573,25 +657,19 @@ export const ProjectResult = ({
                   {labs.clinicalTrials.trials.slice(0, 5).map((trial: any) => (
                     <li key={trial.nctId}>
                       <span className="badge badge--go">{trial.phase}</span>
-                      <strong>
-                        <a href={trial.url} target="_blank" rel="noreferrer">{trial.title}</a>
-                      </strong>
-                      <p>
-                        {trial.nctId} · {trial.status}
-                        {trial.conditions.length > 0 && ` · ${trial.conditions.join(", ")}`}
-                      </p>
+                      <strong><a href={trial.url} target="_blank" rel="noreferrer">{trial.title}</a></strong>
+                      <p>{trial.nctId} · {trial.status}{trial.conditions.length > 0 && ` · ${trial.conditions.join(", ")}`}</p>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
+
             {labs.diseaseTargets && (
-              <div>
+              <div style={{ marginTop: 14 }}>
                 <h3 className="review__sub">Open Targets — known biology</h3>
                 <p className="tests__intro">
-                  Human genetics and biology link <strong>{labs.diseaseTargets.targetCount}</strong> proteins to{" "}
-                  <em>{labs.diseaseTargets.diseaseName}</em>. The highest-evidence targets:
-                  {" "}
+                  Human genetics and biology link <strong>{labs.diseaseTargets.targetCount}</strong> proteins to <em>{labs.diseaseTargets.diseaseName}</em>. The highest-evidence targets:{" "}
                   <a href={labs.diseaseTargets.url} target="_blank" rel="noreferrer">Open full list</a>
                 </p>
                 <ul className="overlap-list">
@@ -605,6 +683,27 @@ export const ProjectResult = ({
                 </ul>
               </div>
             )}
+
+            {labs.papers && labs.papers.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Scholarly papers</h3>
+                <ul className="overlap-list">
+                  {labs.papers.map((paper: any, i: number) => (
+                    <li key={i}>
+                      <span className="badge badge--go">{paper.source === "arxiv" ? "arXiv" : "CrossRef"}</span>
+                      <strong>{paper.url ? <a href={paper.url} target="_blank" rel="noreferrer">{paper.title}</a> : paper.title}</strong>
+                      <p>
+                        {paper.authors.slice(0, 3).join(", ")}
+                        {paper.year ? ` · ${paper.year}` : ""}
+                        {paper.venue ? ` · ${paper.venue}` : ""}
+                        {paper.citationCount !== undefined ? ` · cited ${paper.citationCount}×` : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {labs.skipped && labs.skipped.length > 0 && (
               <details className="tests__model" style={{ marginTop: 14 }}>
                 <summary>What did not run</summary>

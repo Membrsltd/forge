@@ -114,7 +114,21 @@ const LabPacksCard = () => {
                 {caps.canDock ? `AutoDock Vina ${caps.vina}` : "AutoDock Vina not installed"}
               </span>
               <strong>Molecular docking</strong>
-              <p>Actual binding energy against bundled receptor targets (COX-2 and others), with a reference ligand as baseline.</p>
+              <p>Actual binding energy against bundled receptor targets (COX-2, SARS-CoV-2 Mpro, acetylcholinesterase, EGFR, MAO-B), with a reference ligand as baseline.</p>
+            </li>
+            <li>
+              <span className={`badge badge--${caps.canCircuit ? "go" : "overlap-high"}`}>
+                {caps.canCircuit ? `NumPy ${caps.numpy}` : "NumPy not installed"}
+              </span>
+              <strong>Circuit simulation (DC, Modified Nodal Analysis)</strong>
+              <p>The AI writes a small SPICE-style netlist; the app actually solves it and reports node voltages, currents and power.</p>
+            </li>
+            <li>
+              <span className={`badge badge--${caps.canPhysics ? "go" : "overlap-high"}`}>
+                {caps.canPhysics ? `SymPy ${caps.sympy}` : "SymPy not installed"}
+              </span>
+              <strong>Physics / units (SymPy + scipy.constants)</strong>
+              <p>Verifies the AI's physical claims by substituting units and constants into the formula and reducing to SI. Catches dimensional mistakes.</p>
             </li>
             <li>
               <span className="badge badge--go">Always on</span>

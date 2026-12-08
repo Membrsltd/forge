@@ -1,0 +1,26 @@
+{
+  "key": "maob",
+  "uniprot": "P27338",
+  "pdb": "2V5Z",
+  "label": "Monoamine oxidase B (MAO-B)",
+  "description": "An enzyme that breaks down dopamine. Inhibiting it increases dopamine and is used in Parkinson's disease (selegiline, rasagiline, safinamide).",
+  "disease_hints": [
+    "parkinson",
+    "dopamine",
+    "neurodegeneration",
+    "movement disorder"
+  ],
+  "box_center": [
+    51.89,
+    156.45,
+    28.56
+  ],
+  "box_size": [
+    22,
+    22,
+    22
+  ],
+  "reference_ligand": "safinamide",
+  "reference_ligand_smiles": "CC(NC(C)Cc1ccc(OCc2cccc(F)c2)cc1)C(N)=O",
+  "license_note": "Receptor derived from PDB entry 2V5Z (public domain)."
+}

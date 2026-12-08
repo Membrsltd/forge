@@ -18,11 +18,17 @@ export type LabCapabilities = {
   rdkit?: string;
   openbabel?: string;
   vina?: string;
+  sympy?: string;
+  scipy?: string;
+  numpy?: string;
   rdkitError?: string;
   vinaError?: string;
   openbabelError?: string;
+  sympyError?: string;
   canCheminfo: boolean;
   canDock: boolean;
+  canCircuit: boolean;
+  canPhysics: boolean;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -173,6 +179,8 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       python,
       canCheminfo: false,
       canDock: false,
+      canCircuit: false,
+      canPhysics: false,
       installHint: "The lab runner files are missing from this build. Reinstall FeasibilityAI.",
     };
   }
@@ -184,11 +192,17 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       rdkit: reply.rdkit as string | undefined,
       openbabel: reply.openbabel as string | undefined,
       vina: reply.vina as string | undefined,
+      sympy: reply.sympy as string | undefined,
+      scipy: reply.scipy as string | undefined,
+      numpy: reply.numpy as string | undefined,
       rdkitError: reply.rdkit_error as string | undefined,
       openbabelError: reply.openbabel_error as string | undefined,
       vinaError: reply.vina_error as string | undefined,
+      sympyError: reply.sympy_error as string | undefined,
       canCheminfo: reply.can_cheminfo === true,
       canDock: reply.can_dock === true,
+      canCircuit: reply.can_circuit === true,
+      canPhysics: reply.can_physics === true,
     };
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
@@ -197,6 +211,8 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       python,
       canCheminfo: false,
       canDock: false,
+      canCircuit: false,
+      canPhysics: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -303,5 +319,93 @@ export const runDock = async (
           bestAffinity: Number(reference.best_affinity_kcal_per_mol),
         }
       : undefined,
+  };
+};
+
+
+// -------- Circuit simulation (Modified Nodal Analysis)
+
+export type CircuitComponent = {
+  kind: "R" | "V" | "I" | "C" | "L" | "OA";
+  name: string;
+  nodes: string[];
+  value: number;
+};
+
+export type CircuitResult = {
+  nodeVoltages: Record<string, number>;
+  elements: { name: string; kind: string; nodes: string[]; vDrop?: number; current?: number; power?: number }[];
+  totalResistorPowerW: number;
+  size: number;
+};
+
+export const runCircuit = async (
+  components: CircuitComponent[],
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<CircuitResult> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(python, runner.runner, { command: "circuit", args: { components } }, options?.signal, 30_000)) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const elements = (reply.elements as Record<string, unknown>[]).map((element) => ({
+    name: String(element.name),
+    kind: String(element.kind),
+    nodes: (element.nodes as string[]) ?? [],
+    vDrop: element.v_drop === undefined ? undefined : Number(element.v_drop),
+    current: element.current === undefined ? undefined : Number(element.current),
+    power: element.power === undefined ? undefined : Number(element.power),
+  }));
+  return {
+    nodeVoltages: reply.node_voltages as Record<string, number>,
+    elements,
+    totalResistorPowerW: Number(reply.total_resistor_power_W ?? 0),
+    size: Number(reply.size ?? 0),
+  };
+};
+
+// -------- Physics / units check (SymPy + scipy.constants)
+
+export type PhysicsCheckArgs = {
+  formula: string;
+  substitutions?: Record<string, string>;
+  target?: string;
+  tolerancePct?: number;
+};
+
+export type PhysicsCheckResult = {
+  formula: string;
+  siValue?: string;
+  dimensions?: string;
+  targetSi?: string;
+  targetDimensions?: string;
+  dimensionsMatch?: boolean;
+  ratioActualOverTarget?: number;
+  withinTolerance?: boolean;
+  error?: string;
+};
+
+export const runPhysicsCheck = async (
+  args: PhysicsCheckArgs,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<PhysicsCheckResult> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const payload: Record<string, unknown> = {
+    command: "physics_check",
+    args: { formula: args.formula, substitutions: args.substitutions ?? {}, target: args.target, tolerance_pct: args.tolerancePct ?? 5 },
+  };
+  const reply = (await runPython(python, runner.runner, payload, options?.signal, 60_000)) as Record<string, unknown>;
+  return {
+    formula: String(reply.formula ?? args.formula),
+    siValue: reply.si_value as string | undefined,
+    dimensions: reply.dimensions as string | undefined,
+    targetSi: reply.target_si as string | undefined,
+    targetDimensions: reply.target_dimensions as string | undefined,
+    dimensionsMatch: reply.dimensions_match as boolean | undefined,
+    ratioActualOverTarget: reply.ratio_actual_over_target == null ? undefined : Number(reply.ratio_actual_over_target),
+    withinTolerance: reply.within_tolerance as boolean | undefined,
+    error: reply.error as string | undefined,
   };
 };

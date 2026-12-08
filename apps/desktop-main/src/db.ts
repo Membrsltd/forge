@@ -406,15 +406,87 @@ export type LabDiseaseTargets = {
   topTargets: { symbol: string; name: string; score: number }[];
 };
 
+export type LabCircuitSim = {
+  title?: string;
+  nodeVoltages: Record<string, number>;
+  elements: { name: string; kind: string; nodes: string[]; vDrop?: number; current?: number; power?: number }[];
+  totalResistorPowerW: number;
+  /** AI's description of what the circuit does. */
+  description?: string;
+};
+
+export type LabPhysicsCheck = {
+  claim: string;
+  formula: string;
+  substitutions: Record<string, string>;
+  target?: string;
+  siValue?: string;
+  dimensions?: string;
+  targetDimensions?: string;
+  dimensionsMatch?: boolean;
+  ratioActualOverTarget?: number;
+  withinTolerance?: boolean;
+  error?: string;
+};
+
+export type LabFdaInfo = {
+  brandName?: string;
+  genericName?: string;
+  indications?: string;
+  warnings?: string;
+  contraindications?: string;
+  totalAdverseReports?: number;
+  topReactions?: { term: string; count: number }[];
+  url: string;
+};
+
+export type LabProteinInfo = {
+  accession: string;
+  id: string;
+  name: string;
+  geneSymbol?: string;
+  organism?: string;
+  length?: number;
+  url: string;
+};
+
+export type LabScholarPaper = {
+  title: string;
+  authors: string[];
+  year?: number;
+  venue?: string;
+  url: string;
+  citationCount?: number;
+  source: "crossref" | "arxiv";
+};
+
 export type LabResults = {
   disease?: string;
+  /** The domain the AI assigned the idea to; drives which labs fire. */
+  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "general";
   /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
-  ran: { bioactivity: boolean; trials: boolean; targets: boolean; cheminfo: boolean; docking: boolean };
+  ran: {
+    bioactivity: boolean;
+    trials: boolean;
+    targets: boolean;
+    cheminfo: boolean;
+    docking: boolean;
+    circuit: boolean;
+    physics: boolean;
+    fda: boolean;
+    protein: boolean;
+    papers: boolean;
+  };
   /** Human-readable reason a step did not run, if it did not. */
   skipped?: string[];
   compounds: LabCompound[];
   clinicalTrials?: LabClinicalTrials;
   diseaseTargets?: LabDiseaseTargets;
+  fda?: LabFdaInfo[];
+  proteins?: LabProteinInfo[];
+  circuits?: LabCircuitSim[];
+  physicsChecks?: LabPhysicsCheck[];
+  papers?: LabScholarPaper[];
 };
 
 export type CriticalReview = {

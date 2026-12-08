@@ -1,0 +1,27 @@
+{
+  "key": "ache",
+  "uniprot": "P22303",
+  "pdb": "4EY7",
+  "label": "Acetylcholinesterase (AChE)",
+  "description": "The enzyme Alzheimer's cholinesterase-inhibitor drugs (donepezil, rivastigmine, galantamine) bind to. Raises acetylcholine in the brain.",
+  "disease_hints": [
+    "alzheimer",
+    "dementia",
+    "acetylcholine",
+    "memory",
+    "cognitive"
+  ],
+  "box_center": [
+    -14.11,
+    -43.83,
+    27.67
+  ],
+  "box_size": [
+    22,
+    22,
+    22
+  ],
+  "reference_ligand": "donepezil",
+  "reference_ligand_smiles": "O=C1c2cc(OC)c(OC)cc2CC1CC1CCN(Cc2ccccc2)CC1",
+  "license_note": "Receptor derived from PDB entry 4EY7 (public domain)."
+}

@@ -1,0 +1,208 @@
+"""Real physics/engineering calculations using SymPy's unit system.
+
+The AI writes a formula with named units; this file evaluates it to SI base
+units, compares against a target, and reports whether the dimensions match and
+whether the numerical result is within tolerance. Deterministic, using SymPy
++ scipy.constants.
+"""
+
+from typing import Any, Dict
+import re
+import math
+import sympy
+from sympy.physics import units as U
+from sympy.physics.units import convert_to
+from sympy.physics.units.systems.si import SI
+import scipy.constants as sc
+
+
+# Allowlist of unit symbols.
+UNIT_MAP: Dict[str, Any] = {
+    # Length
+    "m": U.meter, "km": U.kilo * U.meter, "cm": U.centi * U.meter, "mm": U.milli * U.meter,
+    "um": U.micro * U.meter, "nm": U.nano * U.meter, "ft": U.foot, "in": U.inch, "mile": U.mile,
+    # Mass
+    "kg": U.kilogram, "g": U.gram, "mg": U.milli * U.gram, "ug": U.micro * U.gram, "ng": U.nano * U.gram,
+    "ton": sympy.Rational(1000) * U.kilogram, "tonne": sympy.Rational(1000) * U.kilogram,
+    # Time
+    "s": U.second, "ms": U.milli * U.second, "us": U.micro * U.second, "ns": U.nano * U.second,
+    "minute": U.minute, "hr": U.hour, "day": U.day, "year": U.year,
+    # Current / charge
+    "A": U.ampere, "mA": U.milli * U.ampere, "uA": U.micro * U.ampere, "Coul": U.coulomb,
+    # Temperature
+    "K": U.kelvin,
+    # Amount
+    "mol": U.mole, "mmol": U.milli * U.mole,
+    # Force / pressure
+    "N": U.newton, "Pa": U.pascal, "kPa": U.kilo * U.pascal, "MPa": U.mega * U.pascal,
+    "GPa": U.giga * U.pascal, "bar": U.bar, "atm": U.atmosphere,
+    # Energy
+    "J": U.joule, "kJ": U.kilo * U.joule, "MJ": U.mega * U.joule,
+    "cal": sympy.Rational("4.184") * U.joule, "kcal": sympy.Rational("4184") * U.joule,
+    "eV": U.electronvolt, "kWh": U.kilo * U.watt * U.hour, "Wh": U.watt * U.hour,
+    "BTU": sympy.Rational("1055.056") * U.joule,
+    # Power
+    "W": U.watt, "kW": U.kilo * U.watt, "MW": U.mega * U.watt, "GW": U.giga * U.watt,
+    # Voltage
+    "V_volts": U.volt, "mV": U.milli * U.volt, "kV": U.kilo * U.volt,
+    # Frequency
+    "Hz": U.hertz, "kHz": U.kilo * U.hertz, "MHz": U.mega * U.hertz, "GHz": U.giga * U.hertz,
+    # Resistance / capacitance / inductance / magnetic
+    "Ohm": U.ohm, "kOhm": U.kilo * U.ohm, "MOhm": U.mega * U.ohm,
+    "Farad": U.farad, "uF": U.micro * U.farad, "nF": U.nano * U.farad, "pF": U.pico * U.farad,
+    "Henry": U.henry, "mH": U.milli * U.henry, "uH": U.micro * U.henry,
+    "Tesla": U.tesla, "Wb": U.weber,
+    # Angle
+    "rad": U.radian, "deg": U.degree,
+    # Volume
+    "L": U.liter, "mL": U.milli * U.liter, "uL": U.micro * U.liter,
+    # Molarity
+    "Molar": U.mole / U.liter, "mM": U.milli * U.mole / U.liter,
+    "uM": U.micro * U.mole / U.liter, "nM": U.nano * U.mole / U.liter,
+}
+
+CONSTANTS: Dict[str, Any] = {
+    # Each constant has a CONST_ prefix so it cannot clash with the user's own symbols.
+    "CONST_c": sc.c * U.meter / U.second,
+    "CONST_g": sympy.Rational("9.80665") * U.meter / U.second ** 2,
+    "CONST_G": sc.G * U.meter ** 3 / U.kilogram / U.second ** 2,
+    "CONST_h": sc.h * U.joule * U.second,
+    "CONST_hbar": sc.hbar * U.joule * U.second,
+    "CONST_kB": sc.k * U.joule / U.kelvin,
+    "CONST_NA": sc.N_A / U.mole,
+    "CONST_R": sc.R * U.joule / (U.mole * U.kelvin),
+    "CONST_e": sc.e * U.coulomb,
+    "CONST_epsilon0": sc.epsilon_0 * U.farad / U.meter,
+    "CONST_mu0": sc.mu_0 * U.henry / U.meter,
+    "CONST_me": sc.m_e * U.kilogram,
+    "CONST_mp": sc.m_p * U.kilogram,
+    "CONST_sigmaSB": sc.Stefan_Boltzmann * U.watt / U.meter ** 2 / U.kelvin ** 4,
+    "CONST_F": sc.physical_constants["Faraday constant"][0] * U.coulomb / U.mole,
+}
+
+# The names the AI writes in a formula → the key in CONSTANTS.
+CONSTANT_ALIASES = {
+    "c_light": "CONST_c", "c": "CONST_c",
+    "g_earth": "CONST_g",
+    "G_grav": "CONST_G",
+    "h_planck": "CONST_h",
+    "hbar": "CONST_hbar",
+    "k_B": "CONST_kB",
+    "N_A": "CONST_NA",
+    "R_gas": "CONST_R",
+    "q_e": "CONST_e",
+    "epsilon_0": "CONST_epsilon0",
+    "mu_0": "CONST_mu0",
+    "m_e": "CONST_me",
+    "m_p": "CONST_mp",
+    "sigma_SB": "CONST_sigmaSB",
+    "F_faraday": "CONST_F",
+}
+
+ALLOWED_FUNCS = {"sqrt": sympy.sqrt, "exp": sympy.exp, "log": sympy.log, "sin": sympy.sin, "cos": sympy.cos, "tan": sympy.tan, "pi": sympy.pi}
+
+
+def _eval_expression(expression: str, extra_symbols: Dict[str, Any] = None) -> Any:
+    """Parse a formula with units, constants, symbols and math functions. Nothing is eval'd by Python."""
+    if not isinstance(expression, str) or len(expression) > 500:
+        raise ValueError("expression must be a string, under 500 chars")
+    extra_symbols = extra_symbols or {}
+    # Order matters: constants are replaced first (so c_light wins over c as a unit if the AI wrote c_light).
+    scope: Dict[str, Any] = dict(ALLOWED_FUNCS)
+    scope.update(extra_symbols)
+    # After user substitutions and constants, unit names are plugged in.
+    for alias, key in CONSTANT_ALIASES.items():
+        scope.setdefault(alias, CONSTANTS[key])
+    for name, unit in UNIT_MAP.items():
+        scope.setdefault(name, unit)
+    # Lex + check tokens
+    allowed = set(scope.keys())
+    tokens = re.findall(r"[A-Za-z_][A-Za-z_0-9]*|\d+\.?\d*(?:[eE][+-]?\d+)?|\*\*|[+\-*/^(),.]|\s+", expression.replace("^", "**"))
+    rebuilt = "".join(tokens)
+    if rebuilt.replace(" ", "") != expression.replace("^", "**").replace(" ", ""):
+        raise ValueError(f"Unexpected characters in expression: {expression!r}")
+    for token in tokens:
+        if token.strip() and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", token) and token not in allowed:
+            raise ValueError(f"Unknown symbol {token!r}. Known units: {', '.join(sorted(UNIT_MAP))}.")
+    return eval(rebuilt, {"__builtins__": {}}, scope)
+
+
+def _to_si(quantity: Any) -> Any:
+    try:
+        return convert_to(quantity, [U.meter, U.kilogram, U.second, U.ampere, U.kelvin, U.mole, U.candela]).simplify()
+    except Exception:
+        return quantity
+
+
+def _dimensions(quantity: Any) -> Any:
+    try:
+        return SI._collect_factor_and_dimension(quantity)[1]
+    except Exception:
+        return None
+
+
+def _magnitude_ratio(formula_quantity: Any, target_quantity: Any) -> float:
+    """Dimensionless magnitude = formula / target reduced to a float. Returns NaN if it cannot be collapsed."""
+    try:
+        si_bases = [U.meter, U.kilogram, U.second, U.ampere, U.kelvin, U.mole, U.candela]
+        f = convert_to(formula_quantity, si_bases)
+        t = convert_to(target_quantity, si_bases)
+        ratio = sympy.nsimplify(sympy.simplify(f / t), rational=False)
+        return float(ratio)
+    except Exception:
+        return float("nan")
+
+
+def check(args: Dict[str, Any]) -> Dict[str, Any]:
+    formula = args.get("formula")
+    subs = args.get("substitutions") or {}
+    target = args.get("target")
+    tolerance_pct = float(args.get("tolerance_pct") or 5)
+
+    if not isinstance(formula, str) or not formula.strip():
+        return {"error": "formula is required"}
+    # Each substitution is a user symbol with a quantity (e.g. {"h": "10 * m"}).
+    sub_quantities: Dict[str, Any] = {}
+    for name, value in subs.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", str(name)):
+            return {"error": f"substitution name {name!r} is invalid"}
+        try:
+            sub_quantities[str(name)] = _eval_expression(str(value))
+        except Exception as e:
+            return {"error": f"substitution {name}={value!r} is invalid: {e}"}
+
+    try:
+        formula_quantity = _eval_expression(formula, extra_symbols=sub_quantities)
+    except Exception as e:
+        return {"error": f"Could not parse formula: {e}"}
+
+    result: Dict[str, Any] = {"formula": formula}
+    si_value = _to_si(formula_quantity)
+    result["si_value"] = str(si_value)
+    dim = _dimensions(formula_quantity)
+    result["dimensions"] = str(dim) if dim is not None else None
+
+    if target is not None:
+        try:
+            target_quantity = _eval_expression(str(target))
+        except Exception as e:
+            result["target_error"] = str(e)
+            return result
+        result["target_si"] = str(_to_si(target_quantity))
+        target_dim = _dimensions(target_quantity)
+        result["target_dimensions"] = str(target_dim) if target_dim is not None else None
+        dims_match = None
+        if dim is not None and target_dim is not None:
+            try:
+                dims_match = bool(sympy.simplify(sympy.sympify(str(dim)) - sympy.sympify(str(target_dim))) == 0)
+            except Exception:
+                dims_match = None
+        result["dimensions_match"] = dims_match
+        ratio = _magnitude_ratio(formula_quantity, target_quantity)
+        if math.isnan(ratio):
+            result["ratio_actual_over_target"] = None
+            result["within_tolerance"] = False
+        else:
+            result["ratio_actual_over_target"] = round(ratio, 6)
+            result["within_tolerance"] = abs(ratio - 1) * 100 <= tolerance_pct
+    return result

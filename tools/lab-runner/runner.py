@@ -44,8 +44,17 @@ def probe():
         info["vina"] = vina.__version__
     except Exception as e:
         info["vina_error"] = str(e)
+    try:
+        import sympy, scipy, numpy
+        info["sympy"] = sympy.__version__
+        info["scipy"] = scipy.__version__
+        info["numpy"] = numpy.__version__
+    except Exception as e:
+        info["sympy_error"] = str(e)
     info["can_cheminfo"] = "rdkit" in info
     info["can_dock"] = all(k in info for k in ("rdkit", "openbabel", "vina"))
+    info["can_circuit"] = "numpy" in info
+    info["can_physics"] = all(k in info for k in ("sympy", "scipy"))
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -216,7 +225,20 @@ def dock(args):
         "reference": reference,
     }
 
-COMMANDS = {"probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock}
+def _circuit(args):
+    from circuit import solve_dc, CircuitError
+    try:
+        return solve_dc(args.get("components"))
+    except CircuitError as e:
+        return {"error": str(e)}
+
+def _physics(args):
+    import os as _os; _os.environ.setdefault("MPLBACKEND", "Agg")
+    from physics_check import check
+    return check(args)
+
+COMMANDS = {"probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
+            "circuit": _circuit, "physics_check": _physics}
 
 def main():
     try:
