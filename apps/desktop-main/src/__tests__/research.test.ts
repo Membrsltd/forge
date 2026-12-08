@@ -1,5 +1,4 @@
 import { effectiveResearchMode, researchOnline, tidyQueries } from "../research.js";
-import { findLilyKey } from "../research-lily.js";
 import { extractPageText, isRelevant, parseSearchHtml, unwrapUrl } from "../research-parse.js";
 
 const respond = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
@@ -161,17 +160,6 @@ describe("online research", () => {
     expect(effectiveResearchMode({ researchMode: "off" })).toBe("off");
     expect(effectiveResearchMode({ researchMode: "basic" })).toBe("basic");
     expect(effectiveResearchMode({ researchMode: "nonsense" })).toBe("browser");
-  });
-
-  it("finds Lily Browser's key from the environment and ignores malformed ones", () => {
-    expect(findLilyKey({ LILY_BROWSER_KEY: "  abcdef0123456789abcdef  " } as NodeJS.ProcessEnv)).toBe("abcdef0123456789abcdef");
-    const fs = require("node:fs");
-    const os = require("node:os");
-    const path = require("node:path");
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lily-"));
-    const good = path.join(dir, "good.txt");
-    fs.writeFileSync(good, "0123456789abcdef0123456789abcdef\n");
-    expect(findLilyKey({ LILY_BROWSER_KEY_FILE: good } as NodeJS.ProcessEnv)).toBe("0123456789abcdef0123456789abcdef");
   });
 
   it("tidies search phrases", () => {

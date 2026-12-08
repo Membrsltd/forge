@@ -742,17 +742,14 @@ export const Settings = ({
               <div className="research__browser">
                 <p>
                   <strong>
-                    {researchBrowser === "lily"
-                      ? "Using Lily Browser."
-                      : researchBrowser === "chrome"
-                        ? "Using the Chrome, Edge or Chromium installed on this computer, without a window."
-                        : researchBrowser === "desktop"
-                          ? "Using the app’s own research browser."
-                          : "No browser was found for research, so only the free sources will be used."}
+                    {researchBrowser === "chrome"
+                      ? "Using the Chrome, Edge or Chromium installed on this computer, without a window."
+                      : researchBrowser === "desktop"
+                        ? "FeasibilityAI has its own research browser built in."
+                        : "No browser was found for research, so only the free sources will be used."}
                   </strong>{" "}
-                  {researchBrowser === "lily"
-                    ? "It is running on this computer, so the AI browses in its window where you can watch and take over."
-                    : "If Lily Browser is running on this computer, it is used instead."}
+                  {researchBrowser === "desktop" &&
+                    "It is separate from every other browser on this computer, with its own profile, and is used only for research."}
                 </p>
                 {researchBrowser === "desktop" && (
                   <label className="consent">

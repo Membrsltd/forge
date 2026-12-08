@@ -89,8 +89,7 @@ import {
   browserReadPage,
   browserSearch,
   browserSearchAvailable,
-  currentResearchBrowser,
-  lastResearchBrowser,
+  researchBrowserKind,
   setResearchBrowserHeaded,
   showResearchBrowser,
 } from "./research-browser.js";
@@ -1964,7 +1963,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     });
     return {
       mode,
-      browser: mode === "browser" ? lastResearchBrowser() ?? (await currentResearchBrowser()) : null,
+      browser: researchBrowserKind(),
       sources: found.sources,
       problems: found.problems,
       pagesRead: found.hits.filter((hit) => hit.snippet.includes("— From the page:")).length,
@@ -1975,8 +1974,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   // Desktop app: show the research browser so a person can pass a "prove you are human" check.
   ipcMain.handle("research:open", () => showResearchBrowser());
 
-  // Which browser research will use right now: "lily", "desktop", "chrome" or null.
-  ipcMain.handle("research:browser", () => currentResearchBrowser());
+  // Which browser research will use: "desktop" (the app's own), "chrome" (an installed one) or null.
+  ipcMain.handle("research:browser", () => researchBrowserKind());
 
   ipcMain.handle("app:check-update", () =>
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })

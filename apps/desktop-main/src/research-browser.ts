@@ -10,15 +10,15 @@
 //
 // Either way the browser has its own separate profile, cannot download files,
 // open pop-ups or use any device permission, and runs one request at a time
-// with pauses, like a person. The idea comes from the Lily Browser project.
+// with pauses, like a person.
 
-import { BrowserWindow, app } from "electron";
+import * as electron from "electron";
+import { app } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResearchHit } from "./research.js";
-import { lilyAvailable, lilyReadPage, lilySearch } from "./research-lily.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
@@ -26,6 +26,9 @@ type PageLoader = {
   kind: "desktop" | "chrome";
   html: (url: string, options?: LoadOptions) => Promise<string>;
   dispose: () => void;
+  /** Desktop only: say in the browser's top bar what is being done. */
+  status?: (text: string, url?: string) => void;
+  idle?: (text: string) => void;
   /** Desktop only: put the window on screen so a person can pass a "prove you are human" check. */
   show?: (url: string) => Promise<void>;
   busyOnScreen?: () => boolean;
@@ -66,49 +69,116 @@ const isPublicWebAddress = (raw: string) => {
 
 // ---------------------------------------------------------------- desktop app
 
-type ResearchWindow = InstanceType<typeof BrowserWindow>;
+// The bar across the top of the research browser: what the AI is doing and which page is open.
+const BAR_HEIGHT = 56;
+const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
+  html,body{margin:0;height:100%;font:13px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;background:#11141a;color:#e8ebf0;overflow:hidden}
+  .bar{display:flex;align-items:center;gap:12px;height:100%;padding:0 14px;box-sizing:border-box}
+  .dot{flex:none;width:9px;height:9px;border-radius:50%;background:#2fb6a3}
+  .dot.busy{animation:pulse 1s ease-in-out infinite}
+  @keyframes pulse{50%{opacity:.25}}
+  .text{min-width:0;flex:1}
+  #status{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #url{color:#9aa3b2;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag{flex:none;color:#9aa3b2;font-size:12px}
+</style></head><body><div class="bar"><span id="dot" class="dot"></span>
+  <div class="text"><div id="status">Research browser ready</div><div id="url"></div></div>
+  <span class="tag">FeasibilityAI research browser</span></div></body></html>`;
 
 const createDesktopLoader = (): PageLoader => {
-  let win: ResearchWindow | null = null;
-  const getWindow = () => {
-    if (win && !win.isDestroyed()) return win;
-    win = new BrowserWindow({
+  // BaseWindow and WebContentsView exist only in the desktop app's engine.
+  const { BaseWindow, WebContentsView } = electron as any;
+  let win: any = null;
+  let bar: any = null;
+  let page: any = null;
+  // Set when a person opened the window themselves; it is then left open.
+  let pinned = false;
+
+  const layout = () => {
+    if (!win || win.isDestroyed()) return;
+    const { width, height } = win.getContentBounds();
+    bar?.setBounds({ x: 0, y: 0, width, height: BAR_HEIGHT });
+    page?.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
+  };
+
+  const setStatus = (status: string, url = "", busy = false) => {
+    if (!bar || bar.webContents.isDestroyed()) return;
+    void bar.webContents
+      .executeJavaScript(
+        `document.getElementById('status').textContent=${JSON.stringify(status)};` +
+          `document.getElementById('url').textContent=${JSON.stringify(url)};` +
+          `document.getElementById('dot').className=${JSON.stringify(busy ? "dot busy" : "dot")};`
+      )
+      .catch(() => undefined);
+  };
+
+  const getPage = () => {
+    if (win && !win.isDestroyed() && page) {
+      if (headed && !win.isVisible()) win.showInactive();
+      return page.webContents;
+    }
+    win = new BaseWindow({
       show: false,
       width: 1100,
-      height: 800,
-      title: "FeasibilityAI research browser — the AI is researching your idea",
+      height: 820,
+      minWidth: 520,
+      minHeight: 360,
+      title: "FeasibilityAI research browser",
+      backgroundColor: "#11141a",
+    });
+    // The app's own menu does not belong on this window.
+    win.removeMenu?.();
+    bar = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    page = new WebContentsView({
+      // Its own profile: nothing is shared with the app's main window or any other browser.
       webPreferences: { partition: "persist:research", sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
-    const contents = win.webContents;
+    win.contentView.addChildView(bar);
+    win.contentView.addChildView(page);
+    void bar.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(BAR_HTML)}`);
+    bar.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+    const contents = page.webContents;
     // Look like the ordinary browser engine it is, without the app's own name tokens.
     contents.setUserAgent(contents.getUserAgent().replace(/\s(?:feasibilityai|Electron)\/\S+/gi, ""));
     contents.setAudioMuted(true);
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    contents.session.on("will-download", (event) => event.preventDefault());
-    contents.on("will-navigate", (event, url) => {
+    contents.session.setPermissionRequestHandler((_contents: unknown, _permission: unknown, callback: (ok: boolean) => void) =>
+      callback(false)
+    );
+    contents.session.on("will-download", (event: { preventDefault: () => void }) => event.preventDefault());
+    contents.on("will-navigate", (event: { preventDefault: () => void }, url: string) => {
       if (!isPublicWebAddress(url)) event.preventDefault();
     });
+    layout();
+    win.on("resize", layout);
     win.on("closed", () => {
       win = null;
+      bar = null;
+      page = null;
+      pinned = false;
     });
     // A headed browser: the person can watch what the AI looks at. It never takes focus.
     if (headed) win.showInactive();
-    return win;
+    return contents;
   };
+
   return {
     kind: "desktop",
+    status: (text, url) => {
+      getPage();
+      setStatus(text, url ?? "", true);
+    },
+    idle: (text) => setStatus(text, "", false),
     html: async (url, options) => {
-      const target = getWindow();
-      await Promise.race([
-        target.loadURL(url).catch(() => undefined),
-        sleep(15_000),
-      ]);
+      const contents = getPage();
+      await Promise.race([contents.loadURL(url).catch(() => undefined), sleep(15_000)]);
       await sleep(options?.settleMs ?? 400);
       let html = "";
       for (let attempt = 0; attempt < 9; attempt += 1) {
+        if (contents.isDestroyed()) break;
         html = String(
-          await target.webContents.executeJavaScriptInIsolatedWorld(999, [
+          await contents.executeJavaScriptInIsolatedWorld(999, [
             { code: "document.documentElement ? document.documentElement.outerHTML : ''" },
           ])
         );
@@ -118,14 +188,18 @@ const createDesktopLoader = (): PageLoader => {
       return html;
     },
     show: async (url) => {
-      const target = getWindow();
-      target.show();
-      await target.loadURL(url).catch(() => undefined);
+      const contents = getPage();
+      pinned = true;
+      win.show();
+      setStatus("Opened for you. Close this window when you are done.", url);
+      await contents.loadURL(url).catch(() => undefined);
     },
-    busyOnScreen: () => Boolean(win && !win.isDestroyed() && win.isVisible()),
+    busyOnScreen: () => Boolean(pinned && win && !win.isDestroyed() && win.isVisible()),
     dispose: () => {
       if (win && !win.isDestroyed()) win.destroy();
       win = null;
+      bar = null;
+      page = null;
     },
   };
 };
@@ -277,10 +351,6 @@ export const setResearchBrowserHeaded = (value: boolean) => {
   headed = value;
 };
 
-/** Which browser did the last piece of research: "lily", "desktop" or "chrome". */
-let lastUsed: "lily" | "desktop" | "chrome" | null = null;
-export const lastResearchBrowser = () => lastUsed;
-
 let loader: PageLoader | null = null;
 let closeTimer: NodeJS.Timeout | null = null;
 let lastAt = 0;
@@ -303,9 +373,6 @@ export const researchBrowserKind = (): "desktop" | "chrome" | null =>
 
 export const browserSearchAvailable = () => researchBrowserKind() !== null;
 
-/** What research will use right now, checking for Lily Browser first. */
-export const currentResearchBrowser = async (): Promise<"lily" | "desktop" | "chrome" | null> =>
-  (await lilyAvailable()) ? "lily" : researchBrowserKind();
 
 const serial = <T>(task: (active: PageLoader) => Promise<T>): Promise<T> => {
   const run = queue.then(async () => {
@@ -329,34 +396,7 @@ export const browserSearch = (
   query: string,
   options?: { limit?: number; signal?: AbortSignal }
 ): Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }> =>
-  viaLily(
-    () => lilySearch(query, options?.limit ?? 6),
-    (found) => found.hits.length > 0,
-    () => builtInSearch(query, options)
-  );
-
-const viaLily = async <T>(lily: () => Promise<T>, good: (value: T) => boolean, fallback: () => Promise<T>): Promise<T> => {
-  // Prefer Lily Browser when it is running; fall back to the built-in browser if it is not, or finds nothing.
-  if (await lilyAvailable()) {
-    try {
-      const value = await lily();
-      if (good(value)) {
-        lastUsed = "lily";
-        return value;
-      }
-    } catch {
-      // Fall through to the built-in browser.
-    }
-  }
-  return fallback();
-};
-
-const builtInSearch = (
-  query: string,
-  options?: { limit?: number; signal?: AbortSignal }
-): Promise<{ hits: ResearchHit[]; engines: string[]; blocked: string[] }> =>
   serial(async (active) => {
-    lastUsed = active.kind;
     const limit = options?.limit ?? 6;
     const wait = 1500 - (Date.now() - lastAt);
     if (wait > 0) await sleep(wait + rand(0, 600));
@@ -367,6 +407,7 @@ const builtInSearch = (
     for (const engine of ENGINES) {
       if (options?.signal?.aborted) break;
       try {
+        active.status?.(`Searching the web for “${query}”`, engine.name);
         const html = await active.html(engine.url(query), {
           signal: options?.signal,
           ready: (page) => looksLikeChallenge(page) || parseSearchHtml(page, query).results.length > 0,
@@ -393,6 +434,9 @@ const builtInSearch = (
     }
 
     const ranked = [...merged.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+    active.idle?.(
+      ranked.length > 0 ? `Found ${ranked.length} relevant results for “${query}”` : `Nothing relevant found for “${query}”`
+    );
     return {
       hits: ranked.map((row, index) => ({
         id: crypto.createHash("sha1").update(row.url).digest("hex").slice(0, 16),
@@ -408,18 +452,13 @@ const builtInSearch = (
 
 /** Opens a page and returns its readable text ("" if it cannot be read). */
 export const browserReadPage = (url: string, options?: { maxChars?: number; signal?: AbortSignal }): Promise<string> =>
-  viaLily(
-    () => (isPublicWebAddress(url) ? lilyReadPage(url, options?.maxChars ?? 900) : Promise.resolve("")),
-    (text) => text.length >= 120,
-    () => builtInReadPage(url, options)
-  );
-
-const builtInReadPage = (url: string, options?: { maxChars?: number; signal?: AbortSignal }): Promise<string> =>
   serial(async (active) => {
     if (!isPublicWebAddress(url) || /\.(pdf|zip|docx?|xlsx?|pptx?|exe|dmg)(\?|$)/i.test(url)) return "";
     await sleep(rand(300, 700));
     try {
+      active.status?.("Reading this page", url);
       const html = await active.html(url, { settleMs: 1200, signal: options?.signal });
+      active.idle?.("Finished reading this page");
       if (looksLikeChallenge(html) && extractPageText(html, 400).length < 200) return "";
       return extractPageText(html, options?.maxChars ?? 900);
     } catch {
