@@ -1,4 +1,4 @@
-import { researchOnline, tidyQueries } from "./research.js";
+import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { createPatentSearchClient } from "./integrations/patentSearch.js";
@@ -388,7 +388,7 @@ If something important is still missing (the closest competing product by name, 
       }
     }
     if (!config.patentApiKey || !config.patentBaseUrl) {
-      const mode = config.researchMode ?? "off";
+      const mode = effectiveResearchMode(config);
       if (mode === "off") {
         return { hits: [], message: "Patent API not configured. Skipping evidence." };
       }

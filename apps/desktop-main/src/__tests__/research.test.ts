@@ -1,4 +1,4 @@
-import { researchOnline, tidyQueries } from "../research.js";
+import { effectiveResearchMode, researchOnline, tidyQueries } from "../research.js";
 import { extractPageText, isRelevant, parseSearchHtml, unwrapUrl } from "../research-parse.js";
 
 const respond = (body: unknown, ok = true, status = 200) => ({ ok, status, json: async () => body });
@@ -153,6 +153,13 @@ describe("online research", () => {
     expect(text.split(sentence).length).toBe(2);
     expect(text).toContain("Direct systems use a sensor");
     expect(text).not.toMatch(/Basket|cookies|Copyright|ignore/);
+  });
+
+  it("is on by default and respects an explicit choice", () => {
+    expect(effectiveResearchMode({})).toBe("browser");
+    expect(effectiveResearchMode({ researchMode: "off" })).toBe("off");
+    expect(effectiveResearchMode({ researchMode: "basic" })).toBe("basic");
+    expect(effectiveResearchMode({ researchMode: "nonsense" })).toBe("browser");
   });
 
   it("tidies search phrases", () => {

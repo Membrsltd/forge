@@ -10,6 +10,16 @@ import crypto from "node:crypto";
 
 export type ResearchMode = "off" | "basic" | "browser" | "web";
 
+/**
+ * Online research is on unless the person turned it off: an analysis that never
+ * looks at what already exists is the weaker default. Built-in web search is used
+ * when nothing was chosen.
+ */
+export const effectiveResearchMode = (config: { researchMode?: string }): ResearchMode =>
+  config.researchMode === "off" || config.researchMode === "basic" || config.researchMode === "web"
+    ? config.researchMode
+    : "browser";
+
 export type ResearchHit = {
   id: string;
   title: string;

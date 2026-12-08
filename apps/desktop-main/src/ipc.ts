@@ -84,7 +84,7 @@ import { checkExternalSimulation } from "./integrations/simulationExternal.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
-import { researchOnline } from "./research.js";
+import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
   browserSearch,
@@ -1852,10 +1852,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       geminiApiKey,
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
-      researchMode:
-        config?.researchMode === "basic" || config?.researchMode === "browser" || config?.researchMode === "web"
-          ? config.researchMode
-          : "off",
+      researchMode: effectiveResearchMode(config ?? {}),
       searchApiKey: normalizeText(config?.searchApiKey),
       autoExportFormat:
         config?.autoExportFormat === "folder" ? "folder" : "zip",
@@ -1953,7 +1950,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   // Settings → "Try a search": run one search with the saved research setting and report what came back.
   ipcMain.handle("research:test", async (_event, query: string) => {
     const config = loadConfig();
-    const mode = config.researchMode ?? "off";
+    const mode = effectiveResearchMode(config);
     const found = await researchOnline({
       queries: [String(query ?? "").slice(0, 120)],
       mode,

@@ -79,9 +79,9 @@ export const Settings = ({
   const [config, setConfig] = useState<ConfigShape>({});
   const [searchKey, setSearchKey] = useState("");
   const researchMode =
-    config.researchMode === "basic" || config.researchMode === "browser" || config.researchMode === "web"
+    config.researchMode === "off" || config.researchMode === "basic" || config.researchMode === "web"
       ? config.researchMode
-      : "off";
+      : "browser";
   const [trial, setTrial] = useState<{
     sources: string[];
     problems: string[];

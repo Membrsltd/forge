@@ -83,6 +83,13 @@ export const IdeaBrief = ({
   onOpenSettings,
 }: IdeaBriefProps) => {
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
+  const [researchMode, setResearchMode] = useState<string>("browser");
+  useEffect(() => {
+    void (window.feasibility as any)
+      ?.getConfig?.()
+      .then((config: { researchMode?: string }) => setResearchMode(config?.researchMode ?? "browser"))
+      .catch(() => undefined);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -414,6 +421,18 @@ export const IdeaBrief = ({
                   </>
                 )}
               </p>
+              {!isDemo && (
+                <p className="brief__using">
+                  {researchMode === "off"
+                    ? "Online research is off, so nothing is looked up · "
+                    : researchMode === "basic"
+                      ? "Looks up Wikipedia and published research · "
+                      : "Searches the web for what already exists, using short phrases, never your full idea · "}
+                  <button type="button" className="link" onClick={() => onOpenSettings("ai")}>
+                    Change
+                  </button>
+                </p>
+              )}
             </>
           )}
         </aside>
