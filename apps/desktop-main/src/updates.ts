@@ -53,7 +53,7 @@ export const checkForUpdate = async (input: {
     const response = await (input.fetchImpl ?? fetch)(
       `https://api.github.com/repos/${repo.owner}/${repo.repo}/releases/latest`,
       {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": "FeasibilityAI-update-check" },
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "Forge-update-check" },
         signal: AbortSignal.timeout(input.timeoutMs ?? 6000),
       }
     );

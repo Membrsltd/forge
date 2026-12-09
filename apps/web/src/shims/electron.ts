@@ -68,7 +68,7 @@ export const app = {
     hasSwitch: (_switch: string) => false,
   },
   setName: () => {},
-  getName: () => "FeasibilityAI",
+  getName: () => "Forge",
   getVersion: () => "0.0.1",
   getGPUInfo: async (_type: string) => ({}),
   getGPUFeatureStatus: () => ({}),

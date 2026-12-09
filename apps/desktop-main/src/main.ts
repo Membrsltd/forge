@@ -95,7 +95,7 @@ const buildMenu = () => {
     {
       role: "help",
       submenu: [
-        ...link("FeasibilityAI website", manifest.homepage),
+        ...link("Forge website", manifest.homepage),
         ...link("Report a problem", manifest.bugs?.url),
         { label: `Version ${app.getVersion()}`, enabled: false },
       ],
@@ -113,7 +113,7 @@ const createWindow = () => {
     height: 860,
     minWidth: 480,
     minHeight: 560,
-    title: "FeasibilityAI",
+    title: "Forge",
     // Match the page background so the window never flashes the wrong colour.
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#11141a" : "#f6f7f9",
     autoHideMenuBar: true,

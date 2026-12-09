@@ -38,7 +38,7 @@ export type ResearchResult = {
 
 type FetchLike = typeof fetch;
 
-const USER_AGENT = "FeasibilityAI (desktop app; research lookup)";
+const USER_AGENT = "Forge (desktop app; research lookup)";
 const MAX_HITS = 12;
 
 const clean = (value: unknown, limit = 320): string =>

@@ -11,12 +11,12 @@
 > `support@YOUR_DOMAIN`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
 
 **Effective date:** [EFFECTIVE DATE]
-**Who we are:** FeasibilityAI is provided by [LEGAL NAME OR TRADING NAME],
+**Who we are:** Forge is provided by [LEGAL NAME OR TRADING NAME],
 [BUSINESS ADDRESS] ("we", "us"). Contact: `support@YOUR_DOMAIN`.
 
 ## Summary
 
-- FeasibilityAI is a desktop application. Your projects and reports are stored
+- Forge is a desktop application. Your projects and reports are stored
   on your own computer.
 - We do not run a server that receives your ideas. We cannot see them.
 - The app has no telemetry, analytics or crash reporting.
@@ -89,7 +89,7 @@ The app makes outbound connections only as follows:
 
 If you choose Claude sign-in, the app talks only to the Meridian helper on your own computer (127.0.0.1); that helper sends your idea to Anthropic using your Claude Code sign-in. The app never reads or stores the sign-in itself.
 
-The research browser is part of FeasibilityAI. It does not connect to, read from or share anything with any other browser on your computer. In the desktop app it shows its window while it works, so you can see which pages are read; you can switch that off in Settings → AI connection.
+The research browser is part of Forge. It does not connect to, read from or share anything with any other browser on your computer. In the desktop app it shows its window while it works, so you can see which pages are read; you can switch that off in Settings → AI connection.
 
 Guided setup looks for AI that is already on your computer. It only checks this computer (the local addresses Ollama and LM Studio use, your existing ChatGPT and Claude Code sign-ins, and whether an API key is set in your environment) and contacts no outside service. Testing a connection you choose sends one short message ("Reply with the single word: ready") to that AI and nothing else.
 
@@ -98,7 +98,7 @@ Their own privacy policies and terms apply. We have no contract with them on
 your behalf and no control over how they handle your content.
 
 When you sign in with the Codex CLI, sign-in and credential storage are
-handled by that tool. FeasibilityAI reads only a summary of the account status
+handled by that tool. Forge reads only a summary of the account status
 (such as the account label and plan type) to show you that you are connected.
 
 ## Data we do receive
@@ -146,7 +146,7 @@ the transfer safeguards relied on.]
 
 ## Children
 
-FeasibilityAI is not directed at children under 16 and we do not knowingly
+Forge is not directed at children under 16 and we do not knowingly
 collect their data.
 
 ## Changes

@@ -14,13 +14,13 @@
 
 **Effective date:** [EFFECTIVE DATE]
 
-These terms apply to prebuilt copies of FeasibilityAI and to licence keys
+These terms apply to prebuilt copies of Forge and to licence keys
 bought from [LEGAL NAME OR TRADING NAME], [BUSINESS ADDRESS] ("we", "us").
 Contact: `support@YOUR_DOMAIN`.
 
-## 1. What FeasibilityAI is, and what it is not
+## 1. What Forge is, and what it is not
 
-FeasibilityAI is a desktop decision-support tool. It uses an AI model that you
+Forge is a desktop decision-support tool. It uses an AI model that you
 connect to produce a feasibility assessment of an idea.
 
 **It does not provide, and its output must not be relied on as:**
@@ -42,7 +42,7 @@ spend money, file a patent application, build, sell or certify anything.
 
 ## 2. Software licence
 
-The FeasibilityAI source code and the builds made from it are licensed under
+The Forge source code and the builds made from it are licensed under
 the Functional Source License, Version 1.1, MIT Future License (FSL-1.1-MIT),
 in the `LICENSE` file of the repository. In outline, and subject to that
 text: you may use, copy and modify the software for any purpose other than a
@@ -51,7 +51,7 @@ under the MIT licence two years after it is published. If these terms and the
 `LICENSE` file conflict about your rights in the software itself, the
 `LICENSE` file applies.
 
-FeasibilityAI is source-available. It is not "open source" as defined by the
+Forge is source-available. It is not "open source" as defined by the
 Open Source Initiative until the MIT conversion takes effect for a given
 release.
 
@@ -77,7 +77,7 @@ release.
 
 ## 4. Your AI account
 
-FeasibilityAI does not include AI usage. You connect your own AI provider
+Forge does not include AI usage. You connect your own AI provider
 account or local model. You are responsible for that provider's charges, for
 complying with its terms, and for deciding what information to send it. See
 the privacy notice for the risk of disclosing an unfiled invention.
@@ -102,7 +102,7 @@ purchases at any time.
 
 ## 7. Acceptable use
 
-Do not use FeasibilityAI to break the law, to infringe others' rights, or in
+Do not use Forge to break the law, to infringe others' rights, or in
 breach of your AI provider's usage policies. Do not resell or redistribute
 licence keys. Do not offer the software, or a substantially similar product
 built from it, as a competing commercial product or service (see the FSL).

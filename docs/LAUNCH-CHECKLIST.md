@@ -97,7 +97,7 @@ The first push publishes everything in the working tree. Check before
   git init -b main
   git add .
   git status            # read it
-  git commit -m "FeasibilityAI 0.2.0: first public source-available release"
+  git commit -m "Forge 0.2.0: first public source-available release"
   git remote add origin git@github.com:YOUR_GITHUB_USERNAME/feasibilityai.git
   git push -u origin main
   ```
@@ -129,7 +129,7 @@ builds unsigned installers when they are absent.
       Gatekeeper warning (signed **and** notarised).
 - [ ] If you ship unsigned instead, say so in the release notes and document
       the workaround: right-click → Open, or
-      `xattr -dr com.apple.quarantine /Applications/FeasibilityAI.app`.
+      `xattr -dr com.apple.quarantine /Applications/Forge.app`.
       Expect a large share of Mac users to give up at that point.
 
 **Windows** (pragmatic plan: unsigned at first)
@@ -182,7 +182,7 @@ and fix what the first audience finds.
 
 - [ ] First comment, posted by you straight away (edit to be true on the day):
 
-  > Hi HN, I'm Rahul. I built FeasibilityAI because I kept wanting a quick,
+  > Hi HN, I'm Rahul. I built Forge because I kept wanting a quick,
   > honest first pass on hardware ideas before paying for a patent search or
   > ordering parts, and I didn't want to paste an unfiled idea into a hosted
   > tool.
@@ -249,7 +249,7 @@ the same text.
       example of its output.
 - [ ] Check that the skill's own documentation links back to the repository
       ("For the full desktop workflow with reports, BOM and CAD, see
-      FeasibilityAI"). Add that line if it is missing.
+      Forge"). Add that line if it is missing.
 - [ ] Write one short post: "How I structure a feasibility decision: evidence,
       assumption, inference", based on
       `skills/feasibility-rnd/references/decision-framework.md`.

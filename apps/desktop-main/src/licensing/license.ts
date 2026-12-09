@@ -46,11 +46,11 @@ const MESSAGES = {
   incomplete:
     "That key isn't complete — copy the whole key including the FAI1. prefix.",
   notAKey:
-    "That doesn't look like a FeasibilityAI licence key. Keys start with FAI1. — copy it exactly as it appears in your purchase email.",
+    "That doesn't look like a Forge licence key. Keys start with FAI1. — copy it exactly as it appears in your purchase email.",
   badSignature:
     "That key isn't valid. It may have been mistyped or altered — copy it again from your purchase email.",
   unsupported:
-    "That key was made for a newer version of FeasibilityAI. Update the app, then try again.",
+    "That key was made for a newer version of Forge. Update the app, then try again.",
 } as const;
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;

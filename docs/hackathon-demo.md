@@ -1,8 +1,8 @@
-# FeasibilityAI hackathon demo
+# Forge hackathon demo
 
 ## One-line pitch
 
-FeasibilityAI turns a rough invention idea into an evidence-backed go, hold, or no-go decision with a practical validation and prototype plan.
+Forge turns a rough invention idea into an evidence-backed go, hold, or no-go decision with a practical validation and prototype plan.
 
 ## The problem
 
@@ -35,7 +35,7 @@ The app also includes an offline demo path so judges can see the complete workfl
 
 - Explain the staged pipeline: parsing, evidence, technical analysis, novelty, scoring, prototype planning, CAD, and scenario simulation.
 - Highlight that progress and cancellation are visible rather than hidden behind a spinner.
-- Explain that Codex authentication is managed by the local Codex app server; FeasibilityAI never reads or copies OAuth tokens.
+- Explain that Codex authentication is managed by the local Codex app server; Forge never reads or copies OAuth tokens.
 
 ### 2:10–2:45 — Land the decision
 
@@ -46,7 +46,7 @@ The app also includes an offline demo path so judges can see the complete workfl
 ### 2:45–3:00 — Close with value
 
 - Export the executive report or prototype pack.
-- Close with: “FeasibilityAI compresses the first weeks of product discovery into one transparent, actionable workspace.”
+- Close with: “Forge compresses the first weeks of product discovery into one transparent, actionable workspace.”
 
 ## OpenAI story
 

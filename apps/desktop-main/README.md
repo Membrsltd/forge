@@ -1,6 +1,6 @@
 # Desktop main process
 
-Electron main process for FeasibilityAI. All privileged work happens here: the
+Electron main process for Forge. All privileged work happens here: the
 renderer has no Node.js access and reaches this code only through the
 allow-listed bridge in `src/preload.cts`.
 

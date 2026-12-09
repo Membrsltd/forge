@@ -1,13 +1,13 @@
 # Monetisation playbook: from zero to first revenue
 
 For the owner. This is the step-by-step path to taking the first payment for
-FeasibilityAI, and what to watch afterwards. Third-party facts here (fees,
+Forge, and what to watch afterwards. Third-party facts here (fees,
 features, policies) were noted in 2026 and change often. **Verify each one on
 the provider's own site before you rely on it.**
 
 ## 1. The model in one paragraph
 
-FeasibilityAI is source-available (FSL-1.1-MIT) and sold as a one-time
+Forge is source-available (FSL-1.1-MIT) and sold as a one-time
 purchase. Users bring their own AI account, so you carry no per-user AI cost
 and there is nothing that justifies a subscription. The free tier gives
 unlimited demo mode plus 3 full AI analyses. A licence key removes the limit.
@@ -29,9 +29,9 @@ yet seen value, so the free analyses have to do the selling.
 
 Competitor anchors (check current prices before quoting any of them publicly):
 
-| Product | What it is | Price point | How FeasibilityAI differs |
+| Product | What it is | Price point | How Forge differs |
 | --- | --- | --- | --- |
-| canitbebuilt.ai | Hosted buildability check | Hosted service | Your idea is uploaded to their servers. FeasibilityAI is local |
+| canitbebuilt.ai | Hosted buildability check | Hosted service | Your idea is uploaded to their servers. Forge is local |
 | DimeADozen | Market-focused idea validation report | About $129 per report | Market validation, not engineering feasibility. Priced per report |
 | ValidatorAI, IdeaProof | Market and startup idea validators | Varies | Market-focused, hosted |
 | Patent-only search tools | Prior-art and patent search | Varies, often subscription | No feasibility, BOM or prototype plan |
@@ -71,8 +71,8 @@ Steps:
 
 1. Create a Polar account and organisation. Complete identity and payout
    verification early; it can take days.
-2. Create two **one-time** products: "FeasibilityAI Personal" (£39) and
-   "FeasibilityAI Pro" (£129). Set the currency to GBP. Confirm how Polar
+2. Create two **one-time** products: "Forge Personal" (£39) and
+   "Forge Pro" (£129). Set the currency to GBP. Confirm how Polar
    displays VAT at checkout (inclusive or added).
 3. In each product description, state plainly: one-time payment, bring your
    own AI account, 1 year of updates, 14-day refund, licence key delivered by
@@ -86,7 +86,7 @@ Steps:
    seen the full customer journey and the refund flow.
 
 About Polar's built-in licence-key benefit: as far as we know it issues keys
-in Polar's own format and validates them through Polar's API (check its docs). FeasibilityAI verifies its own
+in Polar's own format and validates them through Polar's API (check its docs). Forge verifies its own
 `FAI1.…` keys offline, so the built-in benefit does not replace
 `scripts/license.mjs`. Use Polar for payment and notification, and issue the
 real key yourself (section 5), or automate it (section 6).
@@ -133,7 +133,7 @@ node scripts/license.mjs issue --tier pro --name "Customer Name" \
 - The key (starting `FAI1.`) is printed to standard output. Check it with
   `node scripts/license.mjs verify <key>`.
 - Email it to the customer from `support@YOUR_DOMAIN` with these
-  instructions: open FeasibilityAI → **Settings → Licence** → paste the whole
+  instructions: open Forge → **Settings → Licence** → paste the whole
   key including `FAI1.` → activate.
 - Keep a simple ledger (spreadsheet): order ID, date, tier, name, email,
   licence ID printed by the script, refund status.
@@ -181,7 +181,7 @@ nothing. Plan for that.
   (<https://yaak.app/blog/funding-open-source>). **Read the post and confirm
   the figures before citing it.** Yaak is a developer tool with a different
   audience and its own licensing terms, and it did not get there overnight. It shows the approach is possible. It is not a forecast for
-  FeasibilityAI.
+  Forge.
 - A one-time price means revenue stops when new buyers stop. Expect a spike
   at launch and a long quiet tail unless you keep publishing and improving.
 - A sensible first goal is **10 paying customers**. That proves someone

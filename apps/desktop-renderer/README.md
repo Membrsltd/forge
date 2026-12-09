@@ -1,6 +1,6 @@
 # Desktop renderer
 
-React + Vite interface for FeasibilityAI. It runs in a sandboxed Electron
+React + Vite interface for Forge. It runs in a sandboxed Electron
 renderer with no Node.js integration and talks to the main process only
 through the API exposed by the preload bridge (typed in `src/global.d.ts`).
 

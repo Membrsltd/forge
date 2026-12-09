@@ -212,7 +212,7 @@ export const registerIpcHandlers = (db: Database.Database) => {
   <circle cx="760" cy="220" r="140" fill="rgba(15, 109, 95, 0.35)"/>
   <circle cx="240" cy="520" r="180" fill="rgba(38, 110, 201, 0.2)"/>
   <text x="80" y="140" font-family="Segoe UI, sans-serif" font-size="36" fill="#e7f2ef">
-    ${safeTitle || "FeasibilityAI Concept"}
+    ${safeTitle || "Forge Concept"}
   </text>
   <text x="80" y="200" font-family="Segoe UI, sans-serif" font-size="18" fill="#b7c7d0">
     ${safeSummary.slice(0, 120)}
@@ -854,7 +854,7 @@ Keep code short and parametric. Use mm units.`;
           </style>
         </head>
         <body>
-          <h1>FeasibilityAI Run ${escapeHtml(job.id.slice(0, 8))}</h1>
+          <h1>Forge Run ${escapeHtml(job.id.slice(0, 8))}</h1>
           <p>Status: ${escapeHtml(job.status)}</p>
           <p>Started: ${escapeHtml(new Date(job.startedAt).toLocaleString())}</p>
           <p>Ended: ${escapeHtml(
@@ -972,7 +972,7 @@ Keep code short and parametric. Use mm units.`;
           </style>
         </head>
         <body>
-          <h1>FeasibilityAI Executive Brief</h1>
+          <h1>Forge Executive Brief</h1>
           <p class="muted">Run ${escapeHtml(report.jobId.slice(0, 8))} • ${escapeHtml(
             new Date(report.payload.generatedAt).toLocaleString()
           )}</p>
@@ -1103,7 +1103,7 @@ Keep code short and parametric. Use mm units.`;
           </style>
         </head>
         <body>
-          <div class="kicker">FeasibilityAI pitch pack</div>
+          <div class="kicker">Forge pitch pack</div>
           <h1>${escapeHtml(payload.decision?.verdict ?? "Decision pending")} • ${escapeHtml(
             payload.scorecard.overall
           )}/100</h1>
@@ -3890,7 +3890,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         .slice(0, 60) || "Idea";
     const fileName = `${safeTitle} - feasibility report ${new Date().toISOString().slice(0, 10)}.pdf`;
     const candidates = [
-      path.join(app.getPath("documents"), "FeasibilityAI"),
+      path.join(app.getPath("documents"), "Forge"),
       path.join(app.getPath("userData"), "exports"),
     ];
     let lastError: unknown;
@@ -3913,7 +3913,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (typeof filePath !== "string" || !filePath) return false;
     const resolved = path.resolve(filePath);
     const roots = [
-      path.join(app.getPath("documents"), "FeasibilityAI"),
+      path.join(app.getPath("documents"), "Forge"),
       path.join(app.getPath("userData"), "exports"),
     ];
     const inside = roots.some((root) => {

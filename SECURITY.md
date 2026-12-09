@@ -17,7 +17,7 @@ Please report privately. Do not open a public issue for a security problem.
   repository (`YOUR_GITHUB_USERNAME/feasibilityai`), which opens a private
   advisory.
 - Alternative: email `support@YOUR_DOMAIN` with the subject line
-  "FeasibilityAI security".
+  "Forge security".
 
 Please include:
 
@@ -69,7 +69,7 @@ bug bounty.
 - Provider secrets are encrypted with Electron `safeStorage` when the
   operating system supports it, stored in an owner-only config file, and
   replaced with a placeholder before configuration is sent to the renderer.
-- Codex sign-in is managed by the Codex CLI. FeasibilityAI does not read or
+- Codex sign-in is managed by the Codex CLI. Forge does not read or
   copy its OAuth tokens.
 - The app contains no telemetry or analytics.
 

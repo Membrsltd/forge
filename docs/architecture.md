@@ -1,6 +1,6 @@
 # Architecture and trust boundaries
 
-FeasibilityAI is a local-first Electron application. There is no FeasibilityAI
+Forge is a local-first Electron application. There is no Forge
 backend: the app talks only to the local database, local tools, and the
 external services the user configures.
 
@@ -86,7 +86,7 @@ loopback connection only.
 
 ### Codex connection
 
-- FeasibilityAI starts `codex app-server` over its documented
+- Forge starts `codex app-server` over its documented
   standard-input/output transport.
 - App-server owns ChatGPT browser login, credential persistence, refresh, and
   logout.

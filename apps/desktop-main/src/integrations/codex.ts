@@ -108,7 +108,7 @@ const DEFAULT_TURN_TIMEOUT_MS = 180_000;
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60_000;
 
 const TEXT_ONLY_INSTRUCTIONS =
-  "You are the text-generation engine for FeasibilityAI. Use only the messages supplied by the application. Return text only. Do not inspect files, execute commands, browse the web, call tools, modify the environment, or request approvals.";
+  "You are the text-generation engine for Forge. Use only the messages supplied by the application. Return text only. Do not inspect files, execute commands, browse the web, call tools, modify the environment, or request approvals.";
 
 const createAbortError = (message = "Codex request was cancelled.") => {
   const error = new Error(message);
@@ -474,7 +474,7 @@ export class CodexAppServerService {
         {
           clientInfo: {
             name: "feasibility_ai",
-            title: "FeasibilityAI",
+            title: "Forge",
             version: "0.0.1",
           },
           capabilities: null,
@@ -604,7 +604,7 @@ export class CodexAppServerService {
     this.process.stdin.write(
       `${JSON.stringify({
         id,
-        error: { code: -32601, message: "FeasibilityAI does not support this server request." },
+        error: { code: -32601, message: "Forge does not support this server request." },
       })}\n`
     );
   }

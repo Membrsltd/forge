@@ -1,9 +1,9 @@
-# Contributing to FeasibilityAI
+# Contributing to Forge
 
 Thanks for taking the time. Bug reports, reproduction cases, documentation
 fixes and focused pull requests are all welcome.
 
-FeasibilityAI is **source-available** under the
+Forge is **source-available** under the
 [Functional Source License (FSL-1.1-MIT)](LICENSE), not open source. Please
 read the licensing note below before you send code.
 
@@ -78,7 +78,7 @@ that:
    `skills/feasibility-rnd`.
 3. You grant the copyright holder (Rahul Bhavsar) a perpetual, worldwide,
    non-exclusive, royalty-free, irrevocable licence to use, modify, distribute
-   and relicense your contribution as part of FeasibilityAI, including in the
+   and relicense your contribution as part of Forge, including in the
    paid builds.
 
 You keep the copyright in your contribution. If your employer has rights in

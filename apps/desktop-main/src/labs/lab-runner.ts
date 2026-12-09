@@ -203,7 +203,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canStats: false,
       canBusiness: false,
       canEngineering: false,
-      installHint: "The lab runner files are missing from this build. Reinstall FeasibilityAI.",
+      installHint: "The lab runner files are missing from this build. Reinstall Forge.",
     };
   }
   try {

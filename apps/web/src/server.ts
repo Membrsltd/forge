@@ -28,7 +28,7 @@ const sessionToken = crypto.randomBytes(32).toString("base64url");
 const csrfToken = crypto.randomBytes(32).toString("base64url");
 
 if (!LOOPBACK_HOSTS.has(HOST.toLowerCase())) {
-  throw new Error("FeasibilityAI web must bind to a loopback host.");
+  throw new Error("Forge web must bind to a loopback host.");
 }
 
 const hostnameFromHostHeader = (value?: string) => {
@@ -395,7 +395,7 @@ const main = async () => {
   await bootDesktopHandlers();
   await fastify.listen({ port: PORT, host: HOST });
   fastify.log.info(
-    `FeasibilityAI web running at http://${HOST}:${PORT}  ·  ipcHandlers=${ipcHandlers.size}`
+    `Forge web running at http://${HOST}:${PORT}  ·  ipcHandlers=${ipcHandlers.size}`
   );
 };
 

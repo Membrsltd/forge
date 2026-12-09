@@ -83,7 +83,7 @@ const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   .tag{flex:none;color:#9aa3b2;font-size:12px}
 </style></head><body><div class="bar"><span id="dot" class="dot"></span>
   <div class="text"><div id="status">Research browser ready</div><div id="url"></div></div>
-  <span class="tag">FeasibilityAI research browser</span></div></body></html>`;
+  <span class="tag">Forge research browser</span></div></body></html>`;
 
 const createDesktopLoader = (): PageLoader => {
   // BaseWindow and WebContentsView exist only in the desktop app's engine.
@@ -123,7 +123,7 @@ const createDesktopLoader = (): PageLoader => {
       height: 820,
       minWidth: 520,
       minHeight: 360,
-      title: "FeasibilityAI research browser",
+      title: "Forge research browser",
       backgroundColor: "#11141a",
     });
     // The app's own menu does not belong on this window.

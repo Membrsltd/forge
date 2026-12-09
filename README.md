@@ -1,227 +1,162 @@
-# FeasibilityAI
+# Forge
 
-**The private pre-patent, pre-prototype feasibility check for hardware and invention ideas.**
-Your idea stays on your machine and goes only to the AI account you control.
+**An imagination studio for real-world inventions.**
+Any idea. Any human. Any domain. Tested with real tools against reality — locally, on your own machine.
 
-Describe an idea in plain language. FeasibilityAI runs a staged analysis and
-gives you a **Go / Hold / No-go** verdict with the evidence, risks, prototype
-plan and bill of materials behind it, in a report you can export.
+Describe anything — a new drug, a boost converter, a solar sail, a SaaS product,
+a steel bridge, a maths claim — and Forge runs it through real simulations
+against real public databases, scores many candidate approaches autonomously,
+and gives you a **Go / Hold / No-go** verdict with every number the real tools
+produced along the way.
 
-![FeasibilityAI home screen](docs/screenshots/home.png)
+![Forge home screen](docs/screenshots/home.png)
 
-[Download](#download) · [Try it in 60 seconds](#try-it-in-60-seconds) · [Pricing](#free-and-paid) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source)
+[Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [Pricing](#free-and-paid) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
 
-> FeasibilityAI is decision support. It is not legal, patent, freedom-to-operate
+> Forge is decision support. It is not legal, patent, freedom-to-operate
 > or engineering certification advice. See [Limits](#limits-and-disclaimer).
 
 ---
 
-## Download
+## What makes it different
 
-Get the latest installer from
-**[GitHub Releases](https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/latest)**.
+Every other "AI idea validator" tool (IdeaProof, Validator AI, WorthBuild,
+SimpleFeasibility, 10+ others) is pure AI opinion. Forge is the only one that
+runs **real scientific tools locally on your laptop** against your idea:
 
-| Platform | File | Notes |
-| --- | --- | --- |
-| Windows 10/11 (x64) | `FeasibilityAI-<version>-setup.exe` | Early builds are not code-signed. SmartScreen will show "Windows protected your PC": choose **More info → Run anyway**. |
-| macOS (Apple silicon) | `FeasibilityAI-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
-| Linux (x64) | `FeasibilityAI-<version>.AppImage` | `chmod +x FeasibilityAI-*.AppImage`, then run it. |
+| Domain | Real tool Forge runs |
+| --- | --- |
+| **Drug / biology** | AutoDock Vina molecular docking against 5 bundled real protein receptors (COX-2, SARS-CoV-2 Mpro, Acetylcholinesterase, EGFR kinase, MAO-B); RDKit cheminformatics (QED, Lipinski, PAINS/BRENK); ChEMBL measured bioactivity; openFDA drug labels + FAERS adverse-event counts; UniProt; ClinicalTrials.gov; Open Targets. |
+| **Circuit** | AI writes a SPICE-style netlist; Forge solves it with Modified Nodal Analysis in pure Python + NumPy. Returns node voltages, element currents, power dissipation. |
+| **Physics** | AI writes formulas with named SI units and physical constants (`c_light`, `g_earth`, `h_planck`, `k_B`, `N_A`, `R_gas`, `sigma_SB`…); SymPy + scipy.constants check dimensions and numerical match against a target. |
+| **Business** | 20,000-trial Monte-Carlo market sizing (TAM / SAM / SOM with p5 / median / mean / p95); unit economics (LTV / CAC / payback months / healthy-risky-underwater verdict); World Bank country indicators; SEC EDGAR full-text search for US public-company filings; GitHub repository landscape. |
+| **Math / statistics** | SymPy equation solver, integrator, differentiator, limit, simplifier; SciPy sample-size calculator for two-sample t-tests and difference-of-proportions clinical trials; distribution probabilities and percentiles. |
+| **Engineering** | Simply-supported beam bending (stress, deflection, safety factor); Euler column buckling; 1D Fourier conductive heat flow. |
+| **Every idea** | CrossRef and arXiv scholarly papers; EuropePMC (papers + preprints + patents) for prior-art context. |
 
-Check the release notes for the signing status of each build. If you would
-rather not run an unsigned binary, [build from source](#build-from-source).
+### Autonomous candidate exploration
+
+On top of the single-pass labs, Forge does what nothing else on the market does:
+once it has classified your idea's domain, it **asks the AI for 6 genuinely
+different concrete approaches**, runs **every real lab tool against each
+candidate**, scores them on actual numbers (not opinion), picks the top two,
+then asks for 6 refined variants of those and runs them too. You get a ranked
+leaderboard of 12 candidates with real molecular docking affinities, real
+circuit solve voltages, real Monte-Carlo market medians, real safety factors.
+
+![Example: migraine drug — 12 COX-2 candidates ranked by real docking](docs/screenshots/explorer-migraine.png)
+
+---
 
 ## Try it in 60 seconds
 
-Demo mode needs no account, no API key and no network connection.
+1. Download and open Forge.
+2. Click **Claude sign-in** (or paste any OpenAI / Anthropic / OpenAI-compatible key).
+3. Type any idea. Examples that work right now:
+   - *"A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8."*
+   - *"A 100 m² ultralight solar sail of 2 µm aluminised mylar for a 50 kg CubeSat probe. Target 1 mm/s² acceleration at 1 AU."*
+   - *"A UK SaaS for indie coffee shops managing inventory, loyalty, and online orders. £49/mo, 85% GM, £150 CAC."*
+   - *"A 6 m pedestrian footbridge in S275 steel I-beam, 5 kN/m pedestrian load, safety factor ≥ 10."*
+4. Watch 11 real stages run, each with live numbers.
 
-1. Install and open FeasibilityAI.
-2. On the home screen choose **Watch a sample analysis** (also under
-   **Settings → AI connection → Demo mode**).
-3. The sample idea runs through every stage with built-in sample results, so
-   you see the whole workflow and a full report. It is not a real assessment.
+## Download
 
-Demo mode is free and unlimited. When you want a real analysis of your own
-idea, connect an AI account ([provider setup](#ai-provider-setup)).
+Get the latest installer from
+**[GitHub Releases](https://github.com/YOUR_GITHUB_USERNAME/forge/releases/latest)**.
 
-## How it works
+| Platform | File | Notes |
+| --- | --- | --- |
+| Windows 10/11 (x64) | `Forge-<version>-setup.exe` | Early builds show SmartScreen "unknown publisher" until reputation builds. Click **More info → Run anyway**. |
+| macOS (Apple silicon) | `Forge-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
+| Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. |
 
-1. **Describe the idea.** A guided intake captures the goal, users,
-   constraints and operating conditions. You review and correct the structured
-   brief before anything runs.
-2. **Run the staged analysis.** Eight visible stages: parsing, evidence
-   retrieval, technical reasoning, novelty check, scoring, prototype plan, 3D
-   generation and simulation. You can watch progress and cancel.
-3. **Review the decision.** A Go / Hold / No-go verdict with scores,
-   assumptions, ranked risks and next steps. Export the report when you are
-   ready.
+### Optional lab packs (unlocks the heavy tools)
 
-![Analysis result with verdict and scorecard](docs/screenshots/result.png)
-
-Light and dark themes are built in; the app follows your system setting by default.
-
-![The same result in the light theme](docs/screenshots/result-light.png)
-
-## What you get
-
-- **Verdict and scorecard** — Go, Hold or No-go, with the scores that led to it.
-- **Technical feasibility reasoning** — what has to be true for the idea to work, and where it is weakest.
-- **Novelty and prior-art check** — AI-reasoned novelty assessment. Connect a patent search API in settings to ground it in retrieved patent results; without one, the evidence stage is skipped and the report says so.
-- **Risk list** — ranked risks with what to test next.
-- **Prototype plan and roadmap** — staged build steps you can track.
-- **Bill of materials** — exportable as CSV in the RFQ pack.
-- **CAD assets** — a primitive or AI-generated OpenSCAD model exported as STL. OpenSCAD must be installed for text-to-CAD; an optional Trellis adapter is included in `tools/`.
-- **Scenario simulation** — AI-assisted exploration of parameters and operating scenarios (see [Limits](#limits-and-disclaimer)).
-- **Exports** — PDF report and executive brief, ZIP bundle with JSON, and build assets.
-
-![Exported report](docs/screenshots/report.png)
-
-![Staged analysis in progress](docs/screenshots/analysis.png)
-
-## What leaves your machine
-
-Projects, drafts, evidence, reports and run logs are stored in a local SQLite
-database in the app's user-data folder. There is no FeasibilityAI account, no
-cloud sync and no telemetry.
-
-The app makes network requests only to services **you** choose:
-
-```mermaid
-flowchart LR
-  subgraph PC["Your computer"]
-    UI["FeasibilityAI app"]
-    DB[("Local SQLite<br/>projects, reports, logs")]
-    CFG["Config file<br/>keys encrypted by the OS keychain"]
-    LOCAL["Local model gateway<br/>(optional)"]
-    UI --- DB
-    UI --- CFG
-    UI -->|"idea text + prompts"| LOCAL
-  end
-
-  UI -->|"idea text + prompts"| AI["Your AI provider<br/>OpenAI (Codex or API key) or Anthropic"]
-  UI -.->|"idea summary, only if configured"| PAT["Patent search API"]
-  UI -.->|"prompts, only if configured"| EXT["Image, 3D or external<br/>simulation service"]
-
-  NONE["FeasibilityAI servers:<br/>there are none"]
+```sh
+pip install --user rdkit vina openbabel-wheel gemmi
+pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Meeko@develop"
 ```
 
-| Data | Where it goes |
-| --- | --- |
-| Projects, reports, evidence, logs | Local SQLite only |
-| API keys | Local config file, encrypted with the operating system keychain where available; redacted before reaching the UI layer |
-| Idea text and analysis prompts | The AI provider you selected, and nowhere else |
-| Idea summary for prior-art search | The patent search API you configured, if any |
-| Image, 3D and simulation prompts | The image, Trellis or simulation endpoint you configured, if any |
-| Licence key | Verified offline on your machine. No activation server |
-| Payment details | Handled by the payment provider at checkout; the app never sees them |
-| Usage analytics, crash reports | Not collected |
+SymPy, SciPy and NumPy usually come with miniconda / your system Python.
 
-In demo mode, or with a local model gateway on your own machine, nothing
-leaves your computer.
-
-**If your invention is not yet filed:** text you send to an AI provider may
-count as disclosure to a third party, which can matter for patentability.
-Check your provider's confidentiality and data-use terms. Prefer an API or
-business account with training on your data disabled, or use a local model.
-Talk to a patent attorney if you are unsure. More in
-[docs/PRIVACY.md](docs/PRIVACY.md).
-
-## AI provider setup
-
-FeasibilityAI does not include AI usage. You bring your own account, so there
-is no subscription to us and you pay your provider directly (or nothing, with
-a local model).
-
-Choose one under **Settings → AI connection**.
-
-| Option | What you need | Cost to you |
-| --- | --- | --- |
-| **ChatGPT account** (Codex sign-in) | The [Codex CLI](https://developers.openai.com/codex/cli) installed (`npm install -g @openai/codex`) and a ChatGPT plan | Uses your existing plan |
-| **OpenAI API key** | An OpenAI Platform API key | Pay-as-you-go API billing |
-| **Anthropic API key** | An Anthropic API key | Pay-as-you-go API billing |
-| **Local AI on this computer** | Any OpenAI-compatible server on your machine: Ollama, LM Studio, OmniRoute. Enter its server address (for Ollama, `http://127.0.0.1:11434/v1`) and model name | Free; uses your hardware |
-| **Demo mode** | Nothing | Free; built-in sample results, offline |
-
-Notes:
-
-- Codex sign-in is handled by `codex app-server`. FeasibilityAI reads a
-  sanitised account status only and never reads or copies
-  `~/.codex/auth.json`. A ChatGPT sign-in is not used as an API key.
-- With a local server, nothing leaves your computer. Report quality depends
-  on the model: small local models produce noticeably weaker analysis than
-  current hosted models.
-- Patent search, image generation, 3D and simulation engines are optional and
-  configured per project under **Show more detail → Advanced settings**.
-  OpenAI image generation needs an OpenAI API key; a local Stable Diffusion
-  WebUI endpoint can be used instead.
+---
 
 ## Free and paid
 
-One-time purchase. No subscription, because you bring your own AI account.
+| Tier | What you get | Price |
+| --- | --- | --- |
+| **Free** | 3 full analyses, every feature, every lab pack, every API. No credit card. | £0 |
+| **Personal** | Unlimited analyses, one computer, updates for 1 year then keep what you've got. | **£49 /year** or **£149 lifetime** |
+| **Pro** | Unlimited analyses, all lab packs, autonomous explorer, priority support, updates for 2 years. | **£199 lifetime** |
+| **Team** | Shared licence pool, invoice-friendly. | **£99 /seat /yr** |
+| **Enterprise** | Self-hosted, custom receptors, custom labs, dedicated support. | Contact sales |
 
-| | Free | Personal | Pro |
-| --- | --- | --- | --- |
-| Price | £0 | **£39** one-time | **£129** one-time |
-| Demo mode | Unlimited | Unlimited | Unlimited |
-| Full AI analyses | 3 | Unlimited | Unlimited |
-| Who it is for | Trying it out | Individuals, own ideas | Commercial and client work |
-| Updates | — | 1 year included | 1 year included |
-| Existing reports | Always accessible | Always accessible | Always accessible |
-| Refund | — | 14 days | 14 days |
+Licences are **offline-verified** by Ed25519 against the public key baked
+into the app. Keys never phone home; your usage data never leaves your machine.
 
-- **Buy:** [Personal](https://YOUR_PERSONAL_CHECKOUT_URL) · [Pro](https://YOUR_PRO_CHECKOUT_URL)
-- Licence keys start with `FAI1.` and are verified offline. Paste yours into
-  **Settings → Licence**.
-- After the update year, the version you have keeps working. Reports you have
-  already made are never locked, whatever your licence status.
-- The source is available and you may build it yourself for personal or
-  internal use under the [licence](#licence). Buying a licence pays for
-  ready-made builds and continued development.
+---
+
+## What leaves your machine
+
+Short named terms only, never the full idea. Everything else stays local.
+
+See [docs/PRIVACY.md](docs/PRIVACY.md) for the per-service table. Highlights:
+compound names → PubChem/ChEMBL/openFDA; disease name → Open Targets; a research
+phrase → CrossRef/arXiv/EuropePMC; `GBR` + `SP.POP.TOTL` → World Bank; a
+company term → SEC EDGAR / GitHub Search. **The full idea text, your compound
+structures, your netlists, your numerical models — never transmitted to any
+API we call.** Only the AI provider you chose (Claude Code / OpenAI / Ollama)
+sees the actual analysis prompts, and that's your account acting on your
+behalf, not ours.
+
+---
 
 ## Build from source
 
-Requirements:
+Requirements: Node 20+ for development, Python 3.10+ for the lab runner.
 
-- Node.js **20.18 or newer** to develop, **22.12 or newer** to build installers (`.nvmrc` pins 22) and npm 10+
-- A C/C++ toolchain only if no prebuilt `better-sqlite3` binary exists for your platform
-- Optional: Codex CLI, OpenSCAD, Stable Diffusion WebUI, Trellis adapter
-
-```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/feasibilityai.git
-cd feasibilityai
-npm ci
-npm run dev
+```sh
+git clone https://github.com/YOUR_GITHUB_USERNAME/forge.git
+cd forge
+nvm use 20
+npm install
+npm test                   # 84 tests
+npm run typecheck          # TypeScript across all workspaces
+npm run build              # Compile main process + renderer
+npm start                  # Launch the Electron app in dev mode
 ```
 
-`better-sqlite3` is a native module and must match the runtime that loads it.
-If you change Node version, or see a `NODE_MODULE_VERSION` mismatch error, run
-`npm rebuild better-sqlite3`.
+To package a signed desktop build:
 
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Run the desktop app in development |
-| `npm run typecheck` | TypeScript checks |
-| `npm test` | Automated tests |
-| `npm run build` | Production renderer and main-process build |
-| `npm run dist` | Package an installer into `release/` for your current platform |
-| `npm run dev:web` | Loopback-only browser adapter, for development only |
-
-`npm run dist` rebuilds SQLite for Electron, packages with hardened Electron
-fuses, then restores the Node build of SQLite. Do not expose the `dev:web`
-server to a network you do not trust.
-
-Repository layout:
-
-```text
-apps/desktop-main       Electron main process: IPC, SQLite, pipeline, integrations, licensing
-apps/desktop-renderer   React + Vite interface
-apps/web                Local browser adapter for development
-skills/feasibility-rnd  Standalone MIT-licensed agent skill
-tools                   Optional external simulation engine and Trellis adapter
-docs                    Architecture, privacy, terms, launch notes
-site                    Static landing page
+```sh
+nvm use 22                 # electron-builder needs Node 22
+npm run dist -- --linux dir --publish never   # or --mac / --win
 ```
 
-Architecture and trust boundaries: [docs/architecture.md](docs/architecture.md).
+---
+
+## Contributing
+
+We welcome lab packs, receptors, API integrations, and UI improvements. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the full guide. Good starter tasks:
+
+- **Add a receptor**: `tools/lab-runner/prep_receptor.py <key> <pdb> <chain>` is one command.
+- **Add a new API in `apps/desktop-main/src/labs/external-data.ts`**: Reactome, AlphaFold DB, bioRxiv, Materials Project are high-value targets.
+- **Add a new lab**: `tools/lab-runner/*.py` for the Python side, `apps/desktop-main/src/labs/lab-runner.ts` for the TS wrapper, `apps/desktop-main/src/labs/agent.ts` for the domain routing.
+
+---
+
+## Licence
+
+**FSL-1.1-MIT**. Source-available: use it, modify it, run it, learn from it,
+and after 2 years every version becomes MIT. The only restriction: don't resell
+it as a hosted service against the maintainers. See [LICENSE](LICENSE) and
+`docs/licensing-faq.md` for details.
+
+The `skills/feasibility-rnd` folder is a standalone agent skill, **MIT-licensed
+from day one** — it works without Forge and is free for any use.
+
+---
 
 ## Limits and disclaimer
 
@@ -231,47 +166,16 @@ Architecture and trust boundaries: [docs/architecture.md](docs/architecture.md).
 - **Models make mistakes.** Scores, costs, part choices and prior-art
   statements can be wrong or out of date. Treat them as hypotheses to check.
 - **Prior-art coverage is partial.** Novelty results are a screening aid, not
-  a patent search. Finding nothing does not mean nothing exists.
-- **"Simulation" is AI-assisted scenario and parameter exploration** unless
-  you configure an external simulation engine. It is not validated physics.
-- **Generated CAD is a starting sketch**, not a manufacturable design.
-- **You are responsible for what you send to your AI provider** and for that
+  a patent search.
+- **Docking is screening, not reality.** Real drug discovery takes a wet lab,
+  not a laptop.
+- **Circuit solver is DC only.** AC and switching behaviour need a transient
+  simulator (ngspice integration is on the roadmap).
+- **Engineering formulas are textbook closed-form.** Not FEA; not CFD.
+- **You are responsible** for what you send to your AI provider and for that
   provider's terms.
-
-## The feasibility-rnd skill
-
-`skills/feasibility-rnd` is a standalone agent skill, **MIT licensed**, that
-works without the desktop app. It turns an ambiguous idea into a decision,
-an evidence table, ranked risks with validation experiments, and a thin MVP
-plan, keeping evidence, assumptions and inferences separate.
-
-```text
-Use $feasibility-rnd to assess this idea and create a build-ready decision brief.
-```
-
-Copy the folder into your agent's skills directory. It includes reference
-material for decision scoring, an authorisation-first track for
-security-sensitive ideas, and a local memory loop for repeated studies.
 
 ## Support and contributing
 
-- Bugs and feature requests: [GitHub Issues](https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/issues). Do not paste confidential invention details.
-- Licence and purchase questions: `support@YOUR_DOMAIN`
-- Security reports: [SECURITY.md](SECURITY.md)
-- Contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
-- [Privacy](docs/PRIVACY.md) · [Terms](docs/TERMS.md) · [Changelog](CHANGELOG.md)
-
-## Licence
-
-FeasibilityAI is **source-available** ("fair source"), not open source.
-
-- The application is licensed under the
-  [Functional Source License, Version 1.1, MIT Future License (FSL-1.1-MIT)](LICENSE).
-  You may read, run, modify and build it for your own personal or internal
-  use. You may not offer it, or something substantially similar built from
-  it, as a competing commercial product or service. Each release converts to
-  the MIT licence two years after it is published.
-- `skills/feasibility-rnd` is licensed under the
-  [MIT licence](skills/feasibility-rnd/LICENSE).
-
-Copyright 2026 Rahul Bhavsar.
+Open an issue on GitHub, or email support@forge.example.com (replace before
+publishing). For security issues see [SECURITY.md](SECURITY.md).

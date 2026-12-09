@@ -162,7 +162,7 @@ export const fetchScholarlyPapers = async (
   const crossref = await safe(
     async () => {
       const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${limit}&select=DOI,title,author,issued,container-title,is-referenced-by-count`;
-      const response = await fetchImpl(url, { signal: options?.signal, headers: { "User-Agent": "FeasibilityAI (polite)" } });
+      const response = await fetchImpl(url, { signal: options?.signal, headers: { "User-Agent": "Forge (polite)" } });
       if (!response.ok) return [];
       const body = (await response.json()) as { message?: { items?: Record<string, unknown>[] } };
       return (body.message?.items ?? []).map((item) => {
@@ -293,7 +293,7 @@ export const fetchSecEdgar = async (
       const response = await fetchImpl(url, {
         signal: options?.signal,
         // SEC requires a descriptive, non-identifying User-Agent for programmatic use.
-        headers: { "User-Agent": "FeasibilityAI research tool" },
+        headers: { "User-Agent": "Forge research tool" },
       });
       if (!response.ok) return null;
       const body = (await response.json()) as { hits?: { total?: { value?: number }; hits?: { _source?: Record<string, unknown>; _id?: string }[] } };
@@ -342,7 +342,7 @@ export const fetchGithubRepos = async (
   const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=${limit}`;
   return await safe(
     async () => {
-      const response = await fetchImpl(url, { signal: options?.signal, headers: { Accept: "application/vnd.github+json", "User-Agent": "FeasibilityAI research tool" } });
+      const response = await fetchImpl(url, { signal: options?.signal, headers: { Accept: "application/vnd.github+json", "User-Agent": "Forge research tool" } });
       if (!response.ok) return null;
       const body = (await response.json()) as { total_count?: number; items?: Record<string, unknown>[] };
       const repos: GithubRepo[] = (body.items ?? []).map((item) => ({
