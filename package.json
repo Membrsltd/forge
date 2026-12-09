@@ -44,7 +44,8 @@
     "test:main": "npm --workspace apps/desktop-main test -- --runInBand",
     "typecheck": "npm run typecheck:renderer && npm run typecheck:main",
     "typecheck:renderer": "tsc -p apps/desktop-renderer/tsconfig.json --noEmit",
-    "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit"
+    "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit",
+    "check:placeholders": "bash scripts/check-placeholders.sh"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.0",

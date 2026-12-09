@@ -129,6 +129,10 @@
   .plan ul li { padding-left: 1.3rem; position: relative; }
   .plan ul li::before { content: ""; position: absolute; left: 0.1rem; top: 0.42em; width: 0.42rem; height: 0.7rem; border: solid var(--accent-strong); border-width: 0 2px 2px 0; transform: rotate(40deg); }
   .plan .btn { margin-top: auto; }
+  /* A purchase button with no checkout URL yet. Shown as plainly unavailable
+     rather than linking to a placeholder host, which would look like a working
+     buy button and fail at the click. */
+  .btn-unavailable { margin-top: auto; cursor: not-allowed; opacity: 0.65; border-color: var(--line); color: var(--muted); background: var(--bg-raised); }
   .pricing-notes { color: var(--muted); font-size: 0.95rem; margin-top: 1.75rem; max-width: 50rem; }
   .pricing-notes p + p { margin-top: 0.6rem; }
 
@@ -349,7 +353,11 @@
             <li>14-day refund</li>
             <li>Offline licence key</li>
           </ul>
-          <a class="btn btn-primary" href="https://YOUR_PERSONAL_CHECKOUT_URL">Buy Personal</a>
+          <!-- Personal tier has no checkout link yet. To put it on sale, replace the
+               span below with an anchor of class "btn btn-primary", href set to your
+               Polar (or other) checkout URL, text "Buy Personal".
+               scripts/check-placeholders.sh reports this while it is unset. -->
+          <span class="btn btn-unavailable" role="link" aria-disabled="true">Not yet on sale</span>
         </article>
         <article class="plan" aria-labelledby="plan-pro">
           <h3 id="plan-pro">Pro</h3>
@@ -361,7 +369,11 @@
             <li>1 year of updates</li>
             <li>14-day refund</li>
           </ul>
-          <a class="btn btn-secondary" href="https://YOUR_PRO_CHECKOUT_URL">Buy Pro</a>
+          <!-- Pro tier has no checkout link yet. To put it on sale, replace the
+               span below with an anchor of class "btn btn-secondary", href set to your
+               Polar (or other) checkout URL, text "Buy Pro".
+               scripts/check-placeholders.sh reports this while it is unset. -->
+          <span class="btn btn-unavailable" role="link" aria-disabled="true">Not yet on sale</span>
         </article>
       </div>
       <div class="pricing-notes">
