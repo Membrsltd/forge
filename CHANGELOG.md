@@ -1,15 +1,51 @@
 # Changelog
 
-All notable changes to FeasibilityAI are recorded here. The format follows
+All notable changes to Forge are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
 Each released version is licensed under FSL-1.1-MIT and converts to MIT two
 years after its release date (see [LICENSE](LICENSE)).
 
+## [0.3.0] - Unreleased
+
+Rebrand from FeasibilityAI → **Forge**. Universal invention simulator with
+autonomous candidate exploration, multi-domain fan-out, and 11 live public
+APIs. Binary name, package ids, and existing FAI1.… offline licence keys
+are unchanged — nobody loses their licence.
+
+### Added
+
+- **Autonomous candidate explorer.** After the realworld stage classifies the
+  idea's domain, the explorer asks the AI for 6 genuinely different concrete
+  approaches (compounds, netlists, formulas, market segments, geometries),
+  runs each through the real lab tools individually, scores them on actual
+  numbers, picks the top two, then asks for 6 refined variants of those and
+  runs them too. Returns a ranked leaderboard of 12 candidates with real
+  Vina affinities, real Monte-Carlo medians, real safety factors.
+- **Multi-domain fan-out.** The AI can now tag an idea with a primary domain
+  plus up to 2 secondaries (a satellite thruster = physics + engineering +
+  business), each with its own schema. Real labs fire for every tagged
+  domain.
+- **Software/general fallback for the explorer.** Previously silent for
+  non-scientific ideas; now runs the business schema so SaaS/consumer-gadget
+  ideas still get Monte-Carlo market + unit-economics exploration.
+- **Invention-simulator framing.** The system prompt now presents Forge as
+  a universal simulator for "any idea a human can imagine — a drug, a
+  gadget, a business, a piece of software, a bridge, a new material, a
+  formula", not a feasibility checker.
+
+### Changed
+
+- Rebrand FeasibilityAI → Forge in every user-visible string, README,
+  CONTRIBUTING, SECURITY, docs/\*, licence error messages, User-Agents sent
+  to third-party APIs.
+- Home screen hero: "What do you want to invent?" plus a one-paragraph pitch
+  listing the real tools.
+
 ## [0.2.0] - Unreleased
 
-First public, source-available release.
+First public, source-available release of FeasibilityAI (pre-rebrand).
 
 ### Added
 
