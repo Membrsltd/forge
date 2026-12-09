@@ -21,6 +21,7 @@ import {
   runDock,
   runHeatConduction,
   runMarketSize,
+  runMaterialLookup,
   runMathSolve,
   runPhysicsCheck,
   runUnitEconomics,
@@ -312,14 +313,34 @@ const runLabsForCandidate = async (
     const n = candidate.data?.sample_size_per_arm;
     if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
   } else if (candidate.domain === "engineering") {
+    // Resolve the named material to real engineering properties before running
+    // the beam / column / heat labs. If the AI gave us "S275 steel" or "CFRP",
+    // we substitute curated density, E, yield strength, k. The explicit *_Pa /
+    // *_W_per_mK overrides win over the resolved material; this is strictly
+    // additive so hardcoded values keep working.
+    const materialName = String(candidate.data?.material ?? "").trim();
+    let material: Awaited<ReturnType<typeof runMaterialLookup>> | null = null;
+    if (materialName) {
+      try {
+        material = await runMaterialLookup({ name: materialName }, { pythonPath: options.pythonPath, signal: options.signal });
+        if (material.key) {
+          real.material = { key: material.key, name: materialName, provenance: material.provenance };
+          if (material.density_kg_per_m3) real.materialDensity = material.density_kg_per_m3;
+        } else {
+          failures.push(`material: ${material.error ?? "not curated"}`);
+        }
+      } catch (error) {
+        failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
     const beam = candidate.data?.beam;
     if (beam?.length_m) {
       try {
         const out = await runBeamBending({
           length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
           load_N_per_m: Number(beam.load_N_per_m),
-          youngs_modulus_Pa: Number(beam.youngs_modulus_Pa ?? 200e9),
-          yield_strength_Pa: Number(beam.yield_strength_Pa ?? 250e6),
+          youngs_modulus_Pa: Number(beam.youngs_modulus_Pa ?? material?.youngs_modulus_Pa ?? 200e9),
+          yield_strength_Pa: Number(beam.yield_strength_Pa ?? material?.yield_strength_Pa ?? 250e6),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.safetyFactor = out.safety_factor;
         real.deflectionMm = out.max_deflection_mm;
@@ -333,7 +354,7 @@ const runLabsForCandidate = async (
       try {
         const out = await runColumnBuckling({
           length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
-          youngs_modulus_Pa: Number(col.youngs_modulus_Pa ?? 200e9),
+          youngs_modulus_Pa: Number(col.youngs_modulus_Pa ?? material?.youngs_modulus_Pa ?? 200e9),
           end_conditions: String(col.end_conditions ?? "pin-pin"),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.eulerCriticalLoadKN = out.euler_critical_load_kN;
@@ -342,10 +363,11 @@ const runLabsForCandidate = async (
       }
     }
     const heat = candidate.data?.heat;
-    if (heat?.thermal_conductivity_W_per_mK) {
+    const heatK = heat?.thermal_conductivity_W_per_mK ?? material?.thermal_conductivity_W_per_mK;
+    if (heat && heatK) {
       try {
         const out = await runHeatConduction({
-          thermal_conductivity_W_per_mK: Number(heat.thermal_conductivity_W_per_mK),
+          thermal_conductivity_W_per_mK: Number(heatK),
           area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.heatFlowW = out.heat_flow_W;
@@ -410,7 +432,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number}],"vout_node":"name of output node","target_voltage":number}`,
     business: `{"title":"short label","rationale":"...","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"sample_size_per_arm":optional integer}`,
-    engineering: `{"title":"short label","rationale":"...","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"thermal_conductivity_W_per_mK":n,"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
+    engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
   };
   const schema = inputs.domain ? domainSchemas[inputs.domain] ?? null : null;
   if (!schema) {

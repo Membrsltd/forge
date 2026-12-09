@@ -59,7 +59,8 @@ def probe():
     info["can_stats"] = "scipy" in info
     info["can_business"] = "numpy" in info
     info["can_engineering"] = True
-    info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))  # pure-Python, always on
+    info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))
+    info["can_materials"] = True  # curated table is bundled; always available  # pure-Python, always on
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -274,6 +275,14 @@ def _column(args):
     from engineering import column_buckling
     return column_buckling(args)
 
+def _material_lookup(args):
+    from materials import material_lookup
+    return material_lookup(args)
+
+def _material_list(args):
+    from materials import material_list
+    return material_list(args)
+
 def _conduction(args):
     from engineering import heat_transfer_conduction
     return heat_transfer_conduction(args)
@@ -364,6 +373,8 @@ COMMANDS = {
     "beam_bending": _beam, "column_buckling": _column, "heat_conduction": _conduction,
     "prep_alphafold": _prep_alphafold,
     "dock_alphafold": _dock_alphafold,
+    "material_lookup": _material_lookup,
+    "material_list": _material_list,
 }
 
 def main():

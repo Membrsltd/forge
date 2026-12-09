@@ -510,3 +510,29 @@ export type AlphaFoldDockResult = {
 
 export const runAlphaFoldDock = (args: { smiles: string; target: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<AlphaFoldDockResult> =>
   runOneShot("dock_alphafold", args, { ...options, timeoutMs: 300_000 }) as Promise<AlphaFoldDockResult>;
+
+export type MaterialRecord = {
+  key: string | null;
+  query: string;
+  source: "curated" | "wikidata";
+  provenance?: string;
+  category?: string;
+  density_kg_per_m3?: number | null;
+  youngs_modulus_Pa?: number | null;
+  yield_strength_Pa?: number | null;
+  ultimate_tensile_strength_Pa?: number | null;
+  thermal_conductivity_W_per_mK?: number | null;
+  specific_heat_J_per_kgK?: number | null;
+  melting_point_K?: number | null;
+  poissons_ratio?: number | null;
+  bandgap_eV?: number | null;
+  aliases?: string[];
+  wikidata?: { name: string; description: string; wikidata_id: string; url: string };
+  error?: string;
+};
+
+export const runMaterialLookup = (args: { name: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<MaterialRecord> =>
+  runOneShot("material_lookup", args, options) as Promise<MaterialRecord>;
+
+export const runMaterialList = (args: { category?: string } = {}, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }> =>
+  runOneShot("material_list", args, options) as Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }>;
