@@ -8,8 +8,8 @@
 > its own buyer terms that sit alongside these. Have a solicitor check this
 > before you rely on it.
 >
-> Placeholders: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
-> `support@forge.membrs.ai`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`,
+> Still to fill in: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
+> `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`,
 > `[GOVERNING LAW]`.
 
 **Effective date:** [EFFECTIVE DATE]

@@ -7,8 +7,8 @@
 > you rely on it. Replace every placeholder in `CAPITALS` or `[brackets]`, and
 > re-check every statement against the shipped app each time it changes.
 >
-> Placeholders: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
-> `support@forge.membrs.ai`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
+> Still to fill in: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
+> `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
 
 **Effective date:** [EFFECTIVE DATE]
 **Who we are:** Forge is provided by [LEGAL NAME OR TRADING NAME],
