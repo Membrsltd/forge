@@ -611,7 +611,8 @@ const verifyTopWithBoltz2 = async (
     .slice(0, Math.max(1, inputs.verifyTopN ?? 2));
   if (!shortlist.length) return null;
 
-  let confirmed = 0;
+  // Collected across the shortlist so the comparison can be relative.
+  const scored: Array<{ candidate: ExplorerCandidate; logIc50: number | null; probability: number | null }> = [];
   for (const candidate of shortlist) {
     const uniprot = String(candidate.realNumbers.receptorUniprot);
     const smiles = String(candidate.realNumbers.smiles);
@@ -630,32 +631,57 @@ const verifyTopWithBoltz2 = async (
         candidate.failures = [...(candidate.failures ?? []), `boltz2: ${result.error.slice(0, 120)}`];
         continue;
       }
-      candidate.realNumbers.boltz2AffinityPKd = result.affinity_pKd ?? null;
+      candidate.realNumbers.boltz2Ic50Um = result.ic50_um ?? null;
       candidate.realNumbers.boltz2KcalPerMol = result.affinity_kcal_per_mol ?? null;
-      candidate.realNumbers.boltz2Confidence = result.confidence ?? null;
+      candidate.realNumbers.boltz2BinderProbability = result.binder_probability ?? null;
+      candidate.realNumbers.boltz2LigandIptm = result.ligand_iptm ?? null;
 
-      // A pKd above 6 is roughly a micromolar-or-better binder. Agreement with
-      // a Vina score under -7 kcal/mol is what "two oracles concur" means here.
-      const vina = Number(candidate.realNumbers.bestAffinityKcalPerMol ?? 0);
-      const pkd = Number(result.affinity_pKd ?? 0);
-      const agree = pkd >= 6 && vina <= -7;
-      candidate.realNumbers.boltz2AgreesWithDocking = agree;
-      if (agree) {
-        confirmed += 1;
+      // Record the raw value for the relative comparison that happens once the
+      // whole shortlist has been scored. Deliberately NOT compared against an
+      // absolute potency threshold here: upstream states that affinity values
+      // are meaningful for comparing active molecules with each other, not as
+      // calibrated potency, and a measured 40 nM drug came back at 17 uM in
+      // testing. Treating that figure as a potency claim would mislead someone
+      // into dropping a good molecule.
+      scored.push({ candidate, logIc50: result.log_ic50_um ?? null, probability: result.binder_probability ?? null });
+
+      const probability = result.binder_probability;
+      // The binary probability IS designed for the binder-versus-decoy
+      // question, so it is the one absolute judgement that is fair to make.
+      if ((probability ?? 0) < 0.5) {
         candidate.outcomes = [
           ...candidate.outcomes,
-          `Boltz-2 independently predicts pKd ${pkd.toFixed(2)}, agreeing with the docking score of ${vina.toFixed(2)} kcal/mol.`,
-        ];
-      } else {
-        candidate.outcomes = [
-          ...candidate.outcomes,
-          `Boltz-2 predicts pKd ${pkd.toFixed(2)}, which does not corroborate the docking score of ${vina.toFixed(2)} kcal/mol — treat the ranking as unconfirmed.`,
+          `Boltz-2 puts only a ${((probability ?? 0) * 100).toFixed(0)}% probability on this being a binder at all, so the docking score should not be taken at face value.`,
         ];
       }
     } catch (error) {
       candidate.failures = [...(candidate.failures ?? []), `boltz2: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`];
     }
   }
-  if (!shortlist.length) return null;
-  return `Boltz-2 re-scored the top ${shortlist.length}; ${confirmed} of them corroborate the docking result.`;
+  const usable = scored.filter((entry) => typeof entry.logIc50 === "number");
+  if (!usable.length) return null;
+
+  // Rank by the neural model (lower log10(IC50) is stronger) and ask whether it
+  // puts the same molecule on top as the docking score did. That is a question
+  // about ordering, which is what this output supports — unlike "is it under
+  // 1 uM", which assumes a calibration the model does not claim.
+  const byBoltz = [...usable].sort((a, b) => (a.logIc50 as number) - (b.logIc50 as number));
+  const byVina = [...usable].sort(
+    (a, b) =>
+      Number(a.candidate.realNumbers.bestAffinityKcalPerMol ?? 0) - Number(b.candidate.realNumbers.bestAffinityKcalPerMol ?? 0)
+  );
+  const sameWinner = byBoltz[0]?.candidate.title === byVina[0]?.candidate.title;
+
+  for (const [index, entry] of byBoltz.entries()) {
+    entry.candidate.realNumbers.boltz2Rank = index + 1;
+    entry.candidate.realNumbers.boltz2OfShortlist = byBoltz.length;
+  }
+  byBoltz[0]!.candidate.realNumbers.boltz2RankedBest = true;
+
+  if (usable.length === 1) {
+    return `Boltz-2 re-scored the top candidate; with only one molecule there is nothing to compare it against.`;
+  }
+  return sameWinner
+    ? `Boltz-2 ranked the same molecule first as the docking score did, across the top ${byBoltz.length} — independent agreement on the ordering.`
+    : `Boltz-2 ranked "${byBoltz[0]!.candidate.title}" first while docking preferred "${byVina[0]!.candidate.title}", so the ordering of the top ${byBoltz.length} is not settled.`;
 };

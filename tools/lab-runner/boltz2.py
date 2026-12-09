@@ -20,11 +20,16 @@ Calling convention (args):
       "label": "aspirin vs COX-1"                  # optional display label
     }
 
-Returns:
-    {"backend": "boltz2", "affinity_pKd": 6.4, "confidence": 0.82,
-     "iptm": 0.78, "seconds": 45}
+Returns (field meanings verified against a real run, not documentation):
+    {"backend": "boltz2",
+     "log_ic50_um": -1.2,          # log10(IC50) in uM; LOWER IS STRONGER
+     "ic50_um": 0.063,             # derived concentration
+     "pic50": 7.2,
+     "affinity_kcal_per_mol": -9.8,  # negative, comparable with Vina
+     "binder_probability": 0.91,   # 0..1, is it a binder at all
+     "ligand_iptm": 0.71, "seconds": 820}
     or
-    {"error": "boltz not installed; pip install boltz. See docs/lab-pack-hooks.md"}
+    {"error": "...", "needs": "msa"}
 """
 
 from typing import Any, Dict, Optional
@@ -288,28 +293,79 @@ def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:
             tail = (completed.stderr or completed.stdout or "")[-400:]
             return {"error": f"boltz failed: {tail}", "backend": "boltz2"}
 
-        # Boltz writes JSON output under out_dir/boltz_results_<name>/affinity_<name>.json
-        results_dir = workdir_path / "boltz_results_input"
-        affinity_files = list(results_dir.glob("affinity_*.json")) if results_dir.exists() else []
+        # Find the affinity JSON wherever boltz put it.
+        #
+        # The original code looked only in out_dir/boltz_results_input/, a path
+        # taken from documentation and never tested. Hardcoding one layout means
+        # a version that nests its output differently reads as "the model
+        # produced nothing", which is both wrong and impossible to debug once
+        # the temporary directory is gone. A recursive search costs nothing and
+        # survives upstream reorganising its output.
+        affinity_files = sorted(workdir_path.rglob("affinity*.json"))
         if not affinity_files:
-            return {"error": "boltz completed but no affinity JSON was produced", "backend": "boltz2", "stderr_tail": (completed.stderr or "")[-200:]}
+            # Preserve the evidence. Returning only "no JSON was produced"
+            # destroys the one artefact needed to work out why, because the
+            # caller's temporary directory is removed on the way out.
+            produced = [
+                str(path.relative_to(workdir_path))
+                for path in sorted(workdir_path.rglob("*"))
+                if path.is_file() and path.name != "input.yaml"
+            ][:40]
+            return {
+                "error": "boltz finished but produced no affinity JSON. The run may have predicted a "
+                         "structure without the affinity head; check that the input requested an "
+                         "affinity property for the ligand.",
+                "backend": "boltz2",
+                "files_produced": produced,
+                "stdout_tail": (completed.stdout or "")[-600:],
+                "stderr_tail": (completed.stderr or "")[-600:],
+            }
         try:
             data = json.loads(affinity_files[0].read_text())
         except json.JSONDecodeError as error:
             return {"error": f"Could not parse boltz output: {error}", "backend": "boltz2"}
 
-        # Standard boltz-2 fields
-        affinity_pkd = data.get("affinity_pKd") or data.get("affinity_pkd")
-        confidence = data.get("affinity_probability_binary") or data.get("confidence")
-        iptm = data.get("iptm")
+        # Boltz-2's actual output contract, verified against a real run and the
+        # upstream docs rather than assumed:
+        #
+        #   affinity_pred_value         log10(IC50) with IC50 in MICROMOLAR, and
+        #                               LOWER MEANS STRONGER. -3 is roughly a
+        #                               nanomolar binder, 0 micromolar, +2 weak.
+        #   affinity_probability_binary 0..1, probability the ligand binds at all
+        #
+        # The earlier code read "affinity_pKd" (a field that does not exist) and
+        # treated bigger as better. Both halves were wrong, and the direction
+        # error is the dangerous one: it would rank the weakest candidates top.
+        raw_value = data.get("affinity_pred_value")
+        probability = data.get("affinity_probability_binary")
+
+        log_ic50_um = float(raw_value) if raw_value is not None else None
+        ic50_um = 10.0 ** log_ic50_um if log_ic50_um is not None else None
+        # pIC50 = -log10(IC50 in M); IC50 given in uM contributes the factor 6.
+        pic50 = (6.0 - log_ic50_um) if log_ic50_um is not None else None
+        # 1.364 kcal/mol is RT*ln(10) at 298 K. Reported negative, the convention
+        # for a binding free energy, so it is directly comparable with the Vina
+        # scores the classical docking lab produces.
+        kcal_per_mol = -(pic50 * 1.364) if pic50 is not None else None
+
+        confidence_path = affinity_files[0].parent / f"confidence_{affinity_files[0].stem.replace('affinity_', '')}_model_0.json"
+        iptm = None
+        if confidence_path.exists():
+            try:
+                iptm = json.loads(confidence_path.read_text()).get("ligand_iptm")
+            except (json.JSONDecodeError, OSError):
+                pass
 
         return {
             "backend": "boltz2",
-            "affinity_pKd": float(affinity_pkd) if affinity_pkd is not None else None,
-            "affinity_kcal_per_mol": -1.364 * float(affinity_pkd) if affinity_pkd is not None else None,
-            "confidence": float(confidence) if confidence is not None else None,
-            "iptm": float(iptm) if iptm is not None else None,
+            "log_ic50_um": log_ic50_um,
+            "ic50_um": ic50_um,
+            "pic50": pic50,
+            "affinity_kcal_per_mol": kcal_per_mol,
+            "binder_probability": float(probability) if probability is not None else None,
+            "ligand_iptm": float(iptm) if iptm is not None else None,
             "seconds": round(time.time() - started, 1),
+            "used_fused_kernels": _cuda_kernels_present(),
             "raw": data,
         }
 

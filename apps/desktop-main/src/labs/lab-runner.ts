@@ -651,13 +651,29 @@ export const runCircuitNgspice = (
 // Boltz-2: 2026 deep-learning protein-ligand affinity. GPU lab pack (8+ GB VRAM).
 // Needs `pip install boltz` and model weights (auto-downloaded on first run).
 // When not installed, returns an error with install hints; Vina stays as default.
+/**
+ * Boltz-2's affinity contract, verified against a real run:
+ * log_ic50_um is log10(IC50) with IC50 in micromolar and LOWER MEANING
+ * STRONGER. Deriving ic50_um and a negative kcal/mol in the Python layer keeps
+ * that inversion in one place — reading the raw value as "bigger is better"
+ * ranks the weakest candidates first.
+ */
 export type Boltz2Result = {
   backend: "boltz2" | "none";
-  affinity_pKd?: number | null;
+  /** log10(IC50) with IC50 in micromolar. Lower is stronger. */
+  log_ic50_um?: number | null;
+  /** IC50 in micromolar, derived from log_ic50_um. Lower is stronger. */
+  ic50_um?: number | null;
+  pic50?: number | null;
+  /** Binding free energy, negative by convention, comparable with Vina. */
   affinity_kcal_per_mol?: number | null;
-  confidence?: number | null;
-  iptm?: number | null;
+  /** 0..1 probability the ligand binds at all. */
+  binder_probability?: number | null;
+  ligand_iptm?: number | null;
   seconds?: number;
+  used_fused_kernels?: boolean;
+  needs?: string;
+  files_produced?: string[];
   error?: string;
 };
 
