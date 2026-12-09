@@ -48,6 +48,7 @@ export type LabCapabilities = {
   canBusiness: boolean;
   canEngineering: boolean;
   canAlphaFold: boolean;
+  canNgspice: boolean;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -205,6 +206,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBusiness: false,
       canEngineering: false,
       canAlphaFold: false,
+      canNgspice: false,
       installHint: "The lab runner files are missing from this build. Reinstall Forge.",
     };
   }
@@ -232,6 +234,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBusiness: reply.can_business === true,
       canEngineering: reply.can_engineering === true,
       canAlphaFold: reply.can_alphafold === true,
+      canNgspice: reply.can_ngspice === true,
     };
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
@@ -247,6 +250,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBusiness: false,
       canEngineering: false,
       canAlphaFold: false,
+      canNgspice: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -536,3 +540,28 @@ export const runMaterialLookup = (args: { name: string }, options?: { pythonPath
 
 export const runMaterialList = (args: { category?: string } = {}, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }> =>
   runOneShot("material_list", args, options) as Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }>;
+
+// ngspice: AC + transient circuit analysis. Pure-Python MNA stays as the DC fallback.
+// The AI picks "op" (DC, same as MNA), "tran" (switching regulators, oscillators) or
+// "ac" (filter frequency response). Requires the user's host to have ngspice installed.
+export type NgspiceComponent = { kind: "V" | "I" | "R" | "C" | "L"; name: string; nodes: string[]; value: number; ac?: number };
+export type NgspiceResult = {
+  analysis?: string;
+  backend: "ngspice" | "none";
+  measurements?: Record<string, [number, number][]>;
+  summary?: Record<string, number>;
+  seconds?: number;
+  source?: string;
+  stdout_tail?: string;
+  error?: string;
+};
+
+export const runCircuitNgspice = (
+  args: {
+    netlist: NgspiceComponent[];
+    analysis: { type: "op" | "tran" | "ac"; step_s?: number; stop_s?: number; sweep?: "dec" | "oct" | "lin"; points_per_decade?: number; f_start?: number; f_stop?: number };
+    measure_nodes: string[];
+  },
+  options?: { pythonPath?: string; signal?: AbortSignal }
+): Promise<NgspiceResult> =>
+  runOneShot("circuit_ngspice", args, { ...options, timeoutMs: 90_000 }) as Promise<NgspiceResult>;

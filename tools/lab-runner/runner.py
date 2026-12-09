@@ -60,7 +60,11 @@ def probe():
     info["can_business"] = "numpy" in info
     info["can_engineering"] = True
     info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))
-    info["can_materials"] = True  # curated table is bundled; always available  # pure-Python, always on
+    info["can_materials"] = True  # curated table is bundled; always available
+    try:
+        from circuit_ngspice import ngspice_available as _na
+        info["can_ngspice"] = _na()
+    except Exception: info["can_ngspice"] = False  # pure-Python, always on
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -275,6 +279,14 @@ def _column(args):
     from engineering import column_buckling
     return column_buckling(args)
 
+def _circuit_ngspice(args):
+    from circuit_ngspice import run_ngspice
+    return run_ngspice(args)
+
+def _circuit_ngspice_available(args):
+    from circuit_ngspice import ngspice_available
+    return {"available": ngspice_available()}
+
 def _material_lookup(args):
     from materials import material_lookup
     return material_lookup(args)
@@ -374,6 +386,8 @@ COMMANDS = {
     "prep_alphafold": _prep_alphafold,
     "dock_alphafold": _dock_alphafold,
     "material_lookup": _material_lookup,
+    "circuit_ngspice": _circuit_ngspice,
+    "circuit_ngspice_available": _circuit_ngspice_available,
     "material_list": _material_list,
 }
 
