@@ -135,8 +135,13 @@ const guessPython = (configuredPath?: string): string => {
 };
 
 /** Where the bundled runner and receptors live, in dev and in packaged app. */
-export const findLabRunner = (overrideRoot?: string) => {
-  const roots = [
+/**
+ * Every place the science tools might live, in priority order. Exported so a
+ * failure can tell the person where Forge actually looked instead of guessing
+ * that their install is broken.
+ */
+export const findLabRunnerCandidates = (overrideRoot?: string): string[] =>
+  [
     overrideRoot,
     process.env.FEASIBILITYAI_LAB_ROOT,
     // Packaged: files are extracted next to the asar with the same tree
@@ -147,7 +152,13 @@ export const findLabRunner = (overrideRoot?: string) => {
     resolve(MODULE_DIR, "..", "..", "..", "..", "tools", "lab-runner"),
     resolve(MODULE_DIR, "..", "..", "..", "tools", "lab-runner"),
     resolve(process.cwd(), "tools", "lab-runner"),
+    // The browser adapter runs with its workspace as the working directory, so
+    // walk up from there to the repository root as well.
+    resolve(process.cwd(), "..", "..", "tools", "lab-runner"),
   ].filter(Boolean) as string[];
+
+export const findLabRunner = (overrideRoot?: string) => {
+  const roots = findLabRunnerCandidates(overrideRoot);
   for (const root of roots) {
     const runner = join(root, "runner.py");
     const receptors = join(root, "receptors");
@@ -231,7 +242,14 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: false,
       canBoltz2: false,
       canRfdiffusion: false,
-      installHint: "The lab runner files are missing from this build. Reinstall Forge.",
+      // Says where it looked, because "reinstall" is the wrong advice when the
+      // files are present and only the path lookup missed them. That happens in
+      // the browser adapter, whose working directory is apps/web rather than the
+      // repository root, so the cwd-relative candidate does not resolve.
+      installHint:
+        `Forge could not find its science tools (runner.py and the receptors folder). It looked in: ` +
+        `${findLabRunnerCandidates().join(" · ")}. If you are running from source, set FEASIBILITYAI_LAB_ROOT ` +
+        `to the tools/lab-runner folder. If you installed Forge normally, reinstalling will restore them.`,
     };
   }
   try {

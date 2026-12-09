@@ -1094,7 +1094,10 @@ export const listProjects = (db: Database.Database): ProjectSummary[] => {
 export const createProject = (db: Database.Database, name: string): ProjectSummary => {
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
-  const trimmed = name.trim() || "Untitled project";
+  // Coerced rather than assumed to be a string. Calling .trim() on whatever
+  // arrives threw "name.trim is not a function" straight out of the IPC layer,
+  // which tells the caller nothing about what was wrong.
+  const trimmed = (typeof name === "string" ? name.trim() : "") || "Untitled project";
 
   db.prepare(
     "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)"
@@ -1119,7 +1122,10 @@ export const renameProject = (
   projectId: string,
   name: string
 ): ProjectSummary => {
-  const trimmed = name.trim() || "Untitled project";
+  // Coerced rather than assumed to be a string. Calling .trim() on whatever
+  // arrives threw "name.trim is not a function" straight out of the IPC layer,
+  // which tells the caller nothing about what was wrong.
+  const trimmed = (typeof name === "string" ? name.trim() : "") || "Untitled project";
   const now = new Date().toISOString();
 
   db.prepare("UPDATE projects SET name = ?, updated_at = ? WHERE id = ?").run(
@@ -1480,6 +1486,13 @@ export const saveParsedIdea = (
   input: ParsedIdeaInput
 ): ParsedIdeaRecord => {
   const now = new Date().toISOString();
+  // JSON.stringify(undefined) is undefined, not "undefined", so a missing input
+  // used to reach SQLite as a absent bind parameter and surface the driver's
+  // "Too few parameter values were provided" — a message that points at the
+  // database rather than at the caller's mistake.
+  if (!input || typeof input !== "object") {
+    throw new Error("A parsed idea object is required (title, summary, constraints, assumptions, targetUsers, environment, risks).");
+  }
   const dataJson = JSON.stringify(input);
 
   db.prepare(
@@ -2272,6 +2285,13 @@ export const saveDraft = (
   input: DraftInput
 ): DraftRecord => {
   const now = new Date().toISOString();
+  // JSON.stringify(undefined) is undefined, not "undefined", so a missing input
+  // used to reach SQLite as a absent bind parameter and surface the driver's
+  // "Too few parameter values were provided" — a message that points at the
+  // database rather than at the caller's mistake.
+  if (!input || typeof input !== "object") {
+    throw new Error("A parsed idea object is required (title, summary, constraints, assumptions, targetUsers, environment, risks).");
+  }
   const dataJson = JSON.stringify(input);
 
   db.prepare(
