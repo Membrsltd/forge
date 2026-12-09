@@ -16,6 +16,16 @@ are unchanged — nobody loses their licence.
 
 ### Added
 
+- **GPU acceleration with nothing to install.** Settings → GPU acceleration →
+  one button. Forge detects the graphics card (`nvidia-smi` / `rocm-smi` /
+  `system_profiler` / WMI / sysfs), picks the right backend (CUDA, ROCm, Metal,
+  DirectML, CPU), downloads `uv`, installs a private CPython 3.12 and the
+  matching PyTorch wheel, then verifies `torch.cuda.is_available()` before
+  declaring success. Lives entirely under `<userData>/gpu-runtime`; the user's
+  own Python is never touched and removing it is one button.
+  Network-hardened: 300 s HTTP timeout, reduced parallelism, retry with backoff
+  on every network step, and because `uv` caches completed downloads a retry
+  resumes rather than restarting the ~3 GB. Verified on an RTX 4070 Ti.
 - **AlphaFold DB integration.** Dock any ligand against any AlphaFold-predicted
   protein — not just the 5 bundled receptors. AI gives a UniProt accession or
   gene name (PPARG, SCN1A, P37231), Forge fetches the latest predicted structure

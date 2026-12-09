@@ -111,6 +111,11 @@ const uvEnvFor = (userDataPath: string): NodeJS.ProcessEnv => ({
   UV_NO_PROGRESS: "1",
   UV_HTTP_TIMEOUT: "300",
   UV_CONCURRENT_DOWNLOADS: "4",
+  // Without this, `uv venv --python 3.12` happily satisfies the request with
+  // whatever 3.12 is already on the machine — on a dev box that means conda,
+  // which destroys the isolation this module exists to provide. only-managed
+  // restricts uv to the interpreter it downloaded for us.
+  UV_PYTHON_PREFERENCE: "only-managed",
 });
 
 /** Network failures deserve a retry; a bad package name does not. */
@@ -315,8 +320,14 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
   });
 
   report({ phase: "venv", message: "Creating an isolated environment…", percent: 22 });
-  await exec(uv, ["venv", "--python", PYTHON_VERSION, venvDir(userDataPath)], { env: uvEnv, signal });
   const python = managedPythonPath(userDataPath);
+  if (!existsSync(python)) {
+    // --allow-existing so a retry after a failed package install reuses the
+    // directory instead of refusing outright. Skipped entirely when the
+    // interpreter is already there, which is what makes a resume cheap.
+    await exec(uv, ["venv", "--allow-existing", "--python", PYTHON_VERSION, venvDir(userDataPath)], { env: uvEnv, signal });
+  }
+  if (!existsSync(python)) throw new Error("The isolated environment was created but its Python is missing.");
 
   const torchIndexUrl = options.forceBackend ? null : gpu.torch_index_url;
   const torchArgs = ["pip", "install", "--python", python, "torch"];
@@ -406,11 +417,30 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
   try {
     verified = await exec(
       python,
-      ["-c", "import torch,json;print(json.dumps({'torch':torch.__version__,'cuda':torch.cuda.is_available(),'mps':getattr(torch.backends,'mps',None) is not None and torch.backends.mps.is_available()}))"],
+      [
+        "-c",
+        "import torch,json,sys;print(json.dumps({'torch':torch.__version__,'cuda':torch.cuda.is_available()," +
+          "'mps':getattr(torch.backends,'mps',None) is not None and torch.backends.mps.is_available()," +
+          "'base':sys.base_prefix}))",
+      ],
       { signal }
     );
   } catch (error) {
     throw new Error(`The runtime installed but PyTorch will not import: ${error instanceof Error ? error.message : "unknown"}`);
+  }
+  // The venv must sit on top of the interpreter we downloaded. If it was built
+  // on the user's own Python instead, deleting or upgrading that Python silently
+  // breaks the runtime later — so treat it as a failed install now.
+  try {
+    const base = String(JSON.parse(verified.trim()).base ?? "");
+    if (base && !base.startsWith(gpuRuntimeDir(userDataPath))) {
+      throw new Error(
+        `The environment was built on ${base} instead of Forge's private Python, which would break if that interpreter changes. Remove the runtime in Settings and set it up again.`
+      );
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("private Python")) throw error;
+    /* unparseable verify output is not itself a reason to fail the install */
   }
 
   const state: RuntimeState = {
