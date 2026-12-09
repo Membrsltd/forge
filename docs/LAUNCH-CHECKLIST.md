@@ -5,27 +5,33 @@ Related: [MONETIZATION.md](MONETIZATION.md).
 
 ## A. Decide and replace placeholders
 
-Search the repository for each of these and replace every occurrence:
+The GitHub owner, repository name and contact addresses are **already set**:
+`github.com/rbhavsar101/forge`, with `support@forge.membrs.ai` and
+`security@forge.membrs.ai`. The personal address is deliberately not published
+anywhere, so leave `package.json`'s `author` without an `email` field unless you
+want yours public. What remains below is yours to decide.
 
 ```bash
-grep -rn "rbhavsar101\|YOUR_DOMAIN\|YOUR_PERSONAL_CHECKOUT_URL\|YOUR_PRO_CHECKOUT_URL" \
+grep -rn "YOUR_PERSONAL_CHECKOUT_URL\|YOUR_PRO_CHECKOUT_URL\|\[LEGAL NAME\|\[BUSINESS ADDRESS\|\[EFFECTIVE DATE\|\[MERCHANT OF RECORD\|\[GOVERNING LAW" \
   --exclude-dir=node_modules --exclude-dir=release --exclude-dir=dist .
 ```
 
 | Placeholder | Replace with | Found in |
 | --- | --- | --- |
-| `rbhavsar101/forge` | Your GitHub owner and repository name | `README.md`, `package.json`, `electron-builder.yml` (`publish.owner`, `publish.repo`), `CHANGELOG.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html`, `docs/` |
-| `rbhavsar101.github.io/feasibilityai` | Your Pages URL or custom domain | `docs/MONETIZATION.md`, `.github/FUNDING.yml` (commented) |
-| `support@forge.membrs.ai` | A working support mailbox | `README.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `package.json` (`author.email`), `docs/PRIVACY.md`, `docs/TERMS.md`, `docs/MONETIZATION.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html` |
 | `YOUR_PERSONAL_CHECKOUT_URL`, `YOUR_PRO_CHECKOUT_URL` | Polar checkout links | `README.md`, `site/index.html` |
-| `PURCHASE_URL` (empty string) | Your pricing page or storefront URL | `apps/desktop-main/src/licensing/constants.ts` |
+| `PURCHASE_URL` (empty string) | Your pricing page or storefront URL. While empty the "buy a licence" button stays hidden, which is a safe default | `apps/desktop-main/src/licensing/constants.ts` |
 | `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`, `[GOVERNING LAW]` and the other bracketed notes | Your details | `docs/PRIVACY.md`, `docs/TERMS.md` |
 | Commented lines | Your sponsor handles, if any | `.github/FUNDING.yml` |
 
-- [ ] All placeholders replaced; the `grep` above returns nothing.
+- [ ] The `grep` above returns nothing.
 - [ ] `docs/PRIVACY.md` and `docs/TERMS.md` reviewed (ideally by a solicitor)
       and the "TEMPLATE" banners removed only after that review.
-- [ ] `CHANGELOG.md` 0.2.0 section filled in and dated.
+- [ ] `CHANGELOG.md` 0.3.0 section dated on release.
+- [ ] A GitHub repository actually exists at `rbhavsar101/forge`. Until it does,
+      the update checker finds nothing and `electron-builder` cannot publish;
+      neither fails loudly, so it is easy to miss.
+- [ ] The two role mailboxes receive mail. `SECURITY.md` promises a reply, and
+      an address that bounces is worse than no address.
 
 ## B. Licence keys and store
 

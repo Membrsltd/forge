@@ -53,5 +53,5 @@ linux:
 publish:
   provider: github
   owner: rbhavsar101
-  repo: feasibilityai
+  repo: forge
   releaseType: draft
