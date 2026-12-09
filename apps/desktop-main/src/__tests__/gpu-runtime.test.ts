@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // gpu_detect.py is dependency-free on purpose, so these tests run the real
@@ -83,5 +83,78 @@ describe("gpu_detect.py", () => {
     // RFdiffusion is strictly heavier than Boltz-2, so it can never be the only
     // one available — a report claiming otherwise has its gates the wrong way round.
     if (report.can_run_rfdiffusion) expect(report.can_run_boltz2).toBe(true);
+  });
+});
+
+describe("torch wheel consistency", () => {
+  // The bug this guards: torch was installed with --index-url cu124, then
+  // boltz[cuda] was installed with no index at all. uv re-resolved torch
+  // against plain PyPI, replaced the cu124 build with a generic newer one, and
+  // left it ABI-mismatched against the already-installed nvidia-* libraries.
+  // `import torch` then died with a native "munmap_chunk(): invalid pointer" —
+  // a runtime that passed every capability probe and crashed on first use.
+  const source = readFileSync(join(__dirname, "..", "labs", "gpu-runtime.ts"), "utf8");
+
+  it("passes the torch backend to every install that can touch the torch ecosystem", () => {
+    // Each uv pip install of a package must carry torchBackendFlags, otherwise
+    // that command gets its own independent resolver decision.
+    const installs = source.match(/exec\(\s*uv,\s*\["pip",\s*"install"[\s\S]*?\]/g) ?? [];
+    expect(installs.length).toBeGreaterThanOrEqual(2);
+    for (const install of installs) {
+      expect(install).toContain("torchBackendFlags");
+    }
+  });
+
+  it("maps each GPU backend to a wheel variant that matches its index", () => {
+    const detect = readFileSync(join(__dirname, "..", "..", "..", "..", "tools", "lab-runner", "gpu_detect.py"), "utf8");
+    // GPU backends must ask uv to detect the driver rather than naming a
+    // version. A hardcoded cu124 held torch at 2.6 on a CUDA 13.3 driver, and
+    // that old torch silently dragged boltz down to a version with no GPU
+    // kernels — so "auto" is the correctness requirement, not a convenience.
+    expect(detect).toMatch(/"cuda":\s*"auto"/);
+    expect(detect).toMatch(/"rocm":\s*"auto"/);
+    expect(detect).toMatch(/"cpu":\s*"cpu"/);
+  });
+
+  it("proves the runtime can compute, not merely that it imports", () => {
+    // cuda.is_available() can be true on a wheel set that fails the first real
+    // kernel launch, so verification runs an actual matmul and checks the value.
+    expect(source).toContain("262144");
+    expect(source).toMatch(/compute_error/);
+  });
+
+  it("fails the install when verification rejects the runtime", () => {
+    // These throws must survive the catch around the verify block; swallowing
+    // them would reinstate the silent-success bug they exist to prevent.
+    expect(source).toContain("class RuntimeVerificationError");
+    expect(source).toMatch(/instanceof RuntimeVerificationError\) throw error/);
+  });
+});
+
+describe("capability honesty", () => {
+  it("does not claim Boltz-2 works just because its script is on disk", () => {
+    const boltz = readFileSync(join(__dirname, "..", "..", "..", "..", "tools", "lab-runner", "boltz2.py"), "utf8");
+    // A runtime with a broken torch still has the console script, and was
+    // advertised as a working capability before crashing on first use.
+    expect(boltz).toMatch(/def boltz_available[\s\S]*?torch_healthy\(\)/);
+    // The health check must be out of process: a mismatched wheel aborts the
+    // interpreter natively rather than raising, which would kill the probe.
+    expect(boltz).toMatch(/def torch_healthy[\s\S]*?subprocess\.run/);
+  });
+});
+
+describe("model pack version floor", () => {
+  const source = readFileSync(join(__dirname, "..", "labs", "gpu-runtime.ts"), "utf8");
+
+  it("pins boltz above the version that lacks GPU kernels", () => {
+    // boltz 2.0.3 has no "cuda" extra. Asking for boltz[cuda] without a floor
+    // lets the resolver pick it, warn, and exit 0 with no kernels installed.
+    expect(source).toMatch(/boltz\[cuda\]>=2\.2/);
+    expect(source).toMatch(/boltz>=2\.2/);
+  });
+
+  it("treats a skipped extra as a failed install rather than a warning", () => {
+    expect(source).toMatch(/does not have an extra named/);
+    expect(source).toMatch(/missingExtra/);
   });
 });

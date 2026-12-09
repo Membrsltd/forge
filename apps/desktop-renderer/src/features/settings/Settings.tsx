@@ -219,8 +219,9 @@ const GpuRuntimeCard = () => {
                   <>{formatBytes(weights.bytes ?? 0)} in {weights.path}</>
                 ) : (
                   <>
-                    About 5 GB. Forge can fetch these now, or leave it and the first binding-affinity run will do it —
-                    which makes that one analysis take much longer with no explanation on screen.
+                    About 8 GB, and it needs roughly 12 GB free to download and unpack safely. Forge can fetch them
+                    now, or leave it and the first binding-affinity run will do it — which makes that one analysis
+                    take much longer with no explanation on screen.
                   </>
                 )}
               </p>
@@ -275,7 +276,7 @@ const GpuRuntimeCard = () => {
         )}
         {state && !installing && !weights?.present && (
           <button type="button" className="btn btn--secondary" onClick={() => void fetchWeights()}>
-            Download model weights (~5 GB)
+            Download model weights (~8 GB)
           </button>
         )}
         {state && !installing && (

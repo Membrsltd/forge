@@ -41,6 +41,8 @@ export type GpuReport = {
   machine: string;
   wsl: boolean;
   torch_index_url: string | null;
+  /** uv's --torch-backend token, e.g. "cu124". Null where the default index is correct. */
+  uv_torch_backend: string | null;
   extra_packages: string[];
   can_run_boltz2: boolean;
   can_run_rfdiffusion: boolean;
@@ -51,6 +53,7 @@ export type RuntimeState = {
   version: 1;
   backend: string;
   torchIndexUrl: string | null;
+  uvTorchBackend: string | null;
   packages: string[];
   installedAt: string;
   pythonPath: string;
@@ -85,6 +88,13 @@ const uvAssetName = (): string | null => {
       return null;
   }
 };
+
+/**
+ * Thrown when post-install verification proves the runtime is unusable. Named
+ * so the catch around the verify block can tell a deliberate rejection from
+ * merely unparseable output.
+ */
+class RuntimeVerificationError extends Error {}
 
 export const gpuRuntimeDir = (userDataPath: string) => join(userDataPath, "gpu-runtime");
 const uvBinPath = (userDataPath: string) =>
@@ -349,8 +359,21 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
   if (!existsSync(python)) throw new Error("The isolated environment was created but its Python is missing.");
 
   const torchIndexUrl = options.forceBackend ? null : gpu.torch_index_url;
-  const torchArgs = ["pip", "install", "--python", python, "torch"];
-  if (torchIndexUrl) torchArgs.push("--index-url", torchIndexUrl);
+  /**
+   * Passed to every install that could touch the torch ecosystem, not just the
+   * torch step. uv then routes torch, nvidia-* and cuequivariance-* to the
+   * matching PyTorch index, so one resolver decision governs the whole graph.
+   *
+   * Installing torch with --index-url and then installing boltz[cuda] without
+   * it looks harmless and is not: uv re-resolves torch against plain PyPI,
+   * replaces the cu124 build with a generic newer one, and leaves it mismatched
+   * against the nvidia-* libraries already in the venv. `import torch` then
+   * dies with a native "munmap_chunk(): invalid pointer" — a broken runtime
+   * that still passes every capability probe.
+   */
+  const torchBackendFlags = gpu.uv_torch_backend && !options.forceBackend ? ["--torch-backend", gpu.uv_torch_backend] : [];
+  const torchArgs = ["pip", "install", "--python", python, "torch", ...torchBackendFlags];
+  if (torchIndexUrl && !torchBackendFlags.length) torchArgs.push("--index-url", torchIndexUrl);
   report({
     phase: "torch",
     message: backend === "cpu" ? "Installing PyTorch (CPU build, ~200 MB)…" : `Installing PyTorch for ${backend.toUpperCase()} (~2.5 GB)…`,
@@ -385,7 +408,7 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
 
   for (const extra of gpu.extra_packages) {
     report({ phase: "torch", message: `Installing ${extra}…`, percent: 55 });
-    await exec(uv, ["pip", "install", "--python", python, extra], { env: uvEnv, signal });
+    await exec(uv, ["pip", "install", "--python", python, extra, ...torchBackendFlags], { env: uvEnv, signal });
   }
 
   const installed: string[] = ["torch", ...gpu.extra_packages];
@@ -395,20 +418,41 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
     // repository. Its dependency tree (dgl, e3nn, hydra, SE3Transformer) does
     // not resolve cleanly on every platform, which is why a failure here is
     // tolerated rather than fatal — see the catch below.
-    const spec = pack === "boltz2" ? "boltz" : "git+https://github.com/RosettaCommons/RFdiffusion";
+    // Boltz ships its fused CUDA kernels as the "cuda" extra
+    // (cuequivariance_torch and friends). Plain `pip install boltz` succeeds and
+    // the weights download fine, but inference then dies with
+    // ModuleNotFoundError: cuequivariance_torch the first time it reaches a
+    // triangular-multiplication layer. Only a real prediction surfaces that, so
+    // CUDA hosts get the extra up front.
+    // The version floor is load-bearing. Without it the resolver is free to
+    // satisfy "boltz[cuda]" by walking back to 2.0.3, which predates the cuda
+    // extra entirely — uv then prints "does not have an extra named cuda" as a
+    // warning, exits 0, and leaves the fused kernels uninstalled. Pinning >=2.2
+    // turns that silent downgrade into a resolution error we can report.
+    const spec =
+      pack === "boltz2"
+        ? backend === "cuda"
+          ? "boltz[cuda]>=2.2"
+          : "boltz>=2.2"
+        : "git+https://github.com/RosettaCommons/RFdiffusion";
     report({
       phase: "models",
       message: pack === "boltz2" ? "Installing Boltz-2…" : "Installing RFdiffusion…",
       percent,
       detail: "Model weights download on first use, not now.",
     });
+    let missingExtra = "";
     try {
       await withRetries(
         () =>
-          exec(uv, ["pip", "install", "--python", python, spec], {
+          exec(uv, ["pip", "install", "--python", python, spec, ...torchBackendFlags], {
             env: uvEnv,
             signal,
             onLine: (line) => {
+              // uv reports a missing extra as a warning and still exits 0, so
+              // the only way to notice is to watch the output. An install that
+              // skipped the CUDA kernels must not be recorded as a success.
+              if (/does not have an extra named/i.test(line)) missingExtra = line.trim();
               if (/Prepared|Installed|Resolved/i.test(line)) {
                 report({ phase: "models", message: `Installing ${spec}…`, percent, detail: line.slice(0, 120) });
               }
@@ -420,6 +464,11 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
           onRetry: (attempt) => report({ phase: "models", message: `Retrying ${spec} (attempt ${attempt + 1})…`, percent }),
         }
       );
+      if (missingExtra) {
+        throw new Error(
+          `${spec} resolved to a version without the GPU kernels (${missingExtra}). The prediction would fail partway through, so this is treated as a failed install.`
+        );
+      }
       installed.push(pack === "boltz2" ? "boltz" : "rfdiffusion");
     } catch (error) {
       // One pack failing must not void a runtime that is otherwise good: if
@@ -450,9 +499,21 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
       python,
       [
         "-c",
-        "import torch,json,sys;print(json.dumps({'torch':torch.__version__,'cuda':torch.cuda.is_available()," +
+        // Not just "does torch import and see a device" but "can it actually
+        // compute on it". A mismatched wheel set can import, report
+        // cuda.is_available() == True, and then fail on the first real kernel
+        // launch — so the check does a small matmul on the device and reads the
+        // answer back. It is the cheapest possible end-to-end proof.
+        "import torch,json,sys\n" +
+          "info={'torch':torch.__version__,'cuda':torch.cuda.is_available()," +
           "'mps':getattr(torch.backends,'mps',None) is not None and torch.backends.mps.is_available()," +
-          "'base':sys.base_prefix}))",
+          "'base':sys.base_prefix,'compute':None}\n" +
+          "dev='cuda' if info['cuda'] else ('mps' if info['mps'] else 'cpu')\n" +
+          "try:\n" +
+          "    a=torch.ones((64,64),device=dev); info['compute']=float((a@a).sum().item()); info['device']=dev\n" +
+          "except Exception as exc:\n" +
+          "    info['compute_error']=str(exc)[:200]\n" +
+          "print(json.dumps(info))",
       ],
       { signal }
     );
@@ -463,14 +524,34 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
   // on the user's own Python instead, deleting or upgrading that Python silently
   // breaks the runtime later — so treat it as a failed install now.
   try {
-    const base = String(JSON.parse(verified.trim()).base ?? "");
+    const parsed = JSON.parse(verified.trim());
+    // 64x64 matrix of ones squared and summed is 64^3 = 262144. A wrong answer
+    // means the maths is broken even though everything imported, which is worth
+    // failing the install over rather than discovering mid-analysis.
+    if (parsed.compute_error) {
+      throw new RuntimeVerificationError(
+        `PyTorch imported but could not compute on the ${parsed.cuda ? "GPU" : "processor"}: ${parsed.compute_error}. ` +
+          "Remove the runtime in Settings and set it up again."
+      );
+    }
+    if (typeof parsed.compute === "number" && Math.abs(parsed.compute - 262144) > 1) {
+      throw new RuntimeVerificationError(
+        `PyTorch returned ${parsed.compute} for a calculation whose answer is 262144, so this runtime cannot be trusted. ` +
+          "Remove it in Settings and set it up again."
+      );
+    }
+    const base = String(parsed.base ?? "");
     if (base && !base.startsWith(gpuRuntimeDir(userDataPath))) {
-      throw new Error(
+      throw new RuntimeVerificationError(
         `The environment was built on ${base} instead of Forge's private Python, which would break if that interpreter changes. Remove the runtime in Settings and set it up again.`
       );
     }
   } catch (error) {
-    if (error instanceof Error && error.message.includes("private Python")) throw error;
+    // Only genuinely unreadable verify output is tolerated. The checks above
+    // throw RuntimeVerificationError deliberately, and swallowing those would
+    // reinstate the exact problem they exist to catch: an install that reports
+    // success while the runtime cannot compute.
+    if (error instanceof RuntimeVerificationError) throw error;
     /* unparseable verify output is not itself a reason to fail the install */
   }
 
@@ -478,6 +559,7 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
     version: 1,
     backend,
     torchIndexUrl,
+    uvTorchBackend: gpu.uv_torch_backend ?? null,
     packages: installed,
     installedAt: new Date().toISOString(),
     pythonPath: python,

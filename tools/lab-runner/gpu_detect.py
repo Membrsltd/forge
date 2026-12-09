@@ -238,6 +238,27 @@ EXTRA_PACKAGES = {
     "directml": ["torch-directml"],
 }
 
+# uv's --torch-backend token for each backend. This has to be passed on EVERY
+# install that can touch the torch ecosystem, which is what keeps the whole
+# dependency graph on one consistent set of wheels. Using --index-url on the
+# torch step alone is not enough: a later `pip install boltz[cuda]` re-resolves
+# torch against plain PyPI, silently replaces the cu124 build with a generic
+# one, and leaves an ABI mismatch against the already-installed nvidia-*
+# libraries that crashes `import torch` with munmap_chunk(): invalid pointer.
+UV_TORCH_BACKEND = {
+    # "auto" asks uv to read the installed driver and pick the newest matching
+    # wheel set. A hardcoded token is worse than it looks: pinning cu124 on a
+    # machine whose driver supports CUDA 13.3 holds torch at 2.6, and that old
+    # torch then drags boltz down from 2.2.1 to 2.0.3 — a version with no "cuda"
+    # extra, so the fused kernels are skipped with only a warning. Detecting
+    # beats guessing.
+    "cuda": "auto",
+    "rocm": "auto",
+    "cpu": "cpu",
+    "mps": None,       # the default PyPI wheel already carries Metal support
+    "directml": None,  # plain index
+}
+
 
 def gpu_report(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     gpus = detect_gpus()
@@ -262,6 +283,7 @@ def gpu_report(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "machine": platform.machine(),
         "wsl": _in_wsl(),
         "torch_index_url": TORCH_INDEX.get(backend),
+        "uv_torch_backend": UV_TORCH_BACKEND.get(backend),
         "extra_packages": EXTRA_PACKAGES.get(backend, []),
         "can_run_boltz2": can_boltz2,
         "can_run_rfdiffusion": can_rfdiffusion,

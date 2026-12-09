@@ -55,8 +55,65 @@ def _boltz_executable() -> Optional[str]:
     return shutil.which("boltz")
 
 
+_TORCH_HEALTH: Optional[bool] = None
+
+
+def torch_healthy() -> bool:
+    """Can PyTorch actually be imported in this runtime?
+
+    Deliberately run in a SUBPROCESS. A mismatched torch build — the kind you
+    get if the cu124 wheels are partly replaced by generic ones — does not raise
+    ImportError; it aborts the interpreter with a native error such as
+    "munmap_chunk(): invalid pointer". An in-process import would therefore kill
+    the whole capability probe rather than returning False. Out of process, the
+    crash is just a non-zero exit code we can report honestly.
+
+    Cached, because importing torch takes seconds and the probe is not rare.
+    """
+    global _TORCH_HEALTH
+    if _TORCH_HEALTH is not None:
+        return _TORCH_HEALTH
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-c", "import torch; print(torch.__version__)"],
+            capture_output=True, text=True, timeout=120,
+        )
+        _TORCH_HEALTH = completed.returncode == 0 and bool(completed.stdout.strip())
+    except (subprocess.TimeoutExpired, OSError):
+        _TORCH_HEALTH = False
+    return _TORCH_HEALTH
+
+
 def boltz_available() -> bool:
-    return _boltz_executable() is not None
+    """Is Boltz-2 genuinely runnable, not merely installed?
+
+    The console script existing is not enough. A runtime whose torch build got
+    replaced by an incompatible one still has the script on disk and would have
+    been advertised as a working capability, then crashed on first use. Claiming
+    a lab works when it does not is worse than saying it is unavailable.
+
+    Note this does not require the fused CUDA kernels: without them run_boltz2
+    passes --no_kernels, which is slower but gives the same answers. What it does
+    require is that torch itself works, because nothing runs otherwise.
+    """
+    if _boltz_executable() is None:
+        return False
+    return torch_healthy()
+
+
+def _cuda_kernels_present() -> bool:
+    """Is boltz's optional 'cuda' extra installed?
+
+    Installing it is what `pip install boltz[cuda]` does. Without it boltz still
+    runs, but only via --no_kernels; the fused path raises ModuleNotFoundError
+    partway through inference.
+    """
+    try:
+        import importlib.util
+
+        return importlib.util.find_spec("cuequivariance_torch") is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def _cache_root() -> pathlib.Path:
@@ -73,8 +130,10 @@ def weights_status(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     fetches them deliberately, with a progress bar, instead.
     """
     root = _cache_root()
+    # Measured, not guessed: a complete Boltz-2 cache came to 8.0 GB on disk.
+    required = 9 * 1024**3
     if not root.exists():
-        return {"present": False, "path": str(root), "bytes": 0, "required_bytes": 5 * 1024**3}
+        return {"present": False, "path": str(root), "bytes": 0, "required_bytes": required}
     total = 0
     for item in root.rglob("*"):
         try:
@@ -85,10 +144,12 @@ def weights_status(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     # The published weights are a few GB; treat a mostly-empty cache as absent
     # so an interrupted download is retried rather than trusted.
     return {
-        "present": total > 1024**3,
+        # A partial download is treated as absent so an interrupted fetch is
+        # retried rather than trusted; the full cache is ~8 GB.
+        "present": total > 6 * 1024**3,
         "path": str(root),
         "bytes": total,
-        "required_bytes": 5 * 1024**3,
+        "required_bytes": required,
     }
 
 
@@ -107,10 +168,10 @@ def download_weights(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return {"ok": True, "already_present": True, **before}
 
     free = shutil.disk_usage(str(_cache_root().parent)).free
-    if free < 8 * 1024**3:
+    if free < 12 * 1024**3:
         return {
             "error": f"Only {free / 1024**3:.1f} GB free where the model weights go ({_cache_root()}). "
-                     "About 8 GB is needed to download and unpack them safely.",
+                     "The weights are about 8 GB, so roughly 12 GB is needed to download and unpack them safely.",
             "backend": "boltz2",
         }
 
@@ -204,6 +265,13 @@ def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:
             command += ["--sampling_steps_affinity", "64", "--diffusion_samples_affinity", "2", "--recycling_steps", "1"]
         if args.get("affinity_mw_correction"):
             command.append("--affinity_mw_correction")
+
+        # Boltz's fused CUDA kernels live in the optional "cuda" extra. If that
+        # extra is absent the model imports fine and only fails deep inside a
+        # triangular-multiplication layer, so check up front and ask boltz to
+        # use its portable path instead. Slower, same numbers.
+        if not _cuda_kernels_present():
+            command.append("--no_kernels")
 
         timeout_s = int(args.get("timeout_s") or 1800)
         started = time.time()

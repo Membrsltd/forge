@@ -43,7 +43,7 @@ guessing wrong means silently giving a CPU-only build to someone with a 4090.
 `%APPDATA%\Forge\gpu-runtime`. Removing it is one button in Settings, or
 `rm -rf` on that one directory. Nothing else on your system changes.
 
-Model **weights** (~5 GB for Boltz-2) are not downloaded during setup, so setting
+Model **weights** (~8 GB for Boltz-2) are not downloaded during setup, so setting
 up stays quick. Settings then offers a **Download model weights** button, which
 checks free disk space first and shows progress. If you skip it, the first
 binding-affinity run fetches them instead — which makes that one analysis take
