@@ -59,12 +59,25 @@ def probe():
     info["can_stats"] = "scipy" in info
     info["can_business"] = "numpy" in info
     info["can_engineering"] = True
+    try:
+        import meeko  # type: ignore
+        info["meeko"] = getattr(meeko, "__version__", "present")
+    except ImportError:
+        pass
     info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))
     info["can_materials"] = True  # curated table is bundled; always available
     try:
         from circuit_ngspice import ngspice_available as _na
         info["can_ngspice"] = _na()
-    except Exception: info["can_ngspice"] = False  # pure-Python, always on
+    except Exception: info["can_ngspice"] = False
+    try:
+        from boltz2 import boltz_available as _ba
+        info["can_boltz2"] = _ba()
+    except Exception: info["can_boltz2"] = False
+    try:
+        from rfdiffusion import rfdiffusion_available as _ra
+        info["can_rfdiffusion"] = _ra()
+    except Exception: info["can_rfdiffusion"] = False  # pure-Python, always on
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -287,6 +300,14 @@ def _circuit_ngspice_available(args):
     from circuit_ngspice import ngspice_available
     return {"available": ngspice_available()}
 
+def _boltz2(args):
+    from boltz2 import run_boltz2
+    return run_boltz2(args)
+
+def _rfdiffusion(args):
+    from rfdiffusion import run_rfdiffusion
+    return run_rfdiffusion(args)
+
 def _material_lookup(args):
     from materials import material_lookup
     return material_lookup(args)
@@ -388,6 +409,8 @@ COMMANDS = {
     "material_lookup": _material_lookup,
     "circuit_ngspice": _circuit_ngspice,
     "circuit_ngspice_available": _circuit_ngspice_available,
+    "boltz2": _boltz2,
+    "rfdiffusion": _rfdiffusion,
     "material_list": _material_list,
 }
 

@@ -49,6 +49,8 @@ export type LabCapabilities = {
   canEngineering: boolean;
   canAlphaFold: boolean;
   canNgspice: boolean;
+  canBoltz2: boolean;
+  canRfdiffusion: boolean;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -207,6 +209,8 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canEngineering: false,
       canAlphaFold: false,
       canNgspice: false,
+      canBoltz2: false,
+      canRfdiffusion: false,
       installHint: "The lab runner files are missing from this build. Reinstall Forge.",
     };
   }
@@ -235,6 +239,8 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canEngineering: reply.can_engineering === true,
       canAlphaFold: reply.can_alphafold === true,
       canNgspice: reply.can_ngspice === true,
+      canBoltz2: reply.can_boltz2 === true,
+      canRfdiffusion: reply.can_rfdiffusion === true,
     };
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
@@ -251,6 +257,8 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canEngineering: false,
       canAlphaFold: false,
       canNgspice: false,
+      canBoltz2: false,
+      canRfdiffusion: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -565,3 +573,37 @@ export const runCircuitNgspice = (
   options?: { pythonPath?: string; signal?: AbortSignal }
 ): Promise<NgspiceResult> =>
   runOneShot("circuit_ngspice", args, { ...options, timeoutMs: 90_000 }) as Promise<NgspiceResult>;
+
+// Boltz-2: 2026 deep-learning protein-ligand affinity. GPU lab pack (8+ GB VRAM).
+// Needs `pip install boltz` and model weights (auto-downloaded on first run).
+// When not installed, returns an error with install hints; Vina stays as default.
+export type Boltz2Result = {
+  backend: "boltz2" | "none";
+  affinity_pKd?: number | null;
+  affinity_kcal_per_mol?: number | null;
+  confidence?: number | null;
+  iptm?: number | null;
+  seconds?: number;
+  error?: string;
+};
+
+export const runBoltz2 = (args: { sequence: string; smiles: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<Boltz2Result> =>
+  runOneShot("boltz2", args, { ...options, timeoutMs: 600_000 }) as Promise<Boltz2Result>;
+
+// RFdiffusion: generative de novo protein binder design. GPU lab pack (12+ GB VRAM).
+// The "Spider-Man cross-species DNA" step — Forge stops screening existing compounds
+// and starts designing new binders against a receptor's hotspot residues.
+export type RfdiffusionResult = {
+  backend: "rfdiffusion" | "none";
+  designs?: { pdb_path: string; plddt: number | null }[];
+  n_designs_produced?: number;
+  out_dir?: string;
+  seconds?: number;
+  error?: string;
+};
+
+export const runRfdiffusion = (
+  args: { target_pdb: string; target_hotspots: string[]; binder_length?: number; n_designs?: number; out_dir?: string },
+  options?: { pythonPath?: string; signal?: AbortSignal }
+): Promise<RfdiffusionResult> =>
+  runOneShot("rfdiffusion", args, { ...options, timeoutMs: 3_600_000 }) as Promise<RfdiffusionResult>;
