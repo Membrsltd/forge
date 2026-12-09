@@ -16,6 +16,33 @@ are unchanged — nobody loses their licence.
 
 ### Added
 
+- **AlphaFold DB integration.** Dock any ligand against any AlphaFold-predicted
+  protein — not just the 5 bundled receptors. AI gives a UniProt accession or
+  gene name (PPARG, SCN1A, P37231), Forge fetches the latest predicted structure
+  from EMBL-EBI, converts to rigid PDBQT, auto-computes a 28 Å docking box, caches
+  under `$HOME/.cache/forge/alphafold`. Verified: celecoxib vs AF-COX-2 (P35354)
+  → −8.77 kcal/mol (biologically correct for a known strong COX-2 inhibitor).
+- **Materials lab.** Curated table of 36 common engineering materials (steels,
+  Al/Ti/Cu alloys, polymers, composites, ceramics, semiconductors, batteries,
+  woods) with density / E / yield / σ_u / k / c_p / Tm / Poisson / bandgap and
+  datasheet provenance. Wikidata fallback for unknown materials. Explorer's
+  engineering candidates now get real material properties instead of AI-guessed
+  defaults.
+- **ngspice backend (AC + transient circuits).** Optional native-binary lab pack.
+  When ngspice is installed, the explorer's circuit candidates can request `.op`,
+  `.tran` (switching regulators, oscillators) or `.ac` (filter response). Pure-Python
+  DC MNA stays as the always-available fallback. Parser has a self-test against
+  captured ngspice output for dev boxes without ngspice.
+- **Boltz-2 hook.** GPU lab pack for 2026 state-of-the-art deep-learning affinity.
+  When `boltz` is on PATH, drug candidates can be scored with Boltz-2 alongside Vina.
+- **RFdiffusion hook.** GPU lab pack for de novo binder design. When
+  `FORGE_RFDIFFUSION_DIR` is set, the loop can generate novel binders against a
+  receptor's hotspot residues — the first real generative drug-design step in Forge.
+- **Exploration depth setting.** Fast (12 candidates, 10 min) / Standard (36, 30 min)
+  / Deep (100, 90 min). Deep mode explores the solution space the way a Jarvis-style
+  research lab would.
+- **Per-candidate SEC EDGAR lookup** for business candidates — "is this market real?"
+  becomes an evidence question per variant, not a one-time pre-fetch.
 - **Autonomous candidate explorer.** After the realworld stage classifies the
   idea's domain, the explorer asks the AI for 6 genuinely different concrete
   approaches (compounds, netlists, formulas, market segments, geometries),
