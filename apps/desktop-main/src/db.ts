@@ -526,7 +526,7 @@ export type LabEngineeringCheck = {
 export type LabResults = {
   disease?: string;
   /** The domain the AI assigned the idea to; drives which labs fire. */
-  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "business" | "math" | "engineering" | "general";
+  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "business" | "math" | "engineering" | "chemistry" | "general";
   /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
   ran: {
     bioactivity: boolean;
@@ -548,7 +548,23 @@ export type LabResults = {
     engineering: boolean;
     europePmc: boolean;
     explorer: boolean;
+    /** The chemistry domain's materials lookup. */
+    materials: boolean;
   };
+  /**
+   * Datasheet properties for materials the idea depends on, with provenance so
+   * a reader can check the figure rather than take it on trust.
+   */
+  materials?: {
+    query: string;
+    key: string;
+    provenance: string;
+    density_kg_per_m3: number | null;
+    youngs_modulus_Pa: number | null;
+    yield_strength_Pa: number | null;
+    thermal_conductivity_W_per_mK: number | null;
+    melting_point_K: number | null;
+  }[];
   /** Human-readable reason a step did not run, if it did not. */
   skipped?: string[];
   compounds: LabCompound[];

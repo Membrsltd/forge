@@ -32,6 +32,7 @@ runs **real scientific tools locally on your laptop** against your idea:
 | **Business** | 20,000-trial Monte-Carlo market sizing (TAM / SAM / SOM with p5 / median / mean / p95); unit economics (LTV / CAC / payback months / healthy-risky-underwater verdict); World Bank country indicators; SEC EDGAR full-text search for US public-company filings; GitHub repository landscape. |
 | **Math / statistics** | SymPy equation solver, integrator, differentiator, limit, simplifier; SciPy sample-size calculator for two-sample t-tests and difference-of-proportions clinical trials; distribution probabilities and percentiles. |
 | **Engineering** | Simply-supported beam bending (stress, deflection, safety factor); Euler column buckling; 1D Fourier conductive heat flow. |
+| **Chemistry / materials** | RDKit descriptors for any molecule you can name as SMILES (molecular weight, Crippen logP, polar surface area, QED, Lipinski and Veber breaks, PAINS/BRENK/NIH structural alerts); curated materials datasheet lookup with provenance (density, Young's modulus, yield and tensile strength, thermal conductivity, melting point). For reagents, sensors, coatings and new materials, as distinct from drugs. |
 | **Every idea** | CrossRef and arXiv scholarly papers; EuropePMC (papers + preprints + patents) for prior-art context. |
 
 ### Autonomous candidate exploration

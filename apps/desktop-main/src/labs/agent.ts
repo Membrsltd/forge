@@ -41,6 +41,7 @@ import {
   probeLabs,
   runBeamBending,
   runCheminfo,
+  runMaterialLookup,
   runCircuit,
   runColumnBuckling,
   runDock,
@@ -110,6 +111,7 @@ Domains:
 - business — a product, service, market or venture whose feasibility turns on money, demand or unit economics
 - math — a mathematical claim, equation, optimisation or statistical design (power, sample size, probability)
 - engineering — a mechanical or structural device whose feasibility turns on stress, deflection, buckling, or heat flow
+- chemistry — a molecule, reagent, sensor, coating, or material whose feasibility turns on what a substance is and what it is made of, rather than on stress or circuits. Use this for chemical detection and new materials.
 - software, general — code, apps, services, or anything the above do not fit
 
 Then, for the matching domain, give the inputs to run:
@@ -120,6 +122,7 @@ Then, for the matching domain, give the inputs to run:
 - biology: {"disease": "...", "protein_query": "gene or protein name for UniProt, for example 'SCN1A' or 'serotonin receptor'"}
 - business: {"country_iso3": "GBR, USA, …", "market": {"population": {"low":number,"likely":number,"high":number}, "addressable_share": {"low":0.01,"likely":0.05,"high":0.2}, "spend_per_user_per_year": {"low":number,"likely":number,"high":number}, "sam_share": {...}, "som_share": {...}, "currency": "GBP|USD|EUR"}, "unit_economics": {"arpu_per_month": number, "gross_margin_pct": 0-100, "churn_per_month": 0-1, "cac": number}, "competitors_search_term": "short phrase for SEC EDGAR + GitHub"}
 - math: {"solve": [{"description": "...", "equation": "x**2 - 5*x + 6", "unknown": "x"}], "calc": [{"description":"...","operation":"integrate|differentiate|simplify|limit","expression":"sin(x)*x","variable":"x","point":"0"}], "power": [{"description":"...","kind":"t_test|proportion","effect_size":0.5,"p1":0.1,"p2":0.2,"alpha":0.05,"power":0.8}]} with up to 3 items per list.
+- chemistry: {"compounds": [{"name": "common name", "smiles": "valid SMILES for the molecule"}], "materials": ["engineering material names, for example '6061 aluminium' or 'PTFE'"]} with up to 4 compounds and 4 materials. Give real SMILES for real substances; omit a compound rather than inventing a structure.
 - engineering: {"beams": [{"title":"...","length_m":number,"width_m":number,"height_m":number,"load_N_per_m":number,"youngs_modulus_Pa":200e9,"yield_strength_Pa":250e6}], "columns":[{"title":"...","length_m":number,"width_m":number,"height_m":number,"youngs_modulus_Pa":200e9,"end_conditions":"pin-pin|fixed-pin|fixed-fixed|fixed-free"}], "heat":[{"title":"...","thermal_conductivity_W_per_mK":number,"area_m2":number,"thickness_m":number,"delta_T_K":number}]} with up to 2 items per list.
 
 Receptor allowlist:
@@ -140,7 +143,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       { signal: inputs.signal, maxTokens: 2400 }
     );
     const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
-    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering"];
+    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry"];
     if (allowedDomains.includes(String(parsed.domain))) domain = parsed.domain as LabResults["domain"];
     data = parsed.data ?? {};
     secondaryDomains = (parsed.secondary_domains ?? [])
@@ -158,7 +161,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       circuit: false, physics: false, fda: false, protein: false, papers: false,
       market: false, unitEconomics: false, secEdgar: false, github: false,
       worldBank: false, math: false, engineering: false, europePmc: false,
-      explorer: false,
+      explorer: false, materials: false,
     },
     skipped: [],
     compounds: [],
@@ -525,6 +528,64 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
         results.ran.engineering = true;
       } catch (error) {
         results.skipped!.push(`Heat conduction: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+  }
+
+  // ------------------------------------------------- CHEMISTRY / MATERIALS DOMAIN
+  //
+  // Added because the router's own prompt invites "a new material" but had no
+  // domain to route it to. A real test exposed the gap: an idea for a
+  // colorimetric lead-detection strip — squarely a chemistry problem — was
+  // classified "business", so RDKit and the materials table never ran even
+  // though both were installed and working. The analysis still reached a sound
+  // conclusion by other means, but it reached it without ever looking at the
+  // chemistry.
+  if (domain === "chemistry") {
+    const compounds = (Array.isArray(data.compounds) ? data.compounds : []).slice(0, 4) as any[];
+    for (const raw of compounds) {
+      const smiles = String(raw?.smiles ?? "").trim();
+      const name = String(raw?.name ?? "").trim() || "unnamed compound";
+      if (!smiles) continue;
+      if (!probe.canCheminfo) {
+        results.skipped!.push(`Cheminfo for ${name}: the chemistry toolkit (RDKit) is not installed.`);
+        continue;
+      }
+      try {
+        const info = await runCheminfo(smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.compounds.push({ name, smiles, cheminfo: info } as any);
+        results.ran.cheminfo = true;
+      } catch (error) {
+        results.skipped!.push(`Cheminfo for ${name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      }
+    }
+
+    const materialNames = (Array.isArray(data.materials) ? data.materials : []).slice(0, 4) as any[];
+    if (materialNames.length) {
+      results.materials = [];
+      for (const entry of materialNames) {
+        const name = String(entry ?? "").trim();
+        if (!name) continue;
+        try {
+          const found = await runMaterialLookup({ name }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          if ((found as any)?.error) {
+            results.skipped!.push(`Material "${name}": ${String((found as any).error).slice(0, 100)}`);
+            continue;
+          }
+          results.materials.push({
+            query: name,
+            key: String((found as any).key ?? name),
+            provenance: String((found as any).provenance ?? "curated"),
+            density_kg_per_m3: (found as any).density_kg_per_m3 ?? null,
+            youngs_modulus_Pa: (found as any).youngs_modulus_Pa ?? null,
+            yield_strength_Pa: (found as any).yield_strength_Pa ?? null,
+            thermal_conductivity_W_per_mK: (found as any).thermal_conductivity_W_per_mK ?? null,
+            melting_point_K: (found as any).melting_point_K ?? null,
+          } as any);
+          results.ran.materials = true;
+        } catch (error) {
+          results.skipped!.push(`Material "${name}": ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
       }
     }
   }
