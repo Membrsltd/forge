@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 // These guard the two failure modes that made the GPU labs useless in practice
@@ -96,5 +96,52 @@ describe("UniProt sequence lookup", () => {
 
   it("requires a target", () => {
     expect(call("uniprot_sequence", {}).error).toBeTruthy();
+  });
+});
+
+describe("Boltz-2 affinity interpretation", () => {
+  const boltz = readFileSync(join(LAB_RUNNER, "boltz2.py"), "utf8");
+  const explorer = readFileSync(join(__dirname, "..", "labs", "explorer.ts"), "utf8");
+
+  it("reads the field boltz actually writes", () => {
+    // "affinity_pKd" does not exist in boltz's output; reading it made every
+    // result parse as null even once the path was right.
+    expect(boltz).toContain("affinity_pred_value");
+    expect(boltz).not.toMatch(/data\.get\("affinity_pKd"\)/);
+  });
+
+  it("treats lower values as stronger binding", () => {
+    // affinity_pred_value is log10(IC50) in micromolar: LOWER is stronger. The
+    // original code treated it as a pKd where higher is better, which inverts
+    // the ranking and promotes the weakest molecules in the shortlist.
+    expect(boltz).toMatch(/LOWER IS STRONGER|LOWER MEANS STRONGER/);
+    // pIC50 = 6 - value, and the free energy is reported negative.
+    expect(boltz).toMatch(/6\.0 - log_ic50_um/);
+    expect(boltz).toMatch(/-\(pic50 \* 1\.364\)/);
+  });
+
+  it("finds the affinity file wherever boltz nests it", () => {
+    // Real layout is boltz_results_<name>/predictions/<name>/affinity_<name>.json,
+    // two levels deeper than the documented path originally hardcoded.
+    expect(boltz).toMatch(/rglob\("affinity\*\.json"\)/);
+  });
+
+  it("keeps the evidence when no affinity file is produced", () => {
+    expect(boltz).toMatch(/files_produced/);
+  });
+
+  it("does not gate on an absolute potency or probability threshold", () => {
+    // Measured here against COX-2: celecoxib 17.3 uM / 29.7% and rofecoxib
+    // 39.9 uM / 43.0% — both real drugs, both under a 0.5 probability cut-off
+    // and far above a 1 uM potency cut-off. Either threshold rejects genuine
+    // drugs, so the comparison has to be relative.
+    expect(explorer).not.toMatch(/ic50 <= 1/);
+    expect(explorer).not.toMatch(/probability \?\? 0\) < 0\.5/);
+    expect(explorer).toMatch(/boltz2NotCalibrated/);
+  });
+
+  it("ranks the shortlist rather than scoring it absolutely", () => {
+    expect(explorer).toMatch(/sameWinner/);
+    expect(explorer).toMatch(/not calibrated potencies/);
   });
 });

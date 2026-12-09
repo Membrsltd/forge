@@ -631,7 +631,12 @@ const verifyTopWithBoltz2 = async (
         candidate.failures = [...(candidate.failures ?? []), `boltz2: ${result.error.slice(0, 120)}`];
         continue;
       }
-      candidate.realNumbers.boltz2Ic50Um = result.ic50_um ?? null;
+      // Stored under a name that says what it is. Calling it "ic50" invites a
+      // reader to treat it as a potency measurement; it is ~400x weaker than
+      // measured values on the pair tested here, and useful only for ordering.
+      candidate.realNumbers.boltz2RelativeScore = result.log_ic50_um ?? null;
+      candidate.realNumbers.boltz2EstimatedIc50Um = result.ic50_um ?? null;
+      candidate.realNumbers.boltz2NotCalibrated = true;
       candidate.realNumbers.boltz2KcalPerMol = result.affinity_kcal_per_mol ?? null;
       candidate.realNumbers.boltz2BinderProbability = result.binder_probability ?? null;
       candidate.realNumbers.boltz2LigandIptm = result.ligand_iptm ?? null;
@@ -645,15 +650,13 @@ const verifyTopWithBoltz2 = async (
       // into dropping a good molecule.
       scored.push({ candidate, logIc50: result.log_ic50_um ?? null, probability: result.binder_probability ?? null });
 
-      const probability = result.binder_probability;
-      // The binary probability IS designed for the binder-versus-decoy
-      // question, so it is the one absolute judgement that is fair to make.
-      if ((probability ?? 0) < 0.5) {
-        candidate.outcomes = [
-          ...candidate.outcomes,
-          `Boltz-2 puts only a ${((probability ?? 0) * 100).toFixed(0)}% probability on this being a binder at all, so the docking score should not be taken at face value.`,
-        ];
-      }
+      // The binder probability is recorded but NOT gated on a fixed threshold.
+      // Measured on this machine against COX-2: celecoxib 29.7% and rofecoxib
+      // 43.0%, both marketed drugs, against glucose at 21.2%. A 0.5 cut-off
+      // would therefore flag genuine drugs as non-binders every time. The
+      // numbers carry some signal but their absolute scale does not support a
+      // verdict, so they are reported for the person to weigh and nothing else.
+      scored[scored.length - 1]!.probability = result.binder_probability ?? null;
     } catch (error) {
       candidate.failures = [...(candidate.failures ?? []), `boltz2: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`];
     }
@@ -681,7 +684,9 @@ const verifyTopWithBoltz2 = async (
   if (usable.length === 1) {
     return `Boltz-2 re-scored the top candidate; with only one molecule there is nothing to compare it against.`;
   }
+  const caveat =
+    " Its affinity values rank molecules against each other but are not calibrated potencies, so they are not shown as predicted concentrations.";
   return sameWinner
-    ? `Boltz-2 ranked the same molecule first as the docking score did, across the top ${byBoltz.length} — independent agreement on the ordering.`
-    : `Boltz-2 ranked "${byBoltz[0]!.candidate.title}" first while docking preferred "${byVina[0]!.candidate.title}", so the ordering of the top ${byBoltz.length} is not settled.`;
+    ? `Boltz-2 ranked the same molecule first as the docking score did, across the top ${byBoltz.length} — independent agreement on the ordering.${caveat}`
+    : `Boltz-2 ranked "${byBoltz[0]!.candidate.title}" first while docking preferred "${byVina[0]!.candidate.title}", so the ordering of the top ${byBoltz.length} is not settled.${caveat}`;
 };
