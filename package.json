@@ -57,5 +57,8 @@
   },
   "dependencies": {
     "better-sqlite3": "12.11.1"
+  },
+  "overrides": {
+    "tar": "^8.1.6"
   }
 }

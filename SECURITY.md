@@ -12,13 +12,13 @@ Security fixes are made on the latest released version only.
 ## Known advisories not yet fixed
 
 Disclosed rather than left for you to find with `npm audit`. As of
-2026-12-09, `npm audit` reports 31 advisories (2 high, 29 moderate). None are
-fixed by a non-breaking upgrade; the critical and high ones that could be fixed
-that way already have been.
+2026-12-09, `npm audit` reports 30 advisories (1 high, 29 moderate). Every one
+that can be fixed without a regression has been.
 
 | Package | Severity | Status |
 | --- | --- | --- |
-| `electron` | high | `ProtocolResponse.url` reuses the default session cache instead of the intended one. Affects all versions up to 42.11.15; the fix is Electron 45, a major upgrade of the app's runtime that needs its own testing pass. Tracked, not applied blind. |
+| `electron` | high | HID and USB permission checks can be attributed to the wrong origin. The fix is Electron 45, a major upgrade of the app's runtime that needs its own testing pass. Forge requests no HID or USB devices and sets no handler for them — `grep` for `requestDevice`, `navigator.hid`, `navigator.usb` and `select-hid-device` across the app returns nothing — so there is no code path here that the flaw applies to. Tracked for the next runtime upgrade rather than bumping a major blind. |
+| `tar` | fixed | Fixed 2026-12-09 by an `overrides` entry pinning `tar` to `^8.1.6`. `node-gyp` and `electron-builder` both pin `^7`, where `UnpackSync` never completes after a failing entry. The override is a major bump for them, so it was verified rather than assumed: native rebuild of `better-sqlite3` succeeds, 127 tests pass, and `electron-builder --dir --linux` packages a working 326 MB app, which exercises the tar extraction path directly. |
 | `jest`, `ts-jest`, `electron-builder` | moderate | npm proposes "fixes" that are downgrades to older majors, against advisory ranges matching every version including pre-releases. Applying them would be a regression. Build-time only; they never ship in the app. |
 
 Scope note: every remaining advisory is in build or development tooling, except
