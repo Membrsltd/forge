@@ -62,7 +62,7 @@ circuit solve voltages, real Monte-Carlo market medians, real safety factors.
 ## Download
 
 Get the latest installer from
-**[GitHub Releases](https://github.com/YOUR_GITHUB_USERNAME/forge/releases/latest)**.
+**[GitHub Releases](https://github.com/rbhavsar101/forge/releases/latest)**.
 
 | Platform | File | Notes |
 | --- | --- | --- |
@@ -70,14 +70,43 @@ Get the latest installer from
 | macOS (Apple silicon) | `Forge-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
 | Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. |
 
-### GPU acceleration — nothing to install
+### GPU acceleration — nothing to install  *(experimental)*
 
 **Settings → GPU acceleration → "Set up GPU acceleration".** Forge detects your
 graphics card, downloads the matching PyTorch build, and installs the
-deep-learning labs (Boltz-2 for binding affinity, optionally RFdiffusion for
-designing new molecules) into its own private folder. One button, a progress
-bar, no terminal. Your system Python is never touched, and removing it is one
-button.
+deep-learning labs into its own private folder. One button, a progress bar, no
+terminal. Your system Python is never touched, and removing it is one button.
+
+Two packs are offered, and they are not in the same state:
+
+- **Boltz-2** (binding affinity) — installs and runs. Verified end to end on an
+  RTX 4070 Ti. Read the calibration note below before trusting a number.
+- **RFdiffusion** (designing new molecules) — **untested, opt-in.** It is not
+  published as a normal Python package, so Forge installs it from its git
+  repository, and its dependency tree (dgl, e3nn, SE3Transformer) does not build
+  on every machine. Forge has never completed a design run with it. If the
+  install fails, everything else keeps working and Forge says so plainly rather
+  than failing the whole setup.
+
+> **What Boltz-2's affinity numbers can and cannot tell you.** Measured here
+> against mature COX-2 with its heme cofactor, full sampling, on an RTX 4070 Ti:
+>
+> | ligand | measured IC50 | Boltz-2 estimate |
+> |---|---|---|
+> | celecoxib | 0.04 µM | 17.3 µM |
+> | rofecoxib | ~0.5 µM | 39.9 µM |
+> | glucose (non-binder) | — | 136.6 µM |
+>
+> The **ranking is right** — the true potency order, with the sugar last — and
+> that is what the model is documented to support: comparing candidate molecules
+> against each other. The **absolute values are not potencies**; they came out
+> roughly 400× weaker than measurement, and that did not change with a larger
+> sampling budget or with corrected inputs.
+>
+> So Forge uses Boltz-2 to **re-rank** the shortlist its docking pass produces,
+> and never presents its output as a predicted concentration. If you need a real
+> potency figure, you need an assay. This is one target and three ligands, so
+> treat even the ranking claim as indicative rather than established.
 
 Supported backends, picked automatically: **CUDA** (NVIDIA), **ROCm** (AMD on
 Linux), **Metal** (Apple silicon), **DirectML** (any GPU on Windows), **CPU**
@@ -137,7 +166,7 @@ behalf, not ours.
 Requirements: Node 20+ for development, Python 3.10+ for the lab runner.
 
 ```sh
-git clone https://github.com/YOUR_GITHUB_USERNAME/forge.git
+git clone https://github.com/rbhavsar101/forge.git
 cd forge
 nvm use 20
 npm install

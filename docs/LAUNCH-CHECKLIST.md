@@ -8,15 +8,15 @@ Related: [MONETIZATION.md](MONETIZATION.md).
 Search the repository for each of these and replace every occurrence:
 
 ```bash
-grep -rn "YOUR_GITHUB_USERNAME\|YOUR_DOMAIN\|YOUR_PERSONAL_CHECKOUT_URL\|YOUR_PRO_CHECKOUT_URL" \
+grep -rn "rbhavsar101\|YOUR_DOMAIN\|YOUR_PERSONAL_CHECKOUT_URL\|YOUR_PRO_CHECKOUT_URL" \
   --exclude-dir=node_modules --exclude-dir=release --exclude-dir=dist .
 ```
 
 | Placeholder | Replace with | Found in |
 | --- | --- | --- |
-| `YOUR_GITHUB_USERNAME/feasibilityai` | Your GitHub owner and repository name | `README.md`, `package.json`, `electron-builder.yml` (`publish.owner`, `publish.repo`), `CHANGELOG.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html`, `docs/` |
-| `YOUR_GITHUB_USERNAME.github.io/feasibilityai` | Your Pages URL or custom domain | `docs/MONETIZATION.md`, `.github/FUNDING.yml` (commented) |
-| `support@YOUR_DOMAIN` | A working support mailbox | `README.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `package.json` (`author.email`), `docs/PRIVACY.md`, `docs/TERMS.md`, `docs/MONETIZATION.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html` |
+| `rbhavsar101/forge` | Your GitHub owner and repository name | `README.md`, `package.json`, `electron-builder.yml` (`publish.owner`, `publish.repo`), `CHANGELOG.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html`, `docs/` |
+| `rbhavsar101.github.io/feasibilityai` | Your Pages URL or custom domain | `docs/MONETIZATION.md`, `.github/FUNDING.yml` (commented) |
+| `support@forge.membrs.ai` | A working support mailbox | `README.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `package.json` (`author.email`), `docs/PRIVACY.md`, `docs/TERMS.md`, `docs/MONETIZATION.md`, `.github/ISSUE_TEMPLATE/config.yml`, `site/index.html` |
 | `YOUR_PERSONAL_CHECKOUT_URL`, `YOUR_PRO_CHECKOUT_URL` | Polar checkout links | `README.md`, `site/index.html` |
 | `PURCHASE_URL` (empty string) | Your pricing page or storefront URL | `apps/desktop-main/src/licensing/constants.ts` |
 | `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`, `[GOVERNING LAW]` and the other bracketed notes | Your details | `docs/PRIVACY.md`, `docs/TERMS.md` |
@@ -98,7 +98,7 @@ The first push publishes everything in the working tree. Check before
   git add .
   git status            # read it
   git commit -m "Forge 0.2.0: first public source-available release"
-  git remote add origin git@github.com:YOUR_GITHUB_USERNAME/feasibilityai.git
+  git remote add origin git@github.com:rbhavsar101/forge.git
   git push -u origin main
   ```
 

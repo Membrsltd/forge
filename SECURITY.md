@@ -14,9 +14,9 @@ Security fixes are made on the latest released version only.
 Please report privately. Do not open a public issue for a security problem.
 
 - Preferred: use **Security → Report a vulnerability** on the GitHub
-  repository (`YOUR_GITHUB_USERNAME/feasibilityai`), which opens a private
+  repository (`rbhavsar101/forge`), which opens a private
   advisory.
-- Alternative: email `support@YOUR_DOMAIN` with the subject line
+- Alternative: email `security@forge.membrs.ai` with the subject line
   "Forge security".
 
 Please include:

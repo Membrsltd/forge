@@ -176,4 +176,4 @@ Initial hackathon build. Not publicly released, so there is no download for it.
 - Local SQLite storage; provider secrets encrypted with the operating system keychain where available.
 - Standalone `feasibility-rnd` skill.
 
-[0.2.0]: https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/releases/tag/v0.2.0
+[0.2.0]: https://github.com/rbhavsar101/forge/releases/tag/v0.2.0

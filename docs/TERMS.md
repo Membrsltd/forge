@@ -9,14 +9,14 @@
 > before you rely on it.
 >
 > Placeholders: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
-> `support@YOUR_DOMAIN`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`,
+> `support@forge.membrs.ai`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`,
 > `[GOVERNING LAW]`.
 
 **Effective date:** [EFFECTIVE DATE]
 
 These terms apply to prebuilt copies of Forge and to licence keys
 bought from [LEGAL NAME OR TRADING NAME], [BUSINESS ADDRESS] ("we", "us").
-Contact: `support@YOUR_DOMAIN`.
+Contact: `support@forge.membrs.ai`.
 
 ## 1. What Forge is, and what it is not
 
@@ -85,7 +85,7 @@ the privacy notice for the risk of disclosing an unfiled invention.
 ## 5. Refunds
 
 You can ask for a full refund within **14 days of purchase**, for any reason,
-by emailing `support@YOUR_DOMAIN` with your order number. Refunds are paid
+by emailing `support@forge.membrs.ai` with your order number. Refunds are paid
 through [MERCHANT OF RECORD] to the original payment method. After a refund
 the licence key is no longer valid for use and you agree to stop using it.
 

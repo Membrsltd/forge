@@ -21,7 +21,7 @@ read the licensing note below before you send code.
 
 ## Development setup
 
-Requirements: Node.js 20.18 or newer for development; building installers with `npm run dist` needs 22.12 or newer (`.nvmrc` pins 22) and npm 10 or newer.
+Requirements: Node.js 22.12 or newer (`.nvmrc` pins 22) and npm 10 or newer. Node 20 can no longer install the project: Electron's installer `require()`s `@electron/get`, which is now an ES module, and `require()` of ESM only works from Node 22.12.
 
 ```bash
 npm ci

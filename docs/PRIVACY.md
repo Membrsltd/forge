@@ -8,11 +8,11 @@
 > re-check every statement against the shipped app each time it changes.
 >
 > Placeholders: `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`,
-> `support@YOUR_DOMAIN`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
+> `support@forge.membrs.ai`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`.
 
 **Effective date:** [EFFECTIVE DATE]
 **Who we are:** Forge is provided by [LEGAL NAME OR TRADING NAME],
-[BUSINESS ADDRESS] ("we", "us"). Contact: `support@YOUR_DOMAIN`.
+[BUSINESS ADDRESS] ("we", "us"). Contact: `support@forge.membrs.ai`.
 
 ## Summary
 
@@ -133,7 +133,7 @@ governs payment data: [LINK].
 Under UK GDPR (and EU GDPR where it applies) you can ask for access to,
 correction of, or deletion of the personal data we hold about you, object to
 or restrict its use, and ask for a portable copy. Email
-`support@YOUR_DOMAIN`. You can also complain to the Information
+`support@forge.membrs.ai`. You can also complain to the Information
 Commissioner's Office (ico.org.uk) or your local data protection authority.
 
 We cannot action requests about data held only on your computer or by your AI

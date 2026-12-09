@@ -1293,7 +1293,13 @@ export const Settings = ({
             </div>
           </div>
 
-          <h2 className="settings__subhead">GPU acceleration</h2>
+          <h2 className="settings__subhead">GPU acceleration (experimental)</h2>
+          <p className="settings__hint">
+            The deep-learning labs are newer and less tested than the rest of Forge. Boltz-2 is good at putting
+            candidate molecules in the right order, but its affinity numbers are not calibrated potencies — against a
+            target we checked, a drug measured at 0.04 µM came back as 17 µM. Forge uses it to rank shortlists and
+            never shows its output as a predicted concentration. For a real potency figure you need a lab assay.
+          </p>
           <GpuRuntimeCard />
           <div className="card prose research" style={{ marginTop: 10 }}>
             <label className="consent">

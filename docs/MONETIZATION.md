@@ -95,7 +95,7 @@ real key yourself (section 5), or automate it (section 6).
 
 | Place | What to set |
 | --- | --- |
-| `apps/desktop-main/src/licensing/constants.ts` | `PURCHASE_URL` — one URL the app opens from its "buy a licence" button. While it is an empty string the button is hidden. Point it at a page that offers both tiers: your pricing section (`https://YOUR_GITHUB_USERNAME.github.io/feasibilityai/#pricing`) or a Polar storefront |
+| `apps/desktop-main/src/licensing/constants.ts` | `PURCHASE_URL` — one URL the app opens from its "buy a licence" button. While it is an empty string the button is hidden. Point it at a page that offers both tiers: your pricing section (`https://rbhavsar101.github.io/feasibilityai/#pricing`) or a Polar storefront |
 | `site/index.html` | Replace `YOUR_PERSONAL_CHECKOUT_URL` and `YOUR_PRO_CHECKOUT_URL` |
 | `README.md` | Same two placeholders in "Free and paid" |
 
@@ -132,7 +132,7 @@ node scripts/license.mjs issue --tier pro --name "Customer Name" \
   out, the key records no update end date.
 - The key (starting `FAI1.`) is printed to standard output. Check it with
   `node scripts/license.mjs verify <key>`.
-- Email it to the customer from `support@YOUR_DOMAIN` with these
+- Email it to the customer from `support@forge.membrs.ai` with these
   instructions: open Forge → **Settings → Licence** → paste the whole
   key including `FAI1.` → activate.
 - Keep a simple ledger (spreadsheet): order ID, date, tier, name, email,

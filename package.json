@@ -1,24 +1,24 @@
 {
   "name": "feasibilityai",
   "version": "0.2.0",
-  "description": "Private, local-first feasibility and prior-art checks for hardware and invention ideas.",
+  "description": "Forge: an imagination studio for real-world inventions. Tests any idea against reality with real scientific tools - docking, circuit simulation, materials, physics and live research - entirely on your own machine.",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
-    "name": "Rahul Bhavsar",
-    "email": "support@YOUR_DOMAIN"
+    "name": "Rahul Bhavsar"
   },
-  "homepage": "https://github.com/YOUR_GITHUB_USERNAME/feasibilityai#readme",
+  "homepage": "https://github.com/rbhavsar101/forge#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YOUR_GITHUB_USERNAME/feasibilityai.git"
+    "url": "git+https://github.com/rbhavsar101/forge.git"
   },
   "bugs": {
-    "url": "https://github.com/YOUR_GITHUB_USERNAME/feasibilityai/issues"
+    "url": "https://github.com/rbhavsar101/forge/issues"
   },
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20.18"
+    "node": ">=22.12",
+    "npm": ">=10"
   },
   "main": "apps/desktop-main/dist/main.js",
   "workspaces": [
@@ -48,9 +48,9 @@
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.0",
-    "concurrently": "9.2.4",
+    "concurrently": "^9.2.5",
     "cross-env": "^7.0.3",
-    "electron": "41.7.1",
+    "electron": "^41.10.7",
     "electron-builder": "26.15.3",
     "typescript": "^5.5.4",
     "wait-on": "^7.2.0"
