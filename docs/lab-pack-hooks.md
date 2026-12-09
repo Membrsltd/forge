@@ -43,8 +43,16 @@ guessing wrong means silently giving a CPU-only build to someone with a 4090.
 `%APPDATA%\Forge\gpu-runtime`. Removing it is one button in Settings, or
 `rm -rf` on that one directory. Nothing else on your system changes.
 
-Model **weights** (several GB) are not downloaded during setup — they arrive the
-first time you actually run a deep-learning lab, so setting up stays quick.
+Model **weights** (~5 GB for Boltz-2) are not downloaded during setup, so setting
+up stays quick. Settings then offers a **Download model weights** button, which
+checks free disk space first and shows progress. If you skip it, the first
+binding-affinity run fetches them instead — which makes that one analysis take
+far longer with nothing on screen to explain why, hence the button.
+
+**Disk use.** uv hardlinks packages from its download cache into the environment
+rather than copying them, so the same bytes appear at two paths. A CUDA runtime
+is ~3 GB of download and ~6 GB on disk; the figure in Settings deduplicates by
+inode, the way `du` does, so it reflects real usage rather than double-counting.
 
 ---
 
@@ -118,35 +126,43 @@ The full generative drug-design loop looks like:
 
 ---
 
-## 3. ngspice (AC + transient circuits)
+## 3. Circuits: AC and transient need nothing installed
 
-Not GPU, but still an optional pack because it's a native binary.
+Forge has its own AC and transient solver in `circuit_dynamic.py` — pure Python
+and NumPy, no native binary, no `sudo`. All three analyses are always available:
 
-**Install.**
+| Analysis | What you get |
+| --- | --- |
+| `op` | DC operating point: node voltages, element currents, power |
+| `ac` | Frequency sweep with magnitude, dB and phase per node, plus the −3 dB corner, roll-off and filter shape |
+| `tran` | Time-domain response with min/max/mean/final, peak-to-peak ripple and settling time. Sources can be `dc`, `sine`, `pulse`, `step` or `pwl` |
+
+It covers linear RLC networks with independent sources and ideal op-amps, which
+is the overwhelming majority of what gets proposed at the feasibility stage.
+Integration is backward Euler by default (never rings on stiff circuits) with
+trapezoidal available for more accuracy.
+
+Accuracy is checked against closed-form answers in
+`apps/desktop-main/src/__tests__/circuit-dynamic.test.ts`: the RC corner
+frequency lands within 1% of `1/(2πRC)`, the step response matches
+`V(1−e^{−t/τ})` to better than 0.1%, and a series RLC peaks at its *damped*
+resonance `f₀√(1−1/2Q²)` rather than the undamped `f₀`.
+
+### ngspice (optional, for semiconductor device models)
+
+The one thing the NumPy solver cannot do is non-linear devices — diodes, BJTs,
+MOSFETs and the manufacturer model libraries that come with them. Install
+ngspice if you need those:
 
 ```bash
-# Debian / Ubuntu
-sudo apt install ngspice
-
-# Fedora
-sudo dnf install ngspice
-
-# macOS (Homebrew)
-brew install ngspice
-
-# Windows (Chocolatey)
-choco install ngspice
+sudo apt install ngspice     # Debian / Ubuntu
+sudo dnf install ngspice     # Fedora
+brew install ngspice         # macOS
+choco install ngspice        # Windows
 ```
 
-Verify:
-
-```bash
-ngspice --version
-```
-
-**How Forge uses it.** When present, the explorer circuit branch accepts
-`analysis.type = "tran"` or `"ac"`. Needed for switching regulators, oscillators,
-RF filters, power electronics. DC-only MNA stays as the always-available fallback.
+Forge detects it automatically (`can_ngspice` in the probe). Nothing breaks
+without it.
 
 ---
 

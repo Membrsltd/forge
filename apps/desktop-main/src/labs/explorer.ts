@@ -20,7 +20,7 @@ import {
   runColumnBuckling,
   runDock,
   runHeatConduction,
-  runCircuitNgspice,
+  runCircuitDynamic,
   runMarketSize,
   runMaterialLookup,
   runMathSolve,
@@ -256,28 +256,36 @@ const runLabsForCandidate = async (
   } else if (candidate.domain === "circuit") {
     const analysis = candidate.data?.analysis;
     const analysisType = analysis?.type ?? "op";
-    // If the AI asked for AC or transient and ngspice is available on the host,
-    // use it. Otherwise fall back to the bundled pure-Python DC MNA solver.
-    if ((analysisType === "tran" || analysisType === "ac") && options.probe?.canNgspice) {
+    // AC and transient run on Forge's own NumPy solver, which is always present.
+    // ngspice is only reached for netlists using semiconductor device models the
+    // linear solver cannot represent.
+    if (analysisType === "tran" || analysisType === "ac") {
+      const measureNodes = candidate.data?.measure_nodes ?? [String(candidate.data?.vout_node ?? "out")];
+      const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
       try {
-        const out = await runCircuitNgspice({
-          netlist: candidate.data.netlist ?? [],
-          analysis,
-          measure_nodes: candidate.data?.measure_nodes ?? [String(candidate.data?.vout_node ?? "vout")],
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        if (out.error) {
-          failures.push(`ngspice: ${out.error.slice(0, 80)}`);
-        } else {
-          real.circuitBackend = "ngspice";
-          real.circuitAnalysis = analysisType;
-          real.circuitSummary = out.summary;
-          const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
-          const voutSummary = out.summary?.[`v(${voutNode})_max`];
-          if (voutSummary !== undefined) real.voutMax = voutSummary;
-          if (candidate.data?.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
+        const out = await runCircuitDynamic(
+          { netlist: candidate.data.netlist ?? [], analysis, measure_nodes: measureNodes },
+          { pythonPath: options.pythonPath, signal: options.signal }
+        );
+        real.circuitBackend = out.backend;
+        real.circuitAnalysis = analysisType;
+        real.circuitSummary = out.summary;
+        const nodeSummary = out.summary?.[voutNode];
+        if (nodeSummary) {
+          if (analysisType === "ac") {
+            if (nodeSummary.minus_3dB?.frequency_Hz !== undefined) real.cornerFrequencyHz = nodeSummary.minus_3dB.frequency_Hz;
+            if (nodeSummary.shape) real.filterShape = nodeSummary.shape;
+            if (nodeSummary.max_dB !== undefined) real.peakGainDb = nodeSummary.max_dB;
+          } else {
+            if (nodeSummary.final !== undefined) real.vout = nodeSummary.final;
+            if (nodeSummary.max !== undefined) real.voutMax = nodeSummary.max;
+            if (nodeSummary.peak_to_peak !== undefined) real.rippleVolts = nodeSummary.peak_to_peak;
+            if (nodeSummary.settling_time_s !== undefined) real.settlingTimeS = nodeSummary.settling_time_s;
+          }
         }
+        if (candidate.data?.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
       } catch (error) {
-        failures.push(`ngspice: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        failures.push(`circuit_${analysisType}: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
       }
     } else {
       try {
@@ -476,7 +484,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   const domainSchemas: Record<string, string> = {
     drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
     physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
-    circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0}],"vout_node":"name of output node","target_voltage":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"sweep":"dec","points_per_decade":10,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]}${probe.canNgspice ? " — ngspice is installed on this host, so AC and transient analysis are available" : " — ngspice is NOT installed; only DC operating-point works. Use .op or ask the user to install ngspice"}`,
+    circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0,"wave":{"type":"sine|pulse|step|pwl|dc","amplitude":n,"freq":n,"low":n,"high":n,"width":n,"period":n}}],"vout_node":"name of output node","target_voltage":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"method":"backward_euler|trapezoidal","use_initial_conditions":true,"sweep":"dec","points_per_decade":20,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]} — all three analyses are always available (DC operating point, transient, and AC frequency sweep) on Forge's own solver. Use "ac" with a source carrying "ac":1.0 to get the -3 dB corner and roll-off of a filter; use "tran" with a "wave" on the source for step/switching behaviour, ripple and settling time. Op-amps (OA) take nodes [+in, -in, out].`,
     business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"sample_size_per_arm":optional integer}`,
     engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,

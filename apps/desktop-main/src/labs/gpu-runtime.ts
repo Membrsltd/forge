@@ -214,12 +214,24 @@ export const readRuntimeState = async (userDataPath: string): Promise<RuntimeSta
   }
 };
 
-/** Total bytes the managed runtime occupies, for the Settings pane. */
+/**
+ * Total bytes the managed runtime occupies, for the Settings pane.
+ *
+ * uv hardlinks packages from its download cache into the venv rather than
+ * copying them, so the same bytes appear under two paths — libtorch_cuda.so
+ * alone is 900 MB with two links. Counting naively reported 11 GB for a runtime
+ * that really occupies 5.7 GB, so we deduplicate by inode the way `du` does.
+ *
+ * Windows does not give stable inode numbers through fs.stat (ino is often 0),
+ * and uv copies rather than links there, so an unusable ino is simply counted.
+ */
 export const runtimeDiskUsage = async (userDataPath: string): Promise<number> => {
   const root = gpuRuntimeDir(userDataPath);
   if (!existsSync(root)) return 0;
+  const { readdir } = await import("node:fs/promises");
+  const seenInodes = new Set<string>();
+
   const walk = async (dir: string): Promise<number> => {
-    const { readdir } = await import("node:fs/promises");
     let total = 0;
     let entries;
     try {
@@ -229,10 +241,17 @@ export const runtimeDiskUsage = async (userDataPath: string): Promise<number> =>
     }
     for (const entry of entries) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) total += await walk(full);
-      else if (entry.isFile()) {
+      if (entry.isDirectory()) {
+        total += await walk(full);
+      } else if (entry.isFile()) {
         try {
-          total += (await stat(full)).size;
+          const info = await stat(full);
+          if (info.nlink > 1 && info.ino) {
+            const key = `${info.dev}:${info.ino}`;
+            if (seenInodes.has(key)) continue;
+            seenInodes.add(key);
+          }
+          total += info.size;
         } catch {
           /* a file vanishing mid-walk is not worth failing the whole report */
         }
@@ -372,7 +391,11 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
   const installed: string[] = ["torch", ...gpu.extra_packages];
   let percent = 60;
   for (const pack of packs) {
-    const spec = pack === "boltz2" ? "boltz" : "rfdiffusion";
+    // RFdiffusion is not published to PyPI, so it has to come from the git
+    // repository. Its dependency tree (dgl, e3nn, hydra, SE3Transformer) does
+    // not resolve cleanly on every platform, which is why a failure here is
+    // tolerated rather than fatal — see the catch below.
+    const spec = pack === "boltz2" ? "boltz" : "git+https://github.com/RosettaCommons/RFdiffusion";
     report({
       phase: "models",
       message: pack === "boltz2" ? "Installing Boltz-2…" : "Installing RFdiffusion…",
@@ -397,16 +420,24 @@ export const provisionGpuRuntime = async (options: ProvisionOptions): Promise<Ru
           onRetry: (attempt) => report({ phase: "models", message: `Retrying ${spec} (attempt ${attempt + 1})…`, percent }),
         }
       );
-      installed.push(spec);
+      installed.push(pack === "boltz2" ? "boltz" : "rfdiffusion");
     } catch (error) {
-      // RFdiffusion in particular is not reliably pip-installable on every
-      // platform. One pack failing must not void a runtime that is otherwise
-      // good — report it and carry on.
+      // One pack failing must not void a runtime that is otherwise good: if
+      // RFdiffusion will not build, Boltz-2 and the whole classical stack are
+      // still perfectly usable. Report it and carry on.
       report({
         phase: "models",
-        message: `${spec} could not be installed`,
+        message:
+          pack === "rfdiffusion"
+            ? "RFdiffusion could not be installed automatically — everything else is ready."
+            : "Boltz-2 could not be installed.",
         percent,
-        detail: error instanceof Error ? error.message.slice(0, 200) : "unknown error",
+        detail:
+          pack === "rfdiffusion"
+            ? "It is not published as a normal package and its dependencies do not build on every system. See docs/lab-pack-hooks.md for the manual route."
+            : error instanceof Error
+              ? error.message.slice(0, 200)
+              : "unknown error",
       });
     }
     percent += 15;

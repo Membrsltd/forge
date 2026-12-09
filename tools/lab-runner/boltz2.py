@@ -27,7 +27,7 @@ Returns:
     {"error": "boltz not installed; pip install boltz. See docs/lab-pack-hooks.md"}
 """
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 import json
 import os
 import pathlib
@@ -39,6 +39,72 @@ import time
 
 def boltz_available() -> bool:
     return shutil.which("boltz") is not None
+
+
+def _cache_root() -> pathlib.Path:
+    """Where boltz keeps its weights. Honours its own env var if set."""
+    override = os.environ.get("BOLTZ_CACHE")
+    return pathlib.Path(override) if override else (pathlib.Path.home() / ".boltz")
+
+
+def weights_status(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Whether the model weights are already on disk, and how big they are.
+
+    Boltz downloads several GB the first time it predicts anything. Without this
+    check the app would appear frozen for many minutes on first use, so Forge
+    fetches them deliberately, with a progress bar, instead.
+    """
+    root = _cache_root()
+    if not root.exists():
+        return {"present": False, "path": str(root), "bytes": 0, "required_bytes": 5 * 1024**3}
+    total = 0
+    for item in root.rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_size
+        except OSError:
+            continue
+    # The published weights are a few GB; treat a mostly-empty cache as absent
+    # so an interrupted download is retried rather than trusted.
+    return {
+        "present": total > 1024**3,
+        "path": str(root),
+        "bytes": total,
+        "required_bytes": 5 * 1024**3,
+    }
+
+
+def download_weights(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Pre-fetch the model weights by running the smallest possible prediction.
+
+    Boltz has no explicit "download only" command, so the reliable way to warm
+    the cache is to ask it to predict something tiny. A short peptide with a
+    small ligand costs little GPU time and pulls every weight file needed.
+    """
+    if not boltz_available():
+        return {"error": "boltz is not installed; set up GPU acceleration first.", "backend": "none"}
+
+    before = weights_status()
+    if before["present"] and not (args or {}).get("force"):
+        return {"ok": True, "already_present": True, **before}
+
+    free = shutil.disk_usage(str(_cache_root().parent)).free
+    if free < 8 * 1024**3:
+        return {
+            "error": f"Only {free / 1024**3:.1f} GB free where the model weights go ({_cache_root()}). "
+                     "About 8 GB is needed to download and unpack them safely.",
+            "backend": "boltz2",
+        }
+
+    result = run_boltz2({
+        "sequence": "GIVEQCCTSICSLYQLENYCN",  # insulin A chain: short, real, folds fine
+        "smiles": "CCO",                        # ethanol: trivial ligand
+        "label": "weight cache warm-up",
+    })
+    after = weights_status()
+    if result.get("error") and not after["present"]:
+        return {"error": f"Could not download the weights: {result['error']}", "backend": "boltz2"}
+    return {"ok": True, "already_present": False, **after}
 
 
 def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:

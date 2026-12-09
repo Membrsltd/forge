@@ -96,9 +96,9 @@ pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Me
 
 SymPy, SciPy and NumPy usually come with miniconda / your system Python.
 
-For AC and transient circuit simulation, also install ngspice
-(`sudo apt install ngspice`, `brew install ngspice`, or `choco install ngspice`).
-DC analysis works without it.
+AC and transient circuit analysis need nothing extra — Forge has its own solver
+in NumPy, validated against closed-form answers. Install ngspice only if you
+need non-linear semiconductor device models (diodes, BJTs, MOSFETs).
 
 ---
 

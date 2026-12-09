@@ -81,7 +81,13 @@ import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
-import { listTargets as listLabTargets, probeLabs, registerManagedPython } from "./labs/lab-runner.js";
+import {
+  boltz2DownloadWeights,
+  boltz2WeightsStatus,
+  listTargets as listLabTargets,
+  probeLabs,
+  registerManagedPython,
+} from "./labs/lab-runner.js";
 import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
@@ -2042,6 +2048,44 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   ipcMain.handle("gpu:cancel", () => {
     gpuProvisionAbort?.abort();
     return { ok: true };
+  });
+
+  ipcMain.handle("gpu:weights-status", async () => {
+    try {
+      return await boltz2WeightsStatus();
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : "Could not check the model weights." };
+    }
+  });
+
+  let weightsAbort: AbortController | null = null;
+
+  ipcMain.handle("gpu:download-weights", async (event) => {
+    if (weightsAbort) throw new Error("A weight download is already running.");
+    weightsAbort = new AbortController();
+    const send = (progress: unknown) => {
+      if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
+    };
+    send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 5 GB)…", percent: 10 });
+    try {
+      const result = await boltz2DownloadWeights({}, { signal: weightsAbort.signal });
+      if (result.error) {
+        send({ phase: "error", message: result.error });
+        return { ok: false, message: result.error };
+      }
+      send({
+        phase: "done",
+        message: result.already_present ? "The model weights were already downloaded." : "Model weights ready.",
+        percent: 100,
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The weight download failed.";
+      send({ phase: "error", message });
+      return { ok: false, message };
+    } finally {
+      weightsAbort = null;
+    }
   });
 
   ipcMain.handle("gpu:remove", async () => {

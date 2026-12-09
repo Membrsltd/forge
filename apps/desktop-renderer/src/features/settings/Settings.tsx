@@ -84,11 +84,23 @@ const GpuRuntimeCard = () => {
   const [error, setError] = React.useState<string | null>(null);
   const [withRfd, setWithRfd] = React.useState(false);
 
+  const [weights, setWeights] = React.useState<null | { present?: boolean; bytes?: number; path?: string; error?: string }>(null);
+
   const refresh = React.useCallback(async () => {
     try {
       const api = (window as any).feasibility;
       const result = await api?.detectGpu?.();
       setInfo(result ?? { error: "This build cannot detect a GPU." });
+      // Weights only exist once a runtime does, so this is cheap to skip.
+      if (result?.state) {
+        try {
+          setWeights(await api?.gpuWeightsStatus?.());
+        } catch {
+          setWeights(null);
+        }
+      } else {
+        setWeights(null);
+      }
     } catch (e: any) {
       setInfo({ error: e?.message || String(e) });
     }
@@ -127,6 +139,21 @@ const GpuRuntimeCard = () => {
     try {
       await (window as any).feasibility?.removeGpuRuntime?.();
       setProgress(null);
+      await refresh();
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const fetchWeights = async () => {
+    setInstalling(true);
+    setError(null);
+    setProgress({ phase: "models", message: "Starting the download…" });
+    try {
+      const result = await (window as any).feasibility?.downloadGpuWeights?.();
+      if (result && result.ok === false) setError(result.message || "The weights could not be downloaded.");
       await refresh();
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -174,12 +201,31 @@ const GpuRuntimeCard = () => {
                 </>
               ) : (
                 <>
-                  About {backend === "cpu" ? "300 MB" : "3 GB"} to download. Model weights come later, only when you
-                  first run one of these labs.
+                  About {backend === "cpu" ? "400 MB" : "3 GB"} to download, using roughly{" "}
+                  {backend === "cpu" ? "700 MB" : "6 GB"} of disk once unpacked. Model weights come later, only when
+                  you first run one of these labs.
                 </>
               )}
             </p>
           </li>
+          {state && (
+            <li>
+              <span className={`badge badge--${weights?.present ? "go" : "overlap-high"}`}>
+                {weights?.present ? "Downloaded" : "Not downloaded"}
+              </span>
+              <strong>Boltz-2 model weights</strong>
+              <p>
+                {weights?.present ? (
+                  <>{formatBytes(weights.bytes ?? 0)} in {weights.path}</>
+                ) : (
+                  <>
+                    About 5 GB. Forge can fetch these now, or leave it and the first binding-affinity run will do it —
+                    which makes that one analysis take much longer with no explanation on screen.
+                  </>
+                )}
+              </p>
+            </li>
+          )}
         </ul>
       )}
 
@@ -187,9 +233,10 @@ const GpuRuntimeCard = () => {
         <label className="consent" style={{ marginTop: 6 }}>
           <input type="checkbox" checked={withRfd} onChange={(event) => setWithRfd(event.target.checked)} disabled={installing} />
           <span>
-            <strong>Also install RFdiffusion (designs brand-new molecules).</strong> Much heavier, and it wants
-            {" "}{report?.can_run_rfdiffusion ? "the 10 GB of VRAM you have" : "10 GB of VRAM — more than this card has"}.
-            You can add it later.
+            <strong>Also try RFdiffusion (designs brand-new molecules).</strong> Much heavier, and it wants{" "}
+            {report?.can_run_rfdiffusion ? "the 10 GB of VRAM you have" : "10 GB of VRAM — more than this card has"}.
+            It is research software that is not packaged for easy install, so this often fails; if it does, everything
+            else still works and you can set it up by hand later.
           </span>
         </label>
       )}
@@ -224,6 +271,11 @@ const GpuRuntimeCard = () => {
         {installing && (
           <button type="button" className="btn btn--ghost" onClick={() => void (window as any).feasibility?.cancelGpuInstall?.()}>
             Cancel
+          </button>
+        )}
+        {state && !installing && !weights?.present && (
+          <button type="button" className="btn btn--secondary" onClick={() => void fetchWeights()}>
+            Download model weights (~5 GB)
           </button>
         )}
         {state && !installing && (

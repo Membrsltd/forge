@@ -251,6 +251,8 @@ contextBridge.exposeInMainWorld("feasibility", {
   installGpuRuntime: (options?: { packs?: ("boltz2" | "rfdiffusion")[] }) => ipcRenderer.invoke("gpu:install", options),
   cancelGpuInstall: () => ipcRenderer.invoke("gpu:cancel"),
   removeGpuRuntime: () => ipcRenderer.invoke("gpu:remove"),
+  gpuWeightsStatus: () => ipcRenderer.invoke("gpu:weights-status"),
+  downloadGpuWeights: () => ipcRenderer.invoke("gpu:download-weights"),
   onGpuProgress: (callback: (payload: unknown) => void) => {
     const listener = (_event: IpcRendererEvent, payload: unknown) => {
       callback(payload);

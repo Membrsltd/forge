@@ -66,6 +66,7 @@ def probe():
         pass
     info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))
     info["can_materials"] = True  # curated table is bundled; always available
+    info["can_circuit_ac_tran"] = "numpy" in info  # pure-Python AC + transient, no ngspice needed
     try:
         from circuit_ngspice import ngspice_available as _na
         info["can_ngspice"] = _na()
@@ -300,6 +301,18 @@ def _circuit_ngspice_available(args):
     from circuit_ngspice import ngspice_available
     return {"available": ngspice_available()}
 
+def _boltz2_weights_status(args):
+    from boltz2 import weights_status
+    return weights_status(args)
+
+def _boltz2_download_weights(args):
+    from boltz2 import download_weights
+    return download_weights(args)
+
+def _circuit_dynamic(args):
+    from circuit_dynamic import analyse_dynamic
+    return analyse_dynamic(args)
+
 def _gpu_detect(args):
     from gpu_detect import gpu_report
     return gpu_report(args)
@@ -413,6 +426,9 @@ COMMANDS = {
     "material_lookup": _material_lookup,
     "circuit_ngspice": _circuit_ngspice,
     "circuit_ngspice_available": _circuit_ngspice_available,
+    "circuit_dynamic": _circuit_dynamic,
+    "boltz2_weights_status": _boltz2_weights_status,
+    "boltz2_download_weights": _boltz2_download_weights,
     "gpu_detect": _gpu_detect,
     "boltz2": _boltz2,
     "rfdiffusion": _rfdiffusion,

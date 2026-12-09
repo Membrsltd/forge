@@ -601,6 +601,43 @@ export type NgspiceResult = {
   error?: string;
 };
 
+/**
+ * AC and transient analysis in pure NumPy — no ngspice, no native binary, no
+ * sudo. Covers linear RLC networks with independent sources and ideal op-amps,
+ * which is nearly everything proposed at the feasibility stage. ngspice stays
+ * available for real semiconductor device models.
+ */
+export type DynamicCircuitResult = {
+  analysis: "ac" | "tran";
+  backend: "forge-mna";
+  frequencies_Hz?: number[];
+  time_s?: number[];
+  nodes: Record<string, number[] | { magnitude: number[]; dB: number[]; phase_deg: number[] }>;
+  summary: Record<string, Record<string, any>>;
+  method?: string;
+  points: number;
+};
+
+export const runCircuitDynamic = (
+  args: {
+    netlist: NgspiceComponent[];
+    analysis: {
+      type: "ac" | "tran";
+      sweep?: "dec" | "oct" | "lin";
+      points_per_decade?: number;
+      f_start?: number;
+      f_stop?: number;
+      step_s?: number;
+      stop_s?: number;
+      method?: "backward_euler" | "trapezoidal";
+      use_initial_conditions?: boolean;
+    };
+    measure_nodes: string[];
+  },
+  options?: { pythonPath?: string; signal?: AbortSignal }
+): Promise<DynamicCircuitResult> =>
+  runOneShot("circuit_dynamic", args, { ...options, timeoutMs: 120_000 }) as Promise<DynamicCircuitResult>;
+
 export const runCircuitNgspice = (
   args: {
     netlist: NgspiceComponent[];
@@ -626,6 +663,26 @@ export type Boltz2Result = {
 
 export const runBoltz2 = (args: { sequence: string; smiles: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<Boltz2Result> =>
   runOneShot("boltz2", args, { ...options, timeoutMs: 600_000, preferManagedRuntime: true }) as Promise<Boltz2Result>;
+
+export type Boltz2WeightsStatus = { present: boolean; path: string; bytes: number; required_bytes: number };
+
+/** Are the multi-GB Boltz-2 weights already downloaded? */
+export const boltz2WeightsStatus = (options?: { pythonPath?: string; signal?: AbortSignal }): Promise<Boltz2WeightsStatus> =>
+  runOneShot("boltz2_weights_status", {}, { ...options, timeoutMs: 30_000, preferManagedRuntime: true }) as Promise<Boltz2WeightsStatus>;
+
+/**
+ * Fetch the weights deliberately rather than letting the first real prediction
+ * stall for many minutes with no explanation.
+ */
+export const boltz2DownloadWeights = (args: { force?: boolean } = {}, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+  runOneShot("boltz2_download_weights", args, { ...options, timeoutMs: 2_400_000, preferManagedRuntime: true }) as Promise<{
+    ok?: boolean;
+    already_present?: boolean;
+    present?: boolean;
+    bytes?: number;
+    path?: string;
+    error?: string;
+  }>;
 
 // RFdiffusion: generative de novo protein binder design. GPU lab pack (12+ GB VRAM).
 // The "Spider-Man cross-species DNA" step — Forge stops screening existing compounds
