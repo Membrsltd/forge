@@ -47,6 +47,7 @@ export type LabCapabilities = {
   canStats: boolean;
   canBusiness: boolean;
   canEngineering: boolean;
+  canAlphaFold: boolean;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -203,6 +204,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canStats: false,
       canBusiness: false,
       canEngineering: false,
+      canAlphaFold: false,
       installHint: "The lab runner files are missing from this build. Reinstall Forge.",
     };
   }
@@ -229,6 +231,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canStats: reply.can_stats === true,
       canBusiness: reply.can_business === true,
       canEngineering: reply.can_engineering === true,
+      canAlphaFold: reply.can_alphafold === true,
     };
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
@@ -243,6 +246,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canStats: false,
       canBusiness: false,
       canEngineering: false,
+      canAlphaFold: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -494,3 +498,15 @@ export const runColumnBuckling = (args: Record<string, unknown>, options?: { pyt
 
 export const runHeatConduction = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("heat_conduction", args, options);
+
+export type AlphaFoldDockResult = {
+  target: { key: string; label: string; uniprot: string; pdb: string; description: string };
+  smiles: string;
+  bestAffinity: number;
+  poses: { affinityKcalPerMol: number }[];
+  exhaustiveness: number;
+  seconds: number;
+};
+
+export const runAlphaFoldDock = (args: { smiles: string; target: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<AlphaFoldDockResult> =>
+  runOneShot("dock_alphafold", args, { ...options, timeoutMs: 300_000 }) as Promise<AlphaFoldDockResult>;

@@ -58,7 +58,8 @@ def probe():
     info["can_math"] = "sympy" in info
     info["can_stats"] = "scipy" in info
     info["can_business"] = "numpy" in info
-    info["can_engineering"] = True  # pure-Python, always on
+    info["can_engineering"] = True
+    info["can_alphafold"] = all(k in info for k in ("rdkit","vina","meeko","openbabel"))  # pure-Python, always on
     return info
 
 # ------------------------------------------------------------- cheminfo
@@ -277,6 +278,83 @@ def _conduction(args):
     from engineering import heat_transfer_conduction
     return heat_transfer_conduction(args)
 
+def _prep_alphafold(args):
+    from prep_alphafold import prep_alphafold_receptor
+    return prep_alphafold_receptor(args)
+
+def _dock_alphafold(args):
+    """Dock a SMILES against an AlphaFold-predicted receptor.
+
+    args: {"smiles": "...", "target": "P37231 or gene name", "label": "optional"}
+    Prepares the receptor (cached per UniProt accession), then runs Vina against it.
+    """
+    from prep_alphafold import prep_alphafold_receptor
+    smiles = str(args.get("smiles") or "").strip()
+    target = str(args.get("target") or "").strip()
+    if not smiles or not target:
+        return {"error": "need both smiles and target (UniProt accession or protein name)"}
+    prep = prep_alphafold_receptor({"target": target, "label": args.get("label")})
+    if prep.get("error"):
+        return {"error": prep["error"]}
+    # Reuse the same dock() function the runner already has; it takes a receptor_key
+    # that maps to a bundled site, so we bypass that lookup by supplying the paths directly.
+    site = prep["site"]
+    receptor_path = prep["pdbqt_path"]
+    # Call Vina directly with the path we have.
+    try:
+        from runner import _run_vina_dock  # same-file helper
+    except ImportError:
+        pass
+    try:
+        from vina import Vina  # type: ignore
+        from rdkit import Chem  # type: ignore
+        from rdkit.Chem import AllChem  # type: ignore
+    except ImportError:
+        return {"error": "RDKit / vina not installed"}
+    import tempfile, os
+    try:
+        from meeko import MoleculePreparation, PDBQTWriterLegacy  # type: ignore
+    except ImportError:
+        return {"error": "meeko not installed"}
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None:
+        return {"error": f"Could not parse SMILES: {smiles!r}"}
+    mol = Chem.AddHs(mol)
+    AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
+    try:
+        AllChem.MMFFOptimizeMolecule(mol, maxIters=200)
+    except Exception:
+        pass
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".pdbqt", delete=False) as tmp:
+        prep_ligand = MoleculePreparation()
+        setups = prep_ligand.prepare(mol)
+        pdbqt_text = PDBQTWriterLegacy.write_string(setups[0])[0]
+        tmp.write(pdbqt_text)
+        ligand_path = tmp.name
+    try:
+        v = Vina(sf_name="vina")
+        v.set_receptor(receptor_path)
+        v.set_ligand_from_file(ligand_path)
+        box_c = site["box_center"]; box_s = site["box_size"]
+        v.compute_vina_maps(center=box_c, box_size=box_s)
+        v.dock(exhaustiveness=8, n_poses=5)
+        energies = v.energies(n_poses=5)
+        best = float(energies[0][0])
+        poses = [{"affinityKcalPerMol": float(row[0])} for row in energies]
+    except Exception as e:
+        return {"error": f"Vina docking failed: {e}"}
+    finally:
+        try: os.unlink(ligand_path)
+        except Exception: pass
+    return {
+        "target": {"key": prep["key"], "label": prep["label"], "uniprot": site["uniprot"], "pdb": "alphafold-predicted", "description": site["description"]},
+        "smiles": smiles,
+        "bestAffinity": round(best, 2),
+        "poses": poses,
+        "exhaustiveness": 8,
+        "seconds": 0,
+    }
+
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
     "circuit": _circuit, "physics_check": _physics,
@@ -284,6 +362,8 @@ COMMANDS = {
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,
     "market_size": _market, "unit_economics": _unit_econ,
     "beam_bending": _beam, "column_buckling": _column, "heat_conduction": _conduction,
+    "prep_alphafold": _prep_alphafold,
+    "dock_alphafold": _dock_alphafold,
 }
 
 def main():

@@ -13,6 +13,7 @@ import { fetchOpenFda } from "./external-data.js";
 import {
   listTargets,
   probeLabs,
+  runAlphaFoldDock,
   runBeamBending,
   runCheminfo,
   runCircuit,
@@ -190,13 +191,31 @@ const runLabsForCandidate = async (
       } catch (error) {
         failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
       }
+      const ligandSmiles = smiles.split(".").sort((a, b) => b.length - a.length)[0];
       if (receptorKey && candidate.targets.some((target) => target.key === receptorKey)) {
         try {
-          const dock = await runDock(smiles.split(".").sort((a, b) => b.length - a.length)[0], receptorKey, { pythonPath: options.pythonPath, signal: options.signal });
+          const dock = await runDock(ligandSmiles, receptorKey, { pythonPath: options.pythonPath, signal: options.signal });
           real.bestAffinityKcalPerMol = dock.bestAffinity;
           real.receptorLabel = dock.target.label;
+          real.receptorSource = "bundled";
         } catch (error) {
           failures.push(`dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      } else {
+        // AlphaFold fallback: if the AI gave us a UniProt accession or protein name
+        // that isn't one of the 5 bundled receptors, download the AlphaFold-predicted
+        // structure and dock against it. Unlocks ANY protein target.
+        const alphafoldTarget = String(candidate.data?.alphafold_target ?? candidate.data?.uniprot ?? candidate.data?.protein ?? "").trim();
+        if (alphafoldTarget) {
+          try {
+            const dock = await runAlphaFoldDock({ smiles: ligandSmiles, target: alphafoldTarget }, { pythonPath: options.pythonPath, signal: options.signal });
+            real.bestAffinityKcalPerMol = dock.bestAffinity;
+            real.receptorLabel = dock.target.label;
+            real.receptorSource = "alphafold";
+            real.receptorUniprot = dock.target.uniprot;
+          } catch (error) {
+            failures.push(`alphafold_dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+          }
         }
       }
     }
@@ -386,7 +405,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
   const domainSchemas: Record<string, string> = {
-    drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}]","disease":"short condition term"}`,
+    drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
     physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number}],"vout_node":"name of output node","target_voltage":number}`,
     business: `{"title":"short label","rationale":"...","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
