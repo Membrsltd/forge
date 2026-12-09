@@ -111,8 +111,17 @@ describe("torch wheel consistency", () => {
     // version. A hardcoded cu124 held torch at 2.6 on a CUDA 13.3 driver, and
     // that old torch silently dragged boltz down to a version with no GPU
     // kernels — so "auto" is the correctness requirement, not a convenience.
-    expect(detect).toMatch(/"cuda":\s*"auto"/);
-    expect(detect).toMatch(/"rocm":\s*"auto"/);
+    // Boltz's kernels (cuequivariance-ops-torch-cu12) are CUDA 12 only, and two
+    // CUDA majors cannot share a process. So the CUDA wheel tag must come from
+    // a cu12 ladder chosen against the driver's ceiling — never "auto" (which
+    // picks cu13x on a modern driver and crashes on import) and never a
+    // hardcoded old version (which drags boltz below the cuda extra).
+    expect(detect).toMatch(/CUDA12_LADDER/);
+    expect(detect).toMatch(/\(12\.8,\s*"cu128"\)/);
+    expect(detect).not.toMatch(/"cuda":\s*"auto"/);
+    for (const tag of detect.match(/"cu1\d+"/g) ?? []) {
+      expect(tag).toMatch(/"cu12\d"/); // every CUDA tag stays in the 12 family
+    }
     expect(detect).toMatch(/"cpu":\s*"cpu"/);
   });
 

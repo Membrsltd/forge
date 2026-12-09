@@ -35,6 +35,26 @@ def _run(cmd: List[str], timeout: int = 8) -> Optional[str]:
         return None
 
 
+def _driver_cuda_version() -> Optional[float]:
+    """The CUDA version the installed driver supports, from nvidia-smi's header.
+
+    This is the driver's ceiling, not the toolkit version, and it is what decides
+    which wheel sets can run here.
+    """
+    if not shutil.which("nvidia-smi"):
+        return None
+    out = _run(["nvidia-smi"])
+    if not out:
+        return None
+    match = re.search(r"CUDA Version:\s*([0-9]+\.[0-9]+)", out)
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
 def _detect_nvidia() -> List[Dict[str, Any]]:
     """nvidia-smi ships with the NVIDIA driver on every platform including WSL2."""
     if not shutil.which("nvidia-smi"):
@@ -245,14 +265,34 @@ EXTRA_PACKAGES = {
 # torch against plain PyPI, silently replaces the cu124 build with a generic
 # one, and leaves an ABI mismatch against the already-installed nvidia-*
 # libraries that crashes `import torch` with munmap_chunk(): invalid pointer.
+# Boltz's GPU kernels (cuequivariance-ops-torch-cu12) are published for CUDA 12
+# ONLY. Two CUDA major runtimes cannot share a process, so torch has to be a
+# cu12x build or `import torch` dies with "munmap_chunk(): invalid pointer".
+#
+# That rules out both of the obvious choices. uv's --torch-backend auto reads
+# the driver and, on a CUDA 13.3 machine, installs torch 2.15+cu132 — which
+# collides with the cu12 kernels. Hardcoding an old cu124 avoids the collision
+# but pins torch to 2.6, and that old torch drags boltz down to 2.0.3, a release
+# with no "cuda" extra at all. What is actually wanted is the NEWEST CUDA 12
+# build the driver supports: new enough for boltz 2.2, still cu12.
+#
+# CUDA drivers are backward compatible within and across majors, so a 13.x
+# driver runs cu12 wheels perfectly well.
+CUDA12_LADDER = [(12.8, "cu128"), (12.6, "cu126"), (12.4, "cu124"), (12.1, "cu121")]
+
+
+def _cuda_wheel_tag(driver_cuda: Optional[float]) -> str:
+    """Newest cu12x wheel set this driver can run."""
+    if driver_cuda is None:
+        return "cu124"  # conservative: runs on almost any CUDA 12 era driver
+    for minimum, tag in CUDA12_LADDER:
+        if driver_cuda >= minimum:
+            return tag
+    return "cu121"
+
+
 UV_TORCH_BACKEND = {
-    # "auto" asks uv to read the installed driver and pick the newest matching
-    # wheel set. A hardcoded token is worse than it looks: pinning cu124 on a
-    # machine whose driver supports CUDA 13.3 holds torch at 2.6, and that old
-    # torch then drags boltz down from 2.2.1 to 2.0.3 — a version with no "cuda"
-    # extra, so the fused kernels are skipped with only a warning. Detecting
-    # beats guessing.
-    "cuda": "auto",
+    "cuda": None,      # computed from the driver; see _cuda_wheel_tag
     "rocm": "auto",
     "cpu": "cpu",
     "mps": None,       # the default PyPI wheel already carries Metal support
@@ -275,6 +315,7 @@ def gpu_report(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         can_boltz2 = vram >= 16000
         can_rfdiffusion = vram >= 32000
 
+    driver_cuda = _driver_cuda_version() if backend == "cuda" else None
     return {
         "gpus": gpus,
         "primary": primary,
@@ -283,7 +324,8 @@ def gpu_report(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "machine": platform.machine(),
         "wsl": _in_wsl(),
         "torch_index_url": TORCH_INDEX.get(backend),
-        "uv_torch_backend": UV_TORCH_BACKEND.get(backend),
+        "driver_cuda": driver_cuda,
+        "uv_torch_backend": _cuda_wheel_tag(driver_cuda) if backend == "cuda" else UV_TORCH_BACKEND.get(backend),
         "extra_packages": EXTRA_PACKAGES.get(backend, []),
         "can_run_boltz2": can_boltz2,
         "can_run_rfdiffusion": can_rfdiffusion,
