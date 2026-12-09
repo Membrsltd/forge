@@ -70,6 +70,15 @@ export type AppConfig = {
    */
   explorerDepth?: "fast" | "standard" | "deep";
   /**
+   * Boltz-2 needs a multiple-sequence alignment for the protein, and the only
+   * practical source is the public MMseqs2 server at colabfold.com — which means
+   * the protein sequence leaves this computer. Off unless the person turns it
+   * on, because an unpublished target sequence is exactly the kind of thing that
+   * must never be uploaded silently. With this off, the deep-learning affinity
+   * lab is skipped and classical docking (Vina, fully local) is used instead.
+   */
+  allowMsaServer?: boolean;
+  /**
    * Activated licence key. Main-process only: it is stripped from everything sent
    * to the renderer (which gets the parsed LicenseStatus instead) and can only be
    * changed through the license:* IPC handlers, never through config:save.

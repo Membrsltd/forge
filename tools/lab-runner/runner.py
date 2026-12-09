@@ -301,6 +301,10 @@ def _circuit_ngspice_available(args):
     from circuit_ngspice import ngspice_available
     return {"available": ngspice_available()}
 
+def _uniprot_sequence(args):
+    from prep_alphafold import uniprot_sequence
+    return uniprot_sequence(args)
+
 def _boltz2_weights_status(args):
     from boltz2 import weights_status
     return weights_status(args)
@@ -427,6 +431,7 @@ COMMANDS = {
     "circuit_ngspice": _circuit_ngspice,
     "circuit_ngspice_available": _circuit_ngspice_available,
     "circuit_dynamic": _circuit_dynamic,
+    "uniprot_sequence": _uniprot_sequence,
     "boltz2_weights_status": _boltz2_weights_status,
     "boltz2_download_weights": _boltz2_download_weights,
     "gpu_detect": _gpu_detect,

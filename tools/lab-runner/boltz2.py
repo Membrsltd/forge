@@ -33,12 +33,30 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 
+def _boltz_executable() -> Optional[str]:
+    """Locate the boltz console script.
+
+    Forge runs this file with the managed runtime's interpreter directly, e.g.
+    `<venv>/bin/python runner.py`, without activating the venv. That leaves
+    `<venv>/bin` off PATH, so shutil.which("boltz") finds nothing even though
+    boltz is installed right next to the interpreter. Look there first, then
+    fall back to PATH for a system-wide install.
+    """
+    here = pathlib.Path(sys.executable).parent
+    for name in ("boltz", "boltz.exe"):
+        candidate = here / name
+        if candidate.exists():
+            return str(candidate)
+    return shutil.which("boltz")
+
+
 def boltz_available() -> bool:
-    return shutil.which("boltz") is not None
+    return _boltz_executable() is not None
 
 
 def _cache_root() -> pathlib.Path:
@@ -100,6 +118,12 @@ def download_weights(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "sequence": "GIVEQCCTSICSLYQLENYCN",  # insulin A chain: short, real, folds fine
         "smiles": "CCO",                        # ethanol: trivial ligand
         "label": "weight cache warm-up",
+        # A 21-residue warm-up against a two-carbon ligand is not a scientific
+        # result, so sending it to the MSA server costs nothing in privacy terms
+        # and pulls every weight file the real runs will need.
+        "allow_msa_server": True,
+        "fast": True,
+        "timeout_s": int((args or {}).get("timeout_s") or 2400),
     })
     after = weights_status()
     if result.get("error") and not after["present"]:
@@ -124,12 +148,20 @@ def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:
         workdir_path = pathlib.Path(workdir)
         yaml_path = workdir_path / "input.yaml"
         # Boltz input format: sequences[].protein.sequence + sequences[].ligand.smiles
+        msa_line = ""
+        provided_msa = str(args.get("msa_path") or "").strip()
+        if provided_msa:
+            if not pathlib.Path(provided_msa).exists():
+                return {"error": f"msa_path does not exist: {provided_msa}", "backend": "boltz2"}
+            msa_line = f"      msa: {provided_msa}\n"
+
         yaml_path.write_text(
             "version: 1\n"
             "sequences:\n"
             "  - protein:\n"
             "      id: A\n"
             f"      sequence: {sequence}\n"
+            f"{msa_line}"
             "  - ligand:\n"
             "      id: L\n"
             f"      smiles: '{smiles.replace(chr(39), chr(92) + chr(39))}'\n"
@@ -138,15 +170,51 @@ def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:
             "      binder: L\n"
         )
 
+        # Boltz needs a multiple-sequence alignment for the protein. Generating
+        # one locally needs a sequence database nobody wants to download, so the
+        # practical route is the public MMseqs2 server — which means the protein
+        # sequence LEAVES THE USER'S MACHINE. For a tool people may point at an
+        # unpublished target, that cannot be the silent default, so the caller
+        # has to ask for it explicitly and Forge says so in the result.
+        allow_msa_server = bool(args.get("allow_msa_server"))
+        msa_path = str(args.get("msa_path") or "").strip()
+        if not allow_msa_server and not msa_path:
+            return {
+                "error": "Boltz-2 needs a multiple-sequence alignment for the protein. Either pass "
+                         "msa_path pointing at your own .a3m file, or set allow_msa_server to send the "
+                         "protein sequence to the public MMseqs2 server (colabfold.com). The sequence "
+                         "leaves this computer if you do.",
+                "backend": "boltz2",
+                "needs": "msa",
+            }
+
+        boltz_bin = _boltz_executable() or "boltz"
+        command = [
+            boltz_bin, "predict", str(yaml_path),
+            "--out_dir", str(workdir_path),
+            "--model", "boltz2",
+            "--accelerator", str(args.get("accelerator") or "gpu"),
+            "--output_format", "pdb",
+        ]
+        if allow_msa_server and not msa_path:
+            command.append("--use_msa_server")
+        # Fewer diffusion samples trades a little accuracy for a lot of time;
+        # the defaults (200 steps, 5 samples) are slow on a consumer card.
+        if args.get("fast"):
+            command += ["--sampling_steps_affinity", "64", "--diffusion_samples_affinity", "2", "--recycling_steps", "1"]
+        if args.get("affinity_mw_correction"):
+            command.append("--affinity_mw_correction")
+
+        timeout_s = int(args.get("timeout_s") or 1800)
         started = time.time()
         try:
             completed = subprocess.run(
-                ["boltz", "predict", str(yaml_path), "--out_dir", str(workdir_path), "--use_msa_server"],
-                capture_output=True, text=True, timeout=600,
+                command,
+                capture_output=True, text=True, timeout=timeout_s,
                 env={**os.environ, "BOLTZ_NO_PROGRESS": "1"},
             )
         except subprocess.TimeoutExpired:
-            return {"error": "boltz timed out after 10 min", "backend": "boltz2"}
+            return {"error": f"boltz timed out after {timeout_s // 60} min", "backend": "boltz2"}
 
         if completed.returncode != 0:
             tail = (completed.stderr or completed.stdout or "")[-400:]
@@ -179,7 +247,6 @@ def run_boltz2(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    import sys
     if "--self-test" in sys.argv:
         print("boltz_available:", boltz_available())
         print("boltz2 wrapper: OK (no model run)")

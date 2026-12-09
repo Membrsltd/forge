@@ -137,6 +137,59 @@ def _parse_pdb_coords(pdb_path: pathlib.Path) -> Optional[Dict[str, float]]:
     return {"box_center": [round(cx, 2), round(cy, 2), round(cz, 2)], "box_size": [round(sx, 1), round(sy, 1), round(sz, 1)]}
 
 
+def uniprot_sequence(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Resolve a target to its amino-acid sequence.
+
+    Boltz-2 takes a sequence rather than a structure, so the deep-learning
+    affinity lab needs this where the docking lab needs a PDBQT. Accepts the
+    same inputs as the receptor prep: an accession, a gene symbol, or a name.
+    """
+    target = str(args.get("target") or "").strip()
+    if not target:
+        return {"error": "target required"}
+
+    if _looks_like_uniprot(target):
+        accession = target.upper()
+        label = accession
+    else:
+        resolved = _resolve_name_to_uniprot(target)
+        if not resolved:
+            return {"error": f"Could not resolve '{target}' to a UniProt accession"}
+        accession = resolved["accession"]
+        label = resolved["label"]
+
+    cached = CACHE_ROOT / accession / "sequence.json"
+    if cached.exists():
+        try:
+            return json.loads(cached.read_text())
+        except json.JSONDecodeError:
+            pass
+
+    entry = _fetch_json(f"https://rest.uniprot.org/uniprotkb/{accession}.json")
+    if not entry:
+        return {"error": f"Could not fetch UniProt entry {accession}"}
+    sequence = ((entry.get("sequence") or {}).get("value") or "").strip()
+    if not sequence:
+        return {"error": f"UniProt entry {accession} has no sequence"}
+
+    description = (
+        (entry.get("proteinDescription", {}).get("recommendedName", {}) or {}).get("fullName", {}) or {}
+    ).get("value", label)
+    result = {
+        "uniprot": accession,
+        "label": description or label,
+        "sequence": sequence,
+        "length": len(sequence),
+        "organism": (entry.get("organism") or {}).get("scientificName", ""),
+    }
+    try:
+        (CACHE_ROOT / accession).mkdir(parents=True, exist_ok=True)
+        cached.write_text(json.dumps(result))
+    except OSError:
+        pass  # a read-only cache is not a reason to fail the lookup
+    return result
+
+
 def prep_alphafold_receptor(args: Dict[str, Any]) -> Dict[str, Any]:
     """Main entry point.
 

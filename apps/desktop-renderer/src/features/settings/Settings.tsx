@@ -1294,6 +1294,35 @@ export const Settings = ({
 
           <h2 className="settings__subhead">GPU acceleration</h2>
           <GpuRuntimeCard />
+          <div className="card prose research" style={{ marginTop: 10 }}>
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={config.allowMsaServer === true}
+                onChange={(event) =>
+                  void run(
+                    "msa-server",
+                    () =>
+                      save(
+                        { allowMsaServer: event.target.checked },
+                        event.target.checked
+                          ? "Protein sequences may be sent to the alignment server."
+                          : "Protein sequences will stay on this computer."
+                      ),
+                    "That setting could not be saved. Try again."
+                  )
+                }
+              />
+              <span>
+                <strong>Let the binding-affinity lab send protein sequences to a public alignment server.</strong> The
+                Boltz-2 model needs an evolutionary alignment of your protein, and building one here would mean
+                downloading a database of hundreds of gigabytes. The practical alternative is the free MMseqs2 server
+                at colabfold.com — but that means the protein sequence leaves this computer. Leave this off if you are
+                working on an unpublished target. With it off, Forge uses classical docking instead, which runs
+                entirely on your machine.
+              </span>
+            </label>
+          </div>
 
           <h2 className="settings__subhead">Lab packs (real-world simulations)</h2>
           <LabPacksCard />

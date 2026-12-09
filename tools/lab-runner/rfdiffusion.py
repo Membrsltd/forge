@@ -34,20 +34,47 @@ Returns:
     {"error": "rfdiffusion not installed. See docs/lab-pack-hooks.md"}
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 import json
 import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import time
 
 
-def rfdiffusion_available() -> bool:
+def _rfdiffusion_script() -> Optional[pathlib.Path]:
+    """Find RFdiffusion's run_inference.py.
+
+    Checked in order: the explicit env var, the site-packages of the interpreter
+    running this file (where a `pip install` of the repo puts it), then PATH.
+    The site-packages check matters because Forge runs its managed interpreter
+    directly without activating the venv, so PATH alone misses it.
+    """
     env_dir = os.environ.get("FORGE_RFDIFFUSION_DIR")
-    if env_dir and (pathlib.Path(env_dir) / "scripts" / "run_inference.py").exists():
-        return True
-    return shutil.which("run_inference.py") is not None
+    if env_dir:
+        candidate = pathlib.Path(env_dir) / "scripts" / "run_inference.py"
+        if candidate.exists():
+            return candidate
+        direct = pathlib.Path(env_dir) / "run_inference.py"
+        if direct.exists():
+            return direct
+
+    for base in sys.path:
+        if not base:
+            continue
+        for relative in ("rfdiffusion/run_inference.py", "scripts/run_inference.py"):
+            candidate = pathlib.Path(base) / relative
+            if candidate.exists():
+                return candidate
+
+    found = shutil.which("run_inference.py")
+    return pathlib.Path(found) if found else None
+
+
+def rfdiffusion_available() -> bool:
+    return _rfdiffusion_script() is not None
 
 
 def run_rfdiffusion(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -73,8 +100,9 @@ def run_rfdiffusion(args: Dict[str, Any]) -> Dict[str, Any]:
     out_dir = pathlib.Path(args.get("out_dir") or (pathlib.Path.home() / ".cache" / "forge" / "rfdiffusion" / f"run_{int(time.time())}"))
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    rfd_dir = os.environ.get("FORGE_RFDIFFUSION_DIR") or shutil.which("run_inference.py")
-    script = pathlib.Path(rfd_dir) / "scripts" / "run_inference.py" if os.path.isdir(rfd_dir) else pathlib.Path(rfd_dir)
+    script = _rfdiffusion_script()
+    if script is None:
+        return {"error": "RFdiffusion's run_inference.py could not be located.", "backend": "none"}
 
     hotspot_str = f"[{','.join(hotspots)}]"
     cmd = [
@@ -120,7 +148,6 @@ def run_rfdiffusion(args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    import sys
     if "--self-test" in sys.argv:
         print("rfdiffusion_available:", rfdiffusion_available())
         print("rfdiffusion wrapper: OK (no model run)")

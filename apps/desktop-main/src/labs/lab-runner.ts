@@ -661,8 +661,37 @@ export type Boltz2Result = {
   error?: string;
 };
 
-export const runBoltz2 = (args: { sequence: string; smiles: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<Boltz2Result> =>
-  runOneShot("boltz2", args, { ...options, timeoutMs: 600_000, preferManagedRuntime: true }) as Promise<Boltz2Result>;
+/**
+ * Boltz-2 needs a multiple-sequence alignment for the protein. Generating one
+ * locally requires a sequence database far too large to ship, so the practical
+ * option is the public MMseqs2 server — which sends the protein sequence off
+ * this machine. For a tool someone may point at an unpublished target that must
+ * be a deliberate choice, so `allowMsaServer` has no default: without it (or a
+ * local `msaPath`) the call returns a result carrying `needs: "msa"` rather
+ * than quietly uploading anything.
+ */
+export const runBoltz2 = (
+  args: { sequence: string; smiles: string; label?: string; allowMsaServer?: boolean; msaPath?: string; fast?: boolean },
+  options?: { pythonPath?: string; signal?: AbortSignal }
+): Promise<Boltz2Result> =>
+  runOneShot(
+    "boltz2",
+    {
+      sequence: args.sequence,
+      smiles: args.smiles,
+      label: args.label,
+      allow_msa_server: args.allowMsaServer === true,
+      msa_path: args.msaPath,
+      fast: args.fast !== false,
+    },
+    { ...options, timeoutMs: 1_800_000, preferManagedRuntime: true }
+  ) as Promise<Boltz2Result>;
+
+export type UniprotSequence = { uniprot: string; label: string; sequence: string; length: number; organism?: string; error?: string };
+
+/** Boltz-2 needs a sequence where docking needs a structure. */
+export const runUniprotSequence = (args: { target: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<UniprotSequence> =>
+  runOneShot("uniprot_sequence", args, { ...options, timeoutMs: 60_000 }) as Promise<UniprotSequence>;
 
 export type Boltz2WeightsStatus = { present: boolean; path: string; bytes: number; required_bytes: number };
 

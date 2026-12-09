@@ -20,12 +20,14 @@ import {
   runColumnBuckling,
   runDock,
   runHeatConduction,
+  runBoltz2,
   runCircuitDynamic,
   runMarketSize,
   runMaterialLookup,
   runMathSolve,
   runPhysicsCheck,
   runUnitEconomics,
+  runUniprotSequence,
   type TargetSite,
 } from "./lab-runner.js";
 
@@ -215,6 +217,9 @@ const runLabsForCandidate = async (
             real.receptorLabel = dock.target.label;
             real.receptorSource = "alphafold";
             real.receptorUniprot = dock.target.uniprot;
+            // Kept so the Boltz-2 verification pass can re-score this exact
+            // ligand without re-deriving it from the AI's proposal.
+            real.smiles = ligandSmiles;
           } catch (error) {
             failures.push(`alphafold_dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
           }
@@ -464,6 +469,10 @@ export type ExplorerInputs = {
   rounds?: number;
   candidatesPerRound?: number;
   keepTopPerRound?: number;
+  /** Consent to send protein sequences to the public alignment server. */
+  allowMsaServer?: boolean;
+  /** How many top candidates get the expensive Boltz-2 re-score. */
+  verifyTopN?: number;
   logger?: (message: string) => void;
 };
 
@@ -564,8 +573,89 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
 
   const sortedAll = dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score);
   const top = sortedAll[0];
+
+  // Deep-learning verification of the winners only.
+  //
+  // Vina scores a candidate in seconds, Boltz-2 takes minutes, so running the
+  // neural model on every candidate would be unaffordable. This mirrors how
+  // screening actually works: a cheap scoring function ranks the library, then
+  // an expensive, more accurate method re-scores the shortlist. Two independent
+  // oracles agreeing is far stronger evidence than either alone.
+  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe }, log);
+
   const message = top
-    ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.`
+    ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}`
     : `Autonomous exploration did not produce any candidates.`;
   return { message, rounds: seeds.length ? seeds[0].round : 0, attempted: allCandidates.length, candidates: sortedAll, topCandidate: top };
+};
+
+/**
+ * Re-score the top drug candidates with Boltz-2 and attach the result to each.
+ * Returns a short sentence for the explorer message, or null when the pass did
+ * not run (no GPU runtime, no weights, not a drug idea, or the person has not
+ * allowed the alignment server).
+ */
+const verifyTopWithBoltz2 = async (
+  sorted: ExplorerCandidate[],
+  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean } },
+  log: (message: string) => void
+): Promise<string | null> => {
+  if (inputs.domain !== "drug" || !inputs.probe.canBoltz2) return null;
+  // The alignment step sends the protein sequence to a public server, so it
+  // only happens with explicit consent. Without it the Vina numbers stand on
+  // their own and nothing leaves the machine.
+  if (!inputs.allowMsaServer) return null;
+
+  const shortlist = sorted
+    .filter((candidate) => candidate.realNumbers?.receptorUniprot && candidate.realNumbers?.smiles)
+    .slice(0, Math.max(1, inputs.verifyTopN ?? 2));
+  if (!shortlist.length) return null;
+
+  let confirmed = 0;
+  for (const candidate of shortlist) {
+    const uniprot = String(candidate.realNumbers.receptorUniprot);
+    const smiles = String(candidate.realNumbers.smiles);
+    try {
+      const target = await runUniprotSequence({ target: uniprot }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+      if (target.error || !target.sequence) {
+        candidate.failures = [...(candidate.failures ?? []), `boltz2: no sequence for ${uniprot}`];
+        continue;
+      }
+      log(`Verifying "${candidate.title}" with Boltz-2 against ${target.label}.`);
+      const result = await runBoltz2(
+        { sequence: target.sequence, smiles, label: candidate.title, allowMsaServer: true, fast: true },
+        { pythonPath: inputs.pythonPath, signal: inputs.signal }
+      );
+      if (result.error) {
+        candidate.failures = [...(candidate.failures ?? []), `boltz2: ${result.error.slice(0, 120)}`];
+        continue;
+      }
+      candidate.realNumbers.boltz2AffinityPKd = result.affinity_pKd ?? null;
+      candidate.realNumbers.boltz2KcalPerMol = result.affinity_kcal_per_mol ?? null;
+      candidate.realNumbers.boltz2Confidence = result.confidence ?? null;
+
+      // A pKd above 6 is roughly a micromolar-or-better binder. Agreement with
+      // a Vina score under -7 kcal/mol is what "two oracles concur" means here.
+      const vina = Number(candidate.realNumbers.bestAffinityKcalPerMol ?? 0);
+      const pkd = Number(result.affinity_pKd ?? 0);
+      const agree = pkd >= 6 && vina <= -7;
+      candidate.realNumbers.boltz2AgreesWithDocking = agree;
+      if (agree) {
+        confirmed += 1;
+        candidate.outcomes = [
+          ...candidate.outcomes,
+          `Boltz-2 independently predicts pKd ${pkd.toFixed(2)}, agreeing with the docking score of ${vina.toFixed(2)} kcal/mol.`,
+        ];
+      } else {
+        candidate.outcomes = [
+          ...candidate.outcomes,
+          `Boltz-2 predicts pKd ${pkd.toFixed(2)}, which does not corroborate the docking score of ${vina.toFixed(2)} kcal/mol — treat the ranking as unconfirmed.`,
+        ];
+      }
+    } catch (error) {
+      candidate.failures = [...(candidate.failures ?? []), `boltz2: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`];
+    }
+  }
+  if (!shortlist.length) return null;
+  return `Boltz-2 re-scored the top ${shortlist.length}; ${confirmed} of them corroborate the docking result.`;
 };

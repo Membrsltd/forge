@@ -1231,6 +1231,7 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
           rounds: depth.rounds,
           candidatesPerRound: depth.candidatesPerRound,
           keepTopPerRound: depth.keepTopPerRound,
+          allowMsaServer: config.allowMsaServer === true,
         });
         if (explorer.candidates.length > 0) {
           outcome.labResults.explorer = {
