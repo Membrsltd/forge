@@ -63,7 +63,7 @@ licensed) predicts protein-ligand binding affinity directly from sequence +
 SMILES using a deep model. More accurate than classical scoring functions for
 most novel-ligand tasks.
 
-**Hardware.** 8 GB VRAM minimum (16 GB unified on Apple Silicon), ~5 GB disk for
+**Hardware.** 8 GB VRAM minimum (16 GB unified on Apple Silicon), ~8 GB disk for
 weights.
 
 **Install.** Settings → GPU acceleration. Nothing manual.

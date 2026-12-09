@@ -9,6 +9,22 @@ Security fixes are made on the latest released version only.
 | Latest release | Yes |
 | Older releases | No — please update |
 
+## Known advisories not yet fixed
+
+Disclosed rather than left for you to find with `npm audit`. As of
+2026-12-09, `npm audit` reports 31 advisories (2 high, 29 moderate). None are
+fixed by a non-breaking upgrade; the critical and high ones that could be fixed
+that way already have been.
+
+| Package | Severity | Status |
+| --- | --- | --- |
+| `electron` | high | `ProtocolResponse.url` reuses the default session cache instead of the intended one. Affects all versions up to 42.11.15; the fix is Electron 45, a major upgrade of the app's runtime that needs its own testing pass. Tracked, not applied blind. |
+| `jest`, `ts-jest`, `electron-builder` | moderate | npm proposes "fixes" that are downgrades to older majors, against advisory ranges matching every version including pre-releases. Applying them would be a regression. Build-time only; they never ship in the app. |
+
+Scope note: every remaining advisory is in build or development tooling, except
+the Electron one. The web adapter binds to `127.0.0.1` by default and requires a
+session token, so reaching it needs local access to the machine already.
+
 ## Reporting a vulnerability
 
 Please report privately. Do not open a public issue for a security problem.

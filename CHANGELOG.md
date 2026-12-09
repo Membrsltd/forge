@@ -79,6 +79,41 @@ are unchanged — nobody loses their licence.
   to third-party APIs.
 - Home screen hero: "What do you want to invent?" plus a one-paragraph pitch
   listing the real tools.
+- **Node 22.12 is now the minimum.** Electron's installer `require()`s
+  `@electron/get`, which is now an ES module, and `require()` of ESM only works
+  from Node 22.12. Node 20 cannot complete `npm install`, so the previous
+  `>=20.18` was inaccurate rather than merely generous.
+- The binding-affinity lab is labelled **experimental**, and both the README and
+  Settings now state what its numbers mean. Boltz-2 ranks candidate molecules
+  correctly but its affinity values are not calibrated potencies: against
+  COX-2, celecoxib (assay 0.04 µM) predicts 17.3 µM, rofecoxib (~0.5 µM)
+  predicts 39.9 µM and glucose predicts 136.6 µM. The order is right, the
+  magnitudes are not, so Forge re-ranks shortlists with it and never presents
+  its output as a predicted concentration.
+- RFdiffusion is marked untested and opt-in. It is not published on PyPI, is
+  installed from git, and has never completed a run here.
+- Boltz-2 weight download is described as ~8 GB needing ~12 GB free, measured
+  rather than estimated; the earlier "~5 GB" understated it.
+
+### Security
+
+- Dependency advisories reduced from 53 to 31, with critical 4 → 0 and
+  high 18 → 2: `@fastify/static` 9.1.1 → 11.0.0 (authorization bypass via
+  non-canonical URL paths, which mattered because the web adapter does guard
+  routes with a session token), `fastify` 5.10.0 → 5.12.8 (schema validation
+  bypass), `vite` 6.4.3 → 6.4.6, `electron` 41.7.1 → 41.10.7,
+  `concurrently` 9.2.4 → 9.2.5.
+- Remaining known advisories are disclosed in [SECURITY.md](SECURITY.md) rather
+  than left to be discovered, including why Electron's outstanding high is not
+  fixed yet and why npm's proposed `jest`/`ts-jest`/`electron-builder` "fixes"
+  are downgrades that would regress the build.
+- Verified by starting the web adapter: `/api/*` routes return 401 without a
+  session token, path traversal returns the app shell rather than files outside
+  the web root, and the server binds to `127.0.0.1` by default.
+- Boltz-2 no longer sends protein sequences to the public MMseqs2 alignment
+  server without explicit consent. The setting is off by default, because an
+  unpublished target sequence must not leave the machine silently; with it off
+  the fully-local docking lab is used instead.
 
 ## [0.2.0] - Unreleased
 

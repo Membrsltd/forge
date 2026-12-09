@@ -2066,7 +2066,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const send = (progress: unknown) => {
       if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
     };
-    send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 5 GB)…", percent: 10 });
+    send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 8 GB)…", percent: 10 });
     try {
       const result = await boltz2DownloadWeights({}, { signal: weightsAbort.signal });
       if (result.error) {
