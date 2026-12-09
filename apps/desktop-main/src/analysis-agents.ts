@@ -1216,15 +1216,21 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
         const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
           ? "business"
           : outcome.labResults.domain;
+        const depthPresets = {
+          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2 },
+          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3 },
+          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
+        } as const;
+        const depth = depthPresets[config.explorerDepth ?? "fast"];
         const explorer = await runAutonomousExplorer({
           parsedIdea,
           client,
           domain: explorerDomain,
           signal,
           pythonPath: config.pythonPath,
-          rounds: 2,
-          candidatesPerRound: 6,
-          keepTopPerRound: 2,
+          rounds: depth.rounds,
+          candidatesPerRound: depth.candidatesPerRound,
+          keepTopPerRound: depth.keepTopPerRound,
         });
         if (explorer.candidates.length > 0) {
           outcome.labResults.explorer = {

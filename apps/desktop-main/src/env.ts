@@ -63,6 +63,13 @@ export type AppConfig = {
   trellisMode?: "auto" | "cpu" | "gpu";
   cadProvider?: "primitive" | "text-to-cad" | "trellis-2" | "disabled";
   /**
+   * Autonomous explorer depth: "fast" (6×2 = 12 candidates, ~10 min),
+   * "standard" (12×3 = 36, ~30 min) or "deep" (25×4 = 100, ~90 min).
+   * Deep mode explores the solution space the way a Jarvis-style research
+   * lab would — more compute for more real-world evidence per idea.
+   */
+  explorerDepth?: "fast" | "standard" | "deep";
+  /**
    * Activated licence key. Main-process only: it is stripped from everything sent
    * to the renderer (which gets the parsed LicenseStatus instead) and can only be
    * changed through the license:* IPC handlers, never through config:save.

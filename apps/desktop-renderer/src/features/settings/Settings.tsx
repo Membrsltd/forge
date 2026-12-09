@@ -230,6 +230,8 @@ export const Settings = ({
     config.researchMode === "off" || config.researchMode === "basic" || config.researchMode === "web"
       ? config.researchMode
       : "browser";
+  const explorerDepth =
+    config.explorerDepth === "standard" || config.explorerDepth === "deep" ? config.explorerDepth : "fast";
   const [trial, setTrial] = useState<{
     sources: string[];
     problems: string[];
@@ -1026,6 +1028,43 @@ export const Settings = ({
               </form>
             )}
           </div>
+          <h2 className="settings__subhead">Exploration depth</h2>
+          <div className="card prose research">
+            <p>
+              Autonomous exploration asks the AI to propose many different approaches to your idea, then runs real lab
+              tools on each one and picks the best. More candidates means more chances to find something that actually
+              works — at the cost of time and AI tokens.
+            </p>
+            <div className="research__options" role="radiogroup" aria-label="Exploration depth">
+              {(
+                [
+                  ["fast", "Fast", "12 candidates across 2 rounds. About 10 minutes. Enough to compare a handful of serious directions."],
+                  ["standard", "Standard", "36 candidates across 3 rounds. About 30 minutes. Explores side-branches a fast run would miss."],
+                  ["deep", "Deep", "100 candidates across 4 rounds. About 90 minutes. The way a research lab would explore the solution space — many directions, each pressure-tested with real tools."],
+                ] as const
+              ).map(([value, label, detail]) => (
+                <label key={value} className={`setup-option ${explorerDepth === value ? "is-selected" : ""}`}>
+                  <input
+                    type="radio"
+                    name="explorer-depth"
+                    checked={explorerDepth === value}
+                    onChange={() =>
+                      void run(
+                        "explorer-depth",
+                        () => save({ explorerDepth: value }, `Exploration depth: ${label.toLowerCase()}.`),
+                        "That setting could not be saved. Try again."
+                      )
+                    }
+                  />
+                  <span className="setup-option__text">
+                    <strong>{label}</strong>
+                    <small>{detail}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
           <h2 className="settings__subhead">Lab packs (real-world simulations)</h2>
           <LabPacksCard />
 

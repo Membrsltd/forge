@@ -9,7 +9,7 @@
 
 import type { ParsedIdeaInput, LabResults } from "../db.js";
 import { fetchChemblBioactivity, fetchClinicalTrials } from "./biomed.js";
-import { fetchOpenFda } from "./external-data.js";
+import { fetchOpenFda, fetchSecEdgar } from "./external-data.js";
 import {
   listTargets,
   probeLabs,
@@ -264,6 +264,21 @@ const runLabsForCandidate = async (
       failures.push(`circuit: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
     }
   } else if (candidate.domain === "business") {
+    // Per-candidate SEC EDGAR lookup: when the AI gave a competitors_search_term,
+    // hit EDGAR for how many public filings mention it and which companies.
+    // This makes "is this market real?" an evidence question per variant.
+    const edgarTerm = String(candidate.data?.competitors_search_term ?? "").trim();
+    if (edgarTerm) {
+      try {
+        const sec = await fetchSecEdgar(edgarTerm, { signal: options.signal, limit: 4 });
+        if (sec?.hits?.length) {
+          real.secFilings = sec.totalMatches;
+          real.secTopCompanies = sec.hits.slice(0, 3).map((hit) => hit.companyName.split("  ")[0]);
+        }
+      } catch (error) {
+        failures.push(`sec_edgar: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
     const market = candidate.data?.market;
     if (market?.population) {
       try {
@@ -416,9 +431,12 @@ export type ExplorerInputs = {
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
-  const rounds = Math.max(1, Math.min(inputs.rounds ?? 2, 3));
-  const candidatesPerRound = Math.max(2, Math.min(inputs.candidatesPerRound ?? 6, 10));
-  const keepTopPerRound = Math.max(1, Math.min(inputs.keepTopPerRound ?? 2, 4));
+  // Depth budget. Default 2 rounds × 6 candidates (12 total, ~10 min on a laptop).
+  // Max 5 rounds × 25 candidates (125 total, ~90 min) — scale the user chose in
+  // Settings. Deep mode lets Forge rival a Jarvis-style exploration pass.
+  const rounds = Math.max(1, Math.min(inputs.rounds ?? 2, 5));
+  const candidatesPerRound = Math.max(2, Math.min(inputs.candidatesPerRound ?? 6, 25));
+  const keepTopPerRound = Math.max(1, Math.min(inputs.keepTopPerRound ?? 2, 8));
   const log = inputs.logger ?? (() => {});
 
   if (!inputs.client) return { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] };
@@ -430,7 +448,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
     physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number}],"vout_node":"name of output node","target_voltage":number}`,
-    business: `{"title":"short label","rationale":"...","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
+    business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"sample_size_per_arm":optional integer}`,
     engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
   };
