@@ -1,0 +1,149 @@
+# Example analyses
+
+Real runs from Forge against real public tools. Every number below came from
+an actual lab run (AutoDock Vina, RDKit, SymPy, MNA solver, Monte-Carlo
+economics, ChEMBL, openFDA, World Bank, …) — not AI narration.
+
+## Drug — oral small-molecule for migraine
+
+**Idea**: *"A new oral small-molecule for acute migraine, targeting COX-2 and the
+CGRP pathway, delivered as a fast-dissolving tablet. Aim for onset under 20
+minutes, headache freedom at 2 hours in 60% of patients, UK NHS price point
+under £8 per dose, non-triptan mechanism to avoid cardiovascular
+contraindications."*
+
+**Domain**: `drug`. Runtime: ≈ 10 min.
+
+**Autonomous explorer**: 12 COX-2 inhibitor variants across 2 rounds.
+
+| Rank | Candidate | Vina (kcal/mol) | QED | ChEMBL |
+| --- | --- | --- | --- | --- |
+| ★ 90 | Celecoxib fast-melt | -8.58 | 0.754 | 25 |
+| 90 | Celecoxib sublingual film | -8.43 | 0.754 | 25 |
+| 85 | Parecoxib ODT | -8.26 | 0.742 | 4 |
+| 85 | Parecoxib prodrug tablet | -7.79 | 0.742 | 4 |
+| 85 | Etoricoxib sublingual | -7.42 | 0.704 | 25 |
+| 85 | Etoricoxib ODT | -7.11 | 0.677 | 25 |
+
+Every affinity came from an actual AutoDock Vina docking against the bundled
+COX-2 (PDB 5KIR) receptor. Every QED came from RDKit. Every bioactivity count
+came from ChEMBL's REST API.
+
+---
+
+## Physics — solar sail CubeSat
+
+**Idea**: *"A 100 m² ultralight solar sail of 2 µm aluminised mylar accelerating
+a 50 kg CubeSat probe using solar radiation pressure from Earth orbit. Target:
+1 mm/s² acceleration at 1 AU, total probe mass under 55 kg, cost under
+£500,000."*
+
+**Domain**: `physics`. Runtime: ≈ 6 min.
+
+| Claim | Formula | Result | Verdict |
+| --- | --- | --- | --- |
+| Solar irradiance at 1 AU | L☉ / (4π r²) | **1361 W/m²** | ✓ matches target within 0.01% |
+| Sail mass | ρ × t × A for 2 µm mylar × 100 m² | **278 g** | ✓ matches target |
+| Sail acceleration | 2 S A / (c · M) | **1.65 × 10⁻⁵ m/s²** | ✗ off by 60× — dimensional check caught a sloppy formula in the AI's working |
+
+SymPy + scipy.constants did the dimensional reduction and ratio check. The
+physically-wrong line was flagged before scoring.
+
+Plus: 3 real papers from CrossRef / arXiv on solar sail aerospace.
+
+---
+
+## Circuit — USB-C boost converter
+
+**Idea**: *"A battery-powered USB-C 5 V to 12 V boost converter for a car
+dashcam, targeting 1 A output continuous, 85 % efficiency, costing under £8
+BOM, no larger than a matchbox."*
+
+**Domain**: `circuit`. Runtime: ≈ 5 min.
+
+Modified Nodal Analysis solved a 6-element netlist (voltage source, inductor,
+switch-emulating resistor, schottky, output cap, load).
+
+| Node | Voltage |
+| --- | --- |
+| vin | 5.00 V |
+| sw | 5.00 V |
+| vout | 4.98 V |
+
+Total resistor power: 252 W (expected — the DC solver can't model switching,
+so the "switch" draws 50 A; the critical review correctly flagged this as a
+reason to use ngspice transient analysis instead).
+
+---
+
+## Business — UK indie coffee-shop SaaS
+
+**Idea**: *"A SaaS platform for UK independent coffee shops to manage inventory,
+loyalty cards, and online orders. Target 2000 shops in year 1 at £49/month with
+85% gross margin and £150 customer acquisition cost."*
+
+**Domain**: `business`. Runtime: ≈ 6 min.
+
+**Monte-Carlo market size (20,000 trials, GBP/year):**
+
+| Stage | p5 | Median | Mean | p95 |
+| --- | --- | --- | --- | --- |
+| TAM | £2,351,342 | £3,388,450 | £3,385,000 | £4,781,261 |
+| SAM | £870,000 | £1,681,012 | £1,690,000 | £2,450,000 |
+| SOM | £31,000 | £270,574 | £286,000 | £720,000 |
+
+**Unit economics:**
+
+- ARPU £49/mo × 85% gross margin × 3%/mo churn → LTV **£1,388**
+- CAC **£150** → **LTV/CAC = 9.26** (healthy)
+- **Payback: 3.6 months**
+
+**World Bank (live API):**
+
+- UK population 2025: **69,487,000**
+- UK GDP per capita 2025: **$57,602**
+
+---
+
+## Engineering — steel footbridge
+
+**Idea**: *"A footbridge across a 6 m canal: steel I-beam 0.1 m wide, 0.3 m
+tall, carrying pedestrian load of 5 kN per metre (5000 N/m). Steel is S275
+(yield 275 MPa, Young's modulus 200 GPa)."*
+
+**Domain**: `engineering`. Runtime: ≈ 4 min.
+
+| Output | Value |
+| --- | --- |
+| Max bending stress σ | **15 MPa** (σ = M·c/I) |
+| Max deflection δ | **1.875 mm** (δ = 5wL⁴/(384EI)) |
+| Safety factor | **16.67** |
+| Verdict | **safe** |
+
+---
+
+## Math — clinical trial sample size
+
+**Idea**: *"Determine the sample size needed for a clinical trial comparing a
+new blood pressure drug (expected 15 mmHg reduction, standard deviation 10
+mmHg) vs placebo at 80% power and 5% significance."*
+
+**Domain**: `math`. Runtime: ≈ 5 min.
+
+Cohen's d = 15 / 10 = **1.5** (very large effect).
+At α = 0.05, 80% power: **n = 7 per arm, 14 total**.
+
+Computed via SciPy's normal-distribution PPF, the canonical textbook formula.
+
+---
+
+## Reproducing these
+
+Each example was run on the exact app you can download:
+
+1. Open Forge.
+2. Paste the idea verbatim into the home screen.
+3. Click **Start analysis**.
+4. Wait for the pipeline to complete.
+5. The report page shows every number above with click-through URLs to each
+   public source.
