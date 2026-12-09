@@ -244,4 +244,18 @@ contextBridge.exposeInMainWorld("feasibility", {
     ipcRenderer.on("analysis:status", listener);
     return () => ipcRenderer.removeListener("analysis:status", listener);
   },
+
+  // Managed GPU runtime: detect hardware, install/remove Forge's own PyTorch
+  // environment so the deep-learning labs need no manual pip install.
+  detectGpu: () => ipcRenderer.invoke("gpu:detect"),
+  installGpuRuntime: (options?: { packs?: ("boltz2" | "rfdiffusion")[] }) => ipcRenderer.invoke("gpu:install", options),
+  cancelGpuInstall: () => ipcRenderer.invoke("gpu:cancel"),
+  removeGpuRuntime: () => ipcRenderer.invoke("gpu:remove"),
+  onGpuProgress: (callback: (payload: unknown) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: unknown) => {
+      callback(payload);
+    };
+    ipcRenderer.on("gpu:progress", listener);
+    return () => ipcRenderer.removeListener("gpu:progress", listener);
+  },
 });

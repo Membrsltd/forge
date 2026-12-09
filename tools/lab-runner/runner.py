@@ -300,6 +300,10 @@ def _circuit_ngspice_available(args):
     from circuit_ngspice import ngspice_available
     return {"available": ngspice_available()}
 
+def _gpu_detect(args):
+    from gpu_detect import gpu_report
+    return gpu_report(args)
+
 def _boltz2(args):
     from boltz2 import run_boltz2
     return run_boltz2(args)
@@ -409,6 +413,7 @@ COMMANDS = {
     "material_lookup": _material_lookup,
     "circuit_ngspice": _circuit_ngspice,
     "circuit_ngspice_available": _circuit_ngspice_available,
+    "gpu_detect": _gpu_detect,
     "boltz2": _boltz2,
     "rfdiffusion": _rfdiffusion,
     "material_list": _material_list,

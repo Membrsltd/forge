@@ -70,7 +70,24 @@ Get the latest installer from
 | macOS (Apple silicon) | `Forge-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
 | Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. |
 
-### Optional lab packs (unlocks the heavy tools)
+### GPU acceleration — nothing to install
+
+**Settings → GPU acceleration → "Set up GPU acceleration".** Forge detects your
+graphics card, downloads the matching PyTorch build, and installs the
+deep-learning labs (Boltz-2 for binding affinity, optionally RFdiffusion for
+designing new molecules) into its own private folder. One button, a progress
+bar, no terminal. Your system Python is never touched, and removing it is one
+button.
+
+Supported backends, picked automatically: **CUDA** (NVIDIA), **ROCm** (AMD on
+Linux), **Metal** (Apple silicon), **DirectML** (any GPU on Windows), **CPU**
+everywhere else. See [docs/lab-pack-hooks.md](docs/lab-pack-hooks.md) for what
+happens under the bonnet.
+
+### Optional lab packs (unlocks the classical tools)
+
+The classical labs — molecular docking, circuits, physics, materials, economics —
+are CPU-only and need no GPU. They do need a few scientific Python libraries:
 
 ```sh
 pip install --user rdkit vina openbabel-wheel gemmi
@@ -78,6 +95,10 @@ pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Me
 ```
 
 SymPy, SciPy and NumPy usually come with miniconda / your system Python.
+
+For AC and transient circuit simulation, also install ngspice
+(`sudo apt install ngspice`, `brew install ngspice`, or `choco install ngspice`).
+DC analysis works without it.
 
 ---
 

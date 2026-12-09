@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createDatabase } from "./db.js";
 import { disposeCodexAppServer } from "./integrations/codex.js";
 import { registerIpcHandlers } from "./ipc.js";
+import { readRuntimeState } from "./labs/gpu-runtime.js";
+import { registerManagedPython } from "./labs/lab-runner.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -230,6 +232,14 @@ app.whenReady().then(() => {
 
   const db = createDatabase();
   registerIpcHandlers(db);
+
+  // Pick up a GPU runtime the user provisioned in an earlier session, so the
+  // deep-learning labs are available immediately rather than after a visit to
+  // Settings. Failure here is harmless: the classical labs do not need it.
+  void readRuntimeState(app.getPath("userData"))
+    .then((state) => registerManagedPython(state?.pythonPath ?? null))
+    .catch(() => registerManagedPython(null));
+
   createWindow();
 
   app.on("activate", () => {

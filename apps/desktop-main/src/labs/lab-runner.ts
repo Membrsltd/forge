@@ -51,6 +51,8 @@ export type LabCapabilities = {
   canNgspice: boolean;
   canBoltz2: boolean;
   canRfdiffusion: boolean;
+  /** Set when the GPU packs were found in Forge's own managed runtime. */
+  managedRuntimePython?: string;
   /** How to get the missing bits, written for a non-developer. */
   installHint?: string;
 };
@@ -93,6 +95,24 @@ export type TargetSite = {
 };
 
 const DEFAULT_TIMEOUT_MS = 300_000;
+
+/**
+ * Interpreter for the managed GPU runtime, if the user has provisioned one.
+ *
+ * Deliberately NOT part of guessPython's fallback chain: the managed venv only
+ * holds torch and the model packages, so routing the classical labs through it
+ * would break RDKit and Vina, which live in the user's own Python. Only the
+ * deep-learning labs (Boltz-2, RFdiffusion) opt in, via runOneShot's
+ * preferManagedRuntime flag.
+ *
+ * Set by registerManagedPython() at startup so this module keeps no dependency
+ * on Electron's app module — it has to stay importable from tests and scripts.
+ */
+let managedPython: string | null = null;
+export const registerManagedPython = (pythonPath: string | null) => {
+  managedPython = pythonPath && existsSync(pythonPath) ? pythonPath : null;
+};
+export const getManagedPython = () => managedPython;
 
 const guessPython = (configuredPath?: string): string => {
   if (configuredPath && existsSync(configuredPath)) return configuredPath;
@@ -242,6 +262,18 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBoltz2: reply.can_boltz2 === true,
       canRfdiffusion: reply.can_rfdiffusion === true,
     };
+    // The GPU packs live in the managed runtime, not the user's Python, so the
+    // probe above cannot see them. Ask that interpreter separately.
+    if (managedPython && (!capabilities.canBoltz2 || !capabilities.canRfdiffusion)) {
+      try {
+        const gpuReply = (await runPython(managedPython, runner.runner, { command: "probe" }, options?.signal, 20_000)) as Record<string, unknown>;
+        capabilities.canBoltz2 = capabilities.canBoltz2 || gpuReply.can_boltz2 === true;
+        capabilities.canRfdiffusion = capabilities.canRfdiffusion || gpuReply.can_rfdiffusion === true;
+        capabilities.managedRuntimePython = managedPython;
+      } catch {
+        /* a broken managed runtime must not fail the whole probe */
+      }
+    }
     if (!capabilities.canDock) capabilities.installHint = INSTALL_HINT;
     return capabilities;
   } catch (error) {
@@ -461,9 +493,14 @@ export const runPhysicsCheck = async (
 const runOneShot = async (
   command: string,
   args: Record<string, unknown>,
-  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; timeoutMs?: number }
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; timeoutMs?: number; preferManagedRuntime?: boolean }
 ): Promise<Record<string, unknown>> => {
-  const python = guessPython(options?.pythonPath);
+  // GPU labs run in the managed runtime when one exists; everything else uses
+  // the user's own Python, where RDKit and Vina live.
+  const python =
+    options?.preferManagedRuntime && managedPython && !options?.pythonPath
+      ? managedPython
+      : guessPython(options?.pythonPath);
   const runner = findLabRunner(options?.root);
   if (!runner) throw new Error("The lab runner is not bundled with this build.");
   const reply = (await runPython(python, runner.runner, { command, args }, options?.signal, options?.timeoutMs ?? 60_000)) as Record<string, unknown>;
@@ -588,7 +625,7 @@ export type Boltz2Result = {
 };
 
 export const runBoltz2 = (args: { sequence: string; smiles: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<Boltz2Result> =>
-  runOneShot("boltz2", args, { ...options, timeoutMs: 600_000 }) as Promise<Boltz2Result>;
+  runOneShot("boltz2", args, { ...options, timeoutMs: 600_000, preferManagedRuntime: true }) as Promise<Boltz2Result>;
 
 // RFdiffusion: generative de novo protein binder design. GPU lab pack (12+ GB VRAM).
 // The "Spider-Man cross-species DNA" step — Forge stops screening existing compounds
@@ -606,4 +643,4 @@ export const runRfdiffusion = (
   args: { target_pdb: string; target_hotspots: string[]; binder_length?: number; n_designs?: number; out_dir?: string },
   options?: { pythonPath?: string; signal?: AbortSignal }
 ): Promise<RfdiffusionResult> =>
-  runOneShot("rfdiffusion", args, { ...options, timeoutMs: 3_600_000 }) as Promise<RfdiffusionResult>;
+  runOneShot("rfdiffusion", args, { ...options, timeoutMs: 3_600_000, preferManagedRuntime: true }) as Promise<RfdiffusionResult>;

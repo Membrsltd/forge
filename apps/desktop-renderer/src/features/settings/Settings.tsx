@@ -66,6 +66,181 @@ const keyProblem = (provider: "openai" | "anthropic", value: string) => {
   return null;
 };
 
+const formatBytes = (bytes: number) => {
+  if (!bytes) return "0 MB";
+  if (bytes < 1024 * 1024 * 1024) return `${Math.round(bytes / 1024 / 1024)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+};
+
+/**
+ * Managed GPU runtime. Forge installs its own Python + PyTorch so nobody has to
+ * run pip by hand — the GPU is detected and the matching wheel is fetched
+ * automatically, the way a game finds your graphics card.
+ */
+const GpuRuntimeCard = () => {
+  const [info, setInfo] = React.useState<null | { report?: any; state?: any; diskBytes?: number; error?: string }>(null);
+  const [progress, setProgress] = React.useState<null | { phase: string; message: string; percent?: number; detail?: string }>(null);
+  const [installing, setInstalling] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [withRfd, setWithRfd] = React.useState(false);
+
+  const refresh = React.useCallback(async () => {
+    try {
+      const api = (window as any).feasibility;
+      const result = await api?.detectGpu?.();
+      setInfo(result ?? { error: "This build cannot detect a GPU." });
+    } catch (e: any) {
+      setInfo({ error: e?.message || String(e) });
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void refresh();
+    const api = (window as any).feasibility;
+    // Progress arrives on a main-process channel; unsubscribe on unmount so a
+    // finished install does not keep writing into a dead component.
+    return api?.onGpuProgress?.((payload: any) => {
+      setProgress(payload);
+      if (payload?.phase === "done" || payload?.phase === "error") void refresh();
+    });
+  }, [refresh]);
+
+  const install = async () => {
+    setInstalling(true);
+    setError(null);
+    setProgress({ phase: "detect", message: "Starting…" });
+    try {
+      const api = (window as any).feasibility;
+      const packs = withRfd ? ["boltz2", "rfdiffusion"] : ["boltz2"];
+      const result = await api?.installGpuRuntime?.({ packs });
+      if (result && result.ok === false) setError(result.message || "The install did not finish.");
+      await refresh();
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const remove = async () => {
+    setInstalling(true);
+    try {
+      await (window as any).feasibility?.removeGpuRuntime?.();
+      setProgress(null);
+      await refresh();
+    } catch (e: any) {
+      setError(e?.message || String(e));
+    } finally {
+      setInstalling(false);
+    }
+  };
+
+  const report = info?.report;
+  const state = info?.state;
+  const backend = report?.backend as string | undefined;
+  const gpuName = report?.primary?.name as string | undefined;
+  const vramGb = report?.primary?.vram_mb ? Math.round(report.primary.vram_mb / 1024) : 0;
+
+  return (
+    <div className="card prose research">
+      <p>
+        The deep-learning labs (Boltz-2 for binding affinity, RFdiffusion for designing new molecules) need a GPU and
+        a PyTorch environment. Forge sets that up for you: it checks what graphics card you have, downloads the
+        matching build, and keeps it in its own folder. You never run an install command, and nothing touches the rest
+        of your computer.
+      </p>
+
+      {info?.error && <p className="tests__fine" style={{ color: "var(--color-bad)" }}>{info.error}</p>}
+
+      {report && (
+        <ul className="overlap-list" style={{ marginTop: 10 }}>
+          <li>
+            <span className={`badge badge--${backend === "cpu" ? "overlap-high" : "go"}`}>
+              {backend === "cpu" ? "No GPU found" : `${backend?.toUpperCase()} ready`}
+            </span>
+            <strong>{gpuName || "Graphics card"}</strong>
+            <p>{report.advice}</p>
+          </li>
+          <li>
+            <span className={`badge badge--${state ? "go" : "overlap-high"}`}>
+              {state ? "Installed" : "Not installed"}
+            </span>
+            <strong>Forge's own PyTorch environment</strong>
+            <p>
+              {state ? (
+                <>
+                  {state.packages?.join(", ")} · {backend?.toUpperCase()} build · {formatBytes(info?.diskBytes ?? 0)} on
+                  disk · installed {new Date(state.installedAt).toLocaleDateString()}
+                </>
+              ) : (
+                <>
+                  About {backend === "cpu" ? "300 MB" : "3 GB"} to download. Model weights come later, only when you
+                  first run one of these labs.
+                </>
+              )}
+            </p>
+          </li>
+        </ul>
+      )}
+
+      {report && !state && backend !== "cpu" && (
+        <label className="consent" style={{ marginTop: 6 }}>
+          <input type="checkbox" checked={withRfd} onChange={(event) => setWithRfd(event.target.checked)} disabled={installing} />
+          <span>
+            <strong>Also install RFdiffusion (designs brand-new molecules).</strong> Much heavier, and it wants
+            {" "}{report?.can_run_rfdiffusion ? "the 10 GB of VRAM you have" : "10 GB of VRAM — more than this card has"}.
+            You can add it later.
+          </span>
+        </label>
+      )}
+
+      {progress && installing && (
+        <div style={{ marginTop: 12 }}>
+          <p className="tests__fine" style={{ marginBottom: 6 }}>
+            <strong>{progress.message}</strong>
+            {progress.detail ? <> — {progress.detail}</> : null}
+          </p>
+          <div style={{ height: 6, background: "var(--color-surface-2, #2222)", borderRadius: 999, overflow: "hidden" }}>
+            <div
+              style={{
+                height: "100%",
+                width: `${progress.percent ?? 0}%`,
+                background: "var(--color-accent, #6ea8fe)",
+                transition: "width 400ms ease",
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {error && <p className="tests__fine" style={{ color: "var(--color-bad)", marginTop: 8 }}>{error}</p>}
+
+      <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+        {!state && (
+          <button type="button" className="btn btn--secondary" onClick={() => void install()} disabled={installing || !report}>
+            {installing ? "Setting up…" : backend === "cpu" ? "Set up anyway (CPU, slow)" : "Set up GPU acceleration"}
+          </button>
+        )}
+        {installing && (
+          <button type="button" className="btn btn--ghost" onClick={() => void (window as any).feasibility?.cancelGpuInstall?.()}>
+            Cancel
+          </button>
+        )}
+        {state && !installing && (
+          <>
+            <button type="button" className="btn btn--secondary" onClick={() => void install()}>
+              Reinstall or add packs
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={() => void remove()}>
+              Remove ({formatBytes(info?.diskBytes ?? 0)})
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const LabPacksCard = () => {
   const [state, setState] = React.useState<null | { capabilities: any; targets: any[] }>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -1064,6 +1239,9 @@ export const Settings = ({
               ))}
             </div>
           </div>
+
+          <h2 className="settings__subhead">GPU acceleration</h2>
+          <GpuRuntimeCard />
 
           <h2 className="settings__subhead">Lab packs (real-world simulations)</h2>
           <LabPacksCard />

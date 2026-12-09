@@ -81,7 +81,8 @@ import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
-import { listTargets as listLabTargets, probeLabs } from "./labs/lab-runner.js";
+import { listTargets as listLabTargets, probeLabs, registerManagedPython } from "./labs/lab-runner.js";
+import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
@@ -1984,6 +1985,70 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const config = loadConfig();
     const capabilities = await probeLabs({ pythonPath: config.pythonPath });
     return { capabilities, targets: listLabTargets() };
+  });
+
+  // ---------------------------------------------------------- managed GPU runtime
+  // Forge provisions its own Python + PyTorch so nobody has to run pip by hand.
+  // Detection is read-only and safe to call any time; install/remove mutate disk
+  // and report progress back over the "gpu:progress" channel.
+
+  ipcMain.handle("gpu:detect", async () => {
+    const config = loadConfig();
+    try {
+      const report = await detectGpu({ pythonPath: config.pythonPath });
+      const state = await readRuntimeState(app.getPath("userData"));
+      const diskBytes = await runtimeDiskUsage(app.getPath("userData"));
+      return { report, state, diskBytes };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : "GPU detection failed", state: null, diskBytes: 0 };
+    }
+  });
+
+  let gpuProvisionAbort: AbortController | null = null;
+
+  ipcMain.handle("gpu:install", async (event, options?: { packs?: ("boltz2" | "rfdiffusion")[] }) => {
+    if (gpuProvisionAbort) throw new Error("A GPU runtime install is already running.");
+    const config = loadConfig();
+    gpuProvisionAbort = new AbortController();
+    const send = (progress: unknown) => {
+      if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
+    };
+    try {
+      const state = await provisionGpuRuntime({
+        userDataPath: app.getPath("userData"),
+        packs: options?.packs,
+        probePythonPath: config.pythonPath,
+        signal: gpuProvisionAbort.signal,
+        onProgress: send,
+      });
+      registerManagedPython(state.pythonPath);
+      return { ok: true, state };
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : "Install failed";
+      // A raw uv stack trace means nothing to someone who never asked for a
+      // package manager. Name the cause and say what to do about it.
+      const message = /timed out|Request failed after|error sending request/i.test(raw)
+        ? "The download kept timing out. Your connection may be too slow or unstable for the ~3 GB of GPU packages. Press the button again to resume — finished downloads are kept."
+        : /Cancelled/i.test(raw)
+          ? "Setup cancelled. Anything already downloaded is kept, so starting again will resume."
+          : raw;
+      send({ phase: "error", message });
+      return { ok: false, message };
+    } finally {
+      gpuProvisionAbort = null;
+    }
+  });
+
+  ipcMain.handle("gpu:cancel", () => {
+    gpuProvisionAbort?.abort();
+    return { ok: true };
+  });
+
+  ipcMain.handle("gpu:remove", async () => {
+    if (gpuProvisionAbort) throw new Error("Cannot remove the runtime while it is installing.");
+    await removeGpuRuntime(app.getPath("userData"));
+    registerManagedPython(null);
+    return { ok: true };
   });
 
   ipcMain.handle("app:check-update", () =>

@@ -2,38 +2,69 @@
 
 Forge ships with CPU-only labs that work on any laptop (molecular docking with
 AutoDock Vina against bundled receptors, circuit MNA, physics checks, materials
-curated table, business calcs). This doc covers the **optional GPU lab packs**
-that unlock state-of-the-art 2026 capabilities when you have the hardware.
+curated table, business calcs). This doc covers the **GPU labs** that unlock
+state-of-the-art 2026 capabilities when you have the hardware.
 
-Everything here is scanned by Forge's capability probe on startup. A GPU lab pack
-that isn't installed simply stays dark — Forge won't invoke it. No fictional
+Everything here is scanned by Forge's capability probe on startup. A GPU lab
+that isn't available simply stays dark — Forge won't invoke it. No fictional
 code paths, no mocks.
+
+---
+
+## The short version: you don't install anything
+
+**Settings → GPU acceleration → "Set up GPU acceleration".**
+
+Forge detects your graphics card, downloads the matching PyTorch build, and
+installs Boltz-2 into a private environment under its own data directory. One
+button, a progress bar, no terminal. The same way a game finds your GPU without
+asking you to install DirectX by hand.
+
+What it does under the bonnet:
+
+1. Runs `gpu_detect.py` (zero dependencies) to find your GPU, VRAM and driver.
+2. Picks the right acceleration backend — CUDA (NVIDIA), ROCm (AMD on Linux),
+   Metal (Apple Silicon), DirectML (any GPU on Windows), or CPU.
+3. Downloads [`uv`](https://github.com/astral-sh/uv) (~15 MB static binary) into
+   `<userData>/gpu-runtime/bin/`.
+4. Has `uv` install a private CPython 3.12 — your system Python is never touched.
+5. Installs the PyTorch wheel matching your hardware, from the right index
+   (`cu124`, `rocm6.2`, default for Metal, or `cpu`).
+6. Installs the model packages.
+7. Verifies `torch.cuda.is_available()` before declaring success.
+
+Why detection first, rather than bundling everything in the installer: shipping
+every PyTorch variant would add gigabytes for builds most people can't use, and
+guessing wrong means silently giving a CPU-only build to someone with a 4090.
+
+**Where it lives.** `<userData>/gpu-runtime/` — on Linux
+`~/.config/Forge/gpu-runtime`, on macOS
+`~/Library/Application Support/Forge/gpu-runtime`, on Windows
+`%APPDATA%\Forge\gpu-runtime`. Removing it is one button in Settings, or
+`rm -rf` on that one directory. Nothing else on your system changes.
+
+Model **weights** (several GB) are not downloaded during setup — they arrive the
+first time you actually run a deep-learning lab, so setting up stays quick.
 
 ---
 
 ## 1. Boltz-2 (deep-learning affinity)
 
-**What it does.** Replaces or complements AutoDock Vina. Boltz-2
-(Wohlwend et al. 2026, MIT licensed) predicts protein-ligand binding affinity
-directly from sequence + SMILES using a deep model. More accurate than classical
-scoring functions for most novel-ligand tasks.
+**What it does.** Complements AutoDock Vina. Boltz-2 (Wohlwend et al. 2026, MIT
+licensed) predicts protein-ligand binding affinity directly from sequence +
+SMILES using a deep model. More accurate than classical scoring functions for
+most novel-ligand tasks.
 
-**Hardware.** CUDA GPU, 8 GB VRAM minimum, ~5 GB disk for weights.
+**Hardware.** 8 GB VRAM minimum (16 GB unified on Apple Silicon), ~5 GB disk for
+weights.
 
-**Install.**
+**Install.** Settings → GPU acceleration. Nothing manual.
+
+If you would rather manage it yourself, Forge also uses a system install when it
+finds one on `PATH`:
 
 ```bash
 pip install boltz -U
-# first invocation auto-downloads the model weights
-boltz --help
-```
-
-Verify Forge sees it:
-
-```bash
-cd tools/lab-runner
-python3 -c "from boltz2 import boltz_available; print(boltz_available())"
-# → True
 ```
 
 **How Forge uses it.** The explorer's drug branch calls `runBoltz2({sequence, smiles})`
@@ -56,27 +87,21 @@ proposes de novo binders (80-200 AA typical).
 This is the "Spider-Man cross-species DNA" step: Forge stops evaluating what
 exists and starts designing what doesn't yet exist.
 
-**Hardware.** CUDA GPU, 12+ GB VRAM recommended, ~4 GB disk for weights.
+**Hardware.** 10+ GB VRAM, ~4 GB disk for weights.
 
-**Install.**
+**Install.** Tick "Also install RFdiffusion" in Settings → GPU acceleration
+before pressing the button.
+
+RFdiffusion is not reliably pip-installable on every platform. If the managed
+install fails, Forge keeps the rest of the runtime (Boltz-2 still works) and you
+can fall back to a manual clone:
 
 ```bash
 git clone https://github.com/RosettaCommons/RFdiffusion
 cd RFdiffusion
 pip install -e .
 bash scripts/download_models.sh ./models
-
-# Tell Forge where it lives:
 export FORGE_RFDIFFUSION_DIR=$(pwd)
-# or add to ~/.bashrc / ~/.zshrc
-```
-
-Verify:
-
-```bash
-cd $FORGE_RFDIFFUSION_DIR
-python3 -c "import os; print(os.path.exists('scripts/run_inference.py'))"
-# → True
 ```
 
 **How Forge uses it.** Call `runRfdiffusion({target_pdb, target_hotspots: ['A119','A355'], binder_length: 80, n_designs: 4})`.
@@ -150,4 +175,12 @@ cd tools/lab-runner
 python3 runner.py <<< '{"command":"probe","args":{}}' | python3 -m json.tool
 ```
 
-Look for the `can_*` flags.
+Look for the `can_*` flags. To see what hardware Forge thinks you have:
+
+```bash
+python3 gpu_detect.py
+```
+
+That prints your GPU, VRAM, chosen backend, the PyTorch index it would use, and
+whether each deep-learning lab can run. It needs no dependencies, so it works
+before any runtime is provisioned.
