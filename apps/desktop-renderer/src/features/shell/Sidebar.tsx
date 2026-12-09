@@ -34,13 +34,13 @@ export const Sidebar = ({
 }: SidebarProps) => {
   return (
     <aside className="sidebar" aria-label="App navigation">
-      <button type="button" className="sidebar__brand" onClick={onHome} aria-label="FeasibilityAI home">
+      <button type="button" className="sidebar__brand" onClick={onHome} aria-label="Forge home">
         <span className="sidebar__logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="m5 12.5 4.5 4.5L19 7" />
           </svg>
         </span>
-        <span className="sidebar__name">FeasibilityAI</span>
+        <span className="sidebar__name">Forge</span>
       </button>
 
       <button

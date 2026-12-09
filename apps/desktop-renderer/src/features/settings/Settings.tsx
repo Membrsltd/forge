@@ -91,7 +91,7 @@ const LabPacksCard = () => {
   return (
     <div className="card prose research">
       <p>
-        When an idea names a real chemical compound and condition, FeasibilityAI can go beyond AI opinion and run actual
+        When an idea names a real chemical compound and condition, Forge can go beyond AI opinion and run actual
         tools: look up measured bioactivity on ChEMBL, real clinical trials from ClinicalTrials.gov, the known
         target proteins for the condition from Open Targets, and (with the lab packs installed) compute the molecule's
         drug-likeness with RDKit and dock it against a bundled protein target with AutoDock Vina. The three online
@@ -144,7 +144,7 @@ const LabPacksCard = () => {
               <pre className="tests__formulas" style={{ overflowX: "auto", margin: 0 }}>
                 <code>{copyCmd}</code>
               </pre>
-              <p className="tests__fine">Then restart FeasibilityAI. If your Python is not on the default path, put its full path in the box below.</p>
+              <p className="tests__fine">Then restart Forge. If your Python is not on the default path, put its full path in the box below.</p>
             </div>
           )}
           {state && state.targets && state.targets.length > 0 && (
@@ -437,7 +437,7 @@ export const Settings = ({
       await onLicenseChanged();
       setLicenceKey("");
       setLicenceMessage(
-        status ? `${tierLabel(status.tier)} licence activated. Thank you for supporting FeasibilityAI.` : "Licence activated."
+        status ? `${tierLabel(status.tier)} licence activated. Thank you for supporting Forge.` : "Licence activated."
       );
     } catch (cause) {
       setLicenceError(
@@ -885,7 +885,7 @@ export const Settings = ({
                     {researchBrowser === "chrome"
                       ? "Using the Chrome, Edge or Chromium installed on this computer, without a window."
                       : researchBrowser === "desktop"
-                        ? "FeasibilityAI has its own research browser built in."
+                        ? "Forge has its own research browser built in."
                         : "No browser was found for research, so only the free sources will be used."}
                   </strong>{" "}
                   {researchBrowser === "desktop" &&
@@ -1220,7 +1220,7 @@ export const Settings = ({
                 <Icon name="lock" size={18} />
                 <span>
                   <strong>Stored on this computer</strong>
-                  <small>Ideas, analyses, reports and generated files live in a local database. There is no FeasibilityAI account or cloud.</small>
+                  <small>Ideas, analyses, reports and generated files live in a local database. There is no Forge account or cloud.</small>
                 </span>
               </li>
               <li>
@@ -1281,7 +1281,7 @@ export const Settings = ({
           <div className="card prose">
             <h2>What the results are — and are not</h2>
             <p>
-              FeasibilityAI gives decision support. It is not legal, patent, freedom-to-operate, safety, medical or
+              Forge gives decision support. It is not legal, patent, freedom-to-operate, safety, medical or
               engineering certification advice. “Simulation” means AI-assisted exploration of scenarios unless you have
               connected an external simulation engine. Verify important findings with a qualified professional before
               you spend money or file anything.
@@ -1301,7 +1301,7 @@ export const Settings = ({
             <fieldset className="theme-picker" aria-describedby="theme-picker-hint">
               <legend>Theme</legend>
               <p className="theme-picker__hint" id="theme-picker-hint">
-                Choose how FeasibilityAI looks. This is saved on this computer.
+                Choose how Forge looks. This is saved on this computer.
               </p>
               <div className="theme-picker__options">
                 {THEME_OPTIONS.map((option) => (

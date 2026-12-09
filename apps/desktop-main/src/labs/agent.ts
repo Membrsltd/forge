@@ -95,10 +95,14 @@ export const runLabAgent = async (inputs: LabAgentInputs): Promise<LabAgentOutco
   // claims as formula + substitutions + target. For "biology", disease + a
   // protein/gene query for UniProt.
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
-  const prompt = `This idea is being evaluated: "${inputs.parsedIdea.title}".
+  const prompt = `This is an invention / idea simulator. Any human can bring any idea — a drug, a gadget, a business, a piece of software, a new material, a bridge, a formula — and we will test it against reality with real tools (molecular docking, circuit solvers, dimensional physics, Monte-Carlo economics, closed-form engineering, symbolic maths, public databases).
+
+Idea: "${inputs.parsedIdea.title}".
 ${inputs.parsedIdea.summary.slice(0, 600)}
 
-Classify the idea's primary domain for real-world simulation:
+Classify the idea's PRIMARY domain AND, if the idea genuinely spans multiple, list up to 2 SECONDARY domains to run alongside it (e.g. a satellite thruster is primary=physics, secondary=[engineering, business]; a SaaS idea is primary=business, secondary=[software]; a bridge is primary=engineering, secondary=[business]).
+
+Domains:
 - drug — a chemical compound or formulation whose feasibility turns on binding, pharmacology or safety
 - circuit — an electronic device whose feasibility turns on voltages, currents or circuit behaviour
 - physics — a device or claim whose feasibility turns on a physical law (mechanics, thermodynamics, optics, energy balance)
@@ -121,22 +125,28 @@ Then, for the matching domain, give the inputs to run:
 Receptor allowlist:
 ${receptorList || "(none bundled)"}
 
-Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
+Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","domain3"], "data": { ...schema for PRIMARY ... }, "secondary_data": { "domain2": { ...schema... }, "domain3": { ...schema... } }}. Omit secondary_* fields if there is no clear secondary. Always fill in CONCRETE values, never placeholders.`;
 
   let domain: LabResults["domain"] = "general";
   let data: Record<string, any> = {};
+  let secondaryDomains: NonNullable<LabResults["domain"]>[] = [];
+  let secondaryData: Record<string, Record<string, any>> = {};
   try {
     const reply = await inputs.client.chat(
       [
-        { role: "system", content: "You pick short search terms, SPICE-style component lists and physics formulas. Return only JSON." },
+        { role: "system", content: "You are the domain router for a universal invention simulator. Classify the idea and fill in concrete inputs for every domain you pick. Return only JSON." },
         { role: "user", content: prompt },
       ],
-      { signal: inputs.signal, maxTokens: 1800 }
+      { signal: inputs.signal, maxTokens: 2400 }
     );
-    const parsed = parseJson<{ domain?: string; data?: Record<string, any> }>(String(reply));
+    const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
     const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering"];
     if (allowedDomains.includes(String(parsed.domain))) domain = parsed.domain as LabResults["domain"];
     data = parsed.data ?? {};
+    secondaryDomains = (parsed.secondary_domains ?? [])
+      .filter((d) => allowedDomains.includes(String(d)) && d !== parsed.domain)
+      .slice(0, 2) as NonNullable<LabResults["domain"]>[];
+    secondaryData = parsed.secondary_data ?? {};
   } catch {
     // The AI did not return parseable JSON; carry on in "general" mode.
   }
@@ -516,6 +526,83 @@ Return only JSON: {"domain": "...", "data": { ...matching schema... }}`;
       } catch (error) {
         results.skipped!.push(`Heat conduction: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
       }
+    }
+  }
+
+  // ------------------------------------------------- SECONDARY DOMAINS (fan-out)
+  // The AI can tag an idea with up to 2 secondary domains alongside the primary.
+  // We re-run the matching domain block for each secondary with its own `data`.
+  // This is what makes Forge a universal invention simulator: a satellite thruster
+  // (primary physics) also gets engineering mass/thermal checks AND business cost
+  // sizing, because real inventions span multiple disciplines.
+  const runSecondary = async (secDomain: NonNullable<LabResults["domain"]>, secData: Record<string, any>): Promise<void> => {
+    if (secData == null) return;
+    // Business
+    if (secDomain === "business") {
+      const marketInput = secData.market as any;
+      if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness && !results.marketSize) {
+        try {
+          const market = await runMarketSize({
+            population: marketInput.population, addressableShare: marketInput.addressable_share,
+            spendPerUserPerYear: marketInput.spend_per_user_per_year,
+            samShare: marketInput.sam_share, somShare: marketInput.som_share,
+            currency: String(marketInput.currency ?? "GBP"),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.marketSize = { currency: String(market.currency), trials: Number(market.trials), tam: market.tam as any, sam: market.sam as any, som: market.som as any };
+          results.ran.market = true;
+        } catch {}
+      }
+      const econ = secData.unit_economics as any;
+      if (econ?.arpu_per_month && econ?.gross_margin_pct && econ?.churn_per_month != null && econ?.cac != null && probe.canBusiness && !results.unitEconomics) {
+        try {
+          const out = await runUnitEconomics({ arpuPerMonth: Number(econ.arpu_per_month), grossMarginPct: Number(econ.gross_margin_pct), churnPerMonth: Number(econ.churn_per_month), cac: Number(econ.cac) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.unitEconomics = {
+            arpuPerMonth: Number(out.arpu_per_month), grossMarginPct: Number(out.gross_margin_pct),
+            churnPerMonth: Number(out.churn_per_month), cac: Number(out.cac),
+            monthlyContributionMargin: Number(out.monthly_contribution_margin),
+            expectedLifetimeMonths: Number(out.expected_lifetime_months),
+            ltv: Number(out.ltv), ltvToCac: out.ltv_to_cac == null ? undefined : Number(out.ltv_to_cac),
+            paybackMonths: Number(out.payback_months), verdict: String(out.verdict) as any,
+          };
+          results.ran.unitEconomics = true;
+        } catch {}
+      }
+    }
+    // Engineering
+    if (secDomain === "engineering" && probe.canEngineering) {
+      results.engineeringChecks = results.engineeringChecks ?? [];
+      for (const raw of (Array.isArray(secData.beams) ? secData.beams : []).slice(0, 2) as any[]) {
+        try {
+          const out = await runBeamBending({ length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m), youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9), yield_strength_Pa: Number(raw.yield_strength_Pa ?? 250e6) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.engineeringChecks.push({ title: String(raw.title ?? "Beam bending"), kind: "beam", inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m) }, outputs: { max_bending_stress_MPa: Number((out.max_bending_stress_MPa as number).toFixed(2)), max_deflection_mm: Number((out.max_deflection_mm as number).toFixed(3)), safety_factor: Number((out.safety_factor as number).toFixed(2)) }, verdict: String(out.safety_verdict), formula: "σ = M·c/I; δ = 5wL⁴/(384EI)" });
+          results.ran.engineering = true;
+        } catch {}
+      }
+      for (const raw of (Array.isArray(secData.heat) ? secData.heat : []).slice(0, 2) as any[]) {
+        try {
+          const out = await runHeatConduction({ thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.engineeringChecks.push({ title: String(raw.title ?? "Conductive heat flow"), kind: "heat_conduction", inputs: { thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) }, outputs: { heat_flow_W: Number((out.heat_flow_W as number).toFixed(2)) }, formula: "q = k·A·ΔT / L" });
+          results.ran.engineering = true;
+        } catch {}
+      }
+    }
+    // Physics secondary (useful for engineering-primary ideas that also want a dimensional check)
+    if (secDomain === "physics" && Array.isArray(secData.checks) && probe.canPhysics) {
+      results.physicsChecks = results.physicsChecks ?? [];
+      for (const raw of secData.checks.slice(0, 2) as Record<string, unknown>[]) {
+        try {
+          const outcome = await runPhysicsCheck({ formula: String(raw.formula ?? ""), substitutions: (raw.substitutions ?? {}) as Record<string, string>, target: raw.target as string | undefined, tolerancePct: raw.tolerance_pct == null ? 5 : Number(raw.tolerance_pct) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.physicsChecks.push({ claim: String(raw.claim ?? "").slice(0, 200), formula: String(raw.formula ?? ""), substitutions: (raw.substitutions ?? {}) as Record<string, string>, target: raw.target as string | undefined, siValue: outcome.siValue, dimensions: outcome.dimensions, targetDimensions: outcome.targetDimensions, dimensionsMatch: outcome.dimensionsMatch, ratioActualOverTarget: outcome.ratioActualOverTarget, withinTolerance: outcome.withinTolerance, error: outcome.error });
+          if (!outcome.error) results.ran.physics = true;
+        } catch {}
+      }
+    }
+  };
+  for (const secDomain of secondaryDomains) {
+    try {
+      await runSecondary(secDomain, secondaryData[secDomain] ?? {});
+    } catch (error) {
+      results.skipped!.push(`Secondary ${secDomain}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
     }
   }
 

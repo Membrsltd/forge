@@ -264,14 +264,14 @@ export const App = () => {
 
   useEffect(() => {
     const titles: Record<View, string> = {
-      settings: "Settings · FeasibilityAI",
-      setup: "Set up your AI · FeasibilityAI",
-      home: "FeasibilityAI",
-      brief: `${activeProject?.name ?? "New idea"} · FeasibilityAI`,
-      details: `${activeProject?.name ?? "Project"} · FeasibilityAI`,
-      workshop: `Workshop · ${activeProject?.name ?? "Project"} · FeasibilityAI`,
-      progress: `Analysing ${activeProject?.name ?? "idea"} · FeasibilityAI`,
-      report: `Report · ${activeProject?.name ?? "Project"} · FeasibilityAI`,
+      settings: "Settings · Forge",
+      setup: "Set up your AI · Forge",
+      home: "Forge",
+      brief: `${activeProject?.name ?? "New idea"} · Forge`,
+      details: `${activeProject?.name ?? "Project"} · Forge`,
+      workshop: `Workshop · ${activeProject?.name ?? "Project"} · Forge`,
+      progress: `Analysing ${activeProject?.name ?? "idea"} · Forge`,
+      report: `Report · ${activeProject?.name ?? "Project"} · Forge`,
     };
     document.title = titles[view];
     if (!hasMountedRef.current) {
@@ -443,7 +443,7 @@ export const App = () => {
           <button type="button" className="icon-button" onClick={() => setNavOpen(true)} aria-label="Open menu">
             <Icon name="menu" />
           </button>
-          <strong>FeasibilityAI</strong>
+          <strong>Forge</strong>
         </div>
         {update && (
           <div className="update-bar" role="status">

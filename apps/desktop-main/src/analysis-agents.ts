@@ -1209,12 +1209,17 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
     // Autonomous exploration: once the realworld labs picked a domain, try
     // many diverse concrete candidates, run the real lab tools against each,
     // score them on actual numbers, pick winners, and iterate once.
-    if (outcome.labResults?.domain && outcome.labResults.domain !== "general" && outcome.labResults.domain !== "software") {
+    // For software/general ideas we fall back to the business schema so the
+    // explorer can still score Monte-Carlo market size and unit economics.
+    if (outcome.labResults?.domain) {
       try {
+        const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
+          ? "business"
+          : outcome.labResults.domain;
         const explorer = await runAutonomousExplorer({
           parsedIdea,
           client,
-          domain: outcome.labResults.domain,
+          domain: explorerDomain,
           signal,
           pythonPath: config.pythonPath,
           rounds: 2,

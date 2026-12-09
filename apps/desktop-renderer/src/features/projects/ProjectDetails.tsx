@@ -5252,7 +5252,7 @@ export const ProjectDetails = ({
                       updateConfigField("useCheapestImageModel", event.target.checked)
                     }
                   />
-                  <span>Let FeasibilityAI pick the lowest-cost image model.</span>
+                  <span>Let Forge pick the lowest-cost image model.</span>
                 </span>
               </label>
             </label>

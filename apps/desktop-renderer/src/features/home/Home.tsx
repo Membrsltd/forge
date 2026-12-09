@@ -174,10 +174,12 @@ export const Home = ({
   return (
     <div className="home">
       <section className="home__hero" aria-labelledby="home-title">
-        <h1 id="home-title">What do you want to build?</h1>
+        <h1 id="home-title">What do you want to invent?</h1>
         <p className="home__lede">
-          Describe your idea in your own words. You get a clear go, hold or no-go — with the evidence, the risks and
-          what to test first.
+          Describe any idea in your own words — a drug, a gadget, a business, a piece of software, a bridge, a new
+          material, anything. Forge runs it through real tools (molecular docking, circuit solvers, dimensional physics,
+          Monte-Carlo economics, closed-form engineering, symbolic maths) and gives you a clear go, hold or no-go — with
+          evidence, risks, and what to test first.
         </p>
 
         <form className="composer" onSubmit={submit} noValidate>
@@ -247,7 +249,7 @@ export const Home = ({
           <div>
             <strong>Connect an AI to analyse your own ideas</strong>
             <p>
-              FeasibilityAI uses your own AI account, so your ideas go only where you choose. It takes about a minute —
+              Forge uses your own AI account, so your ideas go only where you choose. It takes about a minute —
               or watch a sample first.
             </p>
           </div>

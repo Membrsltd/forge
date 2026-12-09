@@ -437,7 +437,7 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
         <div>
           <h1>{firstRun ? "Welcome. Choose the AI that will check your ideas" : "Guided setup"}</h1>
           <p>
-            FeasibilityAI uses an AI account you control, so your ideas go only where you choose. Pick one below; it
+            Forge uses an AI account you control, so your ideas go only where you choose. Pick one below; it
             is tested before anything is saved, and you can change it later.
           </p>
         </div>

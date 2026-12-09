@@ -4,7 +4,7 @@
 const ACK_KEY = "feasibilityai.disclaimerAck.v1";
 
 export const DISCLAIMER_TEXT =
-  "FeasibilityAI gives decision support based on AI analysis and the sources it can find. It is not legal, patent, safety, medical or engineering certification advice. Check important findings with a qualified professional before you spend money or file anything.";
+  "Forge gives decision support based on AI analysis and the sources it can find. It is not legal, patent, safety, medical or engineering certification advice. Check important findings with a qualified professional before you spend money or file anything.";
 
 export const hasAcknowledgedDisclaimer = () => {
   try {
