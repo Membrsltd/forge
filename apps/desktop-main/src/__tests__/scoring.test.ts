@@ -265,3 +265,69 @@ describe("the computed scores reach the reader", () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe("confidence counts what was checked, and adds up", () => {
+  /**
+   * Two defects, both found by reading a real run's output rather than the
+   * tests, which all passed throughout.
+   *
+   * The total was earned/available, where `available` was the sum of whichever
+   * components happened to be present. A component that never ran was dropped
+   * from the denominator instead of scoring zero, so the less the app checked,
+   * the higher its confidence could climb: a real microwave run reported
+   * 100/100 from three components worth 60.
+   *
+   * And those three components did not sum to the number printed above them,
+   * which makes showing the arithmetic worse than hiding it.
+   */
+  const fullyChecked = {
+    allPassRate: 75.6,
+    trials: 20000,
+    physicsChecks: [{ dimensionsMatch: true, withinTolerance: true }],
+    sourceCount: 12,
+    labsRan: 3,
+  };
+
+  it("adds up to the number it reports", () => {
+    for (const evidence of [fullyChecked, { ...fullyChecked, labsRan: 0 }, { allPassRate: 10, trials: 5 }]) {
+      const score = confidenceScore(evidence);
+      const summed = score.components.reduce((total, component) => total + component.points, 0);
+      expect(score.value).toBe(Math.round(summed));
+    }
+  });
+
+  it("scores a missing check as zero rather than removing it from the total", () => {
+    // The defect: no lab, no physics and no sources used to leave simulation
+    // alone in the denominator and score 100.
+    const barely = confidenceScore({ allPassRate: 50, trials: 100 });
+    expect(barely.value).not.toBe(100);
+    expect(barely.value).toBeLessThanOrEqual(20);
+    // Every component is listed even when it contributes nothing, so the
+    // reader can see what was not done.
+    expect(barely.components.map((component) => component.label)).toEqual(
+      expect.arrayContaining(["labs that returned a result", "physics checked", "numerical simulation", "independent sources"]),
+    );
+  });
+
+  it("cannot be raised by checking less", () => {
+    const more = confidenceScore(fullyChecked);
+    const less = confidenceScore({ ...fullyChecked, labsRan: 0, sourceCount: 0 });
+    expect(less.value!).toBeLessThan(more.value!);
+  });
+
+  it("counts labs rather than dividing by every lab that exists", () => {
+    // The run records a boolean per lab and cannot distinguish "did not apply"
+    // from "asked and failed", so a ratio would mark a physics idea down for
+    // not needing a docking lab.
+    const one = confidenceScore({ ...fullyChecked, labsRan: 1 });
+    const three = confidenceScore({ ...fullyChecked, labsRan: 3 });
+    expect(one.value!).toBeLessThan(three.value!);
+    // And more than enough does not overflow the weight.
+    const many = confidenceScore({ ...fullyChecked, labsRan: 11 });
+    expect(many.value).toBe(three.value);
+  });
+
+  it("reaches 100 only when everything was checked", () => {
+    expect(confidenceScore(fullyChecked).value).toBe(100);
+  });
+});

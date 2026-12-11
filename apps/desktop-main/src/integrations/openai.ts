@@ -255,7 +255,7 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
 
   const chat = async (
     messages: ChatMessage[],
-    options?: { signal?: AbortSignal; maxTokens?: number }
+    options?: { signal?: AbortSignal; maxTokens?: number; temperature?: number }
   ) => {
     const resolveMaxTokens = () => {
       if (typeof options?.maxTokens === "number") {
@@ -272,8 +272,9 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
         model,
         messages,
       };
-      if (typeof config.temperature === "number") {
-        payload.temperature = config.temperature;
+      const temperature = options?.temperature ?? config.temperature;
+      if (typeof temperature === "number") {
+        payload.temperature = temperature;
       }
       const maxTokensValue = resolveMaxTokens();
       if (typeof maxTokensValue === "number") {
@@ -306,8 +307,9 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
       if (systemInstructions.trim()) {
         payload.instructions = systemInstructions.trim();
       }
-      if (typeof config.temperature === "number") {
-        payload.temperature = config.temperature;
+      const temperature = options?.temperature ?? config.temperature;
+      if (typeof temperature === "number") {
+        payload.temperature = temperature;
       }
       const maxTokensValue = resolveMaxTokens();
       if (includeMaxTokens && typeof maxTokensValue === "number") {

@@ -13,6 +13,27 @@ import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 
+/**
+ * POLICY. Temperature for the stages whose output is numbers.
+ *
+ * Nothing in the app used to set a temperature, so every call sampled at the
+ * provider default of 1.0. Submitting one unchanged idea five times produced
+ * base pass rates of 53.6, 58.6, 75.6, 78.0 and 82.6 percent — a spread of 29
+ * points on identical input, which moved the verdict between Go and Hold. The
+ * numbers were computed correctly every time; what varied was the model handed
+ * to them.
+ *
+ * Set to 0 only for the stages that produce quantities, where two different
+ * answers to the same question is noise and nothing else. The explorer, which
+ * is asked for a spread of candidate designs, is deliberately left alone:
+ * variety is the point there, and pinning it would make the search worse.
+ *
+ * This reduces the variance; it cannot remove it. Providers do not guarantee
+ * determinism at temperature 0, and the remaining spread should be measured
+ * rather than assumed away.
+ */
+const QUANTITATIVE_TEMPERATURE = 0;
+
 export type EvidenceHit = {
   id: string;
   title: string;
@@ -1012,7 +1033,7 @@ Return only JSON:
               content: attempt === 0 ? prompt : `${prompt}\n\nYour previous model could not be run: ${lastProblem} Fix that and return the corrected JSON.`,
             },
           ],
-          { signal, maxTokens: 9000 }
+          { signal, maxTokens: 9000, temperature: QUANTITATIVE_TEMPERATURE }
         );
         const raw = parseJsonFromResponse<Record<string, unknown>>(String(reply));
         // Compound names go to PubChem only when online research is switched on.

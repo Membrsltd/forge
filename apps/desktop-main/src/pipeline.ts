@@ -901,6 +901,10 @@ const buildReportPayload = (context: StageContext): ReportPayload => {
       error: entry.error,
     })),
     compounds: context.labResults?.compounds?.map((entry) => ({ parsed: Boolean(entry.cheminfo) })),
+    // Counted from the run's own record of which labs returned something.
+    labsRan: context.labResults?.ran
+      ? Object.values(context.labResults.ran).filter(Boolean).length
+      : undefined,
     priorArt: (novelty?.conflictsFound ?? []).map((entry) => ({ overlapLevel: entry.overlapLevel })),
     sourceCount: evidenceCount,
   };

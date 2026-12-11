@@ -97,7 +97,7 @@ export const createAnthropicClient = (config: AnthropicConfig) => {
 
   const chat = async (
     messages: ChatMessage[],
-    options?: { signal?: AbortSignal; maxTokens?: number }
+    options?: { signal?: AbortSignal; maxTokens?: number; temperature?: number }
   ) => {
     const systemPrompt = messages
       .filter((m) => m.role === "system")
@@ -114,7 +114,10 @@ export const createAnthropicClient = (config: AnthropicConfig) => {
       messages: conversation,
     };
     if (systemPrompt) payload.system = systemPrompt;
-    if (typeof config.temperature === "number") payload.temperature = config.temperature;
+    // Per call first, then the client's setting. A stage whose output is
+    // numbers needs to pin this; a stage asked for a spread of ideas must not.
+    const temperature = options?.temperature ?? config.temperature;
+    if (typeof temperature === "number") payload.temperature = temperature;
 
     const response = await request("/messages", payload, {
       signal: options?.signal ?? config.signal,

@@ -120,6 +120,24 @@ const REQUIREMENTS_WEIGHT = 45;
  */
 const MARGIN_WEIGHT = 20;
 
+/**
+ * POLICY. The four things that make up "how much was actually checked", and
+ * what each is worth out of 100. Lab coverage carries the most because a lab
+ * returning a real result is the strongest evidence here that something was
+ * verified rather than asserted.
+ */
+const COVERAGE_WEIGHT = 40;
+const PHYSICS_CHECK_WEIGHT = 20;
+const SIMULATION_WEIGHT = 20;
+const SOURCES_WEIGHT = 20;
+/** POLICY. Sources needed for full marks on retrieval breadth. */
+const SOURCES_FOR_FULL_MARKS = 10;
+/**
+ * POLICY. Labs needed for full marks on corroboration. Three different tools
+ * agreeing is meaningfully stronger than one; past that the returns fall off.
+ */
+const LABS_FOR_FULL_MARKS = 3;
+
 const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math.max(low, value));
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
@@ -248,49 +266,78 @@ export const originalityScore = (evidence: MeasuredEvidence): ComputedScore => {
  * the score is part of what made the old number unreadable.
  */
 export const confidenceScore = (evidence: MeasuredEvidence): ComputedScore => {
+  /**
+   * How much was actually checked, out of a fixed 100.
+   *
+   * The denominator is fixed deliberately. It used to be the sum of whichever
+   * components happened to be present, which meant a check that never ran was
+   * removed from the total rather than counted as zero — so the less the app
+   * verified, the higher its confidence could go. A run with no lab coverage
+   * recorded scored 100 out of 100 on the strength of three components worth
+   * 60. That is precisely backwards for a number whose job is to say how much
+   * is known.
+   *
+   * Every component is therefore always listed, scoring zero when the thing
+   * did not happen, and the four weights sum to 100 so the itemised lines add
+   * up to the headline. If they did not, showing the arithmetic would be worse
+   * than not showing it.
+   */
   const components: ScoreComponent[] = [];
   const ran = evidence.labsRan ?? 0;
   const skipped = evidence.labsSkipped ?? 0;
 
-  if (ran + skipped > 0) {
-    const share = ran / (ran + skipped);
-    components.push({
-      label: "lab coverage",
-      points: round1(share * 40),
-      outOf: 40,
-      basis: `${ran} of ${ran + skipped} requested labs returned a result`,
-      policy: true,
-    });
-  }
+  /**
+   * Counted, not expressed as a share of the labs that exist.
+   *
+   * The run records a boolean per lab, and that record cannot tell "this lab
+   * did not apply" apart from "this lab was asked and failed". Dividing by all
+   * of them would mark a physics idea down for not needing a docking lab,
+   * which is not a confidence problem. So this counts the independent tools
+   * that returned a real result: an idea checked by three different labs has
+   * more corroboration than one checked by a single lab, whatever else was
+   * applicable.
+   */
+  components.push({
+    label: "labs that returned a result",
+    points: round1(clamp(ran / LABS_FOR_FULL_MARKS, 0, 1) * COVERAGE_WEIGHT),
+    outOf: COVERAGE_WEIGHT,
+    basis: ran > 0
+      ? `${ran} independent lab${ran === 1 ? "" : "s"} produced a result` +
+        (skipped > 0 ? `, ${skipped} asked for and unavailable` : "")
+      : "no lab returned a result, so nothing here is backed by one",
+    policy: true,
+  });
 
   const checks = (evidence.physicsChecks ?? []).filter((check) => !check.error);
   components.push({
     label: "physics checked",
-    points: checks.length > 0 ? 20 : 0,
-    outOf: 20,
+    points: checks.length > 0 ? PHYSICS_CHECK_WEIGHT : 0,
+    outOf: PHYSICS_CHECK_WEIGHT,
     basis: checks.length > 0 ? `${checks.length} formulas evaluated with units` : "no formula was checked",
     policy: true,
   });
 
-  if (typeof evidence.allPassRate === "number") {
-    components.push({
-      label: "numerical simulation",
-      points: 20,
-      outOf: 20,
-      basis: `${evidence.trials ?? 0} trials run`,
-      policy: true,
-    });
-  }
+  components.push({
+    label: "numerical simulation",
+    points: typeof evidence.allPassRate === "number" ? SIMULATION_WEIGHT : 0,
+    outOf: SIMULATION_WEIGHT,
+    basis: typeof evidence.allPassRate === "number"
+      ? `${(evidence.trials ?? 0).toLocaleString("en-GB")} trials run`
+      : "no simulation ran",
+    policy: true,
+  });
 
   const sources = evidence.sourceCount ?? 0;
   components.push({
     label: "independent sources",
-    points: round1(clamp(sources / 10, 0, 1) * 20),
-    outOf: 20,
+    points: round1(clamp(sources / SOURCES_FOR_FULL_MARKS, 0, 1) * SOURCES_WEIGHT),
+    outOf: SOURCES_WEIGHT,
     basis: sources > 0 ? `${sources} retrieved` : "none retrieved",
     policy: true,
   });
 
+  // Reported, never scored: whether the chemistry toolkit could read the
+  // structures is useful context and not a measure of how much was checked.
   const compounds = evidence.compounds ?? [];
   if (compounds.length > 0) {
     const parsed = compounds.filter((compound) => compound.parsed).length;
@@ -303,7 +350,5 @@ export const confidenceScore = (evidence: MeasuredEvidence): ComputedScore => {
   }
 
   const earned = components.reduce((sum, component) => sum + component.points, 0);
-  const available = components.reduce((sum, component) => sum + component.outOf, 0);
-  if (available === 0) return { value: null, components, unmeasured: "Nothing measurable ran." };
-  return { value: Math.round(clamp((earned / available) * 100)), components };
+  return { value: Math.round(clamp(earned)), components };
 };
