@@ -1,0 +1,884 @@
+{
+ "cox2": {
+  "name": "Prostaglandin G/H synthase 2",
+  "n": 30,
+  "rho": 0.303,
+  "p": 0.10401739164194373,
+  "rows": [
+   {
+    "id": "CHEMBL42801",
+    "pchembl": 4.0,
+    "vina": -7.42,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL320986",
+    "pchembl": 4.27,
+    "vina": -7.15,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL70681",
+    "pchembl": 4.64,
+    "vina": -6.32,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL338097",
+    "pchembl": 4.87,
+    "vina": -8.06,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1078557",
+    "pchembl": 5.09,
+    "vina": -7.27,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL460216",
+    "pchembl": 5.24,
+    "vina": -7.67,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL119618",
+    "pchembl": 5.4,
+    "vina": -6.58,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL237398",
+    "pchembl": 5.52,
+    "vina": -7.38,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL69557",
+    "pchembl": 5.64,
+    "vina": -7.12,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL15791",
+    "pchembl": 5.77,
+    "vina": -6.74,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL508588",
+    "pchembl": 5.89,
+    "vina": -9.59,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL119433",
+    "pchembl": 6.0,
+    "vina": -6.7,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL408897",
+    "pchembl": 6.12,
+    "vina": -8.77,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL157016",
+    "pchembl": 6.23,
+    "vina": -7.71,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL273420",
+    "pchembl": 6.34,
+    "vina": -7.9,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL106023",
+    "pchembl": 6.47,
+    "vina": -7.27,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL558727",
+    "pchembl": 6.57,
+    "vina": -8.44,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL436116",
+    "pchembl": 6.7,
+    "vina": -7.97,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL154480",
+    "pchembl": 6.84,
+    "vina": -7.75,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL17064",
+    "pchembl": 6.96,
+    "vina": -7.83,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL106302",
+    "pchembl": 7.08,
+    "vina": -7.83,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL42175",
+    "pchembl": 7.22,
+    "vina": -7.41,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL187468",
+    "pchembl": 7.32,
+    "vina": -7.79,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL257677",
+    "pchembl": 7.47,
+    "vina": -8.85,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL287919",
+    "pchembl": 7.59,
+    "vina": -7.66,
+    "measurements": 4
+   },
+   {
+    "id": "CHEMBL324923",
+    "pchembl": 7.8,
+    "vina": -7.17,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL45192",
+    "pchembl": 8.0,
+    "vina": -7.46,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL315520",
+    "pchembl": 8.22,
+    "vina": -7.58,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL340573",
+    "pchembl": 8.52,
+    "vina": -7.17,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL525247",
+    "pchembl": 10.7,
+    "vina": -8.37,
+    "measurements": 2
+   }
+  ],
+  "range": [
+   4.0,
+   10.7
+  ]
+ },
+ "egfr": {
+  "name": "Epidermal growth factor receptor",
+  "n": 30,
+  "rho": -0.253,
+  "p": 0.17824391705030504,
+  "rows": [
+   {
+    "id": "CHEMBL62843",
+    "pchembl": 4.0,
+    "vina": -11.38,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL291313",
+    "pchembl": 4.4,
+    "vina": -7.64,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL431001",
+    "pchembl": 4.79,
+    "vina": -8.16,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL487254",
+    "pchembl": 5.02,
+    "vina": -11.02,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL329183",
+    "pchembl": 5.21,
+    "vina": -9.13,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL206848",
+    "pchembl": 5.36,
+    "vina": -9.19,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL173478",
+    "pchembl": 5.57,
+    "vina": -9.26,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL143212",
+    "pchembl": 5.77,
+    "vina": -9.06,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL92882",
+    "pchembl": 5.95,
+    "vina": -8.84,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL592004",
+    "pchembl": 6.06,
+    "vina": -8.88,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL589560",
+    "pchembl": 6.17,
+    "vina": -8.74,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3735927",
+    "pchembl": 6.31,
+    "vina": -7.87,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL324926",
+    "pchembl": 6.48,
+    "vina": -9.28,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL56543",
+    "pchembl": 6.65,
+    "vina": -8.31,
+    "measurements": 6
+   },
+   {
+    "id": "CHEMBL232082",
+    "pchembl": 6.77,
+    "vina": -9.49,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL495733",
+    "pchembl": 6.92,
+    "vina": -9.96,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL503755",
+    "pchembl": 7.03,
+    "vina": -8.5,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3354184",
+    "pchembl": 7.12,
+    "vina": -8.96,
+    "measurements": 3
+   },
+   {
+    "id": "CHEMBL2374458",
+    "pchembl": 7.24,
+    "vina": -10.62,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL270966",
+    "pchembl": 7.39,
+    "vina": -8.11,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL207584",
+    "pchembl": 7.52,
+    "vina": -9.86,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL6103122",
+    "pchembl": 7.66,
+    "vina": -8.97,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL53753",
+    "pchembl": 7.82,
+    "vina": -7.93,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL311129",
+    "pchembl": 8.0,
+    "vina": -9.43,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4216679",
+    "pchembl": 8.1,
+    "vina": -7.99,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL340484",
+    "pchembl": 8.31,
+    "vina": -8.36,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL416307",
+    "pchembl": 8.52,
+    "vina": -8.39,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL204085",
+    "pchembl": 8.77,
+    "vina": -8.99,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL299622",
+    "pchembl": 9.11,
+    "vina": -7.65,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL176582",
+    "pchembl": 11.0,
+    "vina": -8.64,
+    "measurements": 1
+   }
+  ],
+  "range": [
+   4.0,
+   11.0
+  ]
+ },
+ "ache": {
+  "name": "Acetylcholinesterase",
+  "n": 22,
+  "rho": 0.327,
+  "p": 0.13751473828962535,
+  "rows": [
+   {
+    "id": "CHEMBL277665",
+    "pchembl": 4.0,
+    "vina": -8.99,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1084787",
+    "pchembl": 4.27,
+    "vina": -9.72,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL496488",
+    "pchembl": 4.62,
+    "vina": -6.88,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1084213",
+    "pchembl": 4.76,
+    "vina": -11.79,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL147031",
+    "pchembl": 4.91,
+    "vina": -8.39,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1082981",
+    "pchembl": 5.06,
+    "vina": -10.2,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL75649",
+    "pchembl": 5.2,
+    "vina": -11.93,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL220905",
+    "pchembl": 5.38,
+    "vina": -8.27,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL3235217",
+    "pchembl": 5.51,
+    "vina": -9.59,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1083677",
+    "pchembl": 5.68,
+    "vina": -11.71,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL181310",
+    "pchembl": 6.0,
+    "vina": -10.24,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL141801",
+    "pchembl": 6.16,
+    "vina": -10.93,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL259264",
+    "pchembl": 6.46,
+    "vina": -9.11,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL6164678",
+    "pchembl": 6.58,
+    "vina": -11.99,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3327249",
+    "pchembl": 7.11,
+    "vina": -12.5,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4286799",
+    "pchembl": 7.24,
+    "vina": -12.47,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL606372",
+    "pchembl": 7.4,
+    "vina": -12.25,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL274107",
+    "pchembl": 7.53,
+    "vina": -9.43,
+    "measurements": 3
+   },
+   {
+    "id": "CHEMBL187870",
+    "pchembl": 7.69,
+    "vina": -9.42,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL139819",
+    "pchembl": 7.93,
+    "vina": -9.87,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL92736",
+    "pchembl": 8.55,
+    "vina": -11.63,
+    "measurements": 6
+   },
+   {
+    "id": "CHEMBL3585779",
+    "pchembl": 10.98,
+    "vina": -10.1,
+    "measurements": 1
+   }
+  ],
+  "range": [
+   4.0,
+   10.98
+  ]
+ },
+ "maob": {
+  "name": "Amine oxidase [flavin-containing] B",
+  "n": 25,
+  "rho": 0.662,
+  "p": 0.0003168690424471619,
+  "rows": [
+   {
+    "id": "CHEMBL293004",
+    "pchembl": 4.0,
+    "vina": -9.64,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2326864",
+    "pchembl": 4.22,
+    "vina": -9.56,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3394510",
+    "pchembl": 4.38,
+    "vina": -8.54,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4762679",
+    "pchembl": 4.54,
+    "vina": -6.68,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL371428",
+    "pchembl": 4.77,
+    "vina": -7.48,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL2058418",
+    "pchembl": 4.89,
+    "vina": -9.33,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3093333",
+    "pchembl": 5.0,
+    "vina": -8.96,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4081930",
+    "pchembl": 5.09,
+    "vina": -9.51,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3093224",
+    "pchembl": 5.19,
+    "vina": -8.82,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3735165",
+    "pchembl": 5.42,
+    "vina": -9.39,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL126504",
+    "pchembl": 5.53,
+    "vina": -10.77,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1814067",
+    "pchembl": 5.63,
+    "vina": -9.15,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3093311",
+    "pchembl": 5.75,
+    "vina": -10.28,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3218152",
+    "pchembl": 5.88,
+    "vina": -9.67,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL469350",
+    "pchembl": 6.04,
+    "vina": -10.1,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2331563",
+    "pchembl": 6.18,
+    "vina": -9.8,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL5741087",
+    "pchembl": 6.28,
+    "vina": -11.04,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL4093991",
+    "pchembl": 6.43,
+    "vina": -10.96,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3734905",
+    "pchembl": 6.59,
+    "vina": -10.86,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1934043",
+    "pchembl": 6.72,
+    "vina": -9.02,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2430703",
+    "pchembl": 7.07,
+    "vina": -10.5,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2380385",
+    "pchembl": 7.75,
+    "vina": -10.8,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL3288296",
+    "pchembl": 8.05,
+    "vina": -10.03,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL145503",
+    "pchembl": 8.49,
+    "vina": -10.32,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4129303",
+    "pchembl": 9.87,
+    "vina": -10.16,
+    "measurements": 1
+   }
+  ],
+  "range": [
+   4.0,
+   9.87
+  ]
+ },
+ "sars_cov2_mpro": {
+  "name": "Replicase polyprotein 1a",
+  "n": 30,
+  "rho": 0.365,
+  "p": 0.0475018347432921,
+  "rows": [
+   {
+    "id": "CHEMBL207207",
+    "pchembl": 4.0,
+    "vina": -6.59,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL118596",
+    "pchembl": 4.3,
+    "vina": -6.11,
+    "measurements": 3
+   },
+   {
+    "id": "CHEMBL210612",
+    "pchembl": 4.39,
+    "vina": -6.09,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL258581",
+    "pchembl": 4.4,
+    "vina": -4.87,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2402504",
+    "pchembl": 4.54,
+    "vina": -6.48,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL188983",
+    "pchembl": 4.63,
+    "vina": -5.62,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL409422",
+    "pchembl": 4.7,
+    "vina": -6.15,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL1086234",
+    "pchembl": 4.77,
+    "vina": -6.38,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL209667",
+    "pchembl": 4.82,
+    "vina": -7.03,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL258787",
+    "pchembl": 4.82,
+    "vina": -5.77,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL212504",
+    "pchembl": 4.89,
+    "vina": -5.68,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL380403",
+    "pchembl": 4.92,
+    "vina": -6.1,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL227075",
+    "pchembl": 4.97,
+    "vina": -6.94,
+    "measurements": 5
+   },
+   {
+    "id": "CHEMBL187460",
+    "pchembl": 5.03,
+    "vina": -7.35,
+    "measurements": 4
+   },
+   {
+    "id": "CHEMBL187579",
+    "pchembl": 5.14,
+    "vina": -6.18,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL213581",
+    "pchembl": 5.22,
+    "vina": -6.08,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL187598",
+    "pchembl": 5.32,
+    "vina": -6.65,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2442066",
+    "pchembl": 5.44,
+    "vina": -6.83,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL208732",
+    "pchembl": 5.52,
+    "vina": -7.1,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL1405735",
+    "pchembl": 5.66,
+    "vina": -6.78,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2402685",
+    "pchembl": 5.71,
+    "vina": -6.38,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL2442058",
+    "pchembl": 5.82,
+    "vina": -5.8,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL212454",
+    "pchembl": 6.05,
+    "vina": -6.18,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2435609",
+    "pchembl": 6.17,
+    "vina": -8.4,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL222735",
+    "pchembl": 6.47,
+    "vina": -5.93,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2435611",
+    "pchembl": 6.8,
+    "vina": -7.4,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL225515",
+    "pchembl": 7.19,
+    "vina": -5.97,
+    "measurements": 2
+   },
+   {
+    "id": "CHEMBL4796938",
+    "pchembl": 7.28,
+    "vina": -6.7,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL4764751",
+    "pchembl": 7.4,
+    "vina": -6.58,
+    "measurements": 1
+   },
+   {
+    "id": "CHEMBL2435614",
+    "pchembl": 8.2,
+    "vina": -7.87,
+    "measurements": 1
+   }
+  ],
+  "range": [
+   4.0,
+   8.2
+  ]
+ }
+}

@@ -32,7 +32,7 @@ const receptor = (key: string) =>
 
 describe("measured docking reliability", () => {
   it("records a correlation, a sample size and a p-value for each measured receptor", () => {
-    for (const key of ["cox2", "egfr", "ache", "maob"]) {
+    for (const key of ["cox2", "egfr", "ache", "maob", "sars_cov2_mpro"]) {
       const accuracy = receptor(key).ranking_accuracy;
       expect(accuracy).toBeDefined();
       expect(typeof accuracy.spearman_rho).toBe("number");
@@ -50,6 +50,7 @@ describe("measured docking reliability", () => {
     expect(receptor("egfr").ranking_accuracy.spearman_rho).toBeCloseTo(-0.253, 3);
     expect(receptor("cox2").ranking_accuracy.spearman_rho).toBeCloseTo(0.303, 3);
     expect(receptor("ache").ranking_accuracy.spearman_rho).toBeCloseTo(0.327, 3);
+    expect(receptor("sars_cov2_mpro").ranking_accuracy.spearman_rho).toBeCloseTo(0.365, 3);
   });
 
   it("warns plainly on the target that ranks backwards", () => {
@@ -72,9 +73,9 @@ describe("measured docking reliability", () => {
   });
 
   it("shows an unmeasured receptor as unmeasured, not as reassurance", () => {
-    // Mpro has no figure yet. "Not measured" and "measured and poor" are
-    // different claims and must not render alike.
-    expect(receptor("sars_cov2_mpro").ranking_accuracy).toBeUndefined();
+    // All five bundled receptors are measured now, so this guards the path a
+    // user-added or newly bundled receptor takes: "not measured" and
+    // "measured and poor" are different claims and must not render alike.
     const view = readFileSync(
       resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", "ProjectResult.tsx"),
       "utf8",
@@ -82,5 +83,16 @@ describe("measured docking reliability", () => {
     expect(view).toMatch(/has not been measured/);
     expect(view).toMatch(/That is not the same as a good result/);
     expect(view).toMatch(/Ranking measured backwards for this target/);
+  });
+
+  it("records that a prediction of mine was refuted", () => {
+    // I expected Mpro to rank badly because its potent inhibitors are covalent
+    // and Vina models no covalent bond. It came third of five. The reason is
+    // the set rather than the method, and the note says so instead of keeping
+    // a tidy explanation that the data contradicts.
+    const note = receptor("sars_cov2_mpro").ranking_accuracy.note;
+    expect(note).toMatch(/prediction\s+was wrong|that prediction was wrong/);
+    expect(note).toMatch(/pChEMBL 8\.5/);
+    expect(note).toMatch(/says nothing about how the method would rank a covalent inhibitor/);
   });
 });

@@ -1,28 +1,36 @@
 {
-  "key": "sars_cov2_mpro",
-  "uniprot": "P0DTD1",
-  "pdb": "6LU7",
-  "label": "SARS-CoV-2 main protease (Mpro / 3CLpro)",
-  "description": "The viral protease SARS-CoV-2 needs to replicate. Target of Paxlovid (nirmatrelvir) and most other COVID-19 direct-acting antivirals.",
-  "disease_hints": [
-    "covid",
-    "coronavirus",
-    "sars",
-    "antiviral",
-    "viral",
-    "protease"
-  ],
-  "box_center": [
-    -10.46,
-    4.1,
-    73.01
-  ],
-  "box_size": [
-    22,
-    22,
-    22
-  ],
-  "reference_ligand": "N3 inhibitor",
-  "reference_ligand_smiles": "CC(C)CC(NC(=O)C(CC1CCNC1=O)NC(=O)OCc1ccccc1)C(=O)NC(Cc1ccc(O)cc1)C(=O)NC(CCCCN)C(=O)C=O",
-  "license_note": "Receptor derived from PDB entry 6LU7 (public domain)."
+ "key": "sars_cov2_mpro",
+ "uniprot": "P0DTD1",
+ "pdb": "6LU7",
+ "label": "SARS-CoV-2 main protease (Mpro / 3CLpro)",
+ "description": "The viral protease SARS-CoV-2 needs to replicate. Target of Paxlovid (nirmatrelvir) and most other COVID-19 direct-acting antivirals.",
+ "disease_hints": [
+  "covid",
+  "coronavirus",
+  "sars",
+  "antiviral",
+  "viral",
+  "protease"
+ ],
+ "box_center": [
+  -10.46,
+  4.1,
+  73.01
+ ],
+ "box_size": [
+  22,
+  22,
+  22
+ ],
+ "reference_ligand": "N3 inhibitor",
+ "reference_ligand_smiles": "CC(C)CC(NC(=O)C(CC1CCNC1=O)NC(=O)OCc1ccccc1)C(=O)NC(Cc1ccc(O)cc1)C(=O)NC(CCCCN)C(=O)C=O",
+ "license_note": "Receptor derived from PDB entry 6LU7 (public domain).",
+ "ranking_accuracy": {
+  "spearman_rho": 0.365,
+  "p_value": 0.048,
+  "ligands": 30,
+  "note": "Weakly positive and marginally significant. I expected this target to rank badly, because the potent Mpro inhibitors are covalent and Vina models no covalent bond, and that prediction was wrong: it came third of five. The explanation is the set rather than the method. None of these 199 molecules reaches pChEMBL 8.5, so the covalent drugs are absent and this measures ranking among weaker, largely non-covalent compounds. It says nothing about how the method would rank a covalent inhibitor.",
+  "measured_against": "ChEMBL binding assays (IC50/Ki), one median value per molecule, stratified across the full potency range",
+  "method": "AutoDock Vina, exhaustiveness 8, Spearman rank correlation of -affinity against pChEMBL"
+ }
 }

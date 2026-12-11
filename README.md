@@ -248,18 +248,31 @@ from day one** — it works without Forge and is free for any use.
   | receptor | Spearman rho | p | molecules | what it means |
   |---|---|---|---|---|
   | MAO-B | **+0.662** | 0.0003 | 25 | ranks reliably |
+  | Mpro | +0.365 | 0.048 | 30 | weak, marginally significant |
   | AChE | +0.327 | 0.14 | 22 | weak, not significant |
   | COX-2 | +0.303 | 0.10 | 30 | weak, not significant |
   | EGFR | **−0.253** | 0.18 | 30 | **ranks backwards — do not use** |
+  | *pooled* | *+0.273* | *0.001* | *137* | *significant, but see below* |
 
-  The spread is the point, and the structures explain it. MAO-B is a small,
-  enclosed, largely rigid hydrophobic cavity, which is what this method handles
-  best. EGFR ships as 1M17, a single active conformation, while much of the
-  measured inhibitor set is type-II or covalent, so the pose the box can find is
-  not the pose those molecules adopt. Forge now shows the measured figure
-  beside every docking result, and says "not measured" where there is no figure
-  rather than letting silence read as a good result. Real drug discovery still
-  takes a wet lab, not a laptop.
+  **The spread is the point, not the pooled figure.** Use the per-target number:
+  MAO-B gives a shortlist worth acting on and EGFR gives a misleading one, and
+  an average over both describes neither. The pooled value is also the least
+  trustworthy of them, because Vina's scores rise with molecular size and the
+  five targets have different size distributions, so pooling can manufacture
+  correlation that no single target shows.
+
+  The structures explain most of it. MAO-B is a small, enclosed, largely rigid
+  hydrophobic cavity — what this method handles best. EGFR ships as 1M17, one
+  active conformation, while much of its measured inhibitor set is type-II or
+  covalent, so the pose this box can find is not the pose those molecules adopt.
+  Mpro refuted a prediction worth recording: it should have ranked badly, since
+  its potent inhibitors are covalent and Vina models no covalent bond, and it
+  came third of five instead. The reason is the set, not the method — no
+  molecule in it reaches pChEMBL 8.5, so the covalent drugs are simply absent.
+
+  Forge shows the measured figure beside every docking result, and says "not
+  measured" where there is none rather than letting silence read as a good
+  result. Real drug discovery still takes a wet lab, not a laptop.
 - **Circuit solver is DC only.** AC and switching behaviour need a transient
   simulator (ngspice integration is on the roadmap).
 - **Engineering formulas are textbook closed-form.** Not FEA; not CFD.
