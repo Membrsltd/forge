@@ -94,3 +94,93 @@ describe("numerical tests", () => {
     expect(result.requirements[0].passRate).toBeLessThan(70);
   });
 });
+
+/**
+ * A real run reported "most sensitive to X" for a target where a second input
+ * was within 0.01 of X, which reads as one decisive cause when there were two.
+ * Separately, the same idea run twice attributed its failure to two different
+ * causes, because the AI writes a fresh model each time and the variable sets
+ * differed. The sampling is tight; the model is what moves. These lock the part
+ * Forge controls: that a near-tie is reported as a near-tie.
+ */
+describe("sensitivity attribution", () => {
+  // Two inputs of equal spread feed the output with equal weight, so neither
+  // can honestly be called the single driver.
+  const tied = {
+    title: "Two equal causes",
+    inputs: [
+      { name: "a", label: "First cause", low: 0, likely: 50, high: 100 },
+      { name: "b", label: "Second cause", low: 0, likely: 50, high: 100 },
+    ],
+    outputs: [{ name: "total", label: "Sum", formula: "a + b" }],
+    requirements: [{ label: "Under 150", output: "total", op: "<=", target: 150 }],
+  };
+
+  it("ranks every meaningful driver, not only the leader", () => {
+    const result = runSimulation(normaliseModel(tied), { trials: 4000, seed: 7 });
+    const drivers = result.requirements[0].drivers;
+    expect(drivers).toBeDefined();
+    expect(drivers!.length).toBe(2);
+    expect(drivers!.map((d) => d.label).sort()).toEqual(["First cause", "Second cause"]);
+  });
+
+  it("orders drivers strongest first", () => {
+    const result = runSimulation(normaliseModel(tied), { trials: 4000, seed: 11 });
+    const drivers = result.requirements[0].drivers!;
+    for (let at = 1; at < drivers.length; at += 1) {
+      expect(drivers[at - 1].influence).toBeGreaterThanOrEqual(drivers[at].influence);
+    }
+  });
+
+  it("exposes a genuine tie as a tie rather than a winner", () => {
+    const result = runSimulation(normaliseModel(tied), { trials: 8000, seed: 3 });
+    const drivers = result.requirements[0].drivers!;
+    // Equal contributions must not separate by much. The UI treats a gap under
+    // 0.1 as joint causes, so this is the case that must stay inside it.
+    expect(Math.abs(drivers[0].influence - drivers[1].influence)).toBeLessThan(0.1);
+  });
+
+  it("still names a dominant driver when one genuinely dominates", () => {
+    const lopsided = {
+      title: "One real cause",
+      inputs: [
+        { name: "big", label: "Dominant cause", low: 0, likely: 500, high: 1000 },
+        { name: "small", label: "Minor cause", low: 0, likely: 1, high: 2 },
+      ],
+      outputs: [{ name: "total", label: "Sum", formula: "big + small" }],
+      requirements: [{ label: "Under 900", output: "total", op: "<=", target: 900 }],
+    };
+    const result = runSimulation(normaliseModel(lopsided), { trials: 4000, seed: 5 });
+    const drivers = result.requirements[0].drivers!;
+    expect(drivers[0].label).toBe("Dominant cause");
+    // Wide enough that the UI will not call it a joint cause.
+    expect(drivers[0].influence - (drivers[1]?.influence ?? 0)).toBeGreaterThan(0.1);
+  });
+
+  it("keeps mainDriver agreeing with the top of the ranking", () => {
+    // mainDriver is still read by existing callers, so the two must not drift.
+    const result = runSimulation(normaliseModel(battery), { trials: 4000, seed: 9 });
+    for (const requirement of result.requirements) {
+      if (!requirement.drivers?.length) continue;
+      expect(requirement.mainDriver?.label).toBe(requirement.drivers[0].label);
+      expect(requirement.mainDriver?.influence).toBe(requirement.drivers[0].influence);
+    }
+  });
+
+  it("leaves out inputs with no real influence", () => {
+    const withNoise = {
+      title: "One cause and one irrelevance",
+      inputs: [
+        { name: "real", label: "Real cause", low: 0, likely: 50, high: 100 },
+        { name: "unused", label: "Unconnected input", low: 0, likely: 50, high: 100 },
+      ],
+      outputs: [{ name: "total", label: "Output", formula: "real * 2" }],
+      requirements: [{ label: "Under 150", output: "total", op: "<=", target: 150 }],
+    };
+    const result = runSimulation(normaliseModel(withNoise), { trials: 6000, seed: 13 });
+    const labels = result.requirements[0].drivers!.map((d) => d.label);
+    // An input the formula never reads should not be offered as a cause.
+    expect(labels).toContain("Real cause");
+    expect(labels).not.toContain("Unconnected input");
+  });
+});

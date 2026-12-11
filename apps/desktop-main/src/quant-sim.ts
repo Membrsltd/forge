@@ -51,6 +51,18 @@ export type SimRequirementResult = {
   p95: number;
   /** The uncertain quantity whose variation matters most for this target. */
   mainDriver?: { label: string; influence: number };
+  /**
+   * The most influential quantities in order, strongest first, so a near-tie is
+   * visible instead of looking like one decisive cause. Reporting only the
+   * winner made two inputs at 0.71 and 0.70 indistinguishable from one at 0.71
+   * and the rest at nothing.
+   *
+   * These are absolute Pearson correlations against the output across all
+   * trials. At the usual trial count the estimate itself is tight, so a gap
+   * here is real; what varies between runs is the variable set, because the
+   * model is written fresh by the language model each time.
+   */
+  drivers?: { label: string; influence: number }[];
 };
 
 export type SimResult = {
@@ -344,19 +356,24 @@ export const runSimulation = (model: SimModel, options?: { trials?: number; seed
     const inputIndex = model.inputs.findIndex((input) => input.name === requirement.output);
     const column = outputIndex >= 0 ? outputColumns[outputIndex] : inputColumns[inputIndex];
     const finite = Float64Array.from(column).filter((value) => Number.isFinite(value)).sort();
-    let mainDriver: SimRequirementResult["mainDriver"];
-    model.inputs.forEach((input, at) => {
-      const influence = Math.abs(correlation(inputColumns[at], column));
-      if (Number.isFinite(influence) && influence > (mainDriver?.influence ?? 0.05)) {
-        mainDriver = { label: input.label, influence: Math.round(influence * 100) / 100 };
-      }
-    });
+    // Rank every input rather than keeping only the leader, so the report can
+    // show a near-tie as a near-tie.
+    const ranked = model.inputs
+      .map((input, at) => ({
+        label: input.label,
+        influence: Math.round(Math.abs(correlation(inputColumns[at], column)) * 100) / 100,
+      }))
+      .filter((entry) => Number.isFinite(entry.influence) && entry.influence > 0.05)
+      .sort((left, right) => right.influence - left.influence);
+    const drivers = ranked.slice(0, 3);
+    const mainDriver: SimRequirementResult["mainDriver"] = ranked[0];
     const round = (value: number) => (Number.isFinite(value) ? Number(value.toPrecision(4)) : NaN);
     return {
       label: requirement.label,
       output: requirement.output,
       op: requirement.op,
       target: requirement.target,
+      drivers,
       unit: outputIndex >= 0 ? model.outputs[outputIndex].unit : model.inputs[inputIndex]?.unit,
       passRate: Math.round((passes[index] / trials) * 1000) / 10,
       p5: round(finite.length ? percentile(finite, 0.05) : NaN),

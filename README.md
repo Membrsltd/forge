@@ -47,6 +47,27 @@ circuit solve voltages, real Monte-Carlo market medians, real safety factors.
 
 ![Example: migraine drug — 12 COX-2 candidates ranked by real docking](docs/screenshots/explorer-migraine.png)
 
+> **What to trust in a numerical test, and what not to.** The Monte Carlo runs
+> 20,000 trials over a model the AI writes for your specific idea: it chooses
+> the uncertain variables, their plausible ranges and the formulas connecting
+> them, and Forge then samples that model and reports pass rates, percentiles
+> and a sensitivity ranking.
+>
+> The sampling is deterministic arithmetic, and at 20,000 trials the numbers it
+> produces are statistically tight. **The model is not fixed, though.** Run the
+> same idea twice and the AI may pick a different set of variables, so the
+> pass rates move and the "most sensitive to" attribution can name a different
+> cause. Measured on one idea run twice: both runs returned the same verdict
+> and the same requirement failing (0% of trials met all targets, cost
+> comfortably met), but one attributed the failure mainly to reuse degradation
+> and the other mainly to the perceptual limit — two real and related causes,
+> ranked differently because the two models were not the same model.
+>
+> So read the pass rates and which requirement fails as the finding, and the
+> sensitivity ranking as a strong hint rather than a settled decomposition.
+> Where two causes are within 0.1 of each other Forge now says so instead of
+> naming a single winner.
+
 ---
 
 ## Try it in 60 seconds

@@ -211,6 +211,7 @@ export const ProjectResult = ({
           median: number;
           p95: number;
           mainDriver?: { label: string };
+          drivers?: { label: string; influence: number }[];
         }[];
         inputs: { name: string; label: string; unit?: string; low: number; likely: number; high: number; basis?: string }[];
         outputs: { name: string; label: string; unit?: string; formula: string }[];
@@ -435,6 +436,13 @@ export const ProjectResult = ({
                       {item.unit ? ` ${item.unit}` : ""}. Typical result {formatNumber(item.median)}
                       {item.unit ? ` ${item.unit}` : ""}, usually between {formatNumber(item.p5)} and {formatNumber(item.p95)}.
                       {item.mainDriver ? ` Most sensitive to: ${item.mainDriver.label.toLowerCase()}.` : ""}
+                      {/* A second cause within 0.1 of the leader is close
+                          enough that calling the leader "the" driver would
+                          overstate it, so say both. */}
+                      {item.drivers && item.drivers.length > 1
+                        && item.drivers[0].influence - item.drivers[1].influence < 0.1
+                        ? ` Almost as sensitive to ${item.drivers[1].label.toLowerCase()}, so treat these two as joint causes.`
+                        : ""}
                     </p>
                   </li>
                 );

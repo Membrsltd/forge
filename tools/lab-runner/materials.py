@@ -1,9 +1,10 @@
 """Real materials data.
 
 Two-tier lookup:
-  1. A curated local table of ~80 common engineering materials (metals, polymers,
-     composites, ceramics, semiconductors, concrete, wood) with the properties
-     every real inventor actually needs: density, Young's modulus, yield /
+  1. A curated local table of common materials (metals, polymers, composites,
+     ceramics, semiconductors, concrete, wood, and the porous laboratory
+     substrates that reagent strips and sensors are built from) with the
+     properties every real inventor actually needs: density, Young's modulus, yield /
      tensile strength, thermal conductivity, specific heat, melting point,
      bandgap, Poisson's ratio, source. Zero API latency, zero dependencies.
 
@@ -62,7 +63,7 @@ MATERIALS = {
     "glass_soda_lime":  {"aliases": ["glass", "soda-lime glass", "window glass"], "density": 2520, "E": 72e9, "sigma_y": 0, "sigma_u": 50e6, "k": 1.0, "cp": 840, "Tm": 1700, "nu": 0.22, "bandgap": 4.0, "category": "ceramic", "source": "ASTM C1036"},
     # ------ semiconductors
     "silicon":          {"aliases": ["si", "silicon"], "density": 2329, "E": 130e9, "sigma_y": 0, "sigma_u": 7000e6, "k": 149, "cp": 700, "Tm": 1687, "nu": 0.28, "bandgap": 1.12, "category": "semiconductor", "source": "CRC Handbook"},
-    "silicon_dioxide":  {"aliases": ["sio2", "quartz", "fused silica"], "density": 2650, "E": 72e9, "sigma_y": 0, "sigma_u": 48e6, "k": 1.4, "cp": 740, "Tm": 1996, "nu": 0.17, "bandgap": 8.9, "category": "semiconductor", "source": "Heraeus Suprasil"},
+    "silicon_dioxide":  {"aliases": ["sio2", "quartz", "fused silica", "silica", "silicon dioxide"], "density": 2650, "E": 72e9, "sigma_y": 0, "sigma_u": 48e6, "k": 1.4, "cp": 740, "Tm": 1996, "nu": 0.17, "bandgap": 8.9, "category": "semiconductor", "source": "Heraeus Suprasil"},
     "gallium_arsenide": {"aliases": ["gaas"], "density": 5317, "E": 85e9, "sigma_y": 0, "sigma_u": 0, "k": 55, "cp": 326, "Tm": 1511, "nu": 0.31, "bandgap": 1.43, "category": "semiconductor", "source": "Ioffe Institute database"},
     "germanium":        {"aliases": ["ge", "germanium"], "density": 5323, "E": 103e9, "sigma_y": 0, "sigma_u": 0, "k": 60, "cp": 320, "Tm": 1211, "nu": 0.26, "bandgap": 0.66, "category": "semiconductor", "source": "Ioffe Institute database"},
     "gallium_nitride":  {"aliases": ["gan"], "density": 6150, "E": 181e9, "sigma_y": 0, "sigma_u": 0, "k": 130, "cp": 490, "Tm": 2773, "nu": 0.25, "bandgap": 3.4, "category": "semiconductor", "source": "Ioffe + NIST"},
@@ -75,6 +76,29 @@ MATERIALS = {
     "oak":              {"aliases": ["oak", "hardwood"], "density": 750, "E": 12e9, "sigma_y": 0, "sigma_u": 100e6, "k": 0.16, "cp": 1700, "Tm": 0, "nu": 0.37, "bandgap": 0, "category": "biological", "source": "Wood Handbook USDA"},
     "bamboo":           {"aliases": ["bamboo"], "density": 700, "E": 20e9, "sigma_y": 0, "sigma_u": 160e6, "k": 0.14, "cp": 1700, "Tm": 0, "nu": 0.3, "bandgap": 0, "category": "biological", "source": "Wood Handbook"},
     # ------ air / water (for engineering context)
+    # ------ commodity polymers
+    # These three are among the most-used plastics in the world and were absent,
+    # so any idea involving a moulded part, a bottle or a pipe fell through to
+    # the Wikidata fallback.
+    "polypropylene":    {"aliases": ["pp", "polypropylene", "polypropene"], "density": 905, "E": 1.5e9, "sigma_y": 35e6, "sigma_u": 35e6, "k": 0.17, "cp": 1920, "Tm": 433, "nu": 0.42, "bandgap": 0, "category": "polymer", "source": "CRC Handbook / LyondellBasell Moplen homopolymer"},
+    "hdpe":             {"aliases": ["hdpe", "high density polyethylene", "polyethylene"], "density": 960, "E": 1.0e9, "sigma_y": 26e6, "sigma_u": 30e6, "k": 0.48, "cp": 1900, "Tm": 403, "nu": 0.42, "bandgap": 0, "category": "polymer", "source": "CRC Handbook / Dow HDPE"},
+    "ldpe":             {"aliases": ["ldpe", "low density polyethylene"], "density": 920, "E": 0.25e9, "sigma_y": 10e6, "sigma_u": 12e6, "k": 0.33, "cp": 2300, "Tm": 383, "nu": 0.45, "bandgap": 0, "category": "polymer", "source": "CRC Handbook"},
+    "pvc_rigid":        {"aliases": ["pvc", "upvc", "rigid pvc", "polyvinyl chloride"], "density": 1400, "E": 3.0e9, "sigma_y": 45e6, "sigma_u": 52e6, "k": 0.17, "cp": 900, "Tm": 0, "nu": 0.38, "bandgap": 0, "category": "polymer", "source": "CRC Handbook; decomposes rather than melting"},
+    "pet_film":         {"aliases": ["pet", "pet film", "mylar", "polyester film", "biaxially oriented pet", "bopet", "polyethylene terephthalate"], "density": 1390, "E": 4.0e9, "sigma_y": 100e6, "sigma_u": 230e6, "k": 0.2, "cp": 1100, "Tm": 528, "nu": 0.4, "bandgap": 0, "category": "polymer", "source": "DuPont Teijin Mylar A datasheet (biaxially oriented)"},
+    "pva":              {"aliases": ["pva", "polyvinyl alcohol", "poly(vinyl alcohol)"], "density": 1250, "E": 2.5e9, "sigma_y": 40e6, "sigma_u": 55e6, "k": 0.2, "cp": 1550, "Tm": 503, "nu": 0.4, "bandgap": 0, "category": "polymer", "source": "Kuraray Poval; fully hydrolysed grade"},
+
+    # ------ laboratory and diagnostic substrates
+    # Added because the chemistry domain routes sensor, reagent and test-strip
+    # ideas here, and every one of them is built from porous media the
+    # engineering table had no entry for. Bulk (not skeletal) density is given,
+    # because that is what a strip actually weighs and costs. Where a property
+    # is meaningless for a porous mat or a loose powder it is 0, following this
+    # table's convention for not-applicable rather than guessing a number.
+    "cellulose_filter_paper": {"aliases": ["filter paper", "cellulose filter paper", "chromatography paper", "whatman paper", "cellulose paper"], "density": 480, "E": 2.0e9, "sigma_y": 0, "sigma_u": 25e6, "k": 0.05, "cp": 1340, "Tm": 0, "nu": 0.2, "bandgap": 0, "category": "lab_substrate", "source": "Whatman Grade 1 (87 g/m2, 180 um); chars rather than melting"},
+    "nitrocellulose_membrane": {"aliases": ["nitrocellulose", "nitrocellulose membrane", "lateral flow membrane", "nc membrane"], "density": 420, "E": 1.0e9, "sigma_y": 0, "sigma_u": 8e6, "k": 0.06, "cp": 1400, "Tm": 0, "nu": 0.25, "bandgap": 0, "category": "lab_substrate", "source": "Cytiva/Sartorius lateral-flow membrane, ~135 um, 70-80% porosity; deflagrates near 433 K"},
+    "glass_microfibre_filter": {"aliases": ["glass fibre filter", "glass fiber filter", "conjugate pad", "glass microfibre", "borosilicate microfibre"], "density": 250, "E": 0, "sigma_y": 0, "sigma_u": 1e6, "k": 0.04, "cp": 800, "Tm": 1100, "nu": 0.2, "bandgap": 0, "category": "lab_substrate", "source": "Whatman GF/B borosilicate microfibre; binder-free"},
+    "silica_gel":       {"aliases": ["silica gel", "chromatography silica", "desiccant", "silica beads"], "density": 750, "E": 0, "sigma_y": 0, "sigma_u": 0, "k": 0.15, "cp": 920, "Tm": 0, "nu": 0, "bandgap": 0, "category": "lab_substrate", "source": "Grace Davisil; bulk density of the granular form, skeletal SiO2 is 2200"},
+    "agarose_hydrogel": {"aliases": ["agarose", "agarose gel", "hydrogel", "agar"], "density": 1020, "E": 0.0001e9, "sigma_y": 0, "sigma_u": 0.05e6, "k": 0.6, "cp": 4100, "Tm": 358, "nu": 0.49, "bandgap": 0, "category": "lab_substrate", "source": "1-2% w/v gel; modulus is order-100 kPa and concentration-dependent, Tm is the gel-melt point"},
     "water":            {"aliases": ["h2o", "water"], "density": 1000, "E": 2.2e9, "sigma_y": 0, "sigma_u": 0, "k": 0.6, "cp": 4186, "Tm": 273, "nu": 0.5, "bandgap": 0, "category": "fluid", "source": "NIST"},
     "air":              {"aliases": ["air"], "density": 1.225, "E": 0, "sigma_y": 0, "sigma_u": 0, "k": 0.024, "cp": 1005, "Tm": 0, "nu": 0, "bandgap": 0, "category": "fluid", "source": "ISA sea level"},
 }
