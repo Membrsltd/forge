@@ -22,6 +22,10 @@ status=0
 EXCLUDES=(
   ":!apps/desktop-main/src/__tests__"
   ":!docs/LAUNCH-CHECKLIST.md"
+  # Describes past states, including placeholders that have since been removed.
+  # A changelog quoting "https://YOUR_PERSONAL_CHECKOUT_URL" while explaining
+  # that those links were taken out is history, not configuration.
+  ":!CHANGELOG.md"
   ":!docs/MONETIZATION.md"
   ":!scripts/check-placeholders.sh"
 )

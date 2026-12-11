@@ -21,19 +21,27 @@ file and line. It excludes the test fixtures under
 purpose: those tests assert the app treats a template value as unconfigured
 rather than as a real setting, so emptying them would remove the check.
 
-| Placeholder | Replace with | Found in |
-| --- | --- | --- |
-| `YOUR_PERSONAL_CHECKOUT_URL`, `YOUR_PRO_CHECKOUT_URL` | Polar checkout links. The landing page's two "Buy" buttons are currently inert spans reading "Not yet on sale"; each carries an HTML comment with the anchor to restore. They are deliberately not links to a placeholder host, because such a link renders as a working button and fails at the click | `README.md`, `site/index.html` |
-| `PURCHASE_URL` (empty string) | Your pricing page or storefront URL. While empty the "buy a licence" button stays hidden, which is a safe default | `apps/desktop-main/src/licensing/constants.ts` |
-| Commented lines | Your sponsor handles, if any | `.github/FUNDING.yml` |
+No placeholder strings remain in the repository, so `check:placeholders`
+currently exits zero. What is left is not a find-and-replace but work that
+needs an account or a decision:
 
-- [ ] `npm run check:placeholders` exits zero.
-- [ ] A privacy notice and terms of sale written and reviewed, ideally by a
+| What | Where | Note |
+| --- | --- | --- |
+| A checkout URL per tier | `site/index.html` | The Personal and Pro buttons are inert spans reading "Not yet on sale". A comment beside each holds the anchor to restore. They are deliberately not links to a placeholder host: such a link renders as a working button and fails at the click |
+| `PURCHASE_URL` | `apps/desktop-main/src/licensing/constants.ts` | An empty string, which hides the in-app "buy a licence" button. Point it at a pricing page or storefront when one exists. Compiled into the app, so set it before tagging |
+| A sponsor handle, if you want one | `.github/FUNDING.yml` | Entirely commented out, so no button shows. That is the intended state |
+
+### Before taking payment
+
+Open-sourcing the code needs none of this; selling the app does.
+
+- [ ] A checkout flow that issues a licence key (see `docs/MONETIZATION.md`).
+- [ ] `PURCHASE_URL` set, and the two landing-page buttons restored to anchors.
+- [ ] A privacy notice and terms of sale, written and reviewed, ideally by a
       solicitor. The repository carries neither: earlier drafts were removed
       rather than published half-finished, and are in git history if you want a
-      starting point (`git log --diff-filter=D -- docs/PRIVACY.md`). Required
-      before taking payment, not before open-sourcing the code.
-      and the "TEMPLATE" banners removed only after that review.
+      starting point (`git log --diff-filter=D -- docs/PRIVACY.md`).
+- [ ] `npm run check:placeholders` still exits zero afterwards.
 - [ ] `CHANGELOG.md` 0.3.0 section dated on release.
 - [ ] A GitHub repository actually exists at `rbhavsar101/forge`. Until it does,
       the update checker finds nothing and `electron-builder` cannot publish;

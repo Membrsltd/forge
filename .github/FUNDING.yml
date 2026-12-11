@@ -1,9 +1,15 @@
-# Sponsor button configuration. Everything is commented out, so no button
-# is shown. OWNER: uncomment and fill in only the lines you use.
-# Forge is sold as a product; a sponsor button is optional.
+# Sponsor button configuration.
+#
+# Everything here is commented out, so GitHub shows no sponsor button. That is
+# the intended state: Forge is sold as a product, and a sponsor button is
+# optional.
+#
+# To add one, uncomment a line below, or add a platform from GitHub's list:
+# https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository
 #
 # github: [rbhavsar101]
-# polar: YOUR_POLAR_ORGANISATION
-# ko_fi: YOUR_KOFI_NAME
-# buy_me_a_coffee: YOUR_BMC_NAME
 # custom: ["https://rbhavsar101.github.io/forge/#pricing"]
+#
+# Placeholder lines for platforms that may never be used were removed rather
+# than left here: a commented YOUR_SERVICE_NAME is not configuration, and it
+# made the repository look half-finished to anyone reading it.
