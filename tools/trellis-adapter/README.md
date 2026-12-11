@@ -1,6 +1,6 @@
 # Trellis Adapter
 
-Local HTTP adapter that turns a concept image into a 3D mesh so FeasibilityAI
+Local HTTP adapter that turns a concept image into a 3D mesh so Forge
 can call Trellis 2 without embedding the model inside Electron.
 
 ## Quick start
@@ -46,7 +46,7 @@ python server.py
 ```
 
 If `TRELLIS_CMD` is not provided, the adapter returns a small mock mesh to keep
-the FeasibilityAI flow functional.
+the Forge flow functional.
 
 ### Using the bundled `trellis_cli.py`
 
@@ -56,9 +56,9 @@ the FeasibilityAI flow functional.
 Example:
 
 ```bash
-export TRELLIS_REPO=/home/rahul/TRELLIS.2
-export TRELLIS_CMD="python /home/rahul/FeasibilityAI/tools/trellis-adapter/trellis_cli.py --input {input} --output {output} --mode {mode} --model {model} --prompt \"{prompt}\""
-python /home/rahul/FeasibilityAI/tools/trellis-adapter/server.py
+export TRELLIS_REPO="$HOME/TRELLIS.2"   # wherever your TRELLIS checkout is
+export TRELLIS_CMD="python3 tools/trellis-adapter/trellis_cli.py --input {input} --output {output} --mode {mode} --model {model} --prompt \"{prompt}\""
+python3 tools/trellis-adapter/server.py
 ```
 
 ### WSL + GPU note
@@ -68,9 +68,9 @@ libraries are visible before launching the adapter:
 
 ```bash
 export LD_LIBRARY_PATH=/usr/lib/wsl/lib:$LD_LIBRARY_PATH
-export TRELLIS_REPO=/home/rahul/TRELLIS.2
-export TRELLIS_CMD="/home/rahul/miniconda3/envs/trellis2/bin/python /home/rahul/FeasibilityAI/tools/trellis-adapter/trellis_cli.py --input {input} --output {output} --mode {mode} --model {model} --prompt \"{prompt}\""
-python /home/rahul/FeasibilityAI/tools/trellis-adapter/server.py
+export TRELLIS_REPO="$HOME/TRELLIS.2"   # wherever your TRELLIS checkout is
+export TRELLIS_CMD="$CONDA_PREFIX/bin/python tools/trellis-adapter/trellis_cli.py --input {input} --output {output} --mode {mode} --model {model} --prompt \"{prompt}\""
+python3 tools/trellis-adapter/server.py
 ```
 
 If the app still renders a simple box, the adapter is falling back to mock mode

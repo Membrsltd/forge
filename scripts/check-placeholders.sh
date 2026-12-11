@@ -8,8 +8,6 @@
 #
 #   - a checkout link pointing at a placeholder host, which renders as a working
 #     "Buy" button and fails at the click
-#   - legal text in PRIVACY.md or TERMS.md still carrying bracketed fields, which
-#     is a published policy that names no one and binds no one
 #
 # Run it before tagging a release or publishing site/. Deliberate sentinels are
 # excluded by path below, not by pattern, so a real placeholder cannot hide
@@ -41,7 +39,9 @@ report() {
 
 report "Checkout and storefront links" 'YOUR_(PERSONAL|PRO)_CHECKOUT_URL|YOUR_POLAR_ORGANISATION|YOUR_KOFI_NAME|YOUR_BMC_NAME'
 report "Repository or account names"   'YOUR_GITHUB_USERNAME'
-report "Legal details"                 '\[LEGAL NAME|\[BUSINESS ADDRESS|\[EFFECTIVE DATE|\[MERCHANT OF RECORD|\[GOVERNING LAW'
+# The legal documents were removed rather than shipped with unfilled fields, so
+# there is nothing to check here. If you add a privacy notice or terms, add a
+# report line for whatever placeholders they carry while drafting.
 
 # A live anchor to a placeholder host is worse than an unset one, because it
 # looks like it works. The landing page should carry no such link at all.

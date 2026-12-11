@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Vendor-side licence tooling for FeasibilityAI. Plain Node, no dependencies.
+// Vendor-side licence tooling for Forge. Plain Node, no dependencies.
 //
 //   node scripts/license.mjs keygen
 //   node scripts/license.mjs pubkey

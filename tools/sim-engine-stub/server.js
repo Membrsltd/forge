@@ -59,7 +59,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && (req.url === "/health" || req.url === "/status")) {
     return respondJson(res, 200, {
       ok: true,
-      name: "FeasibilityAI Simulation Stub",
+      name: "Forge Simulation Stub",
       version: "0.1.0",
       time: new Date().toISOString(),
     });

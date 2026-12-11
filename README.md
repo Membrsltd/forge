@@ -151,7 +151,7 @@ into the app. Keys never phone home; your usage data never leaves your machine.
 
 Short named terms only, never the full idea. Everything else stays local.
 
-See [docs/PRIVACY.md](docs/PRIVACY.md) for the per-service table. Highlights:
+Per service:
 compound names → PubChem/ChEMBL/openFDA; disease name → Open Targets; a research
 phrase → CrossRef/arXiv/EuropePMC; `GBR` + `SP.POP.TOTL` → World Bank; a
 company term → SEC EDGAR / GitHub Search. **The full idea text, your compound
@@ -164,7 +164,9 @@ behalf, not ours.
 
 ## Build from source
 
-Requirements: Node 20+ for development, Python 3.10+ for the lab runner.
+Requirements: Node 22.12+ for development, Python 3.10+ for the lab runner.
+(Node 20 cannot install the dependencies: electron's installer `require()`s an
+ESM module, and `require(ESM)` needs 22.12. `package.json` enforces this.)
 
 ```sh
 git clone https://github.com/rbhavsar101/forge.git

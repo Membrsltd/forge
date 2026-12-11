@@ -1,5 +1,6 @@
 {
   "name": "feasibilityai",
+  "productName": "Forge",
   "version": "0.2.0",
   "description": "Forge: an imagination studio for real-world inventions. Tests any idea against reality with real scientific tools - docking, circuit simulation, materials, physics and live research - entirely on your own machine.",
   "license": "SEE LICENSE IN LICENSE",

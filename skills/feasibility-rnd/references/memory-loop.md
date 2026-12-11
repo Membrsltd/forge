@@ -25,4 +25,4 @@ Treat each feasibility study as a reusable, reviewable memory asset. Keep the so
 - Prefer newer, source-backed decisions when they conflict with older notes.
 - Treat generated memories as suggestions until a human reviews them.
 
-This gives FeasibilityAI a portable memory model without requiring TencentDB Agent Memory to be installed. Teams can later map these assets to a compatible memory hub.
+This gives Forge a portable memory model without requiring TencentDB Agent Memory to be installed. Teams can later map these assets to a compatible memory hub.

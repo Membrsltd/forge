@@ -10,6 +10,7 @@ import { disposeCodexAppServer } from "./integrations/codex.js";
 import { registerIpcHandlers } from "./ipc.js";
 import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
+import { migratePreviousUserData } from "./userdata-migration.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -171,6 +172,17 @@ app.on("second-instance", () => {
   if (mainWindowRef.isMinimized()) mainWindowRef.restore();
   mainWindowRef.focus();
 });
+
+// Before anything opens the database or reads the configuration. Setting
+// productName to "Forge" moved the user-data directory, so a build from before
+// the rename has its data under the old name; this carries it across once.
+const userDataMigration = migratePreviousUserData(app.getPath("userData"));
+if (userDataMigration.migrated) {
+  console.log(
+    `Carried user data over from ${userDataMigration.from} ` +
+      `(${userDataMigration.copied.join(", ")}). The old directory was left in place.`
+  );
+}
 
 app.whenReady().then(() => {
   buildMenu();

@@ -11,8 +11,20 @@ years after its release date (see [LICENSE](LICENSE)).
 
 Rebrand from FeasibilityAI → **Forge**. Universal invention simulator with
 autonomous candidate exploration, multi-domain fan-out, and 11 live public
-APIs. Binary name, package ids, and existing FAI1.… offline licence keys
-are unchanged — nobody loses their licence.
+APIs.
+
+The rebrand now reaches the application itself. `productName` becomes `Forge`,
+`appId` becomes `com.forge.app`, and the installer artifacts are named
+`Forge-<version>`. Electron derives its user-data directory from `productName`,
+so that directory moves; nothing has been released (there are no tags), so no
+user has data to migrate, but a local development install will start from a
+fresh directory.
+
+Internal npm workspace names (`@feasibilityai/*`), the SQLite filename and the
+web adapter's `~/.config/@feasibilityai/web` are deliberately unchanged: they
+are not user-visible, and renaming them would orphan existing local data for no
+gain. Existing `FAI1.…` offline licence keys are unaffected — the key format
+and its verification never reference the application's name or id.
 
 ### Added
 
@@ -76,7 +88,44 @@ are unchanged — nobody loses their licence.
 
 - Rebrand FeasibilityAI → Forge in every user-visible string, README,
   CONTRIBUTING, SECURITY, docs/\*, licence error messages, User-Agents sent
-  to third-party APIs.
+  to third-party APIs, and — completing what that first pass missed — the
+  application's own `productName` and `appId`, the installer artifact names,
+  the GitHub release title, the issue templates, and all nine occurrences on
+  the landing page, including the `<title>` and the Open Graph tags that
+  appear in a browser tab and in link previews.
+- A chemistry/materials domain. The domain router offered no route for a
+  chemical sensor or a new material, so such ideas were classified under
+  whichever domain fitted least badly and never reached RDKit or the materials
+  table. Found by running a real idea end to end.
+- `npm run check:placeholders`, which fails while any owner placeholder is
+  unset and names each file and line.
+
+### Removed
+
+- `docs/PRIVACY.md` and `docs/TERMS.md`. Both were templates with unfilled
+  legal fields, and the landing page footer linked to them as though they were
+  settled policies. A privacy notice naming no one is worse than none at all.
+  They are recoverable from git history, and are needed before taking payment
+  rather than before open-sourcing the code.
+
+### Fixed
+
+- The landing page's "Buy Personal" and "Buy Pro" buttons linked to
+  `https://YOUR_PERSONAL_CHECKOUT_URL`. They rendered as working purchase
+  buttons and failed at the click. Now inert until a checkout URL exists.
+- `tools/trellis-adapter/` hardcoded one developer's home directory in every
+  path, so the adapter could only run on that machine, and published that
+  account name. Paths now derive from the script's own location, with
+  overridable environment variables for anything machine-specific.
+- The misleading lab-runner hint that told people to reinstall when the files
+  were present and only a working-directory-relative path lookup had missed
+  them.
+- `project:create` and `parsed:save` leaked a raw `TypeError` and a raw SQLite
+  error to callers instead of explaining the actual problem.
+- The `tar` advisory, via an `overrides` pin to `^8.1.6`, verified by a full
+  native rebuild and a real packaging run rather than assumed.
+- README claimed Node 20+ for development while `engines` requires 22.12.
+  Node 20 cannot install the dependencies at all.
 - Home screen hero: "What do you want to invent?" plus a one-paragraph pitch
   listing the real tools.
 - **Node 22.12 is now the minimum.** Electron's installer `require()`s

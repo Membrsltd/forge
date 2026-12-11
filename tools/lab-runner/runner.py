@@ -1,5 +1,5 @@
 """
-Real cheminformatics and molecular docking runner for FeasibilityAI.
+Real cheminformatics and molecular docking runner for Forge.
 
 The Electron main process spawns this as a subprocess, sends one JSON request
 on stdin, and reads one JSON reply on stdout. No long-lived state.

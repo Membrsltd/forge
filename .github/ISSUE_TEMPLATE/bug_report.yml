@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in FeasibilityAI does not work as it should
+description: Something in Forge does not work as it should
 title: "[Bug] "
 labels: ["bug"]
 body:

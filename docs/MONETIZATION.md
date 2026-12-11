@@ -79,8 +79,10 @@ Steps:
    email.
 4. Make sure checkout collects the buyer's **name and email**. Both go into
    the licence key.
-5. Set the refund policy text to 14 days and link `docs/TERMS.md` and
-   `docs/PRIVACY.md` (publish them on the site first, after legal review).
+5. Set the refund policy text to 14 days, and link your terms of sale and
+   privacy notice. Neither exists in the repository yet; write and publish them
+   before you take a payment. Earlier drafts are in git history
+   (`git log --diff-filter=D -- docs/TERMS.md`).
 6. Create a checkout link for each product.
 7. Buy your own product once with a real card, then refund it, so you have
    seen the full customer journey and the refund flow.

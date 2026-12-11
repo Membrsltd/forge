@@ -25,11 +25,14 @@ rather than as a real setting, so emptying them would remove the check.
 | --- | --- | --- |
 | `YOUR_PERSONAL_CHECKOUT_URL`, `YOUR_PRO_CHECKOUT_URL` | Polar checkout links. The landing page's two "Buy" buttons are currently inert spans reading "Not yet on sale"; each carries an HTML comment with the anchor to restore. They are deliberately not links to a placeholder host, because such a link renders as a working button and fails at the click | `README.md`, `site/index.html` |
 | `PURCHASE_URL` (empty string) | Your pricing page or storefront URL. While empty the "buy a licence" button stays hidden, which is a safe default | `apps/desktop-main/src/licensing/constants.ts` |
-| `[LEGAL NAME OR TRADING NAME]`, `[BUSINESS ADDRESS]`, `[EFFECTIVE DATE]`, `[MERCHANT OF RECORD]`, `[GOVERNING LAW]` and the other bracketed notes | Your details | `docs/PRIVACY.md`, `docs/TERMS.md` |
 | Commented lines | Your sponsor handles, if any | `.github/FUNDING.yml` |
 
 - [ ] `npm run check:placeholders` exits zero.
-- [ ] `docs/PRIVACY.md` and `docs/TERMS.md` reviewed (ideally by a solicitor)
+- [ ] A privacy notice and terms of sale written and reviewed, ideally by a
+      solicitor. The repository carries neither: earlier drafts were removed
+      rather than published half-finished, and are in git history if you want a
+      starting point (`git log --diff-filter=D -- docs/PRIVACY.md`). Required
+      before taking payment, not before open-sourcing the code.
       and the "TEMPLATE" banners removed only after that review.
 - [ ] `CHANGELOG.md` 0.3.0 section dated on release.
 - [ ] A GitHub repository actually exists at `rbhavsar101/forge`. Until it does,

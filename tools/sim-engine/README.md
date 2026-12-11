@@ -1,6 +1,6 @@
-# FeasibilityAI Simulation Engine (External)
+# Forge Simulation Engine (External)
 
-This is a standalone HTTP simulation engine that FeasibilityAI can call when the
+This is a standalone HTTP simulation engine that Forge can call when the
 Simulation engine is set to "External engine (HTTP)".
 
 ## Run locally
@@ -14,7 +14,7 @@ node tools/sim-engine/server.js
 
 ## Configure the app
 
-In FeasibilityAI Settings:
+In Forge Settings:
 - Simulation engine: External engine (HTTP)
 - Simulation engine base URL: `http://127.0.0.1:8788`
 - Simulation engine API key: (optional)
@@ -49,5 +49,5 @@ Example request:
 }
 ```
 
-Response fields used by FeasibilityAI:
+Response fields used by Forge:
 - `summary`, `findings[]`, `confidence`, `success`, `recommendedPath`, `attempts[]`

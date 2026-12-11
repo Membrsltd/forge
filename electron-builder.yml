@@ -1,5 +1,7 @@
-appId: com.feasibilityai.app
-productName: FeasibilityAI
+appId: com.forge.app
+productName: Forge
+# The binary filename; without this it would follow package.json "name".
+executableName: forge
 copyright: Copyright © 2026 Rahul Bhavsar
 directories:
   output: release
@@ -29,7 +31,7 @@ electronFuses:
 win:
   target: nsis
   icon: build/icon.ico
-  artifactName: FeasibilityAI-${version}-setup.${ext}
+  artifactName: Forge-${version}-setup.${ext}
 mac:
   icon: build/icon.png
   # Built for the host architecture only: scripts/package.mjs rebuilds the
@@ -38,7 +40,7 @@ mac:
   category: public.app-category.productivity
   hardenedRuntime: true
   gatekeeperAssess: false
-  artifactName: FeasibilityAI-${version}-${arch}.${ext}
+  artifactName: Forge-${version}-${arch}.${ext}
   # Signing and notarisation are driven by environment variables
   # (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
   # APPLE_TEAM_ID). See docs/LAUNCH-CHECKLIST.md section F.
@@ -46,7 +48,7 @@ linux:
   target: AppImage
   icon: build/icon.png
   category: Office
-  artifactName: FeasibilityAI-${version}.${ext}
+  artifactName: Forge-${version}.${ext}
 # Release destination. OWNER: replace the placeholder owner before tagging.
 # CI builds with `--publish never` and uploads to a draft release itself, so
 # nothing is published from a local `npm run dist`.
