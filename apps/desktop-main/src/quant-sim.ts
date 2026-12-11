@@ -394,6 +394,63 @@ export const runSimulation = (model: SimModel, options?: { trials?: number; seed
 };
 
 /**
+ * How far a run is from satisfying its requirements, as a total shortfall.
+ *
+ * Needed because comparing joint pass rates alone cannot choose a direction
+ * when both ends of a range give the same rate — which is the normal case for
+ * an over-constrained design, where every rate is zero. A tie there used to
+ * fall through to `atHigh >= atLow` and pick the high end, so for a "stay
+ * under budget" requirement it reported the most expensive case as the
+ * design's best: a target of <= 5 came back with a best case of 90 when the
+ * design can reach 10. The retargeting advice built on that would have told
+ * someone to relax a target by eighteen times more than necessary.
+ *
+ * Lower is better. Zero means every requirement is met.
+ */
+const shortfallOf = (result: SimResult): number =>
+  result.requirements.reduce((total, requirement) => {
+    const value = requirement.median;
+    if (!Number.isFinite(value)) return total + Number.MAX_SAFE_INTEGER;
+    const miss = requirement.op === "<=" ? value - requirement.target : requirement.target - value;
+    // Scale by the target so requirements in different units are comparable;
+    // a target of zero has no scale, so use the raw miss.
+    const scale = Math.abs(requirement.target) || 1;
+    return total + Math.max(0, miss) / scale;
+  }, 0);
+
+/**
+ * Which end of an input's range helps, measured rather than assumed.
+ *
+ * Prefers the end with the higher joint pass rate. When those are equal it
+ * prefers the end that leaves the requirements least far from being met, so
+ * the answer stays meaningful for a design that currently meets nothing.
+ */
+const favourableEnd = (
+  model: SimModel,
+  index: number,
+  trials: number,
+  seed: number
+): { value: number; rate: number } => {
+  const input = model.inputs[index];
+  const pinnedAt = (value: number): SimModel => ({
+    ...model,
+    inputs: model.inputs.map((other, at) =>
+      at === index ? { ...other, low: value, likely: value, high: value } : other
+    ),
+  });
+  const low = runSimulation(pinnedAt(input.low), { trials, seed });
+  const high = runSimulation(pinnedAt(input.high), { trials, seed });
+  if (high.allPassRate !== low.allPassRate) {
+    return high.allPassRate > low.allPassRate
+      ? { value: input.high, rate: high.allPassRate }
+      : { value: input.low, rate: low.allPassRate };
+  }
+  return shortfallOf(high) <= shortfallOf(low)
+    ? { value: input.high, rate: high.allPassRate }
+    : { value: input.low, rate: low.allPassRate };
+};
+
+/**
  * What would have to change for the idea to work, found by re-running the
  * model rather than by asking the model.
  *
@@ -437,15 +494,7 @@ export const findLevers = (
   model.inputs.forEach((input, index) => {
     // Pinning means collapsing the triangular range onto one value, so the
     // input stops varying and every other input keeps its own distribution.
-    const pinnedAt = (value: number): SimModel => ({
-      ...model,
-      inputs: model.inputs.map((other, at) =>
-        at === index ? { ...other, low: value, likely: value, high: value } : other
-      ),
-    });
-    const atLow = runSimulation(pinnedAt(input.low), { trials, seed }).allPassRate;
-    const atHigh = runSimulation(pinnedAt(input.high), { trials, seed }).allPassRate;
-    const helpful = atHigh >= atLow ? { rate: atHigh, value: input.high } : { rate: atLow, value: input.low };
+    const helpful = favourableEnd(model, index, trials, seed);
     levers.push({
       input: input.name,
       label: input.label,
@@ -499,17 +548,7 @@ export const findCeiling = (
   const reachableAt = options?.reachableAtPct ?? 50;
   const base = runSimulation(model, { trials, seed }).allPassRate;
 
-  const best = model.inputs.map((input, index) => {
-    const pinnedAt = (value: number): SimModel => ({
-      ...model,
-      inputs: model.inputs.map((other, at) =>
-        at === index ? { ...other, low: value, likely: value, high: value } : other
-      ),
-    });
-    const atLow = runSimulation(pinnedAt(input.low), { trials, seed }).allPassRate;
-    const atHigh = runSimulation(pinnedAt(input.high), { trials, seed }).allPassRate;
-    return atHigh >= atLow ? input.high : input.low;
-  });
+  const best = model.inputs.map((_input, index) => favourableEnd(model, index, trials, seed).value);
 
   const allFavourable: SimModel = {
     ...model,
@@ -564,6 +603,21 @@ export const findCeiling = (
  */
 export type SimDiagnosis = {
   kind: "reachable" | "over_constrained" | "mechanism_fails";
+  /**
+   * The targets that would have to move, and to what.
+   *
+   * When a design is over-constrained no single input helps — the joint pass
+   * rate is zero before and after, so findLevers correctly returns nothing and
+   * the report showed no path at all. But there is a path, and it is the one
+   * thing the person most needs: the specification. A real shelter run came
+   * back over-constrained with an empty lever list, while in fact relaxing
+   * three numbers would have made it buildable.
+   *
+   * These are measured, not negotiated: each is what the design actually
+   * achieves in its most favourable case, so meeting it needs no further
+   * engineering. They are the cost of the idea as designed.
+   */
+  retarget?: { label: string; from: number; op: ">=" | "<="; to: number }[];
   allPassBase: number;
   allPassCeiling: number;
   /** Requirements that fail even in the favourable case, worst shortfall first. */
@@ -657,6 +711,11 @@ export const diagnose = (
     allPassBase: ceiling.allPassBase,
     allPassCeiling: ceiling.allPassCeiling,
     blocking,
+    // What the targets would have to become. The best case is already achieved
+    // by the design, so these need no further engineering to meet.
+    retarget: blocking
+      .filter((entry) => Number.isFinite(entry.bestCase))
+      .map((entry) => ({ label: entry.label, from: entry.target, op: entry.op, to: entry.bestCase })),
     verdict:
       `Each requirement can be met on its own, but not all together: ${blocking.map((entry) => `"${entry.label}" reaches ` +
       `${entry.bestCase} against a target of ${entry.op} ${entry.target}`).join("; ")}. The design works; the specification ` +

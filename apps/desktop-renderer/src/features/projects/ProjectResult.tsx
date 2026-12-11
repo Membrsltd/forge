@@ -220,6 +220,7 @@ export const ProjectResult = ({
           allPassBase: number;
           allPassCeiling: number;
           blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+          retarget?: { label: string; from: number; op: ">=" | "<="; to: number }[];
           verdict: string;
         };
         levers?: {
@@ -451,6 +452,25 @@ export const ProjectResult = ({
                   <strong>{formatPercent(tests.diagnosis.allPassCeiling)}</strong> of trials meet every target (now:{" "}
                   {formatPercent(tests.diagnosis.allPassBase)}).
                 </p>
+                {tests.diagnosis.retarget && tests.diagnosis.retarget.length > 0 && (
+                  <>
+                    {/* When nothing can pass, no single input helps and the
+                        lever list is empty — but the specification is the way
+                        forward, and it is the one thing the reader needs. */}
+                    <p className="diagnosis__retarget-head">It becomes buildable at these targets instead:</p>
+                    <ul className="diagnosis__retarget">
+                      {tests.diagnosis.retarget.map((entry, index) => (
+                        <li key={index}>
+                          <strong>{entry.label}</strong>: {entry.op} {entry.from} → {entry.op} {entry.to}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="diagnosis__retarget-note">
+                      These are figures the design already reaches in its best case, so meeting them needs no further
+                      engineering.
+                    </p>
+                  </>
+                )}
               </div>
             )}
             {tests.levers && tests.levers.length > 0 && (

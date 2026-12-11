@@ -161,6 +161,34 @@ describe("diagnosis by re-running the model", () => {
     }
   });
 
+  it("gives a path when no single input can help", () => {
+    // An over-constrained design has a zero pass rate before and after every
+    // single-input change, so findLevers correctly returns nothing and the
+    // report showed no way forward at all. A real shelter run came back like
+    // this while in fact relaxing three numbers made it buildable.
+    const subject = model(5);
+    expect(findLevers(subject).filter((lever) => lever.gain > 0)).toHaveLength(0);
+
+    const result = diagnose(subject);
+    expect(result.retarget!.length).toBeGreaterThan(0);
+    for (const entry of result.retarget!) {
+      // The proposed target is what the design already achieves at its best,
+      // so meeting it needs no further engineering. Proposing anything better
+      // than the measured best case would be invention.
+      const blocking = result.blocking.find((b) => b.label === entry.label)!;
+      expect(entry.to).toBe(blocking.bestCase);
+      expect(entry.from).toBe(blocking.target);
+    }
+  });
+
+  it("offers no retarget when the mechanism is what fails", () => {
+    // Moving a target by 10,000x is not a specification change anyone would
+    // accept, so presenting it as a path would be dishonest.
+    const result = diagnose(model(0.001));
+    expect(result.kind).toBe("mechanism_fails");
+    expect(result.retarget).toBeUndefined();
+  });
+
   it("puts the ceiling at or above the base case", () => {
     for (const target of [0.5, 5, 25, 40, 90]) {
       const ceiling = findCeiling(model(target));

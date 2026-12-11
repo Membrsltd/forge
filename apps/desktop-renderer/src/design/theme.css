@@ -1364,6 +1364,12 @@ body {
 .diagnosis__ceiling { margin: 0; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }
 .diagnosis__ceiling strong { color: var(--color-ink-hi); }
 
+.diagnosis__retarget-head { margin: 10px 0 6px; font-size: 0.875rem; font-weight: 600; color: var(--color-ink-hi); }
+.diagnosis__retarget { display: grid; gap: 5px; margin: 0 0 8px; padding: 0 0 0 18px; }
+.diagnosis__retarget li { font-size: 0.875rem; color: var(--color-ink-lo); }
+.diagnosis__retarget strong { color: var(--color-ink-hi); font-weight: 600; }
+.diagnosis__retarget-note { margin: 0; font-size: 0.8125rem; color: var(--color-ink-lo); max-width: 70ch; }
+
 .levers { margin: 0 0 18px; }
 .levers__head { margin: 0 0 6px; font-size: 0.9375rem; font-weight: 600; color: var(--color-ink-hi); }
 .levers__intro { margin: 0 0 10px; font-size: 0.8125rem; color: var(--color-ink-lo); max-width: 70ch; }

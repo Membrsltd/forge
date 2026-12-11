@@ -353,6 +353,8 @@ export type NumericalTests = {
     allPassBase: number;
     allPassCeiling: number;
     blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+    /** The targets that would have to move, and to what the design achieves. */
+    retarget?: { label: string; from: number; op: ">=" | "<="; to: number }[];
     verdict: string;
   };
   /** What each quantity is worth, measured by pinning it and re-running. */

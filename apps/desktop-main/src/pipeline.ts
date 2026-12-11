@@ -668,6 +668,7 @@ export type VerdictDiagnosis = {
   allPassBase: number;
   allPassCeiling: number;
   blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+  retarget?: { label: string; from: number; op: ">=" | "<="; to: number }[];
 };
 
 export const buildDecision = (
@@ -733,7 +734,12 @@ export const buildDecision = (
           .map((entry) => `"${entry.label}" gets to ${entry.bestCase} against ${entry.op} ${entry.target}`)
           .join("; ") +
         `. The design is sound; these targets are tighter than it can be, so moving them is the realistic route rather ` +
-        `than abandoning the idea.`;
+        `than abandoning the idea.` +
+        (diagnosis.retarget?.length
+          ? ` It becomes buildable at ${diagnosis.retarget
+              .map((entry) => `${entry.label} ${entry.op} ${entry.to}`)
+              .join(", ")} — figures the design already achieves, so they need no further engineering.`
+          : "");
     } else if (scorecard.overall >= 78) {
       verdict = (simulationConfidence ?? 75) >= 70 ? "Go" : "Hold";
       if (verdict === "Hold") {
