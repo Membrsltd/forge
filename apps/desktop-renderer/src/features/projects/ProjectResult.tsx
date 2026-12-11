@@ -679,6 +679,41 @@ export const ProjectResult = ({
                       </span>
                       <strong>AutoDock Vina against {dock.targetLabel}</strong>
                       {dock.pdb && <span style={{ color: "var(--color-ink-dim)" }}> · PDB {dock.pdb}</span>}
+                      {/* How much this particular receptor's ranking is worth,
+                          measured rather than asserted. It varies enormously
+                          between targets — from -0.25 to +0.66 on the bundled
+                          set — so one blanket caveat about docking would be
+                          useless where it matters most. "Not measured" is
+                          shown as itself, never as reassurance. */}
+                      {dock.rankingAccuracy ? (
+                        <p
+                          className={`dock-accuracy dock-accuracy--${
+                            dock.rankingAccuracy.spearmanRho >= 0.6
+                              ? "good"
+                              : dock.rankingAccuracy.spearmanRho >= 0.3
+                                ? "weak"
+                                : "bad"
+                          }`}
+                        >
+                          <strong>
+                            {dock.rankingAccuracy.spearmanRho < 0
+                              ? "Ranking measured backwards for this target"
+                              : dock.rankingAccuracy.spearmanRho >= 0.6
+                                ? "Ranking measured reliable for this target"
+                                : "Ranking measured weak for this target"}
+                          </strong>{" "}
+                          — Spearman {dock.rankingAccuracy.spearmanRho >= 0 ? "+" : ""}
+                          {dock.rankingAccuracy.spearmanRho} against measured affinities for{" "}
+                          {dock.rankingAccuracy.ligands} molecules (p ={" "}
+                          {dock.rankingAccuracy.pValue < 0.001 ? "<0.001" : dock.rankingAccuracy.pValue}).{" "}
+                          {dock.rankingAccuracy.note}
+                        </p>
+                      ) : (
+                        <p className="dock-accuracy dock-accuracy--unknown">
+                          Ranking reliability for this target has not been measured, so there is no figure for how
+                          much to trust the order. That is not the same as a good result.
+                        </p>
+                      )}
                       <p style={{ marginTop: 4 }}>
                         Five poses: {dock.poses.map((p: number) => p.toFixed(2)).join(", ")} kcal/mol. Vina took {dock.seconds.toFixed(1)} s at exhaustiveness {dock.exhaustiveness}.
                         {dock.referenceAffinity !== undefined && (

@@ -240,6 +240,11 @@ def dock(args):
             "uniprot": site.get("uniprot"),
             "pdb": site.get("pdb"),
             "description": site.get("description"),
+            # How well docking against this particular receptor has been shown
+            # to rank molecules of known potency. Absent for a receptor that
+            # has not been measured, which is different from one that ranks
+            # badly, and the two must not be presented alike.
+            "ranking_accuracy": site.get("ranking_accuracy"),
         },
         "smiles": smiles,
         "poses": poses,

@@ -395,9 +395,27 @@ export type LabChemblActivity = {
   units: string;
 };
 
+/**
+ * How well docking against one receptor was shown to rank molecules whose
+ * potency is known. Measured per receptor, because it varies enormously
+ * between them: on the bundled set it ran from -0.25 to +0.66.
+ *
+ * Absent means not measured, which is a different thing from measured and
+ * poor, and the two must never be shown the same way.
+ */
+export type DockRankingAccuracy = {
+  spearmanRho: number;
+  pValue: number;
+  ligands: number;
+  note: string;
+  measuredAgainst: string;
+  method: string;
+};
+
 export type LabDock = {
   targetKey: string;
   targetLabel: string;
+  rankingAccuracy?: DockRankingAccuracy;
   targetDescription?: string;
   uniprot?: string;
   pdb?: string;

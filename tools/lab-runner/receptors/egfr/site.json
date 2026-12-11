@@ -1,29 +1,37 @@
 {
-  "key": "egfr",
-  "uniprot": "P00533",
-  "pdb": "1M17",
-  "label": "Epidermal growth factor receptor kinase (EGFR)",
-  "description": "A protein kinase that drives several cancers. Target of erlotinib, gefitinib, osimertinib and other targeted cancer therapies.",
-  "disease_hints": [
-    "cancer",
-    "oncology",
-    "tumor",
-    "tumour",
-    "lung cancer",
-    "kinase",
-    "egfr"
-  ],
-  "box_center": [
-    22.01,
-    0.25,
-    52.79
-  ],
-  "box_size": [
-    23.7,
-    22,
-    22
-  ],
-  "reference_ligand": "erlotinib",
-  "reference_ligand_smiles": "COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
-  "license_note": "Receptor derived from PDB entry 1M17 (public domain)."
+ "key": "egfr",
+ "uniprot": "P00533",
+ "pdb": "1M17",
+ "label": "Epidermal growth factor receptor kinase (EGFR)",
+ "description": "A protein kinase that drives several cancers. Target of erlotinib, gefitinib, osimertinib and other targeted cancer therapies.",
+ "disease_hints": [
+  "cancer",
+  "oncology",
+  "tumor",
+  "tumour",
+  "lung cancer",
+  "kinase",
+  "egfr"
+ ],
+ "box_center": [
+  22.01,
+  0.25,
+  52.79
+ ],
+ "box_size": [
+  23.7,
+  22,
+  22
+ ],
+ "reference_ligand": "erlotinib",
+ "reference_ligand_smiles": "COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC",
+ "license_note": "Receptor derived from PDB entry 1M17 (public domain).",
+ "ranking_accuracy": {
+  "spearman_rho": -0.253,
+  "p_value": 0.18,
+  "ligands": 30,
+  "note": "Ranks the wrong way round on this set. The bundled structure 1M17 is one active conformation, while much of the measured inhibitor set is type-II or covalent, so the pose this box can find is not the pose those molecules adopt. Do not rank EGFR candidates on these scores.",
+  "measured_against": "ChEMBL binding assays (IC50/Ki), one median value per molecule, stratified across the full potency range",
+  "method": "AutoDock Vina, exhaustiveness 8, Spearman rank correlation of -affinity against pChEMBL"
+ }
 }

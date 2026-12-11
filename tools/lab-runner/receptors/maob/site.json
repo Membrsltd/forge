@@ -1,26 +1,34 @@
 {
-  "key": "maob",
-  "uniprot": "P27338",
-  "pdb": "2V5Z",
-  "label": "Monoamine oxidase B (MAO-B)",
-  "description": "An enzyme that breaks down dopamine. Inhibiting it increases dopamine and is used in Parkinson's disease (selegiline, rasagiline, safinamide).",
-  "disease_hints": [
-    "parkinson",
-    "dopamine",
-    "neurodegeneration",
-    "movement disorder"
-  ],
-  "box_center": [
-    51.89,
-    156.45,
-    28.56
-  ],
-  "box_size": [
-    22,
-    22,
-    22
-  ],
-  "reference_ligand": "safinamide",
-  "reference_ligand_smiles": "CC(NC(C)Cc1ccc(OCc2cccc(F)c2)cc1)C(N)=O",
-  "license_note": "Receptor derived from PDB entry 2V5Z (public domain)."
+ "key": "maob",
+ "uniprot": "P27338",
+ "pdb": "2V5Z",
+ "label": "Monoamine oxidase B (MAO-B)",
+ "description": "An enzyme that breaks down dopamine. Inhibiting it increases dopamine and is used in Parkinson's disease (selegiline, rasagiline, safinamide).",
+ "disease_hints": [
+  "parkinson",
+  "dopamine",
+  "neurodegeneration",
+  "movement disorder"
+ ],
+ "box_center": [
+  51.89,
+  156.45,
+  28.56
+ ],
+ "box_size": [
+  22,
+  22,
+  22
+ ],
+ "reference_ligand": "safinamide",
+ "reference_ligand_smiles": "CC(NC(C)Cc1ccc(OCc2cccc(F)c2)cc1)C(N)=O",
+ "license_note": "Receptor derived from PDB entry 2V5Z (public domain).",
+ "ranking_accuracy": {
+  "spearman_rho": 0.662,
+  "p_value": 0.00032,
+  "ligands": 25,
+  "note": "The one target here where docking ranks reliably. A small, enclosed, largely rigid hydrophobic cavity is what this method handles best.",
+  "measured_against": "ChEMBL binding assays (IC50/Ki), one median value per molecule, stratified across the full potency range",
+  "method": "AutoDock Vina, exhaustiveness 8, Spearman rank correlation of -affinity against pChEMBL"
+ }
 }

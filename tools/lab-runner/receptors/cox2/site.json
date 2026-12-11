@@ -1,13 +1,36 @@
 {
-  "key": "cox2",
-  "uniprot": "P35354",
-  "pdb": "5KIR",
-  "label": "Cyclo-oxygenase 2 (COX-2, PTGS2)",
-  "description": "The enzyme non-steroidal anti-inflammatory drugs (NSAIDs) such as ibuprofen, celecoxib and rofecoxib bind to. Catalyses prostaglandin synthesis in inflammation, pain and fever.",
-  "disease_hints": ["pain", "inflammation", "migraine", "arthritis", "fever", "nsaid"],
-  "box_center": [38.6, 7.6, 44.5],
-  "box_size": [22, 22, 22],
-  "reference_ligand": "rofecoxib",
-  "reference_ligand_smiles": "O=S(=O)(c1ccc(-c2c(-c3ccccc3)c(=O)oc2)cc1)C",
-  "license_note": "Receptor derived from PDB entry 5KIR (public domain)."
+ "key": "cox2",
+ "uniprot": "P35354",
+ "pdb": "5KIR",
+ "label": "Cyclo-oxygenase 2 (COX-2, PTGS2)",
+ "description": "The enzyme non-steroidal anti-inflammatory drugs (NSAIDs) such as ibuprofen, celecoxib and rofecoxib bind to. Catalyses prostaglandin synthesis in inflammation, pain and fever.",
+ "disease_hints": [
+  "pain",
+  "inflammation",
+  "migraine",
+  "arthritis",
+  "fever",
+  "nsaid"
+ ],
+ "box_center": [
+  38.6,
+  7.6,
+  44.5
+ ],
+ "box_size": [
+  22,
+  22,
+  22
+ ],
+ "reference_ligand": "rofecoxib",
+ "reference_ligand_smiles": "O=S(=O)(c1ccc(-c2c(-c3ccccc3)c(=O)oc2)cc1)C",
+ "license_note": "Receptor derived from PDB entry 5KIR (public domain).",
+ "ranking_accuracy": {
+  "spearman_rho": 0.303,
+  "p_value": 0.1,
+  "ligands": 30,
+  "note": "Weak and not statistically significant. The arachidonic-acid channel is long and partly flexible, and the rigid receptor used here cannot follow it.",
+  "measured_against": "ChEMBL binding assays (IC50/Ki), one median value per molecule, stratified across the full potency range",
+  "method": "AutoDock Vina, exhaustiveness 8, Spearman rank correlation of -affinity against pChEMBL"
+ }
 }

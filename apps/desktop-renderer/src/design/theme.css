@@ -1422,3 +1422,12 @@ body {
    one unchanged idea is not a fixed property of the idea, and the reader is
    told so next to the number rather than in a document they will not open. */
 .tests__caveat { margin: 0 0 14px; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }
+/* Measured ranking reliability per receptor. Carries a tone because the
+   difference between rho +0.66 and rho -0.25 is the difference between a
+   usable shortlist and a misleading one, and a reader skimming should not have
+   to parse a correlation coefficient to notice. */
+.dock-accuracy { margin: 6px 0 0; padding: 8px 10px; font-size: 0.875rem; border-radius: var(--radius-md, 10px); border: 1px solid var(--color-stroke); max-width: 70ch; }
+.dock-accuracy--good { border-color: var(--color-good-border); background: var(--color-good-soft); }
+.dock-accuracy--weak { border-color: var(--color-warn-border); background: var(--color-warn-soft); }
+.dock-accuracy--bad { border-color: var(--color-bad-border); background: var(--color-bad-soft); }
+.dock-accuracy--unknown { color: var(--color-ink-lo); }

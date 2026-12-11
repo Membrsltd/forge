@@ -75,7 +75,22 @@ export type CheminfoResult = {
 };
 
 export type DockResult = {
-  target: { key: string; label: string; uniprot?: string; pdb?: string; description?: string };
+  target: {
+    key: string;
+    label: string;
+    uniprot?: string;
+    pdb?: string;
+    description?: string;
+    /** Measured ranking reliability for this receptor; absent when unmeasured. */
+    rankingAccuracy?: {
+      spearmanRho: number;
+      pValue: number;
+      ligands: number;
+      note: string;
+      measuredAgainst: string;
+      method: string;
+    };
+  };
   smiles: string;
   bestAffinity: number;
   poses: { affinityKcalPerMol: number }[];
@@ -402,6 +417,22 @@ export const runDock = async (
       uniprot: target.uniprot as string | undefined,
       pdb: target.pdb as string | undefined,
       description: target.description as string | undefined,
+      // Mapped field by field like everything else across this boundary,
+      // because snake_case arriving where camelCase is expected has silently
+      // written nulls here before.
+      rankingAccuracy: target.ranking_accuracy
+        ? (() => {
+            const accuracy = target.ranking_accuracy as Record<string, unknown>;
+            return {
+              spearmanRho: Number(accuracy.spearman_rho),
+              pValue: Number(accuracy.p_value),
+              ligands: Number(accuracy.ligands),
+              note: String(accuracy.note ?? ""),
+              measuredAgainst: String(accuracy.measured_against ?? ""),
+              method: String(accuracy.method ?? ""),
+            };
+          })()
+        : undefined,
     },
     smiles: String(reply.smiles ?? smiles),
     bestAffinity: Number(reply.best_affinity_kcal_per_mol),

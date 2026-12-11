@@ -1,27 +1,35 @@
 {
-  "key": "ache",
-  "uniprot": "P22303",
-  "pdb": "4EY7",
-  "label": "Acetylcholinesterase (AChE)",
-  "description": "The enzyme Alzheimer's cholinesterase-inhibitor drugs (donepezil, rivastigmine, galantamine) bind to. Raises acetylcholine in the brain.",
-  "disease_hints": [
-    "alzheimer",
-    "dementia",
-    "acetylcholine",
-    "memory",
-    "cognitive"
-  ],
-  "box_center": [
-    -14.11,
-    -43.83,
-    27.67
-  ],
-  "box_size": [
-    22,
-    22,
-    22
-  ],
-  "reference_ligand": "donepezil",
-  "reference_ligand_smiles": "O=C1c2cc(OC)c(OC)cc2CC1CC1CCN(Cc2ccccc2)CC1",
-  "license_note": "Receptor derived from PDB entry 4EY7 (public domain)."
+ "key": "ache",
+ "uniprot": "P22303",
+ "pdb": "4EY7",
+ "label": "Acetylcholinesterase (AChE)",
+ "description": "The enzyme Alzheimer's cholinesterase-inhibitor drugs (donepezil, rivastigmine, galantamine) bind to. Raises acetylcholine in the brain.",
+ "disease_hints": [
+  "alzheimer",
+  "dementia",
+  "acetylcholine",
+  "memory",
+  "cognitive"
+ ],
+ "box_center": [
+  -14.11,
+  -43.83,
+  27.67
+ ],
+ "box_size": [
+  22,
+  22,
+  22
+ ],
+ "reference_ligand": "donepezil",
+ "reference_ligand_smiles": "O=C1c2cc(OC)c(OC)cc2CC1CC1CCN(Cc2ccccc2)CC1",
+ "license_note": "Receptor derived from PDB entry 4EY7 (public domain).",
+ "ranking_accuracy": {
+  "spearman_rho": 0.327,
+  "p_value": 0.14,
+  "ligands": 22,
+  "note": "Weak and not statistically significant. The active site sits at the foot of a deep gorge whose width depends on side chains this rigid receptor holds fixed.",
+  "measured_against": "ChEMBL binding assays (IC50/Ki), one median value per molecule, stratified across the full potency range",
+  "method": "AutoDock Vina, exhaustiveness 8, Spearman rank correlation of -affinity against pChEMBL"
+ }
 }

@@ -241,8 +241,25 @@ from day one** — it works without Forge and is free for any use.
   statements can be wrong or out of date. Treat them as hypotheses to check.
 - **Prior-art coverage is partial.** Novelty results are a screening aid, not
   a patent search.
-- **Docking is screening, not reality.** Real drug discovery takes a wet lab,
-  not a laptop.
+- **Docking ranks well on some targets and backwards on others — measured.**
+  Against ChEMBL binding assays (one median value per molecule, stratified
+  across the whole potency range, Vina at exhaustiveness 8):
+
+  | receptor | Spearman rho | p | molecules | what it means |
+  |---|---|---|---|---|
+  | MAO-B | **+0.662** | 0.0003 | 25 | ranks reliably |
+  | AChE | +0.327 | 0.14 | 22 | weak, not significant |
+  | COX-2 | +0.303 | 0.10 | 30 | weak, not significant |
+  | EGFR | **−0.253** | 0.18 | 30 | **ranks backwards — do not use** |
+
+  The spread is the point, and the structures explain it. MAO-B is a small,
+  enclosed, largely rigid hydrophobic cavity, which is what this method handles
+  best. EGFR ships as 1M17, a single active conformation, while much of the
+  measured inhibitor set is type-II or covalent, so the pose the box can find is
+  not the pose those molecules adopt. Forge now shows the measured figure
+  beside every docking result, and says "not measured" where there is no figure
+  rather than letting silence read as a good result. Real drug discovery still
+  takes a wet lab, not a laptop.
 - **Circuit solver is DC only.** AC and switching behaviour need a transient
   simulator (ngspice integration is on the roadmap).
 - **Engineering formulas are textbook closed-form.** Not FEA; not CFD.
