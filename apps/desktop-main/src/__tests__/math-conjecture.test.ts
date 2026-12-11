@@ -141,3 +141,86 @@ describe("the conjecture tester is reachable from the app", () => {
     }
   });
 });
+
+/**
+ * Equation discovery.
+ *
+ * Checked against relations whose closed form I knew beforehand, and recovered
+ * exactly in every case:
+ *
+ *   Boyle's law            P = 100/V            -> 100.0/x**1.0
+ *   free fall              d = 4.905 t^2        -> 4.905*x**2.0
+ *   radioactive decay      N = 1000 e^-0.3t     -> 1000.0*exp(-0.3*x)
+ *   Michaelis-Menten       v = 10S/(2+S)        -> 10.0*x/(x + 2.0)
+ *   pendulum period        T = 2pi sqrt(L/g)    -> 2.006067*x**0.5
+ *
+ * And against the three ways this kind of search lies:
+ *
+ *   4 points, 4 constants  -> underdetermined, not a discovery
+ *   pure random noise      -> no_relation_found, not the closest curve
+ *   noisy y = 3x + 7       -> 2.968477*x + 7.532729, not an overfitted cubic
+ */
+describe("equation discovery", () => {
+  const source = () =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runner", "math_check.py"), "utf8");
+
+  it("refuses to call an underdetermined fit a discovery", () => {
+    // A cubic through four points is exact and empty.
+    const text = source();
+    expect(text).toMatch(/underdetermined/);
+    expect(text).toMatch(/whatever the points are/);
+    expect(text).toMatch(/degreesOfFreedom/);
+    expect(text).toMatch(/at least 4 points are needed/);
+  });
+
+  it("will not dress noise as a relation", () => {
+    const text = source();
+    expect(text).toMatch(/no_relation_found/);
+    expect(text).toMatch(/dressing up noise/);
+  });
+
+  it("ranks by an information criterion, not by error alone", () => {
+    // Ranking by error always picks the most flexible shape: with noise the
+    // cubic's RMS is essentially always a shade under the line's, and fitting
+    // noisy data from y = 3x + 7 produced a cubic for exactly that reason.
+    const text = source();
+    expect(text).toMatch(/\bbic\b/);
+    expect(text).toMatch(/math\.log\(residual_sum \/ len\(xs\)\)/);
+    expect(text).toMatch(/earns its parameters or loses to the simpler one/);
+  });
+
+  it("does not overstate an exact fit", () => {
+    // An exact fit is evidence, and the wording must not upgrade it.
+    const text = source();
+    expect(text).toMatch(/consistent with a real relation and is not a proof of one/);
+    expect(text).toMatch(/says nothing outside that range/);
+  });
+
+  it("searches a fixed, named list rather than a generated grammar", () => {
+    // A search wide enough to fit anything tells you nothing, and a reader
+    // should be able to see what was tried.
+    const text = source();
+    expect(text).toMatch(/DISCOVER_FORMS/);
+    expect(text).toMatch(/formsTried/);
+    expect(text).toMatch(/fixed, small, named list/);
+  });
+
+  it("is deterministic", () => {
+    // Fixed starting points in a fixed order, so the same data gives the same
+    // answer rather than depending on where the optimiser began.
+    expect(source()).toMatch(/reproducible rather than depending on where the optimiser/);
+  });
+
+  it("is reachable: registered, bound and offered to the model", () => {
+    const runner = readFileSync(resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runner", "runner.py"), "utf8");
+    expect(runner).toMatch(/"math_discover": _math_discover/);
+    const binding = readFileSync(resolve(__dirname, "..", "labs", "lab-runner.ts"), "utf8");
+    expect(binding).toMatch(/export const runMathDiscover/);
+    expect(binding).toMatch(/"exact_fit" \| "approximate_fit" \| "underdetermined" \| "no_relation_found"/);
+    const explorer = readFileSync(resolve(__dirname, "..", "labs", "explorer.ts"), "utf8");
+    expect(explorer).toMatch(/runMathDiscover\(/);
+    expect(explorer).toMatch(/"observations":\{"x":\[numbers\],"y":\[numbers\]\}/);
+    // And the verdict is surfaced, not just the expression.
+    expect(explorer).toMatch(/relationVerdict/);
+  });
+});

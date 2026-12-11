@@ -273,6 +273,10 @@ def _math_conjecture(args):
     from math_check import math_conjecture
     return math_conjecture(args)
 
+def _math_discover(args):
+    from math_check import math_discover
+    return math_discover(args)
+
 def _stats_power(args):
     from math_check import stats_power
     return stats_power(args)
@@ -425,7 +429,7 @@ def _dock_alphafold(args):
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
     "circuit": _circuit, "physics_check": _physics,
-    "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture,
+    "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture, "math_discover": _math_discover,
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,
     "market_size": _market, "unit_economics": _unit_econ,
     "beam_bending": _beam, "column_buckling": _column, "heat_conduction": _conduction,

@@ -4,6 +4,7 @@ Commands supported by the runner:
 - math_solve: solve an equation in one unknown, or a system.
 - math_calc: evaluate an integral, derivative, limit or series.
 - math_conjecture: try to refute a claimed identity or inequality, then try to prove it.
+- math_discover: fit a closed-form relation to data, and state what the fit is worth.
 - stats_power: sample-size calculation for a two-sample t-test or difference of proportions.
 - stats_distribution: compute probability / percentile for a named distribution.
 """
@@ -373,5 +374,222 @@ def math_conjecture(args: Dict[str, Any]) -> Dict[str, Any]:
             f"or at points the sampling missed. It is equally not a refutation."
         )
     out["simplifiedDifference"] = str(difference)
+    return out
+
+# Candidate shapes for math_discover. Deliberately a fixed, small, named list
+# rather than a generated grammar: a search wide enough to fit anything tells
+# you nothing, and a reader can see exactly what was tried.
+#
+# Each entry is (template, parameter count, complexity). Complexity is used to
+# break ties towards the simpler relation, because with enough terms any set of
+# points can be fitted exactly and the fit then describes the noise.
+DISCOVER_FORMS = [
+    ("a*x + b", 2, 1),
+    ("a*x**2 + b*x + c", 3, 3),
+    ("a*x**3 + b*x**2 + c*x + d", 4, 5),
+    ("a*x**b", 2, 2),
+    ("a*x**b + c", 3, 3),
+    ("a*exp(b*x)", 2, 2),
+    ("a*exp(b*x) + c", 3, 3),
+    ("a*log(x) + b", 2, 2),
+    ("a/x + b", 2, 2),
+    ("a/(x + b)", 2, 2),
+    ("a*x/(b + x)", 2, 3),
+    ("a*sqrt(x) + b", 2, 2),
+    ("a*sin(b*x + c)", 3, 4),
+    ("a*x*log(x) + b", 2, 3),
+]
+
+
+def math_discover(args: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Find a closed-form relation that reproduces supplied data, and say exactly
+    how well it does and what that is worth.
+
+    This is the half of "new equations" that a machine can honestly do. It does
+    not discover laws. It searches a fixed, named list of candidate shapes,
+    fits each one's constants by least squares, and reports what fits and how
+    closely — then states the two things that decide whether the answer means
+    anything:
+
+      - How many points there were against how many constants were fitted. A
+        cubic through four points is exact and empty. The result says so
+        instead of presenting it as a discovery.
+      - Whether the fit is exact or approximate. An exact fit over many points
+        is consistent with a real relation and still does not prove one, and
+        the wording never upgrades it.
+
+    A candidate that fits is also offered to math_conjecture territory: its
+    residuals are reported point by point so a reader can see where it fails
+    rather than trusting a single summary number.
+
+    args: {"x": [...], "y": [...], "forms": optional list of extra templates}
+    """
+    xs_raw, ys_raw = args.get("x"), args.get("y")
+    if not isinstance(xs_raw, list) or not isinstance(ys_raw, list):
+        return {"error": "x and y must both be lists of numbers"}
+    if len(xs_raw) != len(ys_raw):
+        return {"error": f"x has {len(xs_raw)} points and y has {len(ys_raw)}; they must match"}
+    if len(xs_raw) < 4:
+        return {"error": "at least 4 points are needed; fewer than that any shape fits"}
+    if len(xs_raw) > 2000:
+        return {"error": "at most 2000 points"}
+    try:
+        xs = [float(value) for value in xs_raw]
+        ys = [float(value) for value in ys_raw]
+    except Exception:
+        return {"error": "x and y must contain only numbers"}
+    if not all(math.isfinite(value) for value in xs + ys):
+        return {"error": "x and y must be finite"}
+
+    import numpy as _np
+    from scipy import optimize as _optimize
+
+    spread = max(ys) - min(ys)
+    scale = abs(spread) if spread else (abs(ys[0]) or 1.0)
+    templates = list(DISCOVER_FORMS)
+    for extra in (args.get("forms") or [])[:10]:
+        if isinstance(extra, str) and SYM_WHITELIST.match(extra):
+            templates.append((extra, extra.count("a") and 3 or 2, 6))
+
+    x_symbol = sympy.Symbol("x", real=True)
+    found = []
+    for template, count, complexity in templates:
+        names = ["a", "b", "c", "d"][:count]
+        try:
+            expression = _parse_math(template)
+            symbols = [sympy.Symbol(name) for name in names]
+            function = sympy.lambdify([x_symbol, *symbols], expression, "numpy")
+        except Exception:
+            continue
+
+        def residual(parameters, function=function):
+            with _np.errstate(all="ignore"):
+                try:
+                    predicted = function(_np.array(xs), *parameters)
+                except Exception:
+                    return _np.full(len(xs), 1e9)
+            predicted = _np.asarray(predicted, dtype=float)
+            predicted = _np.where(_np.isfinite(predicted), predicted, 1e9)
+            return predicted - _np.array(ys)
+
+        best = None
+        # Several starts, fixed and in a fixed order, so the result is
+        # reproducible rather than depending on where the optimiser happened
+        # to begin.
+        for start in ([1.0] * count, [0.1] * count, [-1.0] + [1.0] * (count - 1), [10.0] * count):
+            try:
+                fit = _optimize.least_squares(residual, start, max_nfev=4000)
+            except Exception:
+                continue
+            if best is None or fit.cost < best.cost:
+                best = fit
+        if best is None:
+            continue
+
+        residuals = residual(best.x)
+        rms = float(_np.sqrt(_np.mean(residuals ** 2)))
+        worst = float(_np.max(_np.abs(residuals)))
+        if not math.isfinite(rms) or rms > 1e8:
+            continue
+        total_variance = float(_np.sum((_np.array(ys) - _np.mean(ys)) ** 2))
+        r_squared = 1.0 - float(_np.sum(residuals ** 2)) / total_variance if total_variance > 0 else None
+
+        substituted = expression
+        for symbol, value in zip(symbols, best.x):
+            substituted = substituted.subs(symbol, sympy.Float(round(float(value), 6)))
+        # Ranked by BIC rather than by error, because ranking by error alone
+        # always prefers the most flexible shape: with noise present the RMS of
+        # a cubic is essentially always a little below the RMS of a straight
+        # line, and the complexity tie-break below never fires because the two
+        # errors are not equal to nine decimal places. Fitting noisy data from
+        # y = 3x + 7 produced a cubic for exactly that reason. BIC charges each
+        # extra constant a penalty that grows with the number of points, so a
+        # shape earns its parameters or loses to the simpler one.
+        residual_sum = float(_np.sum(residuals ** 2))
+        if residual_sum <= 0:
+            bic = -_np.inf   # an exact fit, and the parameter count breaks the tie
+        else:
+            bic = len(xs) * math.log(residual_sum / len(xs)) + count * math.log(len(xs))
+        found.append({
+            "bic": None if not math.isfinite(bic) else round(float(bic), 4),
+            "form": template,
+            "expression": str(sympy.simplify(substituted)),
+            "parameters": {name: round(float(value), 6) for name, value in zip(names, best.x)},
+            "parameterCount": count,
+            "complexity": complexity,
+            "rmsError": round(rms, 8),
+            "worstError": round(worst, 8),
+            "rSquared": round(r_squared, 6) if r_squared is not None else None,
+            "relativeRms": round(rms / scale, 8) if scale else None,
+            "exact": worst < 1e-9,
+        })
+
+    if not found:
+        return {"error": "no candidate shape could be fitted to these points"}
+
+    # Exact fits first, simplest among them; then by BIC; complexity breaks
+    # any remaining tie.
+    found.sort(key=lambda entry: (
+        0 if entry["exact"] else 1,
+        entry["parameterCount"] if entry["exact"] else 0,
+        entry["bic"] if entry["bic"] is not None else 1e18,
+        entry["complexity"],
+    ))
+    best_fit = found[0]
+
+    out: Dict[str, Any] = {
+        "points": len(xs),
+        "xRange": [min(xs), max(xs)],
+        "formsTried": len(templates),
+        "best": best_fit,
+        "ranked": found[:6],
+    }
+
+    # The two honesty gates.
+    degrees_of_freedom = len(xs) - best_fit["parameterCount"]
+    out["degreesOfFreedom"] = degrees_of_freedom
+    if degrees_of_freedom <= 1:
+        out["verdict"] = "underdetermined"
+        out["conclusion"] = (
+            f"{best_fit['expression']} passes through the data, but {len(xs)} points were fitted with "
+            f"{best_fit['parameterCount']} free constants. A shape with that many constants can be made to "
+            f"pass through that many points whatever the points are, so this is arithmetic, not a finding. "
+            f"More points would make it one."
+        )
+    elif best_fit["exact"]:
+        out["verdict"] = "exact_fit"
+        out["conclusion"] = (
+            f"{best_fit['expression']} reproduces all {len(xs)} points exactly, to within {best_fit['worstError']:.2g} "
+            f"at the worst point, using {best_fit['parameterCount']} constants fitted from {len(xs)} points. "
+            f"That is consistent with a real relation and is not a proof of one: it is a statement about these "
+            f"points over x from {min(xs):g} to {max(xs):g}, and says nothing outside that range. To settle it, "
+            f"state it as a claim and test it."
+        )
+    elif (best_fit["rSquared"] is not None and best_fit["rSquared"] < 0.5) or (
+        best_fit["relativeRms"] is not None and best_fit["relativeRms"] > 0.25
+    ):
+        # Something is always the closest shape, and reporting that as a fit
+        # when it explains almost nothing is how a tool ends up dressing noise
+        # as a relation.
+        out["verdict"] = "no_relation_found"
+        out["conclusion"] = (
+            f"None of the {len(templates)} shapes tried describes this data. The closest, "
+            f"{best_fit['expression']}, leaves an RMS error of {best_fit['rmsError']:.4g} — "
+            f"{(best_fit['relativeRms'] or 0) * 100:.0f}% of the data's whole spread"
+            + (f", R-squared {best_fit['rSquared']:.3f}" if best_fit["rSquared"] is not None else "")
+            + ". Either the relation is not among the shapes listed, or these points do not follow "
+              "one. Reporting the closest shape as a finding here would be dressing up noise."
+        )
+    else:
+        out["verdict"] = "approximate_fit"
+        out["conclusion"] = (
+            f"The closest shape tried is {best_fit['expression']}, with RMS error {best_fit['rmsError']:.4g} "
+            f"({(best_fit['relativeRms'] or 0) * 100:.2f}% of the data's spread) and worst point off by "
+            f"{best_fit['worstError']:.4g}"
+            + (f", R-squared {best_fit['rSquared']:.4f}" if best_fit["rSquared"] is not None else "")
+            + f". It does not pass through the points, so either the relation is not among the "
+              f"{len(templates)} shapes tried, or the data carries noise."
+        )
     return out
 

@@ -571,6 +571,42 @@ export const runMathConjecture = (
     samples: args.samples ?? 20_000,
   }, options) as Promise<MathConjectureResult>;
 
+export type MathDiscoverResult = {
+  points: number;
+  xRange: [number, number];
+  formsTried: number;
+  degreesOfFreedom: number;
+  verdict: "exact_fit" | "approximate_fit" | "underdetermined" | "no_relation_found";
+  conclusion: string;
+  best: {
+    form: string;
+    expression: string;
+    parameters: Record<string, number>;
+    parameterCount: number;
+    rmsError: number;
+    worstError: number;
+    rSquared: number | null;
+    relativeRms: number | null;
+    exact: boolean;
+    bic: number | null;
+  };
+  ranked: MathDiscoverResult["best"][];
+};
+
+/**
+ * Fit a closed-form relation to data and report what the fit is worth.
+ *
+ * The verdict carries the honesty: an exact fit over enough points is stated as
+ * consistent with a relation rather than as one, too few points for the
+ * constants is "underdetermined", and data no listed shape explains comes back
+ * as "no_relation_found" instead of the closest curve dressed as a finding.
+ */
+export const runMathDiscover = (
+  args: { x: number[]; y: number[]; forms?: string[] },
+  options?: { pythonPath?: string; signal?: AbortSignal },
+) =>
+  runOneShot("math_discover", { x: args.x, y: args.y, forms: args.forms }, options) as Promise<MathDiscoverResult>;
+
 export const runStatsPower = (args: { kind: "t_test" | "proportion"; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("stats_power", { kind: args.kind, effect_size: args.effectSize, p1: args.p1, p2: args.p2, alpha: args.alpha, power: args.power }, options);
 
