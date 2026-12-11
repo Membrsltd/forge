@@ -663,6 +663,23 @@ export const buildScorecard = (
  * What the simulation measured about whether the targets are reachable at all.
  * Supplied by diagnose() in quant-sim.ts; absent when no model could be built.
  */
+/**
+ * POLICY. How many trials must meet every target, as the design stands, before
+ * the app will say "build this".
+ *
+ * 70% is a judgement and not a measurement, so it is named here rather than
+ * buried in a comparison. The reasoning: below about two-thirds, the honest
+ * description of a design is that it usually misses something, and a tool that
+ * says Go to that is not worth trusting. It is deliberately set against the
+ * base rate rather than the ceiling, because every model in this codebase can
+ * reach a high ceiling by definition — the ceiling is what happens when all
+ * the uncertainty lands favourably, and that is a hope, not a result.
+ *
+ * Moving this number changes what the app recommends, so it should be moved
+ * with evidence rather than to make a particular idea pass.
+ */
+const GO_BASE_PASS_PCT = 70;
+
 export type VerdictDiagnosis = {
   kind: "reachable" | "over_constrained" | "mechanism_fails";
   allPassBase: number;
@@ -727,7 +744,7 @@ export const buildDecision = (
     } else if (diagnosis.kind === "over_constrained") {
       // The design works. The specification is the problem, and saying "No-go"
       // here sends someone away from a thing they could build.
-      verdict = scorecard.overall >= 78 ? "Hold" : "Hold";
+      verdict = "Hold";
       note =
         `Each target is reachable on its own but not all at once. ` +
         diagnosis.blocking
@@ -740,11 +757,34 @@ export const buildDecision = (
               .map((entry) => `${entry.label} ${entry.op} ${entry.to}`)
               .join(", ")} — figures the design already achieves, so they need no further engineering.`
           : "");
-    } else if (scorecard.overall >= 78) {
-      verdict = (simulationConfidence ?? 75) >= 70 ? "Go" : "Hold";
-      if (verdict === "Hold") {
-        note = `The score is high enough for Go, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
-      }
+    } else if (
+      diagnosis.allPassBase >= GO_BASE_PASS_PCT &&
+      (simulationConfidence ?? 75) >= 70
+    ) {
+      /**
+       * Go, earned by measurement rather than by the blended score.
+       *
+       * Fixing No-go left Go gated behind `scorecard.overall >= 78`, and that
+       * band is unreachable for anything unoriginal. The four non-novelty
+       * weights sum to 0.75, so with noveltyRisk at 0 the score cannot exceed
+       * 75 however good the engineering is. A microwave oven scored 64 with
+       * technical plausibility 99 and every target met in 78% of trials: no
+       * amount of merit could have produced a Go for it, which is the same
+       * defect as before pointing the other way.
+       *
+       * So Go rests on the base pass rate — the share of trials meeting every
+       * target as the design stands — and not on the ceiling, which only says
+       * what happens if every uncertainty lands well. "It works if everything
+       * goes right" is not a recommendation to build.
+       */
+      verdict = "Go";
+      note =
+        `Every target is met in ${diagnosis.allPassBase}% of trials as the design stands, not merely at the ` +
+        `favourable end of the ranges. ${evidenceNote} This is a measured result over the stated ranges, so ` +
+        `originality does not enter it: an idea can be entirely unoriginal and still be the right thing to build.`;
+    } else if (diagnosis.allPassBase >= GO_BASE_PASS_PCT) {
+      verdict = "Hold";
+      note = `Every target is met in ${diagnosis.allPassBase}% of trials, which would be enough to proceed, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
     } else {
       // Reachable: the targets are met when the uncertain quantities land well,
       // so this is an engineering problem and not a dead end.

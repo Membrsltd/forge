@@ -94,8 +94,39 @@ describe("verdict answers to the measured diagnosis", () => {
     }
   });
 
-  it("still allows Go for a reachable idea the model scored well", () => {
-    expect(decideWith(85, diag("reachable")).verdict).toBe("Go");
+  it("will not say Go when nothing passes, however well the model scored it", () => {
+    // This test used to assert the opposite: score 85 with allPassBase 0 was a
+    // Go. A design that meets every target in none of its trials is not
+    // something to tell someone to build, whatever opinion sits beside it.
+    expect(decideWith(85, diag("reachable")).verdict).not.toBe("Go");
+    expect(decideWith(99, diag("reachable")).verdict).not.toBe("Go");
+  });
+
+  it("says Go on a measured pass rate even when the model scored it badly", () => {
+    // The case that matters for anything unoriginal. Go used to need
+    // scorecard.overall >= 78, and that band cannot be reached at novelty 0:
+    // the four non-novelty weights sum to 0.75, so the score caps at 75. A
+    // microwave oven came back at 64 with technical plausibility 99 and every
+    // target met in 78% of trials, and no amount of engineering merit could
+    // have produced a Go for it.
+    const decision = decideWith(40, diag("reachable", { allPassBase: 82 }));
+    expect(decision.verdict).toBe("Go");
+    expect(decision.note).toMatch(/82% of trials/);
+    expect(decision.note).toMatch(/originality does not enter it/);
+  });
+
+  it("holds just below the stated pass-rate policy and goes just above", () => {
+    // The threshold is a judgement, so it is pinned rather than left to drift.
+    expect(decideWith(40, diag("reachable", { allPassBase: 69 })).verdict).toBe("Hold");
+    expect(decideWith(40, diag("reachable", { allPassBase: 70 })).verdict).toBe("Go");
+  });
+
+  it("proves the old Go band was unreachable without novelty", () => {
+    // Asserted rather than described, so the defect cannot be waved away.
+    const blended = (novelty: number) => 100 * 0.3 + novelty * 0.25 + 100 * 0.2 + 100 * 0.15 + 100 * 0.1;
+    expect(blended(0)).toBe(75);
+    expect(blended(0)).toBeLessThan(78);
+    // Perfect on every other axis, and still short of the band.
   });
 
   it("leaves the old bands alone when nothing was measured", () => {
@@ -146,6 +177,57 @@ describe("calibration against inventions that worked", () => {
     { name: "lithium-ion battery", technicalPlausibility: 93, noveltyRisk: 5, complexity: 50, costRealism: 50, assumptionImpact: 45, ceiling: 100, base: 7.1 },
     { name: "microwave oven", technicalPlausibility: 99, noveltyRisk: 0, complexity: 85, costRealism: 60, assumptionImpact: 82, ceiling: 100, base: 78 },
   ];
+
+  it("says Go to the microwave oven on its measured pass rate", () => {
+    // The first Go any of these could earn. Its targets are met in 78% of
+    // trials as specified, with the scenario check at 94, and its novelty is 0
+    // because the thing exists. Under the old band it scored 64 and could not
+    // have reached Go at any level of engineering merit.
+    const microwave = real.find((entry) => entry.name === "microwave oven")!;
+    const scorecard = buildScorecard(null, [], null, {
+      overall: 0,
+      technicalPlausibility: microwave.technicalPlausibility,
+      noveltyRisk: microwave.noveltyRisk,
+      complexity: microwave.complexity,
+      costRealism: microwave.costRealism,
+      assumptionImpact: microwave.assumptionImpact,
+      rationale: { overall: "calibration" },
+    });
+    const decision = buildDecision(scorecard, { confidence: 94 } as never, [], ["step"], {
+      kind: "reachable",
+      allPassBase: microwave.base,
+      allPassCeiling: microwave.ceiling,
+      blocking: [],
+    } as never);
+    expect(decision.verdict).toBe("Go");
+  });
+
+  it("still holds the heat pump and the battery, on measurement not novelty", () => {
+    // Both are reachable and both really were built, but their targets as I
+    // wrote them are met in 25.3% and 7.1% of trials. Holding them is the
+    // honest answer: that is engineering risk against those specific numbers,
+    // which is a different thing from the old penalty for existing.
+    for (const name of ["air-source heat pump", "lithium-ion battery"]) {
+      const invention = real.find((entry) => entry.name === name)!;
+      const scorecard = buildScorecard(null, [], null, {
+        overall: 0,
+        technicalPlausibility: invention.technicalPlausibility,
+        noveltyRisk: invention.noveltyRisk,
+        complexity: invention.complexity,
+        costRealism: invention.costRealism,
+        assumptionImpact: invention.assumptionImpact,
+        rationale: { overall: "calibration" },
+      });
+      const decision = buildDecision(scorecard, { confidence: 88 } as never, [], ["step"], {
+        kind: "reachable",
+        allPassBase: invention.base,
+        allPassCeiling: invention.ceiling,
+        blocking: [],
+      } as never);
+      expect(decision.verdict).toBe("Hold");
+      expect(decision.verdict).not.toBe("No-go");
+    }
+  });
 
   it.each(real)("does not refuse the $name", (invention) => {
     const scorecard = buildScorecard(null, [], null, {
