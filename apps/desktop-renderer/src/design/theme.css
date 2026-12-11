@@ -1355,7 +1355,7 @@ body {
 /* Computed diagnosis: whether the targets are reachable at all, and what
    would have to change. These use the existing tone tokens so the three
    outcomes read at a glance without inventing a new palette. */
-.diagnosis { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--color-line); border-radius: var(--radius-md, 10px); }
+.diagnosis { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--color-stroke); border-radius: var(--radius-md, 10px); }
 .diagnosis--reachable { border-color: var(--color-good-border); background: var(--color-good-soft); }
 .diagnosis--over_constrained { border-color: var(--color-warn-border); background: var(--color-warn-soft); }
 .diagnosis--mechanism_fails { border-color: var(--color-bad-border); background: var(--color-bad-soft); }
@@ -1401,3 +1401,20 @@ body {
 .tests__fine { margin: 12px 0 0; color: var(--color-ink-dim); font-size: 0.8125rem; }
 .review__conclusion { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--color-stroke); color: var(--color-ink-hi); max-width: 70ch; }
 .review__sub { margin: 16px 0 8px; font-size: 0.875rem; font-weight: 600; color: var(--color-ink-hi); }
+
+/* Scores worked out from the run's own measurements, shown with their
+   arithmetic. The itemisation is the feature: a number a reader can check
+   beats a number they have to trust, and the blended score beside it gave the
+   same input 25 on one run and 19 on another. */
+.computed { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--color-stroke); border-radius: var(--radius-md, 10px); background: var(--color-surface-2); }
+.computed__head { margin: 0 0 10px; font-size: 0.8125rem; font-weight: 600; color: var(--color-ink-lo); text-transform: uppercase; letter-spacing: 0.04em; }
+.computed__row + .computed__row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--color-stroke-subtle); }
+.computed__top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.computed__label { font-weight: 600; color: var(--color-ink-hi); }
+.computed__value { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--color-ink-hi); }
+.computed__unmeasured { margin: 4px 0 0; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }
+.computed__components { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.computed__components li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; font-size: 0.875rem; color: var(--color-ink-lo); }
+.computed__component-points { font-variant-numeric: tabular-nums; color: var(--color-ink-hi); }
+.computed__component-basis { grid-column: 1 / -1; color: var(--color-ink-dim); font-size: 0.8125rem; max-width: 70ch; }
+.computed__policy { font-size: 0.75rem; color: var(--color-ink-dim); border-bottom: 1px dotted var(--color-stroke); cursor: help; text-decoration: none; }

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { buildabilityScore, originalityScore, confidenceScore } from "../scoring.js";
 import { diagnose, findLevers, findCeiling, type SimModel } from "../quant-sim.js";
 
@@ -194,5 +196,72 @@ describe("diagnosis by re-running the model", () => {
       const ceiling = findCeiling(model(target));
       expect(ceiling.allPassCeiling).toBeGreaterThanOrEqual(ceiling.allPassBase);
     }
+  });
+});
+
+describe("the computed scores reach the reader", () => {
+  /**
+   * This module was written, tested and left connected to nothing. Grepping
+   * the app for buildabilityScore outside this file returned nothing, so every
+   * report still carried only the blended score the model wrote — the one that
+   * gave identical input 25 on one run and 19 on another. Nineteen passing
+   * tests said the arithmetic was right and none of them could notice that no
+   * user would ever see it.
+   */
+  const read = (...parts: string[]) =>
+    readFileSync(resolve(__dirname, "..", ...parts), "utf8");
+
+  it("is called when the report is assembled", () => {
+    const pipeline = read("pipeline.ts");
+    expect(pipeline).toMatch(/from "\.\/scoring\.js"/);
+    for (const call of ["buildabilityScore(measured)", "originalityScore(measured)", "confidenceScore(measured)"]) {
+      expect(pipeline).toContain(call);
+    }
+    expect(pipeline).toMatch(/computedScore,/);
+  });
+
+  it("is carried in the saved payload, optionally", () => {
+    // Optional, because reports saved before this existed must still open.
+    const db = read("db.ts");
+    expect(db).toMatch(/computedScore\?:/);
+    expect(db).toMatch(/ComputedScoreValue/);
+  });
+
+  it("is rendered with its arithmetic, not just a total", () => {
+    const view = readFileSync(
+      resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", "ProjectResult.tsx"),
+      "utf8",
+    );
+    expect(view).toMatch(/payload\.computedScore && \(/);
+    // The itemisation is the point: a number the reader can check.
+    expect(view).toMatch(/computed__component-basis/);
+    expect(view).toMatch(/component\.basis/);
+    // A null is a real answer and has to be shown as one.
+    expect(view).toMatch(/not measured/);
+    expect(view).toMatch(/computed__unmeasured/);
+    // Policy thresholds are marked as judgements rather than passed off as
+    // measurements.
+    expect(view).toMatch(/This threshold is a stated judgement, not a measurement/);
+  });
+
+  it("uses only design tokens that exist", () => {
+    // The first version of the stylesheet used six tokens I had invented.
+    // Unknown custom properties resolve to nothing, so it built cleanly and
+    // would have rendered with collapsed spacing and unset colours.
+    const theme = readFileSync(
+      resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "design", "theme.css"),
+      "utf8",
+    );
+    const tokens = readFileSync(
+      resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "design", "tokens.css"),
+      "utf8",
+    );
+    const defined = new Set([...`${tokens}${theme}`.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    const withFallback = new Set([...theme.matchAll(/var\((--[a-z0-9-]+),/g)].map((m) => m[1]));
+    const missing = [...new Set([...theme.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))]
+      .filter((token) => !defined.has(token) && !withFallback.has(token));
+    // Guards the whole stylesheet, not only the block added here: this caught
+    // --color-line, used three times and defined nowhere.
+    expect(missing).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { buildabilityScore, confidenceScore, originalityScore } from "./scoring.js";
 import type {
   DraftRecord,
   EvidenceHit,
@@ -875,8 +876,43 @@ const buildReportPayload = (context: StageContext): ReportPayload => {
   const technical = sanitizeTechnical(context.technicalAnalysis);
   const novelty = sanitizeNovelty(context.noveltyAnalysis);
 
+  /**
+   * The computed scores, decomposed so each number can be checked by hand.
+   *
+   * These were written and tested and then not connected to anything, which
+   * meant the report still carried only the blended score the model wrote — the
+   * one that scored identical input 25 and 19 on separate runs. A module with
+   * passing tests that no code path reaches changes nothing a user sees.
+   *
+   * They sit alongside the old scorecard rather than replacing it, because the
+   * verdict, the saved reports already in the database and the renderer all
+   * read scorecard.overall, and swapping it underneath them would be a larger
+   * change made carelessly. What this does is put a reproducible, itemised
+   * number in front of the reader next to the opinion, including the honest
+   * null when nothing was measured.
+   */
+  const measured = {
+    allPassRate: context.numericalTests?.allPassRate,
+    trials: context.numericalTests?.trials,
+    requirementPassRates: context.numericalTests?.requirements?.map((entry) => entry.passRate),
+    physicsChecks: context.labResults?.physicsChecks?.map((entry) => ({
+      dimensionsMatch: entry.dimensionsMatch,
+      withinTolerance: entry.withinTolerance,
+      error: entry.error,
+    })),
+    compounds: context.labResults?.compounds?.map((entry) => ({ parsed: Boolean(entry.cheminfo) })),
+    priorArt: (novelty?.conflictsFound ?? []).map((entry) => ({ overlapLevel: entry.overlapLevel })),
+    sourceCount: evidenceCount,
+  };
+  const computedScore = {
+    buildability: buildabilityScore(measured),
+    originality: originalityScore(measured),
+    confidence: confidenceScore(measured),
+  };
+
   return {
     reportVersion: 1,
+    computedScore,
     generatedAt,
     // Lead with the reasoning behind the verdict; the idea text itself is already on screen.
     summary:

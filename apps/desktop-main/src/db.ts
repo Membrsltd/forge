@@ -657,9 +657,35 @@ export type CriticalReview = {
   decisiveTests: string[];
 };
 
+/** One line of a computed score's arithmetic, so the total can be checked. */
+export type ComputedScoreComponent = {
+  label: string;
+  points: number;
+  outOf: number;
+  basis: string;
+  policy?: boolean;
+};
+
+/** A score derived from what was measured; null when nothing was. */
+export type ComputedScoreValue = {
+  value: number | null;
+  components: ComputedScoreComponent[];
+  unmeasured?: string;
+};
+
 export type ReportPayload = {
   reportVersion: 1;
   generatedAt: string;
+  /**
+   * Scores computed from the run's own measurements, itemised. Optional
+   * because reports saved before this existed do not carry it, and those
+   * reports still have to open.
+   */
+  computedScore?: {
+    buildability: ComputedScoreValue;
+    originality: ComputedScoreValue;
+    confidence: ComputedScoreValue;
+  };
   summary: string;
   buildPlan?: string[];
   buildTimeline?: BuildTimelineItem[];

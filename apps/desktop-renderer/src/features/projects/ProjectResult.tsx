@@ -25,12 +25,24 @@ type Scorecard = {
   rationale?: Record<string, string>;
 };
 
+/** A score worked out from the run's measurements, itemised so it can be checked. */
+type ComputedScoreValue = {
+  value: number | null;
+  components: { label: string; points: number; outOf: number; basis: string; policy?: boolean }[];
+  unmeasured?: string;
+};
+
 type ResultPayload = {
   generatedAt: string;
   summary: string;
   analysisMode?: "ai" | "demo" | "offline";
   decision?: { verdict?: string; confidence?: number; rationale?: string; note?: string; nextSteps?: string[] };
   scorecard: Scorecard;
+  computedScore?: {
+    buildability: ComputedScoreValue;
+    originality: ComputedScoreValue;
+    confidence: ComputedScoreValue;
+  };
   technical?: {
     feasibilityScore: number;
     trlLevel: number;
@@ -434,6 +446,55 @@ export const ProjectResult = ({
               for the uncertain quantities. All targets were met together in{" "}
               <strong>{formatPercent(tests.allPassRate)}</strong> of them.
             </p>
+            {payload.computedScore && (
+              /* The measured scores, each itemised. The point of showing the
+                 arithmetic is that the reader can check it: the blended score
+                 above it is an opinion the model wrote, and gave the same
+                 input 25 on one run and 19 on another. A null here is a real
+                 answer — it means nothing was measured, and inventing a number
+                 for that is what this replaces. */
+              <div className="computed">
+                <h3 className="computed__head">Worked out from the measurements</h3>
+                {(
+                  [
+                    ["buildability", "Can it be built?", payload.computedScore.buildability],
+                    ["originality", "Is it new?", payload.computedScore.originality],
+                    ["confidence", "How much was actually checked?", payload.computedScore.confidence],
+                  ] as const
+                ).map(([key, label, entry]) => (
+                  <div className="computed__row" key={key}>
+                    <div className="computed__top">
+                      <span className="computed__label">{label}</span>
+                      <span className="computed__value">
+                        {entry.value === null ? "not measured" : `${entry.value}/100`}
+                      </span>
+                    </div>
+                    {entry.value === null ? (
+                      <p className="computed__unmeasured">{entry.unmeasured}</p>
+                    ) : (
+                      <ul className="computed__components">
+                        {entry.components.map((component, index) => (
+                          <li key={index}>
+                            <span className="computed__component-label">
+                              {component.label}
+                              {component.policy && (
+                                <abbr className="computed__policy" title="This threshold is a stated judgement, not a measurement.">
+                                  {" "}judgement
+                                </abbr>
+                              )}
+                            </span>
+                            <span className="computed__component-points">
+                              {component.points} / {component.outOf}
+                            </span>
+                            <span className="computed__component-basis">{component.basis}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             {tests.diagnosis && (
               <div className={`diagnosis diagnosis--${tests.diagnosis.kind}`}>
                 <h3 className="diagnosis__head">
