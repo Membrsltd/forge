@@ -559,11 +559,11 @@ export type LabResults = {
     query: string;
     key: string;
     provenance: string;
-    density_kg_per_m3: number | null;
-    youngs_modulus_Pa: number | null;
-    yield_strength_Pa: number | null;
-    thermal_conductivity_W_per_mK: number | null;
-    melting_point_K: number | null;
+    densityKgPerM3: number | null;
+    youngsModulusPa: number | null;
+    yieldStrengthPa: number | null;
+    thermalConductivityWPerMK: number | null;
+    meltingPointK: number | null;
   }[];
   /** Human-readable reason a step did not run, if it did not. */
   skipped?: string[];

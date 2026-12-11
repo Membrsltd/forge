@@ -568,20 +568,23 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
         if (!name) continue;
         try {
           const found = await runMaterialLookup({ name }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          if ((found as any)?.error) {
-            results.skipped!.push(`Material "${name}": ${String((found as any).error).slice(0, 100)}`);
-            continue;
-          }
+          // No error branch here: runOneShot throws when the lab reports one,
+          // so a miss arrives in the catch below, which is where the skipped
+          // note is recorded. A check on found.error would read as a handled
+          // case while never running.
+          // Typed throughout, deliberately. These reads were `(found as any).x`,
+          // so when the lab's field names changed the compiler said nothing and
+          // every property would have silently become null in the report.
           results.materials.push({
             query: name,
-            key: String((found as any).key ?? name),
-            provenance: String((found as any).provenance ?? "curated"),
-            density_kg_per_m3: (found as any).density_kg_per_m3 ?? null,
-            youngs_modulus_Pa: (found as any).youngs_modulus_Pa ?? null,
-            yield_strength_Pa: (found as any).yield_strength_Pa ?? null,
-            thermal_conductivity_W_per_mK: (found as any).thermal_conductivity_W_per_mK ?? null,
-            melting_point_K: (found as any).melting_point_K ?? null,
-          } as any);
+            key: String(found.key ?? name),
+            provenance: String(found.provenance ?? "curated"),
+            densityKgPerM3: found.densityKgPerM3 ?? null,
+            youngsModulusPa: found.youngsModulusPa ?? null,
+            yieldStrengthPa: found.yieldStrengthPa ?? null,
+            thermalConductivityWPerMK: found.thermalConductivityWPerMK ?? null,
+            meltingPointK: found.meltingPointK ?? null,
+          });
           results.ran.materials = true;
         } catch (error) {
           results.skipped!.push(`Material "${name}": ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);

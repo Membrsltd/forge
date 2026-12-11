@@ -578,10 +578,11 @@ export type AlphaFoldDockResult = {
 export const runAlphaFoldDock = (args: { smiles: string; target: string; label?: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<AlphaFoldDockResult> =>
   runOneShot("dock_alphafold", args, { ...options, timeoutMs: 300_000 }) as Promise<AlphaFoldDockResult>;
 
-export type MaterialRecord = {
-  key: string | null;
-  query: string;
-  source: "curated" | "wikidata";
+/** Exactly what tools/lab-runner/materials.py prints, in its own naming. */
+type MaterialReply = {
+  key?: string | null;
+  query?: string;
+  source?: string;
   provenance?: string;
   category?: string;
   density_kg_per_m3?: number | null;
@@ -598,8 +599,68 @@ export type MaterialRecord = {
   error?: string;
 };
 
-export const runMaterialLookup = (args: { name: string }, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<MaterialRecord> =>
-  runOneShot("material_lookup", args, options) as Promise<MaterialRecord>;
+/**
+ * A materials lookup, in this codebase's naming.
+ *
+ * Every other lab result is translated from the Python runner's snake_case into
+ * camelCase here, at this boundary — see runCheminfo, which maps field by
+ * field. Materials alone used to pass the Python shape straight through, so one
+ * report could carry `physicsChecks[].siValue` next to
+ * `materials[].density_kg_per_m3`. Reading that output, I looked for the wrong
+ * key three times in a row and twice concluded a working lab had returned
+ * nothing. Units stay in the names, because a bare `density` invites the reader
+ * to guess.
+ */
+export type MaterialRecord = {
+  key: string | null;
+  query: string;
+  source: "curated" | "wikidata";
+  provenance?: string;
+  category?: string;
+  densityKgPerM3?: number | null;
+  youngsModulusPa?: number | null;
+  yieldStrengthPa?: number | null;
+  ultimateTensileStrengthPa?: number | null;
+  thermalConductivityWPerMK?: number | null;
+  specificHeatJPerKgK?: number | null;
+  meltingPointK?: number | null;
+  poissonsRatio?: number | null;
+  bandgapEv?: number | null;
+  aliases?: string[];
+  wikidata?: { name: string; description: string; wikidataId: string; url: string };
+};
+
+export const runMaterialLookup = async (
+  args: { name: string },
+  options?: { pythonPath?: string; signal?: AbortSignal }
+): Promise<MaterialRecord> => {
+  const reply = (await runOneShot("material_lookup", args, options)) as MaterialReply;
+  return {
+    key: reply.key ?? null,
+    query: String(reply.query ?? args.name),
+    source: reply.source === "wikidata" ? "wikidata" : "curated",
+    provenance: reply.provenance,
+    category: reply.category,
+    densityKgPerM3: reply.density_kg_per_m3 ?? null,
+    youngsModulusPa: reply.youngs_modulus_Pa ?? null,
+    yieldStrengthPa: reply.yield_strength_Pa ?? null,
+    ultimateTensileStrengthPa: reply.ultimate_tensile_strength_Pa ?? null,
+    thermalConductivityWPerMK: reply.thermal_conductivity_W_per_mK ?? null,
+    specificHeatJPerKgK: reply.specific_heat_J_per_kgK ?? null,
+    meltingPointK: reply.melting_point_K ?? null,
+    poissonsRatio: reply.poissons_ratio ?? null,
+    bandgapEv: reply.bandgap_eV ?? null,
+    aliases: reply.aliases,
+    wikidata: reply.wikidata
+      ? {
+          name: reply.wikidata.name,
+          description: reply.wikidata.description,
+          wikidataId: reply.wikidata.wikidata_id,
+          url: reply.wikidata.url,
+        }
+      : undefined,
+  };
+};
 
 export const runMaterialList = (args: { category?: string } = {}, options?: { pythonPath?: string; signal?: AbortSignal }): Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }> =>
   runOneShot("material_list", args, options) as Promise<{ total: number; materials: { key: string; category: string; aliases: string[] }[] }>;

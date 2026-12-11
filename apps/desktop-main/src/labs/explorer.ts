@@ -382,9 +382,13 @@ const runLabsForCandidate = async (
         material = await runMaterialLookup({ name: materialName }, { pythonPath: options.pythonPath, signal: options.signal });
         if (material.key) {
           real.material = { key: material.key, name: materialName, provenance: material.provenance };
-          if (material.density_kg_per_m3) real.materialDensity = material.density_kg_per_m3;
+          if (material.densityKgPerM3) real.materialDensity = material.densityKgPerM3;
         } else {
-          failures.push(`material: ${material.error ?? "not curated"}`);
+          // A lookup that fails reports it by throwing, so that lands in the
+          // catch below. Reaching here means a reply with no key and no error,
+          // which should not happen but is worth recording rather than
+          // treating as a successful lookup.
+          failures.push(`material: no match for "${materialName}"`);
         }
       } catch (error) {
         failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
@@ -396,8 +400,8 @@ const runLabsForCandidate = async (
         const out = await runBeamBending({
           length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
           load_N_per_m: Number(beam.load_N_per_m),
-          youngs_modulus_Pa: Number(beam.youngs_modulus_Pa ?? material?.youngs_modulus_Pa ?? 200e9),
-          yield_strength_Pa: Number(beam.yield_strength_Pa ?? material?.yield_strength_Pa ?? 250e6),
+          youngsModulusPa: Number(beam.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
+          yieldStrengthPa: Number(beam.yieldStrengthPa ?? material?.yieldStrengthPa ?? 250e6),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.safetyFactor = out.safety_factor;
         real.deflectionMm = out.max_deflection_mm;
@@ -411,7 +415,7 @@ const runLabsForCandidate = async (
       try {
         const out = await runColumnBuckling({
           length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
-          youngs_modulus_Pa: Number(col.youngs_modulus_Pa ?? material?.youngs_modulus_Pa ?? 200e9),
+          youngsModulusPa: Number(col.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
           end_conditions: String(col.end_conditions ?? "pin-pin"),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.eulerCriticalLoadKN = out.euler_critical_load_kN;
@@ -420,11 +424,11 @@ const runLabsForCandidate = async (
       }
     }
     const heat = candidate.data?.heat;
-    const heatK = heat?.thermal_conductivity_W_per_mK ?? material?.thermal_conductivity_W_per_mK;
+    const heatK = heat?.thermalConductivityWPerMK ?? material?.thermalConductivityWPerMK;
     if (heat && heatK) {
       try {
         const out = await runHeatConduction({
-          thermal_conductivity_W_per_mK: Number(heatK),
+          thermalConductivityWPerMK: Number(heatK),
           area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
         }, { pythonPath: options.pythonPath, signal: options.signal });
         real.heatFlowW = out.heat_flow_W;

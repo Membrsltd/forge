@@ -68,7 +68,15 @@ describe("chemistry domain routing", () => {
   it("records materials with provenance so a figure can be checked", () => {
     const source = agent();
     // A density with no source is indistinguishable from a guess.
-    expect(source).toMatch(/provenance: String\(\(found as any\)\.provenance/);
+    expect(source).toMatch(/provenance: String\(found\.provenance/);
+    // Typed reads, not `as any`: the cast that used to be here let the lab's
+    // field names go stale without a compile error, which would have written
+    // nulls into the report silently. Comments are stripped first, because the
+    // comment explaining this names the old pattern.
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
+    expect(code).not.toMatch(/\(found as any\)/);
   });
 
   it("declares chemistry and the materials flag on the stored result type", () => {
@@ -77,7 +85,7 @@ describe("chemistry domain routing", () => {
     // The flag is how a reader of the report tells "ran and found nothing"
     // apart from "never ran".
     expect(db).toMatch(/materials: boolean;/);
-    expect(db).toMatch(/density_kg_per_m3: number \| null;/);
+    expect(db).toMatch(/densityKgPerM3: number \| null;/);
   });
 
   it("initialises the materials flag to false with the other lab flags", () => {
