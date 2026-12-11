@@ -472,6 +472,9 @@ export type PhysicsCheckArgs = {
 export type PhysicsCheckResult = {
   formula: string;
   siValue?: string;
+  /** siValue as a plain number plus its unit; see LabPhysicsCheck in db.ts. */
+  siMagnitude?: number;
+  siUnit?: string;
   dimensions?: string;
   targetSi?: string;
   targetDimensions?: string;
@@ -496,6 +499,8 @@ export const runPhysicsCheck = async (
   return {
     formula: String(reply.formula ?? args.formula),
     siValue: reply.si_value as string | undefined,
+    siMagnitude: reply.si_magnitude == null ? undefined : Number(reply.si_magnitude),
+    siUnit: reply.si_unit as string | undefined,
     dimensions: reply.dimensions as string | undefined,
     targetSi: reply.target_si as string | undefined,
     targetDimensions: reply.target_dimensions as string | undefined,

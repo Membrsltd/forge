@@ -742,14 +742,25 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
     lines.push(`- Circuit DC solve: ${voltages}; total R power ${circuit.totalResistorPowerW} W.`);
   }
   for (const check of labResults.physicsChecks ?? []) {
+    // A check with no target still evaluated: its value and dimensions are
+    // known, there is just nothing to compare against. That used to fall
+    // through to the last branch and print "off by undefined×", which a
+    // reviewer in a real run read as the physics checks being broken. Saying
+    // "no target supplied" is both true and more useful.
+    const ratio = Number(check.ratioActualOverTarget);
     const verdict = check.error
       ? `error (${check.error})`
       : check.withinTolerance === true
         ? `matches (ratio ${check.ratioActualOverTarget})`
         : check.dimensionsMatch === false
           ? "dimension mismatch"
-          : `off by ${check.ratioActualOverTarget}×`;
-    lines.push(`- Physics: "${check.claim}" → ${verdict}; ${check.siValue ?? ""}`);
+          : Number.isFinite(ratio)
+            ? `off by ${ratio}×`
+            : "computed, no target supplied to compare against";
+    const shown = check.siMagnitude != null
+      ? `${check.siMagnitude}${check.siUnit ? ` ${check.siUnit}` : ""}`
+      : (check.siValue ?? "");
+    lines.push(`- Physics: "${check.claim}" → ${verdict}; ${shown}`);
   }
   if (labResults.clinicalTrials) lines.push(`- ClinicalTrials.gov: ${labResults.clinicalTrials.totalCount} studies.`);
   if (labResults.diseaseTargets) {

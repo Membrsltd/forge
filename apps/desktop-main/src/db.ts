@@ -421,6 +421,13 @@ export type LabPhysicsCheck = {
   substitutions: Record<string, string>;
   target?: string;
   siValue?: string;
+  /**
+   * siValue is SymPy's own rendering and can be an unevaluated fraction such
+   * as "kilogram*meter**2/(25*second**2)". These two carry the same quantity
+   * as a plain number and a unit, so a report can print "0.04 J".
+   */
+  siMagnitude?: number;
+  siUnit?: string;
   dimensions?: string;
   targetDimensions?: string;
   dimensionsMatch?: boolean;

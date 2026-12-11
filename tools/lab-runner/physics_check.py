@@ -12,6 +12,7 @@ import math
 import sympy
 from sympy.physics import units as U
 from sympy.physics.units import convert_to
+from sympy.physics.units.systems.si import dimsys_SI
 from sympy.physics.units.systems.si import SI
 import scipy.constants as sc
 
@@ -134,6 +135,36 @@ def _to_si(quantity: Any) -> Any:
         return quantity
 
 
+def _dimensions_agree(dim: Any, target_dim: Any) -> Any:
+    """
+    Whether two dimensions are the same physical dimension.
+
+    This used to subtract the two *names* after sympify:
+
+        sympy.simplify(sympy.sympify("Dimension(force*length)")
+                       - sympy.sympify("Dimension(energy)")) == 0
+
+    which treats "force", "length" and "energy" as unrelated symbols and so
+    reports False for force x length against energy, though both reduce to
+    mass x length^2 / time^2. Any check whose formula names its dimension
+    differently from its target was failed on wording alone: force x length vs
+    energy, force/area vs pressure, energy/time vs power. In a real run that
+    produced a "dimension mismatch" on a formula that was right, and the
+    review stage concluded the physics checks were broken.
+
+    Comparing the SI base-unit dependencies instead compares the physics.
+    """
+    try:
+        return dimsys_SI.get_dimensional_dependencies(dim) == dimsys_SI.get_dimensional_dependencies(target_dim)
+    except Exception:
+        # Fall back to comparing the rendered names: equal strings are still
+        # the same dimension, so this only loses the cross-naming cases.
+        try:
+            return str(dim) == str(target_dim)
+        except Exception:
+            return None
+
+
 def _dimensions(quantity: Any) -> Any:
     try:
         return SI._collect_factor_and_dimension(quantity)[1]
@@ -179,8 +210,32 @@ def check(args: Dict[str, Any]) -> Dict[str, Any]:
     result: Dict[str, Any] = {"formula": formula}
     si_value = _to_si(formula_quantity)
     result["si_value"] = str(si_value)
+    # str() of a SymPy quantity can come back as an unevaluated fraction, e.g.
+    # "kilogram*meter**2/(25*second**2)" for 10 N over 4 mm. That is 0.04 J, but
+    # nobody reading a report can see that. Split out a plain number and a unit
+    # so the report can show "0.04 J".
+    try:
+        magnitude = sympy.N(
+            si_value.subs({u: 1 for u in si_value.atoms(U.Quantity)})
+            if hasattr(si_value, "atoms") else si_value
+        )
+        if magnitude.is_number:
+            result["si_magnitude"] = float(magnitude)
+    except Exception:
+        pass
+    try:
+        unit_part = sympy.simplify(si_value / magnitude) if result.get("si_magnitude") else None
+        if unit_part is not None and unit_part != 1:
+            text = str(unit_part)
+            # simplify leaves a leading coefficient of 1.0 on the unit part.
+            result["si_unit"] = text[4:] if text.startswith("1.0*") else text
+    except Exception:
+        pass
     dim = _dimensions(formula_quantity)
     result["dimensions"] = str(dim) if dim is not None else None
+    # Say outright that there was nothing to compare against, rather than
+    # leaving the comparison fields absent for a reader to misread as a failure.
+    result["target_provided"] = target is not None
 
     if target is not None:
         try:
@@ -193,10 +248,7 @@ def check(args: Dict[str, Any]) -> Dict[str, Any]:
         result["target_dimensions"] = str(target_dim) if target_dim is not None else None
         dims_match = None
         if dim is not None and target_dim is not None:
-            try:
-                dims_match = bool(sympy.simplify(sympy.sympify(str(dim)) - sympy.sympify(str(target_dim))) == 0)
-            except Exception:
-                dims_match = None
+            dims_match = _dimensions_agree(dim, target_dim)
         result["dimensions_match"] = dims_match
         ratio = _magnitude_ratio(formula_quantity, target_quantity)
         if math.isnan(ratio):
