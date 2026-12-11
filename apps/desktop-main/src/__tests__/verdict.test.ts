@@ -53,3 +53,67 @@ describe("mergeRisks", () => {
     expect(mergeRisks(["Leaks", "Cost"], ["cost ", "Battery"])).toEqual(["Leaks", "Cost", "Battery"]);
   });
 });
+
+describe("verdict answers to the measured diagnosis", () => {
+  const diag = (kind: "reachable" | "over_constrained" | "mechanism_fails", extra: Record<string, unknown> = {}) =>
+    ({
+      kind,
+      allPassBase: 0,
+      allPassCeiling: kind === "reachable" ? 100 : 0,
+      blocking: [{ label: "limit of detection", target: 10, op: "<=" as const, bestCase: 56000, shortBy: 5600 }],
+      ...extra,
+    });
+
+  const decideWith = (score: number, d: ReturnType<typeof diag> | null) => {
+    const scorecard = buildScorecard(null, [], null, agentScores(score));
+    return buildDecision(scorecard, null, [], ["step"], d as never);
+  };
+
+  it("reserves No-go for a measured, order-of-magnitude miss", () => {
+    // The only verdict that now requires evidence rather than an opinion.
+    const decision = decideWith(25, diag("mechanism_fails"));
+    expect(decision.verdict).toBe("No-go");
+    expect(decision.note).toMatch(/5600x|never reaches/);
+  });
+
+  it("will not call an over-specified design a No-go", () => {
+    // A real flat-pack shelter scored 26 and got No-go, though at its ceiling
+    // it held +11 C, survived 130 km/h and erected in 7 minutes. Its weight
+    // and cost targets were the problem, and telling someone to abandon it
+    // sends them away from something they could build.
+    const decision = decideWith(26, diag("over_constrained"));
+    expect(decision.verdict).not.toBe("No-go");
+    expect(decision.note).toMatch(/tighter than it can be|moving them/i);
+  });
+
+  it("will not call a reachable idea a No-go however low the model scored it", () => {
+    // The cooling panel scored 34 and the itch cream 32; both reach 100% of
+    // targets when their quantities land favourably.
+    for (const score of [5, 20, 34, 54]) {
+      expect(decideWith(score, diag("reachable")).verdict).not.toBe("No-go");
+    }
+  });
+
+  it("still allows Go for a reachable idea the model scored well", () => {
+    expect(decideWith(85, diag("reachable")).verdict).toBe("Go");
+  });
+
+  it("leaves the old bands alone when nothing was measured", () => {
+    // No simulation means no measured finding, so there is nothing to override
+    // the score with and the published bands still apply.
+    expect(decideWith(54, null).verdict).toBe("No-go");
+    expect(decideWith(85, null).verdict).toBe("Go");
+  });
+
+  it("does not let novelty decide buildability", () => {
+    // noveltyRisk is a quarter of the blended score. A buildable, unoriginal
+    // idea must not be reported as unbuildable.
+    const unoriginal = buildScorecard(null, [], null, {
+      ...agentScores(70),
+      noveltyRisk: 8,
+      technicalPlausibility: 90,
+    });
+    const decision = buildDecision(unoriginal, null, [], ["step"], diag("reachable") as never);
+    expect(decision.verdict).not.toBe("No-go");
+  });
+});

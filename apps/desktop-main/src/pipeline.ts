@@ -659,11 +659,23 @@ export const buildScorecard = (
   };
 };
 
+/**
+ * What the simulation measured about whether the targets are reachable at all.
+ * Supplied by diagnose() in quant-sim.ts; absent when no model could be built.
+ */
+export type VerdictDiagnosis = {
+  kind: "reachable" | "over_constrained" | "mechanism_fails";
+  allPassBase: number;
+  allPassCeiling: number;
+  blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+};
+
 export const buildDecision = (
   scorecard: ReturnType<typeof buildScorecard>,
   simulation: SimulationSummary | null,
   evidenceHits: EvidenceHit[],
-  prototypePlan: string[]
+  prototypePlan: string[],
+  diagnosis?: VerdictDiagnosis | null
 ) => {
   // A scenario check that was switched off or could not run says nothing about
   // the idea, so it must not drag the verdict or the confidence down.
@@ -680,7 +692,63 @@ export const buildDecision = (
   // that a weak check keeps a high score at Hold, and that is stated in `note`.
   let verdict: "Go" | "Hold" | "No-go";
   let note: string | undefined;
-  if (scorecard.overall >= 78) {
+
+  /**
+   * No-go is reserved for measured impossibility.
+   *
+   * The score it used to rest on is a blend of five numbers the model wrote,
+   * weighted 0.3/0.25/0.2/0.15/0.1, with novelty at a quarter of it and the
+   * No-go band at anything under 55. An idea that is entirely buildable and
+   * entirely unoriginal therefore could not escape No-go: a battery-free
+   * doorbell came back at 43 with feasibilityScore 90 and TRL 9 in the same
+   * report. Across six consecutive real analyses the app said No-go six times,
+   * to two impossible ideas, one shipping product and three ordinary
+   * engineering problems.
+   *
+   * Where the simulation has measured whether the targets are reachable, that
+   * measurement decides, because it is arithmetic over the model's own stated
+   * ranges rather than an opinion. Novelty and cost belong in the report — the
+   * doorbell's prior art is the most useful thing in it — but they are not
+   * grounds for declaring something unbuildable.
+   */
+  if (diagnosis) {
+    if (diagnosis.kind === "mechanism_fails") {
+      const worst = diagnosis.blocking[0];
+      verdict = "No-go";
+      note =
+        `Even with every uncertain quantity at the favourable end of its own stated range, ${diagnosis.allPassCeiling}% of ` +
+        `trials meet every target` +
+        (worst
+          ? `, because "${worst.label}" reaches ${worst.bestCase} against a target of ${worst.op} ${worst.target}` +
+            (Number.isFinite(worst.shortBy) ? ` — short by about ${worst.shortBy}x` : " — it never reaches it at all")
+          : "") +
+        `. Relaxing the other targets does not rescue it.`;
+    } else if (diagnosis.kind === "over_constrained") {
+      // The design works. The specification is the problem, and saying "No-go"
+      // here sends someone away from a thing they could build.
+      verdict = scorecard.overall >= 78 ? "Hold" : "Hold";
+      note =
+        `Each target is reachable on its own but not all at once. ` +
+        diagnosis.blocking
+          .map((entry) => `"${entry.label}" gets to ${entry.bestCase} against ${entry.op} ${entry.target}`)
+          .join("; ") +
+        `. The design is sound; these targets are tighter than it can be, so moving them is the realistic route rather ` +
+        `than abandoning the idea.`;
+    } else if (scorecard.overall >= 78) {
+      verdict = (simulationConfidence ?? 75) >= 70 ? "Go" : "Hold";
+      if (verdict === "Hold") {
+        note = `The score is high enough for Go, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
+      }
+    } else {
+      // Reachable: the targets are met when the uncertain quantities land well,
+      // so this is an engineering problem and not a dead end.
+      verdict = "Hold";
+      note =
+        `The targets are reachable: ${diagnosis.allPassCeiling}% of trials meet all of them when each uncertain quantity ` +
+        `lands at the favourable end of its own stated range, against ${diagnosis.allPassBase}% as things stand. What ` +
+        `remains is engineering, not impossibility.`;
+    }
+  } else if (scorecard.overall >= 78) {
     if ((simulationConfidence ?? 75) >= 70) {
       verdict = "Go";
     } else {
@@ -749,7 +817,15 @@ const buildReportPayload = (context: StageContext): ReportPayload => {
           "Estimate cost drivers with supplier or component quotes.",
         ];
 
-  const decision = buildDecision(scorecard, context.simulation, evidenceHits, prototypePlan);
+  // The measured finding about whether the targets are reachable governs the
+  // verdict where it exists; see buildDecision.
+  const decision = buildDecision(
+    scorecard,
+    context.simulation,
+    evidenceHits,
+    prototypePlan,
+    context.numericalTests?.diagnosis ?? null
+  );
   const technical = sanitizeTechnical(context.technicalAnalysis);
   const novelty = sanitizeNovelty(context.noveltyAnalysis);
 
