@@ -1418,3 +1418,7 @@ body {
 .computed__component-points { font-variant-numeric: tabular-nums; color: var(--color-ink-hi); }
 .computed__component-basis { grid-column: 1 / -1; color: var(--color-ink-dim); font-size: 0.8125rem; max-width: 70ch; }
 .computed__policy { font-size: 0.75rem; color: var(--color-ink-dim); border-bottom: 1px dotted var(--color-stroke); cursor: help; text-decoration: none; }
+/* The modelling caveat. A joint pass rate that moves 59 points between runs of
+   one unchanged idea is not a fixed property of the idea, and the reader is
+   told so next to the number rather than in a document they will not open. */
+.tests__caveat { margin: 0 0 14px; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }

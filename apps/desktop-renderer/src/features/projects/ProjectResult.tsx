@@ -446,6 +446,19 @@ export const ProjectResult = ({
               for the uncertain quantities. All targets were met together in{" "}
               <strong>{formatPercent(tests.allPassRate)}</strong> of them.
             </p>
+            {/* Measured, not guessed: one unchanged idea submitted five times
+                produced joint rates from 30% to 89%, because each run writes
+                its own model and they carried three, four and five targets.
+                The reader is told, because a number that moves that much
+                between runs should not be read as a fixed property of the
+                idea, and quietly reusing one run's model would make it
+                consistent rather than right. */}
+            <p className="tests__caveat">
+              The model behind these numbers was written for this run. Submitting the same idea again can produce a
+              different one — a different set of targets, or more of them — and the figure above moves with it. Across
+              five runs of one unchanged idea it ranged from 30% to 89%. The three-way finding below was the same
+              every time, so it is the more dependable reading.
+            </p>
             {payload.computedScore && (
               /* The measured scores, each itemised. The point of showing the
                  arithmetic is that the reader can check it: the blended score
