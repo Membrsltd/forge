@@ -1,4 +1,4 @@
-import { requestWithRetry } from "./http.js";
+import { requestWithRetry, TruncatedResponseError } from "./http.js";
 
 export type AnthropicConfig = {
   apiKey: string;
@@ -17,7 +17,15 @@ type ChatMessage = {
 };
 
 const DEFAULT_MODEL = "claude-opus-4-7";
-const DEFAULT_MAX_TOKENS = 4096;
+const DEFAULT_MAX_TOKENS = 8192;
+
+
+/** True when the provider says it stopped because it ran out of room. */
+const wasTruncated = (response: unknown): boolean => {
+  if (!response || typeof response !== "object") return false;
+  const reason = (response as Record<string, unknown>).stop_reason;
+  return reason === "max_tokens";
+};
 
 const isMeridianBaseUrl = (baseUrl: string) => /127\.0\.0\.1|localhost/.test(baseUrl);
 
@@ -111,6 +119,10 @@ export const createAnthropicClient = (config: AnthropicConfig) => {
     const response = await request("/messages", payload, {
       signal: options?.signal ?? config.signal,
     });
+    // Checked before the content is used, not only when it is missing.
+    if (wasTruncated(response)) {
+      throw new TruncatedResponseError("Anthropic", payload.max_tokens as number | undefined);
+    }
     const content = extractTextFromResponse(response);
     if (content) return content;
     throw new Error(`Anthropic response missing content (${summarizeResponse(response)}).`);
@@ -162,3 +174,5 @@ export const testAnthropicConnection = async (config: {
   }
   return true;
 };
+
+export { TruncatedResponseError } from "./http.js";

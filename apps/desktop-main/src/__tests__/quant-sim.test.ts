@@ -71,14 +71,64 @@ describe("numerical tests", () => {
         { name: "min", low: 1, likely: 1, high: 1 },
       ],
       outputs: [{ name: "total", formula: "cost * 1.2" }],
-      requirements: [
-        { output: "total", op: "<", target: "20" },
-        { output: "missing", op: ">=", target: 1 },
-      ],
+      requirements: [{ output: "total", op: "<", target: "20" }],
     });
+    // Malformed inputs are dropped: a name with a space cannot be referenced,
+    // and "min" collides with a built-in function. A formula that did reference
+    // one throws, so nothing silently evaluates to nothing.
     expect(model.inputs).toEqual([{ name: "cost", label: "cost", unit: undefined, low: 7, likely: 9, high: 12, basis: undefined }]);
     expect(model.requirements).toHaveLength(1);
     expect(model.requirements[0].op).toBe("<=");
+  });
+
+  it("refuses to drop a target that points at nothing", () => {
+    // This used to be tidied away with the malformed inputs, which is a
+    // different thing: a target is something the person asked the idea to do,
+    // and quietly removing one leaves fewer hurdles, so the joint pass rate
+    // rises and the report flatters the idea. A visible failure sends the model
+    // back to fix its own reference; a false pass reaches the user.
+    expect(() =>
+      normaliseModel({
+        inputs: [{ name: "cost", low: 7, likely: 9, high: 12 }],
+        outputs: [{ name: "total", formula: "cost * 1.2" }],
+        requirements: [
+          { output: "total", op: "<=", target: 20 },
+          { output: "missing", op: ">=", target: 1 },
+        ],
+      })
+    ).toThrow(/never produces/);
+  });
+
+  it("refuses a target with no number to compare against", () => {
+    expect(() =>
+      normaliseModel({
+        inputs: [{ name: "cost", low: 7, likely: 9, high: 12 }],
+        outputs: [{ name: "total", formula: "cost * 1.2" }],
+        requirements: [{ label: "cheap enough", output: "total", op: "<=", target: "soon" }],
+      })
+    ).toThrow(/no usable number/);
+  });
+
+  it("will not quietly shrink an oversized model", () => {
+    // Trimming to fit changes the answer without saying so. The ceilings are
+    // far above any real model — the largest measured had 10 inputs — so this
+    // fires on a runaway reply, not on honest work.
+    const many = (count: number) =>
+      Array.from({ length: count }, (_unused, at) => ({ name: `v${at}`, low: 1, likely: 2, high: 3 }));
+    expect(() =>
+      normaliseModel({
+        inputs: many(41),
+        outputs: [{ name: "total", formula: "v0 * 2" }],
+        requirements: [{ output: "total", op: "<=", target: 10 }],
+      })
+    ).toThrow(/over the limit of 40|Nothing was trimmed/);
+    // And a model of ordinary size is untouched.
+    const ok = normaliseModel({
+      inputs: many(14),
+      outputs: [{ name: "total", formula: "v0 * 2" }],
+      requirements: [{ output: "total", op: "<=", target: 10 }],
+    });
+    expect(ok.inputs).toHaveLength(14);
   });
 
   it("counts impossible results as failures instead of crashing", () => {

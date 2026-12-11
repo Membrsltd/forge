@@ -220,13 +220,40 @@ const text = (value: unknown, limit: number) => String(value ?? "").replace(/\s+
 const num = (value: unknown) => (typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, "")));
 
 /** Cleans up a model written by the AI and throws a plain-English Error if it cannot be run. */
+/**
+ * Generous ceilings on model size. They exist to stop a runaway reply from
+ * becoming a 100,000-trial run over hundreds of variables, not to trim an
+ * honest model: the largest real model measured here had 10 inputs, 3 outputs
+ * and 5 requirements.
+ *
+ * Exceeding one is an error, never a quiet trim. The requirement list is the
+ * reason: it holds the targets the person actually asked for, and dropping one
+ * silently raises the joint pass rate, so the idea comes out looking better
+ * than it is. A false pass is far worse here than a visible failure, and the
+ * caller retries with the problem fed back to the model.
+ */
+const MAX_INPUTS = 40;
+const MAX_OUTPUTS = 30;
+const MAX_REQUIREMENTS = 25;
+
 export const normaliseModel = (raw: unknown): SimModel => {
   const source = (raw ?? {}) as Record<string, unknown>;
   const list = (value: unknown) => (Array.isArray(value) ? (value as Record<string, unknown>[]) : []);
+  const tooMany = (what: string, got: number, cap: number) => {
+    throw new Error(
+      `The model lists ${got} ${what}, over the limit of ${cap}. Nothing was trimmed, because dropping part of a model ` +
+        `silently changes the answer. Return a model with at most ${cap} ${what}.`
+    );
+  };
+  if (list(source.inputs).length > MAX_INPUTS) tooMany("uncertain quantities", list(source.inputs).length, MAX_INPUTS);
+  if (list(source.outputs).length > MAX_OUTPUTS) tooMany("formulas", list(source.outputs).length, MAX_OUTPUTS);
+  if (list(source.requirements).length > MAX_REQUIREMENTS) {
+    tooMany("targets", list(source.requirements).length, MAX_REQUIREMENTS);
+  }
   const taken = new Set<string>(Object.keys(CONSTANTS).concat(Object.keys(FUNCTIONS)));
 
   const inputs: SimInput[] = [];
-  for (const item of list(source.inputs).slice(0, 14)) {
+  for (const item of list(source.inputs)) {
     const name = text(item.name, 40);
     const values = [num(item.low), num(item.likely), num(item.high)];
     if (!NAME.test(name) || taken.has(name.toLowerCase()) || values.some((value) => !Number.isFinite(value))) continue;
@@ -238,7 +265,7 @@ export const normaliseModel = (raw: unknown): SimModel => {
 
   const outputs: SimOutput[] = [];
   const known = new Set(inputs.map((input) => input.name));
-  for (const item of list(source.outputs).slice(0, 10)) {
+  for (const item of list(source.outputs)) {
     const name = text(item.name, 40);
     const formula = text(item.formula, 400);
     if (!NAME.test(name) || taken.has(name.toLowerCase())) continue;
@@ -254,11 +281,25 @@ export const normaliseModel = (raw: unknown): SimModel => {
   }
 
   const requirements: SimRequirement[] = [];
-  for (const item of list(source.requirements).slice(0, 8)) {
+  for (const item of list(source.requirements)) {
     const output = text(item.output, 40);
     const op = text(item.op, 2) === "<=" || text(item.op, 2) === "<" ? "<=" : ">=";
     const target = num(item.target);
-    if (!known.has(output) || !Number.isFinite(target)) continue;
+    // Not skipped. A dropped target is one fewer thing the idea has to meet,
+    // so the joint pass rate rises and the report flatters the idea. Raising it
+    // sends the model back to fix its own reference.
+    if (!known.has(output)) {
+      throw new Error(
+        `The target "${text(item.label, 120) || output}" refers to "${output}", which the model never produces. ` +
+          `It was not dropped, because leaving a target out makes the idea look better than it is.`
+      );
+    }
+    if (!Number.isFinite(target)) {
+      throw new Error(
+        `The target "${text(item.label, 120) || output}" has no usable number to compare against ` +
+          `(got ${JSON.stringify(item.target)}).`
+      );
+    }
     requirements.push({ label: text(item.label, 120) || output, output, op, target, basis: text(item.basis, 200) || undefined });
   }
 

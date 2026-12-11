@@ -125,6 +125,30 @@ const extractTextFromResponse = (response: unknown) => {
   return undefined;
 };
 
+/**
+ * True when the provider says it stopped because it ran out of room.
+ *
+ * Checked before the text is used, not only when there is none. A reply cut
+ * off at the ceiling used to be returned as if complete, so a simulation model
+ * truncated halfway could be parsed, run over 20,000 trials, and reported as a
+ * finished result. See TruncatedResponseError in anthropic.ts.
+ */
+const wasTruncated = (response: unknown): boolean => {
+  if (!response || typeof response !== "object") return false;
+  const record = response as Record<string, unknown>;
+  const choices = record.choices;
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as Record<string, unknown> | undefined;
+    if (first?.finish_reason === "length") return true;
+  }
+  // The /responses shape reports it differently.
+  if (record.status === "incomplete") {
+    const details = record.incomplete_details as Record<string, unknown> | undefined;
+    if (!details || details.reason === "max_output_tokens") return true;
+  }
+  return false;
+};
+
 const extractRefusalReason = (response: unknown) => {
   if (!response || typeof response !== "object") {
     return undefined;
@@ -311,6 +335,9 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
       }
     }
 
+    if (wasTruncated(response)) {
+      throw new TruncatedResponseError("OpenAI", options?.maxTokens ?? config.maxTokens);
+    }
     const content = extractTextFromResponse(response);
     if (content) {
       return content;
@@ -418,7 +445,7 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
 
   return { chat, generateImage };
 };
-import { requestWithRetry } from "./http.js";
+import { requestWithRetry, TruncatedResponseError } from "./http.js";
 
 export const testOpenAIConnection = async (config: {
   apiKey: string;

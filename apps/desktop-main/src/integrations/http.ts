@@ -89,3 +89,31 @@ export const requestWithRetry = async (
 
   throw new Error("Request failed after retries.");
 };
+
+/**
+ * A reply the provider cut short because it reached the token ceiling.
+ *
+ * stop_reason was only ever read when the response had no content at all, for
+ * the error message. On the success path a truncated reply was returned as if
+ * complete, so a simulation model cut off halfway could be parsed, run over
+ * 20,000 trials, and reported as a finished result. Real models measured here
+ * run to 900-1450 tokens against a 2500 ceiling, so this is reachable rather
+ * than theoretical: the doorbell model already used 58% of it.
+ *
+ * Throwing is deliberate. A half-written JSON model is not a degraded answer,
+ * it is a different answer, and silently analysing one is the exact failure
+ * this codebase is meant not to have. The message names the ceiling so it can
+ * be raised.
+ */
+export class TruncatedResponseError extends Error {
+  readonly limit?: number;
+  constructor(provider: string, limit?: number) {
+    super(
+      `${provider} stopped at the ${limit ?? "configured"}-token ceiling, so the reply is incomplete. ` +
+        `Nothing was analysed, because a truncated answer is not a partial answer — it is a wrong one. ` +
+        `Raise maxTokens for this call and run it again.`
+    );
+    this.name = "TruncatedResponseError";
+    this.limit = limit;
+  }
+}

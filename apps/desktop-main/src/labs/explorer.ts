@@ -524,7 +524,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
           { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
           { role: "user", content: prompt },
         ],
-        { signal: inputs.signal, maxTokens: 3500 }
+        { signal: inputs.signal, maxTokens: 9000 }
       );
       const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
       proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];

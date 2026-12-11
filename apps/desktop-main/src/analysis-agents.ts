@@ -388,7 +388,7 @@ INVENTION: ${parsedIdea.title}
 ${parsedIdea.summary}`,
           },
         ],
-        { maxTokens: 400 }
+        { maxTokens: 1200 }
       );
       const parsed = parseJsonFromResponse<{ queries?: unknown }>(String(reply));
       const queries = tidyQueries(Array.isArray(parsed.queries) ? parsed.queries.map(String) : []);
@@ -425,7 +425,7 @@ ${titles.slice(0, 14).map((title) => `- ${title}`).join("\n")}
 If something important is still missing (the closest competing product by name, a patent, or the key enabling component), write up to two more short web search phrases (3 to 7 words, no quotes). If the results already cover it, return none. Return only JSON: {"queries": []}`,
           },
         ],
-        { maxTokens: 300 }
+        { maxTokens: 1200 }
       );
       const parsed = parseJsonFromResponse<{ queries?: unknown }>(String(reply));
       const lowered = asked.map((query) => query.toLowerCase());
@@ -998,7 +998,11 @@ Return only JSON:
 {"compounds": ["..."], "title": "...", "inputs": [{"name": "...", "label": "...", "unit": "...", "low": 0, "likely": 0, "high": 0, "basis": "..."}], "outputs": [{"name": "...", "label": "...", "unit": "...", "formula": "..."}], "requirements": [{"label": "...", "output": "...", "op": ">=", "target": 0, "basis": "..."}]}`;
     let lastProblem = "";
     let compoundChecks: CompoundCheck[] | undefined;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    // Three attempts rather than two. Model validation now refuses to trim an
+    // oversized model or drop a target that points at nothing, so there is more
+    // for the model to be sent back to fix, and a failure here means no
+    // numerical test at all.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const reply = await client.chat(
           [
@@ -1008,7 +1012,7 @@ Return only JSON:
               content: attempt === 0 ? prompt : `${prompt}\n\nYour previous model could not be run: ${lastProblem} Fix that and return the corrected JSON.`,
             },
           ],
-          { signal, maxTokens: 2500 }
+          { signal, maxTokens: 9000 }
         );
         const raw = parseJsonFromResponse<Record<string, unknown>>(String(reply));
         // Compound names go to PubChem only when online research is switched on.
@@ -1136,7 +1140,7 @@ List the strongest objections, most damaging first (3 to 6). Consider: physics, 
 Return only JSON: {"objections": [{"claim": "...", "severity": "fatal|serious|minor", "why": "..."}]}`,
           },
         ],
-        { signal, maxTokens: 1800 }
+        { signal, maxTokens: 6000 }
       );
       const attackJson = parseJsonFromResponse<{ objections?: { claim?: unknown; severity?: unknown; why?: unknown }[] }>(String(attack));
       const raised = (Array.isArray(attackJson.objections) ? attackJson.objections : [])
@@ -1168,7 +1172,7 @@ For each objection decide whether it stands (true) or is answered by the evidenc
 Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "adjustments": {"overall": 0, "technicalPlausibility": 0, "noveltyRisk": 0, "complexity": 0, "costRealism": 0, "assumptionImpact": 0}, "conclusion": "...", "decisiveTests": ["..."]}`,
           },
         ],
-        { signal, maxTokens: 1800 }
+        { signal, maxTokens: 6000 }
       );
       const judged = parseJsonFromResponse<{
         rulings?: { index?: unknown; stands?: unknown; ruling?: unknown }[];

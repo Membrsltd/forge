@@ -140,7 +140,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
         { role: "system", content: "You are the domain router for a universal invention simulator. Classify the idea and fill in concrete inputs for every domain you pick. Return only JSON." },
         { role: "user", content: prompt },
       ],
-      { signal: inputs.signal, maxTokens: 2400 }
+      { signal: inputs.signal, maxTokens: 7000 }
     );
     const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
     const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry"];

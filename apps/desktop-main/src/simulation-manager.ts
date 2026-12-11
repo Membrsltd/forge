@@ -215,7 +215,7 @@ const runSimulationWithLLM = async (
     timeoutMs: options?.timeoutMs ?? 90000,
     retries: 1,
   });
-  const maxTokens = guaranteeMode ? 650 : 750;
+  const maxTokens = guaranteeMode ? 2600 : 3000;
   const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? []), ...(parsed.risks ?? [])]
     .join(" ")
     .toLowerCase();
@@ -818,7 +818,7 @@ Environment: ${environmentText || "none"}`;
           { role: "system", content: "Return only JSON." },
           { role: "user", content: materialPrompt },
         ],
-        { signal, maxTokens: 450 }
+        { signal, maxTokens: 1800 }
       );
       const parsed = parseJsonFromResponse<{ materials?: SimulationMaterial[] }>(response);
       return normalizeMaterialPlan(parsed.materials);
