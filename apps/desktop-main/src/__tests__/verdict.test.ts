@@ -106,19 +106,45 @@ describe("verdict answers to the measured diagnosis", () => {
     // The case that matters for anything unoriginal. Go used to need
     // scorecard.overall >= 78, and that band cannot be reached at novelty 0:
     // the four non-novelty weights sum to 0.75, so the score caps at 75. A
-    // microwave oven came back at 64 with technical plausibility 99 and every
-    // target met in 78% of trials, and no amount of engineering merit could
-    // have produced a Go for it.
-    const decision = decideWith(40, diag("reachable", { allPassBase: 82 }));
+    // microwave oven came back at 64 with technical plausibility 99, and no
+    // amount of engineering merit could have produced a Go for it.
+    const decision = decideWith(40, diag("reachable", { allPassBase: 70, requirementPassRates: [96, 92, 88] }));
     expect(decision.verdict).toBe("Go");
-    expect(decision.note).toMatch(/82% of trials/);
+    expect(decision.note).toMatch(/92% of trials on average/);
     expect(decision.note).toMatch(/originality does not enter it/);
   });
 
-  it("holds just below the stated pass-rate policy and goes just above", () => {
+  it("gates Go on the per-target mean, not the joint rate", () => {
+    /**
+     * The joint rate was the first gate and it was the wrong one. Measured
+     * over five submissions of one unchanged idea:
+     *
+     *   joint pass rate   30.0 - 88.9   sd 22.8
+     *   mean per-target   73.8 - 97.2   sd  8.8
+     *
+     * The joint rate falls as the model invents more targets — those runs
+     * carried three, four and five — so it was the flimsiest number in the
+     * app holding up its strongest recommendation.
+     */
+    // A low joint rate with every target individually comfortable: three
+    // targets at 95% give a joint rate near 86%, and a model that reports it
+     // as 40% is still describing targets that are each met.
+    const comfortable = decideWith(40, diag("reachable", { allPassBase: 40, requirementPassRates: [95, 95, 95] }));
+    expect(comfortable.verdict).toBe("Go");
+    // And a high joint rate cannot carry a target that is barely met.
+    const oneWeak = decideWith(40, diag("reachable", { allPassBase: 88, requirementPassRates: [99, 99, 40] }));
+    expect(oneWeak.verdict).toBe("Hold");
+  });
+
+  it("holds just below the stated policy and goes just above", () => {
     // The threshold is a judgement, so it is pinned rather than left to drift.
-    expect(decideWith(40, diag("reachable", { allPassBase: 69 })).verdict).toBe("Hold");
-    expect(decideWith(40, diag("reachable", { allPassBase: 70 })).verdict).toBe("Go");
+    expect(decideWith(40, diag("reachable", { requirementPassRates: [84, 84] })).verdict).toBe("Hold");
+    expect(decideWith(40, diag("reachable", { requirementPassRates: [85, 85] })).verdict).toBe("Go");
+  });
+
+  it("will not say Go with no per-target rates at all", () => {
+    // Absent evidence is not favourable evidence.
+    expect(decideWith(99, diag("reachable", { allPassBase: 99 })).verdict).not.toBe("Go");
   });
 
   it("proves the old Go band was unreachable without novelty", () => {
@@ -197,6 +223,8 @@ describe("calibration against inventions that worked", () => {
       kind: "reachable",
       allPassBase: microwave.base,
       allPassCeiling: microwave.ceiling,
+      // The per-target rates from the run that produced base 78%.
+      requirementPassRates: [97, 94, 91, 99],
       blocking: [],
     } as never);
     expect(decision.verdict).toBe("Go");

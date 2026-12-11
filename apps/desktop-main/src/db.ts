@@ -349,6 +349,8 @@ export type NumericalTests = {
    * though two were impossible and three were ordinary engineering problems.
    */
   diagnosis?: {
+    /** Pass rate per target, 0-100; its mean is what the Go verdict uses. */
+    requirementPassRates?: number[];
     kind: "reachable" | "over_constrained" | "mechanism_fails";
     allPassBase: number;
     allPassCeiling: number;

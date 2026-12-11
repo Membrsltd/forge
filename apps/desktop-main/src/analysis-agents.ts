@@ -17,20 +17,31 @@ import { buildCadSummary } from "./cad-engine.js";
  * POLICY. Temperature for the stages whose output is numbers.
  *
  * Nothing in the app used to set a temperature, so every call sampled at the
- * provider default of 1.0. Submitting one unchanged idea five times produced
- * base pass rates of 53.6, 58.6, 75.6, 78.0 and 82.6 percent — a spread of 29
- * points on identical input, which moved the verdict between Go and Hold. The
- * numbers were computed correctly every time; what varied was the model handed
- * to them.
+ * provider default of 1.0. One unchanged idea submitted five times gave base
+ * pass rates of 53.6, 58.6, 75.6, 78.0 and 82.6 percent, which moved the
+ * verdict between Go and Hold, and sampling looked like the obvious cause.
  *
- * Set to 0 only for the stages that produce quantities, where two different
- * answers to the same question is noise and nothing else. The explorer, which
- * is asked for a spread of candidate designs, is deliberately left alone:
- * variety is the point there, and pinning it would make the search worse.
+ * It was not. Five more runs at temperature 0 gave 30.0, 46.2, 49.5, 69.6 and
+ * 88.9 — a wider spread, not a narrower one. The prediction was wrong, and
+ * with five runs a side these standard deviations are too rough to say
+ * temperature 0 is worse; what they do rule out is that it fixes anything.
  *
- * This reduces the variance; it cannot remove it. Providers do not guarantee
- * determinism at temperature 0, and the remaining spread should be measured
- * rather than assumed away.
+ * The variance is structural. Those runs built genuinely different models of
+ * the same idea — three, four and five targets, different quantities, once a
+ * pair of targets that read as upper bounds and were written as lower ones.
+ * The prompt admits many valid models and temperature 0 does not narrow that
+ * down, because picking which quantities to model is a modelling decision and
+ * not a sampling artefact. The joint pass rate then falls mechanically as more
+ * targets are added, which is why the verdict now reads the per-target mean
+ * instead; see GO_MEAN_REQUIREMENT_PCT.
+ *
+ * Kept at 0 all the same, on the narrower ground that a stage asked for
+ * quantities has nothing to gain from sampling them. The explorer, asked for a
+ * spread of candidate designs, is deliberately left alone: variety is the
+ * point there.
+ *
+ * A real fix is to stop regenerating the model for an idea that has not
+ * changed. That is a larger change than this constant and is not done.
  */
 const QUANTITATIVE_TEMPERATURE = 0;
 
@@ -1063,7 +1074,13 @@ Return only JSON:
             `Ran ${result.trials.toLocaleString("en-GB")} trials. All targets met together in ${result.allPassRate}% of them; ` +
             `weakest: ${worst.label} (${worst.passRate}%). Best case with every quantity favourable: ` +
             `${diagnosis.allPassCeiling}% — ${diagnosis.kind.replace(/_/g, " ")}.${compoundNote}`,
-          numericalTests: { ...result, diagnosis, levers },
+          numericalTests: {
+            ...result,
+            // Carried on the diagnosis so the verdict can use the mean, which
+            // is far steadier than the joint rate across repeat runs.
+            diagnosis: { ...diagnosis, requirementPassRates: result.requirements.map((entry) => entry.passRate) },
+            levers,
+          },
           compoundChecks,
         };
       } catch (error) {

@@ -300,6 +300,36 @@ export const normaliseModel = (raw: unknown): SimModel => {
           `(got ${JSON.stringify(item.target)}).`
       );
     }
+    /**
+     * A target whose label contradicts its comparison.
+     *
+     * One live run produced "RF leakage below FDA limit >= 0" and "Retail
+     * price under £300 >= 0". Both read as upper bounds and both were written
+     * as lower bounds of zero, which every sensible value meets, so they sat
+     * in the report passing in 100% of trials and pulling the averages up
+     * while testing nothing.
+     *
+     * My first attempt rejected every ">= 0" target, and a test caught that
+     * straight away: for y = sqrt(x) with x from -1 to 1, "y >= 0" is a real
+     * requirement that fails about half the time, because negative x gives no
+     * real root. The flaw was never the zero. It was the label saying "below"
+     * while the comparison said "at least".
+     *
+     * So only the contradiction is rejected, and the negated phrasings are
+     * excluded first, since "no less than" contains "less than" and means the
+     * opposite. Rejected rather than quietly flipped, because guessing which
+     * of the two the model meant would be inventing the target.
+     */
+    const label = (text(item.label, 120) || output).toLowerCase();
+    const meansAtLeast = /\bno less than\b|\bat least\b|\bnot below\b|\bno lower\b|\bno fewer\b|\bminimum\b/.test(label);
+    const meansAtMost = /\bbelow\b|\bunder\b|\bless than\b|\bno more than\b|\bat most\b|\bnot exceed\b|\bwithin\b|\bmaximum\b/.test(label);
+    if (op === ">=" && meansAtMost && !meansAtLeast) {
+      throw new Error(
+        `The target "${text(item.label, 120) || output}" reads as an upper bound but is written as ` +
+          `${output} >= ${target}. One of the two is wrong, and as written it passes in almost every trial ` +
+          `while testing nothing. Give the comparison the label implies.`
+      );
+    }
     requirements.push({ label: text(item.label, 120) || output, output, op, target, basis: text(item.basis, 200) || undefined });
   }
 

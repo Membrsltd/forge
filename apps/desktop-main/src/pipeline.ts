@@ -665,23 +665,42 @@ export const buildScorecard = (
  * Supplied by diagnose() in quant-sim.ts; absent when no model could be built.
  */
 /**
- * POLICY. How many trials must meet every target, as the design stands, before
- * the app will say "build this".
+ * POLICY. How comfortably each target must be met, on average, before the app
+ * will say "build this".
  *
- * 70% is a judgement and not a measurement, so it is named here rather than
- * buried in a comparison. The reasoning: below about two-thirds, the honest
- * description of a design is that it usually misses something, and a tool that
- * says Go to that is not worth trusting. It is deliberately set against the
- * base rate rather than the ceiling, because every model in this codebase can
- * reach a high ceiling by definition — the ceiling is what happens when all
- * the uncertainty lands favourably, and that is a hope, not a result.
+ * Gated on the mean per-target pass rate rather than the joint rate, and that
+ * choice was measured rather than guessed. One unchanged idea submitted five
+ * times gave these:
  *
- * Moving this number changes what the app recommends, so it should be moved
- * with evidence rather than to make a particular idea pass.
+ *   joint pass rate    30.0 - 88.9    spread 58.9    sd 22.8
+ *   mean per-target    73.8 - 97.2    spread 23.4    sd  8.8
+ *   weakest target     34.2 - 89.1    spread 54.9    sd 22.6
+ *
+ * The joint rate is the least stable number the app produces, because it falls
+ * mechanically as the model invents more targets — those runs carried three,
+ * four and five — so comparing one run's joint rate with another's compares
+ * different models. Gating Go on it, which is what I did first, rests the
+ * app's strongest recommendation on its flimsiest measurement. The mean
+ * per-target rate does not degrade with target count and came out roughly two
+ * and a half times steadier.
+ *
+ * 85% is a judgement: on average each target met in about six trials out of
+ * seven. It is not tuned to make any particular idea pass, and moving it
+ * should take evidence.
+ *
+ * Steadier is not steady. At sd 8.8 this still moves run to run, and the
+ * honest fix for that is to stop regenerating the model for an unchanged idea
+ * rather than to keep hunting for a more robust statistic.
  */
-const GO_BASE_PASS_PCT = 70;
+const GO_MEAN_REQUIREMENT_PCT = 85;
 
 export type VerdictDiagnosis = {
+  /**
+   * Pass rate per target, 0-100. Needed because the mean of these is what Go
+   * is gated on: unlike the joint rate it does not fall away as the model
+   * invents more targets.
+   */
+  requirementPassRates?: number[];
   kind: "reachable" | "over_constrained" | "mechanism_fails";
   allPassBase: number;
   allPassCeiling: number;
@@ -711,6 +730,13 @@ export const buildDecision = (
   // that a weak check keeps a high score at Hold, and that is stated in `note`.
   let verdict: "Go" | "Hold" | "No-go";
   let note: string | undefined;
+
+  // The steadiest quantitative signal the run produces; see
+  // GO_MEAN_REQUIREMENT_PCT for the measurement behind that claim.
+  const perRequirement = (diagnosis?.requirementPassRates ?? []).filter((rate) => Number.isFinite(rate));
+  const meanRequirementPass = perRequirement.length
+    ? perRequirement.reduce((total, rate) => total + rate, 0) / perRequirement.length
+    : null;
 
   /**
    * No-go is reserved for measured impossibility.
@@ -759,7 +785,8 @@ export const buildDecision = (
               .join(", ")} — figures the design already achieves, so they need no further engineering.`
           : "");
     } else if (
-      diagnosis.allPassBase >= GO_BASE_PASS_PCT &&
+      meanRequirementPass !== null &&
+      meanRequirementPass >= GO_MEAN_REQUIREMENT_PCT &&
       (simulationConfidence ?? 75) >= 70
     ) {
       /**
@@ -780,12 +807,12 @@ export const buildDecision = (
        */
       verdict = "Go";
       note =
-        `Every target is met in ${diagnosis.allPassBase}% of trials as the design stands, not merely at the ` +
-        `favourable end of the ranges. ${evidenceNote} This is a measured result over the stated ranges, so ` +
+        `Each target is met in ${Math.round(meanRequirementPass)}% of trials on average, and all of them together in ` +
+        `${diagnosis.allPassBase}%. ${evidenceNote} This is a measured result over the stated ranges, so ` +
         `originality does not enter it: an idea can be entirely unoriginal and still be the right thing to build.`;
-    } else if (diagnosis.allPassBase >= GO_BASE_PASS_PCT) {
+    } else if (meanRequirementPass !== null && meanRequirementPass >= GO_MEAN_REQUIREMENT_PCT) {
       verdict = "Hold";
-      note = `Every target is met in ${diagnosis.allPassBase}% of trials, which would be enough to proceed, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
+      note = `Each target is met in ${Math.round(meanRequirementPass)}% of trials on average, which would be enough to proceed, but the scenario check came back at ${simulationConfidence}/100 (70 needed), so this stays at Hold until that is resolved.`;
     } else {
       // Reachable: the targets are met when the uncertain quantities land well,
       // so this is an engineering problem and not a dead end.
