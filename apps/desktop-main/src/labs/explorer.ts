@@ -24,6 +24,7 @@ import {
   runCircuitDynamic,
   runMarketSize,
   runMaterialLookup,
+  runMathConjecture,
   runMathSolve,
   runPhysicsCheck,
   runUnitEconomics,
@@ -367,6 +368,30 @@ const runLabsForCandidate = async (
         failures.push(`math_solve: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
       }
     }
+    // A claim the idea rests on — "efficiency scales with the square of the
+    // radius", "the error stays under one percent" — is testable rather than
+    // merely assertable, so it gets tested. A counterexample here is worth
+    // more than any amount of prose about plausibility: it is the end of the
+    // claim, with the numbers that end it.
+    const claim = candidate.data?.conjecture ?? candidate.data?.claim;
+    if (typeof claim === "string" && claim.trim()) {
+      try {
+        const out = await runMathConjecture({
+          claim: String(claim),
+          variables: (candidate.data?.conjecture_ranges ?? undefined) as Record<string, [number, number]> | undefined,
+          integerOnly: Boolean(candidate.data?.integer_only),
+        }, { pythonPath: options.pythonPath, signal: options.signal });
+        real.claim = out.claim;
+        real.claimVerdict = out.verdict;
+        real.claimConclusion = out.conclusion;
+        if (out.counterexample) real.claimCounterexample = out.counterexample;
+        if (out.proofMethod) real.claimProofMethod = out.proofMethod;
+        if (out.undefinedAt?.length) real.claimUndefinedAt = out.undefinedAt;
+        if (typeof out.pointsTested === "number") real.claimPointsTested = out.pointsTested;
+      } catch (error) {
+        failures.push(`math_conjecture: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
     const n = candidate.data?.sample_size_per_arm;
     if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
   } else if (candidate.domain === "engineering") {
@@ -499,7 +524,7 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0,"wave":{"type":"sine|pulse|step|pwl|dc","amplitude":n,"freq":n,"low":n,"high":n,"width":n,"period":n}}],"vout_node":"name of output node","target_voltage":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"method":"backward_euler|trapezoidal","use_initial_conditions":true,"sweep":"dec","points_per_decade":20,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]} — all three analyses are always available (DC operating point, transient, and AC frequency sweep) on Forge's own solver. Use "ac" with a source carrying "ac":1.0 to get the -3 dB corner and roll-off of a filter; use "tran" with a "wave" on the source for step/switching behaviour, ripple and settling time. Op-amps (OA) take nodes [+in, -in, out].`,
     business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
-    math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"sample_size_per_arm":optional integer}`,
+    math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"conjecture":"optional claim to put to the test, as lhs=rhs or lhs<=rhs — a relation the idea depends on being true","conjecture_ranges":{"x":[low,high]},"integer_only":optional boolean,"sample_size_per_arm":optional integer}`,
     engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
   };
   const schema = inputs.domain ? domainSchemas[inputs.domain] ?? null : null;

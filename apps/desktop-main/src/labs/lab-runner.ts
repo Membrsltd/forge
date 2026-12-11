@@ -537,6 +537,40 @@ export const runMathSolve = (args: { equation: string; unknown?: string; numeric
 export const runMathCalc = (args: { operation: "integrate" | "differentiate" | "limit" | "simplify"; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("math_calc", { operation: args.operation, expression: args.expression, variable: args.variable ?? "x", point: args.point }, options);
 
+export type MathConjectureResult = {
+  claim: string;
+  relation: string;
+  variables: string[];
+  verdict: "refuted" | "proved" | "unsettled";
+  conclusion: string;
+  pointsTested?: number;
+  counterexample?: Record<string, number>;
+  proofMethod?: string | null;
+  undefinedAt?: string[];
+  limitation?: string;
+  simplifiedDifference?: string;
+};
+
+/**
+ * Decide a claimed identity or inequality: refuted with a counterexample,
+ * proved with the method that settled it, or unsettled and saying so.
+ *
+ * Kept separate from runMathSolve because the two answer different questions.
+ * Solving computes a value; this one establishes, or fails to establish, that
+ * something holds — and the difference matters enough to the reader that it
+ * should not be buried in one call.
+ */
+export const runMathConjecture = (
+  args: { claim: string; variables?: Record<string, [number, number]>; integerOnly?: boolean; samples?: number },
+  options?: { pythonPath?: string; signal?: AbortSignal },
+) =>
+  runOneShot("math_conjecture", {
+    claim: args.claim,
+    variables: args.variables,
+    integer_only: args.integerOnly ?? false,
+    samples: args.samples ?? 20_000,
+  }, options) as Promise<MathConjectureResult>;
+
 export const runStatsPower = (args: { kind: "t_test" | "proportion"; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("stats_power", { kind: args.kind, effect_size: args.effectSize, p1: args.p1, p2: args.p2, alpha: args.alpha, power: args.power }, options);
 

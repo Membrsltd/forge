@@ -97,3 +97,47 @@ describe("the conjecture tester", () => {
     expect(runner).toMatch(/"math_conjecture": _math_conjecture/);
   });
 });
+
+describe("the conjecture tester is reachable from the app", () => {
+  /**
+   * The capability was built and tested before anything could call it. Working
+   * Python that no code path reaches is not a feature, and the earlier tests in
+   * this file all passed while that was true, so they would not have caught it.
+   * These assert the chain instead: runner -> typed binding -> explorer -> the
+   * schema the model is shown.
+   */
+  const read = (...parts: string[]) => readFileSync(resolve(__dirname, "..", ...parts), "utf8");
+
+  it("has a typed binding, not an any-cast", () => {
+    const text = read("labs", "lab-runner.ts");
+    expect(text).toMatch(/export const runMathConjecture/);
+    expect(text).toMatch(/MathConjectureResult/);
+    // The verdicts are a union, so a typo in a comparison is a compile error
+    // rather than a branch that never runs.
+    expect(text).toMatch(/"refuted" \| "proved" \| "unsettled"/);
+  });
+
+  it("is called by the explorer's maths branch", () => {
+    const text = read("labs", "explorer.ts");
+    expect(text).toMatch(/runMathConjecture\(/);
+    expect(text).toMatch(/import|runMathConjecture,/);
+    // And its failure is collected like every other lab's, rather than
+    // throwing away the whole candidate.
+    expect(text).toMatch(/math_conjecture: \$\{error/);
+  });
+
+  it("is offered to the model in the maths schema", () => {
+    // Without this the field exists and is never populated, which looks exactly
+    // like a feature that does not work.
+    const text = read("labs", "explorer.ts");
+    expect(text).toMatch(/"conjecture":"optional claim to put to the test/);
+    expect(text).toMatch(/conjecture_ranges/);
+  });
+
+  it("surfaces the verdict and the counterexample, not just a boolean", () => {
+    const text = read("labs", "explorer.ts");
+    for (const field of ["claimVerdict", "claimConclusion", "claimCounterexample", "claimUndefinedAt"]) {
+      expect(text).toContain(field);
+    }
+  });
+});
