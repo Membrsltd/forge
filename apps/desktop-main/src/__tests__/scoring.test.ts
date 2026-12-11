@@ -331,3 +331,27 @@ describe("confidence counts what was checked, and adds up", () => {
     expect(confidenceScore(fullyChecked).value).toBe(100);
   });
 });
+
+describe("originality adds up too", () => {
+  // Same defect as the confidence score, in the sibling function: originality
+  // counts downwards from 100 and that 100 was never shown, so a real run's
+  // lines read -55 and 0 beneath a headline of 45.
+  it("accounts for the number it reports", () => {
+    for (const art of [
+      [{ overlapLevel: "high" }, { overlapLevel: "high" }],
+      [{ overlapLevel: "medium" }],
+      [],
+      [{ overlapLevel: "high" }, { overlapLevel: "medium" }, { overlapLevel: "low" }],
+    ]) {
+      const score = originalityScore({ priorArt: art });
+      const summed = score.components.reduce((total, component) => total + component.points, 0);
+      expect(score.value).toBe(Math.round(Math.max(0, Math.min(100, summed))));
+    }
+  });
+
+  it("is unknown, not high, when no search ran", () => {
+    const none = originalityScore({});
+    expect(none.value).toBeNull();
+    expect(none.unmeasured).toMatch(/unknown rather than high/);
+  });
+});

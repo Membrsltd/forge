@@ -240,6 +240,19 @@ export const originalityScore = (evidence: MeasuredEvidence): ComputedScore => {
   return {
     value,
     components: [
+      /**
+       * The starting point, stated. Originality works downwards from "nothing
+       * like this was found", and leaving that 100 implicit meant the itemised
+       * lines read -55 and 0 under a headline of 45, accounting for none of
+       * it. The same fault as the confidence score: arithmetic shown that does
+       * not add up is worse than arithmetic withheld.
+       */
+      {
+        label: "no prior art found",
+        points: 100,
+        outOf: 100,
+        basis: `${art.length} retrieved source${art.length === 1 ? "" : "s"} examined for overlap; this is the starting point before they are counted`,
+      },
       {
         label: "high-overlap prior art",
         points: -penalty,
