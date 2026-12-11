@@ -83,6 +83,24 @@ describe("materials table coverage", () => {
     expect(paper).toMatch(/"filter paper"/);
   });
 
+  it("separates a porous membrane from its solid polymer", () => {
+    const src = source();
+    // A cast PES membrane is 70-80% void, so it is roughly a quarter the
+    // density of the solid polymer. One entry covering both would feed an
+    // engineering calculation a figure wrong by 4x. A live run asked for
+    // "polyethersulfone membrane" and got nothing, which is what added these.
+    const membrane = field(src, "polyethersulfone_membrane", "density");
+    const solid = field(src, "polyethersulfone", "density");
+    expect(membrane).toBeLessThan(solid / 3);
+    expect(solid).toBeGreaterThan(1200);
+
+    // Bare "pes" belongs to the solid polymer, matching how bare "silica"
+    // resolves to SiO2 rather than to the gel.
+    const membraneEntry = src.match(/"polyethersulfone_membrane":\s*\{[^}]*\}/)![0];
+    expect(membraneEntry).not.toMatch(/"pes",/);
+    expect(src).toMatch(/"polyethersulfone":\s*\{[^}]*"pes"/);
+  });
+
   it("keeps densities physically ordered", () => {
     const src = source();
     const pp = field(src, "polypropylene", "density");
