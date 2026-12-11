@@ -1,4 +1,4 @@
-import { normaliseModel, runSimulation as runNumericalModel } from "./quant-sim.js";
+import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers } from "./quant-sim.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
 import { runLabAgent, describeLabResults } from "./labs/agent.js";
@@ -110,7 +110,41 @@ const describeNumericalTests = (tests: NumericalTests | null): string => {
       `typical ${item.median}, range ${item.p5} to ${item.p95})` +
       (item.mainDriver ? `; most sensitive to ${item.mainDriver.label}` : "")
   );
-  return `${lines.join("\n")}\nAll targets met at once in ${tests.allPassRate}% of ${tests.trials} trials.`;
+  const parts = [`${lines.join("\n")}\nAll targets met at once in ${tests.allPassRate}% of ${tests.trials} trials.`];
+  // The computed diagnosis goes in explicitly, because a low joint pass rate
+  // on its own reads as failure and the model wrote it up that way: five
+  // analyses in a row returned No-go, two of them on ideas that were merely
+  // over-specified and one on a product already being sold. Whether the
+  // targets are reachable at all is a separate, measured fact, and the write-up
+  // has to start from it rather than from the headline percentage.
+  const diagnosis = tests.diagnosis;
+  if (diagnosis) {
+    parts.push(
+      `\nCOMPUTED DIAGNOSIS (re-ran the same model with every quantity pinned to the favourable end of its own stated ` +
+        `range; this is arithmetic, not an opinion, and it overrides any impression the percentages above give):\n` +
+        `- Best case: ${diagnosis.allPassCeiling}% of trials meet every target, against ${diagnosis.allPassBase}% as things stand.\n` +
+        `- Finding: ${diagnosis.kind.replace(/_/g, " ")}. ${diagnosis.verdict}` +
+        (diagnosis.blocking.length
+          ? `\n- Still failing in the best case: ${diagnosis.blocking
+              .map((entry) => `${entry.label} reaches ${entry.bestCase} against ${entry.op} ${entry.target}` +
+                (Number.isFinite(entry.shortBy) ? ` (short by ${entry.shortBy}x)` : " (never reaches it)"))
+              .join("; ")}`
+          : "") +
+        `\n- If the finding is "reachable", this is an engineering problem and the write-up must not call it impossible. ` +
+        `If it is "over constrained", the design works and the targets are the problem: say which targets and what they ` +
+        `would have to become. If it is "mechanism fails", say so plainly and say which quantity is hopeless.`
+    );
+  }
+  if (tests.levers?.length) {
+    parts.push(
+      `\nWHAT WOULD HAVE TO CHANGE (measured by pinning each quantity and re-running; never outside the stated range):\n` +
+        tests.levers
+          .slice(0, 5)
+          .map((lever) => `- ${lever.label}: ${lever.likely} to ${lever.movedTo}${lever.unit ? ` ${lever.unit}` : ""} takes joint success ${lever.allPassBefore}% to ${lever.allPassAfter}% (+${lever.gain} points)`)
+          .join("\n")
+    );
+  }
+  return parts.join("\n");
 };
 
 const clampInt = (value: unknown, low: number, high: number) => {
@@ -990,11 +1024,21 @@ Return only JSON:
             ? { message: `No measurable target for a calculation.${compoundNote}`, compoundChecks }
             : { message: "This idea has no measurable target that a calculation can test, so numerical tests were not run.", skipped: true };
         }
-        const result = runNumericalModel(normaliseModel(raw));
+        const model = normaliseModel(raw);
+        const result = runNumericalModel(model);
         const worst = [...result.requirements].sort((a, b) => a.passRate - b.passRate)[0];
+        // Re-run the same model with each quantity pinned to the favourable end
+        // of its own stated range. This is what separates an impossible idea
+        // from one whose targets are merely too tight, and it is the only part
+        // of the verdict that says what would have to be true instead.
+        const diagnosis = diagnose(model);
+        const levers = findLevers(model).filter((lever) => lever.gain > 0);
         return {
-          message: `Ran ${result.trials.toLocaleString("en-GB")} trials. All targets met together in ${result.allPassRate}% of them; weakest: ${worst.label} (${worst.passRate}%).${compoundNote}`,
-          numericalTests: result,
+          message:
+            `Ran ${result.trials.toLocaleString("en-GB")} trials. All targets met together in ${result.allPassRate}% of them; ` +
+            `weakest: ${worst.label} (${worst.passRate}%). Best case with every quantity favourable: ` +
+            `${diagnosis.allPassCeiling}% — ${diagnosis.kind.replace(/_/g, " ")}.${compoundNote}`,
+          numericalTests: { ...result, diagnosis, levers },
           compoundChecks,
         };
       } catch (error) {

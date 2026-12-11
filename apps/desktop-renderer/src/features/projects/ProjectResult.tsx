@@ -215,6 +215,22 @@ export const ProjectResult = ({
         }[];
         inputs: { name: string; label: string; unit?: string; low: number; likely: number; high: number; basis?: string }[];
         outputs: { name: string; label: string; unit?: string; formula: string }[];
+        diagnosis?: {
+          kind: "reachable" | "over_constrained" | "mechanism_fails";
+          allPassBase: number;
+          allPassCeiling: number;
+          blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+          verdict: string;
+        };
+        levers?: {
+          label: string;
+          unit?: string;
+          likely: number;
+          movedTo: number;
+          allPassBefore: number;
+          allPassAfter: number;
+          gain: number;
+        }[];
       }
     | undefined;
   const labs = (payload as any).labResults as any;
@@ -417,6 +433,45 @@ export const ProjectResult = ({
               for the uncertain quantities. All targets were met together in{" "}
               <strong>{formatPercent(tests.allPassRate)}</strong> of them.
             </p>
+            {tests.diagnosis && (
+              <div className={`diagnosis diagnosis--${tests.diagnosis.kind}`}>
+                <h3 className="diagnosis__head">
+                  {tests.diagnosis.kind === "reachable"
+                    ? "These targets are reachable"
+                    : tests.diagnosis.kind === "over_constrained"
+                      ? "The design works; the targets are too tight"
+                      : "The mechanism does not reach the target"}
+                </h3>
+                <p className="diagnosis__body">{tests.diagnosis.verdict}</p>
+                {/* The best case is the useful number: it says whether the idea
+                    is possible at all, which a low pass rate on its own does
+                    not. */}
+                <p className="diagnosis__ceiling">
+                  With every uncertain quantity at the favourable end of its own stated range,{" "}
+                  <strong>{formatPercent(tests.diagnosis.allPassCeiling)}</strong> of trials meet every target (now:{" "}
+                  {formatPercent(tests.diagnosis.allPassBase)}).
+                </p>
+              </div>
+            )}
+            {tests.levers && tests.levers.length > 0 && (
+              <div className="levers">
+                <h3 className="levers__head">What would have to change</h3>
+                <p className="levers__intro">
+                  Each line was measured by holding that one quantity at the favourable end of its range and re-running
+                  all {tests.trials.toLocaleString("en-GB")} trials. None of these values is outside the range the
+                  analysis already called plausible.
+                </p>
+                <ul className="levers__list">
+                  {tests.levers.slice(0, 5).map((lever, index) => (
+                    <li key={index}>
+                      <strong>{lever.label}</strong>: {lever.likely} → {lever.movedTo}
+                      {lever.unit ? ` ${lever.unit}` : ""} takes joint success from{" "}
+                      {formatPercent(lever.allPassBefore)} to {formatPercent(lever.allPassAfter)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <ul className="tests">
               {tests.requirements.map((item, index) => {
                 const tone = item.passRate >= 80 ? "go" : item.passRate >= 50 ? "hold" : "nogo";

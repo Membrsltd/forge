@@ -335,9 +335,37 @@ export type NumericalTests = {
     median: number;
     p95: number;
     mainDriver?: { label: string; influence: number };
+    /** Every influential quantity in order, so a near-tie reads as a near-tie. */
+    drivers?: { label: string; influence: number }[];
   }[];
   inputs: { name: string; label: string; unit?: string; low: number; likely: number; high: number; basis?: string }[];
   outputs: { name: string; label: string; unit?: string; formula: string }[];
+  /**
+   * What kind of problem this is, found by re-running the model with each
+   * uncertain quantity pinned to the favourable end of its own stated range.
+   * Computed, reproducible, and the part that distinguishes "impossible" from
+   * "your targets are too tight" — a distinction the overall score could not
+   * make: five real analyses scored 25, 26, 32, 34 and 43 and all said No-go,
+   * though two were impossible and three were ordinary engineering problems.
+   */
+  diagnosis?: {
+    kind: "reachable" | "over_constrained" | "mechanism_fails";
+    allPassBase: number;
+    allPassCeiling: number;
+    blocking: { label: string; target: number; op: ">=" | "<="; bestCase: number; shortBy: number }[];
+    verdict: string;
+  };
+  /** What each quantity is worth, measured by pinning it and re-running. */
+  levers?: {
+    input: string;
+    label: string;
+    unit?: string;
+    likely: number;
+    movedTo: number;
+    allPassBefore: number;
+    allPassAfter: number;
+    gain: number;
+  }[];
 };
 
 export type LabCheminfo = {

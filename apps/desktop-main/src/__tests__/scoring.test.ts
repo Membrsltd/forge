@@ -1,0 +1,170 @@
+import { buildabilityScore, originalityScore, confidenceScore } from "../scoring.js";
+import { diagnose, findLevers, findCeiling, type SimModel } from "../quant-sim.js";
+
+/**
+ * The scoring these replace came out of the language model. The same idea,
+ * submitted twice with byte-identical text, scored 25/100 and 19/100, and a
+ * third run of it scored 14. These tests exist to keep the replacement a
+ * computation: reproducible, decomposed, and refusing to produce a number when
+ * nothing was measured.
+ */
+
+/** A deliberately simple model whose answers can be worked out by hand. */
+const model = (target: number, op: ">=" | "<=" = "<="): SimModel => ({
+  title: "test",
+  inputs: [
+    { name: "a", label: "quantity A", low: 1, likely: 2, high: 3 },
+    { name: "b", label: "quantity B", low: 10, likely: 20, high: 30 },
+  ],
+  outputs: [{ name: "total", label: "total", formula: "a * b" }],
+  requirements: [{ label: "total within budget", output: "total", op, target }],
+});
+
+describe("computed buildability", () => {
+  it("refuses to score when nothing was measured", () => {
+    const score = buildabilityScore({});
+    // A number here would be invention. The old scorecard always produced one.
+    expect(score.value).toBeNull();
+    expect(score.unmeasured).toMatch(/nothing to score/i);
+  });
+
+  it("scales with the measured pass rate and shows its arithmetic", () => {
+    const low = buildabilityScore({ allPassRate: 0, trials: 20_000, requirementPassRates: [0] });
+    const high = buildabilityScore({ allPassRate: 100, trials: 20_000, requirementPassRates: [100] });
+    expect(low.value).toBe(0);
+    expect(high.value).toBe(100);
+    // Every component must carry the numbers that produced it, so a reader can
+    // check the total by hand instead of trusting it.
+    for (const component of high.components) {
+      expect(component.basis).toBeTruthy();
+      expect(component.outOf).toBeGreaterThan(0);
+    }
+    expect(high.components.some((c) => c.basis.includes("20000"))).toBe(true);
+  });
+
+  it("separates failing everything from failing one thing", () => {
+    // Both have a 0% joint pass rate, which is why the joint rate alone cannot
+    // tell them apart. Three real ideas landed within a point of each other
+    // for exactly this reason.
+    const everything = buildabilityScore({ allPassRate: 0, requirementPassRates: [2, 1, 0, 3] });
+    const oneThing = buildabilityScore({ allPassRate: 0, requirementPassRates: [99, 98, 0, 97] });
+    expect(oneThing.value!).toBeGreaterThan(everything.value!);
+  });
+
+  it("never lets novelty touch buildability", () => {
+    // A battery-free doorbell is entirely buildable and entirely unoriginal.
+    // Blending the two is what reported it as a failure.
+    const evidence = { allPassRate: 50.3, requirementPassRates: [76.1, 99.8, 100, 66.3] };
+    const withArt = buildabilityScore({ ...evidence, priorArt: [{ overlapLevel: "high" }, { overlapLevel: "high" }] });
+    const withoutArt = buildabilityScore(evidence);
+    expect(withArt.value).toBe(withoutArt.value);
+  });
+
+  it("keeps thin coverage out of the score and in the confidence", () => {
+    const thin = { allPassRate: 80, requirementPassRates: [80], labsRan: 1, labsSkipped: 8 };
+    const thorough = { allPassRate: 80, requirementPassRates: [80], labsRan: 9, labsSkipped: 0 };
+    // An under-examined idea is uncertain, not bad.
+    expect(buildabilityScore(thin).value).toBe(buildabilityScore(thorough).value);
+    expect(confidenceScore(thin).value!).toBeLessThan(confidenceScore(thorough).value!);
+  });
+
+  it("marks a judgment as a judgment", () => {
+    const score = buildabilityScore({ allPassRate: 10, physicsChecks: [{ dimensionsMatch: true }] });
+    const physics = score.components.find((c) => c.label === "physics soundness");
+    // The weight given to dimensional soundness is editorial. Presenting it as
+    // a measurement is the thing being avoided.
+    expect(physics?.policy).toBe(true);
+  });
+});
+
+describe("computed originality", () => {
+  it("reports unknown rather than high when no search ran", () => {
+    expect(originalityScore({}).value).toBeNull();
+    expect(originalityScore({}).unmeasured).toMatch(/unknown rather than high/i);
+  });
+
+  it("falls sharply on art that does the same thing the same way", () => {
+    const clean = originalityScore({ priorArt: [] });
+    const conflicted = originalityScore({ priorArt: [{ overlapLevel: "high" }] });
+    expect(clean.value).toBe(100);
+    expect(conflicted.value!).toBeLessThan(65);
+  });
+});
+
+describe("diagnosis by re-running the model", () => {
+  it("is reproducible", () => {
+    // The whole point. The old number drifted 11 points on identical input.
+    const subject = model(40);
+    const runs = new Set(Array.from({ length: 5 }, () => JSON.stringify(diagnose(subject))));
+    expect(runs.size).toBe(1);
+  });
+
+  it("calls a comfortable target reachable", () => {
+    // a*b ranges 10..90 with a likely near 40; a target of 90 is always met.
+    const result = diagnose(model(90));
+    expect(result.kind).toBe("reachable");
+    expect(result.allPassCeiling).toBeGreaterThan(result.allPassBase - 0.001);
+  });
+
+  it("calls an impossible target a mechanism failure, not a tight spec", () => {
+    // Best case is 10 against a target of 0.001: short by 10,000x. No
+    // renegotiation of other requirements reaches it.
+    const result = diagnose(model(0.001));
+    expect(result.kind).toBe("mechanism_fails");
+    expect(result.blocking[0].shortBy).toBeGreaterThan(100);
+  });
+
+  it("reports a wrong-sign best case as never reaching the target", () => {
+    const subject: SimModel = {
+      title: "sign",
+      inputs: [{ name: "a", label: "A", low: -3, likely: -2, high: -1 }],
+      outputs: [{ name: "out", label: "out", formula: "a" }],
+      requirements: [{ label: "must be positive", output: "out", op: ">=", target: 5 }],
+    };
+    const result = diagnose(subject);
+    // A negative best case against a positive target is not "a few times
+    // short" — saying so would invent a reassuring number.
+    expect(result.blocking[0].shortBy).toBe(Number.POSITIVE_INFINITY);
+    expect(result.kind).toBe("mechanism_fails");
+    expect(result.verdict).toMatch(/never reaches its target/);
+  });
+
+  it("finds the favourable direction for itself", () => {
+    // Nothing tells it whether a bigger or smaller input helps; it tries both.
+    // On a <= budget, smaller inputs help.
+    const levers = findLevers(model(25));
+    expect(levers.length).toBe(2);
+    for (const lever of levers) expect(lever.movedTo).toBeLessThan(lever.likely);
+    // On a >= target, the same model wants bigger inputs.
+    for (const lever of findLevers(model(25, ">="))) expect(lever.movedTo).toBeGreaterThan(lever.likely);
+  });
+
+  it("ranks levers by measured gain", () => {
+    const levers = findLevers(model(25));
+    for (let at = 1; at < levers.length; at += 1) {
+      expect(levers[at - 1].gain).toBeGreaterThanOrEqual(levers[at].gain);
+    }
+    // The gain has to be the difference between two real pass rates.
+    for (const lever of levers) {
+      expect(Math.round((lever.allPassAfter - lever.allPassBefore) * 10) / 10).toBeCloseTo(lever.gain, 5);
+    }
+  });
+
+  it("never proposes a value outside the stated range", () => {
+    // A lever that leaves the range the analysis itself called plausible would
+    // be a fantasy dressed as a plan.
+    const subject = model(25);
+    for (const lever of findLevers(subject)) {
+      const input = subject.inputs.find((i) => i.name === lever.input)!;
+      expect(lever.movedTo).toBeGreaterThanOrEqual(input.low);
+      expect(lever.movedTo).toBeLessThanOrEqual(input.high);
+    }
+  });
+
+  it("puts the ceiling at or above the base case", () => {
+    for (const target of [0.5, 5, 25, 40, 90]) {
+      const ceiling = findCeiling(model(target));
+      expect(ceiling.allPassCeiling).toBeGreaterThanOrEqual(ceiling.allPassBase);
+    }
+  });
+});

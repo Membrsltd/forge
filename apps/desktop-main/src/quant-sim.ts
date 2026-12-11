@@ -392,3 +392,274 @@ export const runSimulation = (model: SimModel, options?: { trials?: number; seed
     outputs: model.outputs,
   };
 };
+
+/**
+ * What would have to change for the idea to work, found by re-running the
+ * model rather than by asking the model.
+ *
+ * For each uncertain input this pins the input to each end of the range the
+ * model itself stated, re-runs the whole simulation on the same seed, and
+ * reports the joint pass rate that results. Whichever end helps is kept; which
+ * end that is depends on the formula, so it is measured rather than assumed.
+ *
+ * The counterfactual never leaves the stated range, so it cannot propose a
+ * value the analysis already considered implausible. It answers a narrow,
+ * honest question: if this one quantity landed at the good end of what you
+ * already believe is achievable, would the design meet its targets?
+ *
+ * This exists because six consecutive real analyses returned No-go and none
+ * of them said what would have to be true instead. A verdict with no path is
+ * not much use to someone trying to build something.
+ */
+export type SimLever = {
+  input: string;
+  label: string;
+  unit?: string;
+  /** The input's own likely value, and the end of its range that helps. */
+  likely: number;
+  movedTo: number;
+  /** Joint pass rate before and after, as a percentage of trials. */
+  allPassBefore: number;
+  allPassAfter: number;
+  /** Percentage points gained. */
+  gain: number;
+};
+
+export const findLevers = (
+  model: SimModel,
+  options?: { trials?: number; seed?: number }
+): SimLever[] => {
+  const trials = options?.trials ?? 20_000;
+  const seed = options?.seed ?? 20_240_601;
+  const before = runSimulation(model, { trials, seed }).allPassRate;
+
+  const levers: SimLever[] = [];
+  model.inputs.forEach((input, index) => {
+    // Pinning means collapsing the triangular range onto one value, so the
+    // input stops varying and every other input keeps its own distribution.
+    const pinnedAt = (value: number): SimModel => ({
+      ...model,
+      inputs: model.inputs.map((other, at) =>
+        at === index ? { ...other, low: value, likely: value, high: value } : other
+      ),
+    });
+    const atLow = runSimulation(pinnedAt(input.low), { trials, seed }).allPassRate;
+    const atHigh = runSimulation(pinnedAt(input.high), { trials, seed }).allPassRate;
+    const helpful = atHigh >= atLow ? { rate: atHigh, value: input.high } : { rate: atLow, value: input.low };
+    levers.push({
+      input: input.name,
+      label: input.label,
+      unit: input.unit,
+      likely: input.likely,
+      movedTo: helpful.value,
+      allPassBefore: before,
+      allPassAfter: helpful.rate,
+      gain: Math.round((helpful.rate - before) * 10) / 10,
+    });
+  });
+
+  return levers.sort((left, right) => right.gain - left.gain);
+};
+
+/**
+ * The best the design can do under its own assumptions.
+ *
+ * Pins every input at once to the end of its stated range that helps, then
+ * re-runs. If the joint pass rate is still low with everything going right,
+ * the design cannot meet its targets even in its own best case, and no amount
+ * of engineering within these assumptions will change that. If it is high, the
+ * targets are reachable and the question becomes which quantities to chase —
+ * which is what findLevers answers.
+ *
+ * This is the strongest honest claim the simulation can make, and it is the
+ * one a person actually wants: not a score, but whether the thing is possible
+ * and what it would take.
+ *
+ * The favourable end is found per input by trying both, because which end
+ * helps depends on the formula.
+ */
+export type SimCeiling = {
+  allPassBase: number;
+  allPassCeiling: number;
+  /** Per-requirement pass rates in the all-favourable case. */
+  requirements: { label: string; passRate: number; target: number; op: ">=" | "<="; median: number }[];
+  /** True when even the best case misses the targets. */
+  unreachable: boolean;
+};
+
+export const findCeiling = (
+  model: SimModel,
+  options?: { trials?: number; seed?: number; reachableAtPct?: number }
+): SimCeiling => {
+  const trials = options?.trials ?? 20_000;
+  const seed = options?.seed ?? 20_240_601;
+  // POLICY: "reachable" is taken as a joint pass rate of 50% or better in the
+  // all-favourable case. It is a stated judgment, not a measurement: below a
+  // coin flip even when everything goes right, the targets are not realistic.
+  const reachableAt = options?.reachableAtPct ?? 50;
+  const base = runSimulation(model, { trials, seed }).allPassRate;
+
+  const best = model.inputs.map((input, index) => {
+    const pinnedAt = (value: number): SimModel => ({
+      ...model,
+      inputs: model.inputs.map((other, at) =>
+        at === index ? { ...other, low: value, likely: value, high: value } : other
+      ),
+    });
+    const atLow = runSimulation(pinnedAt(input.low), { trials, seed }).allPassRate;
+    const atHigh = runSimulation(pinnedAt(input.high), { trials, seed }).allPassRate;
+    return atHigh >= atLow ? input.high : input.low;
+  });
+
+  const allFavourable: SimModel = {
+    ...model,
+    inputs: model.inputs.map((input, index) => ({ ...input, low: best[index], likely: best[index], high: best[index] })),
+  };
+  const ceiling = runSimulation(allFavourable, { trials, seed });
+
+  return {
+    allPassBase: base,
+    allPassCeiling: ceiling.allPassRate,
+    requirements: ceiling.requirements.map((requirement) => ({
+      label: requirement.label,
+      passRate: requirement.passRate,
+      target: requirement.target,
+      op: requirement.op,
+      median: requirement.median,
+    })),
+    unreachable: ceiling.allPassRate < reachableAt,
+  };
+};
+
+/**
+ * What kind of problem this is.
+ *
+ * Three outcomes, told apart by measurement rather than by judgment, because
+ * they call for completely different responses and the old single score could
+ * not distinguish them. Five real analyses scored 25, 26, 32, 34 and 43 and
+ * all returned No-go, though two were impossible, one was already a shipping
+ * product, and two were ordinary engineering problems.
+ *
+ *   reachable       the targets are met in the favourable case, so this is an
+ *                   engineering problem; findLevers says which quantities pay
+ *   over_constrained  every requirement is individually satisfiable in the
+ *                   favourable case but some cannot hold together, and the
+ *                   shortfall is small enough that moving the requirement is
+ *                   realistic. The design works; the spec was too tight. A
+ *                   real flat-pack shelter run came back here: it can stay at
+ *                   +11 C, survive 130 km/h and erect in 7 minutes, but it
+ *                   weighs 34 kg against a 25 kg target and costs GBP 580
+ *                   against GBP 400. Relax those two and it exists.
+ *   mechanism_fails the best case misses a target by orders of magnitude, so
+ *                   no relaxation of the others rescues it. A reusable lead
+ *                   test strip came back here: best-case limit of detection
+ *                   56,000 ug/L against a 10 ug/L target, short by 5,600x.
+ *                   That is a dead mechanism, not a tight budget.
+ *
+ * The boundary between the last two is the ratio of best-case result to
+ * target. POLICY: 10x. Within an order of magnitude, engineering and
+ * negotiation can plausibly close a gap; beyond it, on a core function, they
+ * cannot. The figure is a stated judgment, and the ratios themselves are
+ * reported so a reader can draw the line elsewhere.
+ */
+export type SimDiagnosis = {
+  kind: "reachable" | "over_constrained" | "mechanism_fails";
+  allPassBase: number;
+  allPassCeiling: number;
+  /** Requirements that fail even in the favourable case, worst shortfall first. */
+  blocking: {
+    label: string;
+    target: number;
+    op: ">=" | "<=";
+    bestCase: number;
+    /** How many times short the best case is. 1 means exactly on target. */
+    shortBy: number;
+  }[];
+  /** Plain-language statement of what the numbers mean. */
+  verdict: string;
+};
+
+export const diagnose = (
+  model: SimModel,
+  options?: { trials?: number; seed?: number; reachableAtPct?: number; ordersOfMagnitude?: number }
+): SimDiagnosis => {
+  const ceiling = findCeiling(model, options);
+  const limit = options?.ordersOfMagnitude ?? 10;
+
+  const blocking = ceiling.requirements
+    .filter((requirement) => requirement.passRate < 99.9)
+    .map((requirement) => {
+      // How far short, as a multiple. A multiple only means anything when
+      // both numbers sit on the same side of zero and the target is not zero;
+      // otherwise reporting one would invent a reassuring figure. A best case
+      // that has the wrong sign is not "a few times short", it has missed
+      // qualitatively, so it is reported as Infinity and read as a mechanism
+      // failure below.
+      const target = requirement.target;
+      const best = requirement.median;
+      let ratio: number;
+      if (!Number.isFinite(best) || target === 0) {
+        ratio = Number.NaN;
+      } else if (requirement.op === "<=") {
+        // Needs to be small. Wrong sign cannot happen in the failing
+        // direction here: a negative best case against a positive target
+        // would have passed.
+        ratio = target > 0 && best > 0 ? best / target : Number.NaN;
+      } else {
+        // Needs to be large. A best case at or below zero against a positive
+        // target never gets there by scaling.
+        ratio = target > 0 ? (best > 0 ? target / best : Number.POSITIVE_INFINITY) : Number.NaN;
+      }
+      return {
+        label: requirement.label,
+        target: requirement.target,
+        op: requirement.op,
+        bestCase: requirement.median,
+        shortBy: Number.isFinite(ratio) ? Math.round(ratio * 100) / 100 : ratio,
+      };
+    })
+    .sort((left, right) => {
+      const score = (value: number) => (Number.isFinite(value) ? value : value === Number.POSITIVE_INFINITY ? Number.MAX_VALUE : -1);
+      return score(right.shortBy) - score(left.shortBy);
+    });
+
+  if (!ceiling.unreachable) {
+    return {
+      kind: "reachable",
+      allPassBase: ceiling.allPassBase,
+      allPassCeiling: ceiling.allPassCeiling,
+      blocking,
+      verdict:
+        `The targets are reachable: ${ceiling.allPassCeiling}% of trials meet every requirement when each uncertain quantity ` +
+        `lands at the favourable end of its own stated range, against ${ceiling.allPassBase}% as things stand. This is an ` +
+        `engineering problem rather than an impossibility.`,
+    };
+  }
+
+  // Infinity counts: a best case on the wrong side of zero is the clearest
+  // mechanism failure there is.
+  const worst = blocking.find((entry) => entry.shortBy > limit);
+  if (worst) {
+    return {
+      kind: "mechanism_fails",
+      allPassBase: ceiling.allPassBase,
+      allPassCeiling: ceiling.allPassCeiling,
+      blocking,
+      verdict:
+        `"${worst.label}" ${Number.isFinite(worst.shortBy) ? `misses its target by about ${worst.shortBy}x` : `never reaches its target at all (best case ${worst.bestCase} against ${worst.op} ${worst.target})`} even in the most favourable case, which is beyond ` +
+        `the ${limit}x treated here as the limit of what engineering or renegotiation can close. Relaxing the other ` +
+        `requirements does not rescue it; the mechanism itself does not reach the target.`,
+    };
+  }
+
+  return {
+    kind: "over_constrained",
+    allPassBase: ceiling.allPassBase,
+    allPassCeiling: ceiling.allPassCeiling,
+    blocking,
+    verdict:
+      `Each requirement can be met on its own, but not all together: ${blocking.map((entry) => `"${entry.label}" reaches ` +
+      `${entry.bestCase} against a target of ${entry.op} ${entry.target}`).join("; ")}. The design works; the specification ` +
+      `is tighter than the design can be. Moving these targets is the realistic route.`,
+  };
+};

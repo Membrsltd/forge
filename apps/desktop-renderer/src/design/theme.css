@@ -1352,6 +1352,25 @@ body {
 .research__browser { display: grid; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--color-surface-2, var(--color-surface-1)); border: 1px solid var(--color-stroke); }
 .research__browser p { margin: 0; font-size: 0.875rem; }
 
+/* Computed diagnosis: whether the targets are reachable at all, and what
+   would have to change. These use the existing tone tokens so the three
+   outcomes read at a glance without inventing a new palette. */
+.diagnosis { margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--color-line); border-radius: var(--radius-md, 10px); }
+.diagnosis--reachable { border-color: var(--color-good-border); background: var(--color-good-soft); }
+.diagnosis--over_constrained { border-color: var(--color-warn-border); background: var(--color-warn-soft); }
+.diagnosis--mechanism_fails { border-color: var(--color-bad-border); background: var(--color-bad-soft); }
+.diagnosis__head { margin: 0 0 6px; font-size: 1rem; font-weight: 600; color: var(--color-ink-hi); }
+.diagnosis__body { margin: 0 0 8px; font-size: 0.9375rem; color: var(--color-ink-lo); max-width: 70ch; }
+.diagnosis__ceiling { margin: 0; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }
+.diagnosis__ceiling strong { color: var(--color-ink-hi); }
+
+.levers { margin: 0 0 18px; }
+.levers__head { margin: 0 0 6px; font-size: 0.9375rem; font-weight: 600; color: var(--color-ink-hi); }
+.levers__intro { margin: 0 0 10px; font-size: 0.8125rem; color: var(--color-ink-lo); max-width: 70ch; }
+.levers__list { display: grid; gap: 7px; margin: 0; padding: 0 0 0 18px; }
+.levers__list li { font-size: 0.875rem; color: var(--color-ink-lo); }
+.levers__list strong { color: var(--color-ink-hi); font-weight: 600; }
+
 /* Numerical tests and critical review */
 .tests__intro { margin: 0 0 14px; font-size: 0.9375rem; color: var(--color-ink-lo); max-width: 70ch; }
 .tests__intro strong { color: var(--color-ink-hi); }
