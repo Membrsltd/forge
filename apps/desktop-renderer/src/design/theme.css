@@ -448,6 +448,16 @@ body {
 /* ------------------------------------------------------------------- Home */
 
 .home__hero { padding-top: 4vh; }
+/* Line-art beside the heading on a wide window. It is decoration, drawn on
+   exactly the page's background colour so it has no visible edge; it is
+   hidden where it would sit under the text. */
+@media (min-width: 1180px) {
+  .home__hero {
+    background: url("../assets/home-art-dark.webp") right -8px top 2vh / auto 190px no-repeat;
+  }
+  html[data-theme="light"] .home__hero { background-image: url("../assets/home-art-light.webp"); }
+}
+@media (forced-colors: active) { .home__hero { background-image: none !important; } }
 .home__hero h1 {
   margin: 0 0 10px;
   font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.375rem);

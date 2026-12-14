@@ -18,7 +18,7 @@
   It sells nothing: Forge is free and unlimited, and the page says so.
 
   Self-contained by design: no scripts, fonts, analytics or other external
-  requests, so opening it sends nothing anywhere.
+  requests (the background video and images are files in this folder), so opening it sends nothing anywhere.
 -->
 <style>
   :root {
@@ -81,6 +81,16 @@
 
   .hero { padding-block: clamp(3.5rem, 9vw, 6.5rem) clamp(2.5rem, 6vw, 4rem); }
   .hero h1 { max-width: 19ch; }
+  /* Decorative moving line-art behind the headline. It is branding, not a
+     picture of the app: every image of Forge itself on this page is a real
+     screenshot. No script: the browser plays it muted and looped by itself. */
+  .hero { position: relative; isolation: isolate; overflow: hidden; }
+  .hero-bg { position: absolute; z-index: -1; top: 0; right: 0; width: min(100%, 1280px); height: min(40rem, 100%); object-fit: cover; object-position: right center; opacity: 0.6; pointer-events: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 28%, #000 72%), linear-gradient(to bottom, #000 55%, transparent 100%); -webkit-mask-composite: source-in;
+    mask-image: linear-gradient(to right, transparent 28%, #000 72%), linear-gradient(to bottom, #000 55%, transparent 100%); mask-composite: intersect; }
+  .hero-still { display: none; }
+  @media (prefers-reduced-motion: reduce) { video.hero-bg { display: none; } .hero-still { display: block; } }
+  @media (max-width: 720px) { .hero-bg { opacity: 0.3; } }
   .actions { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 2rem; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 2.9rem; padding: 0.7rem 1.35rem; border-radius: 8px; font-weight: 600; font-size: 1rem; text-decoration: none; border: 1px solid transparent; transition: background-color 0.15s ease, border-color 0.15s ease; }
   .btn-primary { background: var(--accent); color: var(--on-accent); }
@@ -103,6 +113,9 @@
   .steps { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); list-style: none; counter-reset: step; }
   .steps li { counter-increment: step; background: var(--bg-raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; }
   .steps li::before { content: counter(step); display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--accent); color: var(--accent-strong); font-weight: 700; font-size: 0.95rem; margin-bottom: 1rem; }
+  .step-art { display: block; width: calc(100% + 3rem); max-width: none; height: auto; margin: -1.5rem -1.5rem 1.2rem; border-radius: var(--radius) var(--radius) 0 0; border-bottom: 1px solid var(--line); }
+  .steps li { overflow: hidden; position: relative; }
+  .steps li:has(.step-art)::before { position: absolute; top: 0.9rem; left: 0.9rem; margin: 0; background: var(--bg); z-index: 1; }
   .steps p, .grid p, .plan p { color: var(--muted); margin-top: 0.5rem; font-size: 0.98rem; }
   .stages { color: var(--muted); font-size: 0.95rem; margin-top: 1.75rem; }
 
@@ -186,6 +199,11 @@
 <main id="main">
 
   <section class="hero" id="top">
+    <video class="hero-bg" autoplay muted loop playsinline preload="metadata" poster="./media/forge-hero.jpg" aria-hidden="true" tabindex="-1">
+      <source src="./media/forge-hero.webm" type="video/webm">
+      <source src="./media/forge-hero.mp4" type="video/mp4">
+    </video>
+    <img class="hero-bg hero-still" src="./media/forge-hero.jpg" alt="" width="1280" height="720" aria-hidden="true">
     <div class="wrap">
       <p class="eyebrow">Local-first desktop app · Windows, macOS, Linux</p>
       <h1>Find out if your idea can be built, before you pay to find out.</h1>
@@ -215,14 +233,17 @@
       </div>
       <ol class="steps">
         <li>
+          <img class="step-art" src="./media/step-idea.webp" width="720" height="360" loading="lazy" alt="">
           <h3>Describe the idea</h3>
           <p>Write it in plain language. The app structures it into goals, users, constraints and operating conditions, and you correct anything it got wrong.</p>
         </li>
         <li>
+          <img class="step-art" src="./media/step-test.webp" width="720" height="360" loading="lazy" alt="">
           <h3>Run the analysis</h3>
           <p>Eight stages run in order while you watch. You can read the log for each stage and cancel at any point.</p>
         </li>
         <li>
+          <img class="step-art" src="./media/step-verdict.webp" width="720" height="360" loading="lazy" alt="">
           <h3>Review the decision</h3>
           <p>Go, hold or no-go, with the scores, assumptions and risks that produced it. Export the report when you are ready.</p>
         </li>

@@ -9,6 +9,14 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
+### Added
+
+- Line-art beside the home screen's heading on a wide window, in a dark and a
+  light version. On the website, a slow looping background behind the headline
+  (a still image when "reduce motion" is on) and an illustration for each of
+  the three steps. All of it is decoration made with an image generator; every
+  picture of Forge itself remains a real screenshot.
+
 ## [0.3.1] - 2026-12-14
 
 ### Added
