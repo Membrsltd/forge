@@ -65,19 +65,17 @@ linux:
     - AppImage
     - deb
   # .deb embeds a maintainer address in the package metadata, where every
-  # downloader can read it, so this is deliberately the GitHub noreply form:
-  # it exposes only the handle that is already in the repository URL, never a
-  # personal address. AppImage needs no maintainer, which is why only deb
-  # requires this.
-  maintainer: Forge <rbhavsar101@users.noreply.github.com>
+  # downloader can read it, so this is a project contact address the owner
+  # nominated for the purpose, never a personal one. AppImage needs no
+  # maintainer, which is why only deb requires this.
+  maintainer: Forge <isla@membrs.ai>
   icon: build/icon.png
   category: Office
   artifactName: Forge-${version}.${ext}
-# Release destination. OWNER: replace the placeholder owner before tagging.
-# CI builds with `--publish never` and uploads to a draft release itself, so
-# nothing is published from a local `npm run dist`.
+# Release destination. CI builds with `--publish never` and uploads to a draft
+# release itself, so nothing is published from a local `npm run dist`.
 publish:
   provider: github
-  owner: rbhavsar101
+  owner: Membrsltd
   repo: forge
   releaseType: draft

@@ -7,13 +7,13 @@
   "author": {
     "name": "Rahul Bhavsar"
   },
-  "homepage": "https://github.com/rbhavsar101/forge#readme",
+  "homepage": "https://github.com/Membrsltd/forge#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/rbhavsar101/forge.git"
+    "url": "git+https://github.com/Membrsltd/forge.git"
   },
   "bugs": {
-    "url": "https://github.com/rbhavsar101/forge/issues"
+    "url": "https://github.com/Membrsltd/forge/issues"
   },
   "private": true,
   "type": "module",

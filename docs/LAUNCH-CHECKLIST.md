@@ -6,7 +6,7 @@ Related: [MONETIZATION.md](MONETIZATION.md).
 ## A. Decide and replace placeholders
 
 The GitHub owner, repository name and contact addresses are **already set**:
-`github.com/rbhavsar101/forge`, with `support@forge.membrs.ai` and
+`github.com/Membrsltd/forge`, with `support@forge.membrs.ai` and
 `security@forge.membrs.ai`. The personal address is deliberately not published
 anywhere, so leave `package.json`'s `author` without an `email` field unless you
 want yours public. What remains below is yours to decide.
@@ -43,7 +43,7 @@ Open-sourcing the code needs none of this; selling the app does.
       starting point (`git log --diff-filter=D -- docs/PRIVACY.md`).
 - [ ] `npm run check:placeholders` still exits zero afterwards.
 - [ ] `CHANGELOG.md` 0.3.0 section dated on release.
-- [ ] A GitHub repository actually exists at `rbhavsar101/forge`. Until it does,
+- [ ] A GitHub repository actually exists at `Membrsltd/forge`. Until it does,
       the update checker finds nothing and `electron-builder` cannot publish;
       neither fails loudly, so it is easy to miss.
 - [ ] The two role mailboxes receive mail. `SECURITY.md` promises a reply, and
@@ -120,7 +120,7 @@ The first push publishes everything in the working tree. Check before
   git add .
   git status            # read it
   git commit -m "Forge 0.2.0: first public source-available release"
-  git remote add origin git@github.com:rbhavsar101/forge.git
+  git remote add origin git@github.com:Membrsltd/forge.git
   git push -u origin main
   ```
 

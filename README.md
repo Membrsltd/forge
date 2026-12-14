@@ -84,7 +84,7 @@ circuit solve voltages, real Monte-Carlo market medians, real safety factors.
 ## Download
 
 Get the latest installer from
-**[GitHub Releases](https://github.com/rbhavsar101/forge/releases/latest)**.
+**[GitHub Releases](https://github.com/Membrsltd/forge/releases/latest)**.
 
 Each platform gets two formats, because they fail in different places. Take
 whichever suits the machine you are on.
@@ -225,7 +225,7 @@ Requirements: Node 22.12+ for development, Python 3.10+ for the lab runner.
 ESM module, and `require(ESM)` needs 22.12. `package.json` enforces this.)
 
 ```sh
-git clone https://github.com/rbhavsar101/forge.git
+git clone https://github.com/Membrsltd/forge.git
 cd forge
 nvm use 20
 npm install

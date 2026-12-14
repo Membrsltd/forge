@@ -30,7 +30,7 @@ session token, so reaching it needs local access to the machine already.
 Please report privately. Do not open a public issue for a security problem.
 
 - Preferred: use **Security → Report a vulnerability** on the GitHub
-  repository (`rbhavsar101/forge`), which opens a private
+  repository (`Membrsltd/forge`), which opens a private
   advisory.
 - Alternative: email `security@forge.membrs.ai` with the subject line
   "Forge security".
