@@ -115,6 +115,35 @@ Releases are ad-hoc signed so they run on Apple silicon at all. Proper signing
 and notarisation switch on automatically once the certificate secrets are set;
 nothing else about the build changes.
 
+### Use your own AI model, on your own machine
+
+Forge runs against a model on your computer, with nothing sent to anyone. Point
+it at any server that speaks the OpenAI chat format — **Ollama**, **LM Studio**,
+**llama.cpp**, **vLLM**, **LocalAI**, **OmniRoute** or your own.
+
+Ollama and LM Studio are found automatically if they are already running when
+you first set Forge up. Otherwise, **Settings → Local AI → Set up**:
+
+1. Enter the address. Ollama is `http://127.0.0.1:11434/v1`, LM Studio is
+   `http://127.0.0.1:1234/v1`. With or without the `/v1` both work.
+2. Press **Find models**. Forge asks the server what it has and offers them,
+   so a model name never has to be typed from memory. One model is selected for
+   you; if the server lists none you can still type a name.
+3. **Save and use.**
+
+Two things worth knowing before you rely on it:
+
+- **Small models cope with less.** Forge asks for up to 9000 tokens when it
+  builds the numerical model, which is more than the 4096-token context Ollama
+  and llama.cpp use by default. Rather than fail the stage, Forge reads the
+  limit out of the server's refusal and asks again within it. A model with more
+  context still does better work: the numerical stage writes formulas and JSON,
+  and that is where small models struggle first.
+- **Nothing leaves your machine, and Forge will not pretend otherwise.** If
+  Local AI is selected with no address set, it refuses outright rather than
+  quietly falling back to a public API. Online research is a separate switch;
+  with it off, no part of an analysis reaches the internet.
+
 ### The science tools need Python
 
 The labs — cheminformatics, docking, the symbolic maths — run through Python,

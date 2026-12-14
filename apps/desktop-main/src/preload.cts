@@ -92,6 +92,9 @@ contextBridge.exposeInMainWorld("feasibility", {
   }) => ipcRenderer.invoke("config:save", config),
   getCodexStatus: () => ipcRenderer.invoke("codex:status"),
   detectConnections: () => ipcRenderer.invoke("setup:detect"),
+  // Ask a local AI server what models it has, so the model does not have to be
+  // typed from memory and a typo is caught before an analysis depends on it.
+  listLocalModels: (baseUrl?: string) => ipcRenderer.invoke("local:list-models", baseUrl),
   getClaudeSigninStatus: () => ipcRenderer.invoke("claude:status"),
   connectAi: (payload: unknown) => invokeWithPlainError("setup:connect", payload),
   startCodexLogin: () => ipcRenderer.invoke("codex:login"),

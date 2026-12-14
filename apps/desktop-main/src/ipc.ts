@@ -2332,6 +2332,57 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     return models;
   });
 
+  /**
+   * Ask a local AI server which models it actually has.
+   *
+   * Settings previously offered a free-text "Model name" box with "for example
+   * llama3.1 or qwen2.5" as the only guidance, so connecting a local model
+   * meant knowing its exact tag and typing it correctly. A near miss -
+   * "llama3.2" for "llama3.2:3b" - is accepted at save time and only fails
+   * later, mid-analysis, as a model-not-found from the server. The server knows
+   * the answer, so it gets asked.
+   *
+   * Two shapes are accepted because the two common servers differ: Ollama's
+   * native /api/tags returns {models:[{name}]} while anything
+   * OpenAI-compatible, LM Studio included, returns {data:[{id}]} from
+   * /v1/models. The address the user pasted may be either the root or the /v1
+   * endpoint, so both are tried rather than demanding a particular form.
+   */
+  ipcMain.handle("local:list-models", async (_event, rawBaseUrl?: string) => {
+    const configured = loadConfig().omnirouteBaseUrl;
+    const base = String(rawBaseUrl ?? configured ?? "").trim().replace(/\/+$/, "");
+    if (!base) throw new Error("Enter the server address first.");
+    if (!/^https?:\/\//i.test(base)) throw new Error("The address must start with http:// or https://");
+    const root = base.replace(/\/v1$/i, "");
+    const attempts = [`${root}/v1/models`, `${root}/api/tags`];
+    const problems: string[] = [];
+    for (const url of attempts) {
+      try {
+        const response = await requestWithRetry(url, { method: "GET" }, { timeoutMs: 8000, retries: 0 });
+        if (!response.ok) {
+          problems.push(`${url} answered ${response.status}`);
+          continue;
+        }
+        const body = (await response.json()) as { data?: { id?: string }[]; models?: { name?: string }[] };
+        const models = [
+          ...(body.data ?? []).map((item) => item.id),
+          ...(body.models ?? []).map((item) => item.name),
+        ]
+          .filter((name): name is string => Boolean(name && name.trim()))
+          .sort();
+        if (models.length > 0) return models;
+        problems.push(`${url} listed no models`);
+      } catch (error) {
+        problems.push(`${url}: ${error instanceof Error ? error.message : "no answer"}`);
+      }
+    }
+    // Say where it looked, so "no models" is diagnosable rather than mysterious.
+    throw new Error(
+      `No models found. Checked ${attempts.join(" and ")}. ` +
+        `Is the server running? ${problems.slice(0, 2).join("; ")}`
+    );
+  });
+
   ipcMain.handle("system:get-openscad", () => {
     return getOpenScadInfo();
   });

@@ -257,7 +257,23 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     messages: ChatMessage[],
     options?: { signal?: AbortSignal; maxTokens?: number; temperature?: number }
   ) => {
+    /**
+     * The completion budget, which a context-length refusal can lower.
+     *
+     * Forge asks for up to 9000 tokens for the numerical model, sized for a
+     * frontier model. A local model is usually far smaller: Ollama and
+     * llama.cpp default to a 4096-token context, and asking for more than the
+     * context is a hard 400 rather than a silent clamp. Measured against a
+     * server that refuses the way they do, the request failed outright and took
+     * the whole quantitative half of the analysis with it. So a refusal now
+     * lowers the budget and tries again instead of giving up, which is the same
+     * shape as the existing retry on the token field name just below.
+     */
+    let budgetOverride: number | undefined;
     const resolveMaxTokens = () => {
+      if (typeof budgetOverride === "number") {
+        return budgetOverride;
+      }
       if (typeof options?.maxTokens === "number") {
         return options.maxTokens;
       }
@@ -266,6 +282,27 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
       }
       return undefined;
     };
+
+    /**
+     * Pull the usable context out of a refusal when the server names it.
+     * "requested 9000 tokens but this model's context is 4096" gives the real
+     * ceiling, which beats guessing. Room is left for the prompt itself, since
+     * the context has to hold both sides.
+     */
+    const budgetFromRefusal = (message: string, current: number | undefined): number | undefined => {
+      const numbers = (message.match(/\d{3,6}/g) ?? []).map(Number).filter((value) => value >= 256);
+      if (numbers.length === 0) return undefined;
+      // The smallest plausible figure in the message is the limit, not the ask.
+      const ceiling = Math.min(...numbers);
+      if (current !== undefined && ceiling >= current) return undefined;
+      // Two thirds, so the prompt still fits alongside the completion.
+      return Math.max(512, Math.floor(ceiling * 0.66));
+    };
+
+    const isContextRefusal = (message: string) =>
+      /context_length_exceeded|context length|context window|maximum context|too many tokens|n_ctx|exceeds? the context/i.test(
+        message
+      );
 
     const buildPayload = (tokenField: "max_tokens" | "max_completion_tokens") => {
       const payload: Record<string, unknown> = {
@@ -331,6 +368,19 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
         message.includes("unsupported_parameter")
       ) {
         response = await send("max_tokens");
+        responseSummary = summarizeResponse(response);
+      } else if (isContextRefusal(message)) {
+        // A local model whose context is smaller than the budget Forge asked
+        // for. Lower the ask to what the server says it can take, rather than
+        // failing the stage.
+        const lowered = budgetFromRefusal(message, resolveMaxTokens());
+        if (lowered === undefined) throw error;
+        budgetOverride = lowered;
+        try {
+          response = await send("max_completion_tokens");
+        } catch {
+          response = await send("max_tokens");
+        }
         responseSummary = summarizeResponse(response);
       } else {
         throw error;

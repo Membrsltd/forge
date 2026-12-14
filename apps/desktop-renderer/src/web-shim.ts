@@ -138,6 +138,7 @@ const installed = (() => {
     saveConfig: (config: unknown) => invoke("config:save", config),
     getCodexStatus: () => invoke("codex:status"),
     detectConnections: () => invoke("setup:detect"),
+    listLocalModels: (baseUrl?: string) => invoke("local:list-models", baseUrl),
     getClaudeSigninStatus: () => invoke("claude:status"),
     connectAi: (payload: unknown) => invoke("setup:connect", payload),
     startCodexLogin: async () => {

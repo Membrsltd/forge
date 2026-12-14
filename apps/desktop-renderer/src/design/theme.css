@@ -1439,3 +1439,8 @@ body {
 .assumed__list { margin: 0 0 8px; padding-left: 20px; display: grid; gap: 4px; font-size: 0.875rem; color: var(--color-ink-lo); }
 .assumed__list strong { color: var(--color-ink-hi); }
 .assumed__why { margin: 0; font-size: 0.875rem; color: var(--color-ink-lo); max-width: 70ch; }
+/* An input paired with the button that fills it, as used by "Find models":
+   the field stretches and the button keeps its natural width. */
+.field__row { display: flex; gap: 8px; align-items: center; }
+.field__row input { flex: 1 1 auto; min-width: 0; }
+.field__row .btn { flex: 0 0 auto; white-space: nowrap; }

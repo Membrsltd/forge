@@ -92,6 +92,8 @@ declare global {
       detectConnections?: () => Promise<
         { id: string; label: string; detail: string; models?: string[]; baseUrl?: string }[]
       >;
+      /** Ask a local AI server which models it has, so none need typing. */
+      listLocalModels?: (baseUrl?: string) => Promise<string[]>;
       getClaudeSigninStatus?: () => Promise<{
         gatewayInstalled: boolean;
         claudeInstalled: boolean;

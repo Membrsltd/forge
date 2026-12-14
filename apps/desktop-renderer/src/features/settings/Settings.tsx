@@ -474,6 +474,16 @@ export const Settings = ({
   const [keyValue, setKeyValue] = useState("");
   const [localUrl, setLocalUrl] = useState("");
   const [localModel, setLocalModel] = useState("");
+  /**
+   * Models the local server reports it has.
+   *
+   * The model used to be free text with "for example llama3.1 or qwen2.5" as
+   * the only guidance, so connecting a local model meant knowing its exact tag.
+   * "llama3.2" instead of "llama3.2:3b" saves without complaint and then fails
+   * mid-analysis as a model-not-found. The server can be asked, so it is.
+   */
+  const [localModels, setLocalModels] = useState<string[] | null>(null);
+  const [localProbe, setLocalProbe] = useState<"idle" | "checking" | "failed">("idle");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1003,16 +1013,57 @@ export const Settings = ({
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="settings-local-model">Model name</label>
-                    <p className="field__hint">The model to request, for example llama3.1 or qwen2.5. Leave empty for the server default.</p>
-                    <input
-                      id="settings-local-model"
-                      type="text"
-                      value={localModel}
-                      spellCheck={false}
-                      placeholder="auto"
-                      onChange={(event) => setLocalModel(event.target.value)}
-                    />
+                    <label htmlFor="settings-local-model">Model</label>
+                    <p className="field__hint">
+                      Ask the server what it has, then pick one. Leave empty for the server default.
+                    </p>
+                    <div className="field__row">
+                      <input
+                        id="settings-local-model"
+                        type="text"
+                        value={localModel}
+                        spellCheck={false}
+                        placeholder="auto"
+                        list="settings-local-model-options"
+                        onChange={(event) => setLocalModel(event.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn--secondary"
+                        disabled={localProbe === "checking" || !localUrl.trim()}
+                        onClick={async () => {
+                          setLocalProbe("checking");
+                          setFormError(null);
+                          try {
+                            const found = (await api()?.listLocalModels?.(localUrl.trim())) ?? [];
+                            setLocalModels(found);
+                            setLocalProbe("idle");
+                            // One model means there is nothing to choose, so choose it.
+                            if (found.length === 1 && !localModel.trim()) setLocalModel(found[0]);
+                          } catch (error) {
+                            setLocalModels(null);
+                            setLocalProbe("failed");
+                            setFormError(error instanceof Error ? error.message : "Could not reach that server.");
+                          }
+                        }}
+                      >
+                        {localProbe === "checking" ? "Checking…" : "Find models"}
+                      </button>
+                    </div>
+                    {/* A datalist keeps the field typeable, which matters for a
+                        server that lists nothing but still serves a model. */}
+                    <datalist id="settings-local-model-options">
+                      {(localModels ?? []).map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                    {localModels !== null && (
+                      <p className="field__hint">
+                        {localModels.length === 0
+                          ? "That server answered but listed no models."
+                          : `Found ${localModels.length}: ${localModels.slice(0, 6).join(", ")}${localModels.length > 6 ? "…" : ""}`}
+                      </p>
+                    )}
                   </div>
                   {formError && (
                     <p className="field__error" role="alert">
