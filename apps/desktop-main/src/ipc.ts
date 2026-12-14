@@ -2348,11 +2348,19 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
    * /v1/models. The address the user pasted may be either the root or the /v1
    * endpoint, so both are tried rather than demanding a particular form.
    */
+  /**
+   * An error caused by what the user typed or by a server that is not running,
+   * rather than by a fault. Marked so the web adapter can log it as a refusal
+   * instead of a 500 with a stack trace; in the desktop app it is an ordinary
+   * rejection either way.
+   */
+  const expectedError = (message: string) => Object.assign(new Error(message), { expected: true });
+
   ipcMain.handle("local:list-models", async (_event, rawBaseUrl?: string) => {
     const configured = loadConfig().omnirouteBaseUrl;
     const base = String(rawBaseUrl ?? configured ?? "").trim().replace(/\/+$/, "");
-    if (!base) throw new Error("Enter the server address first.");
-    if (!/^https?:\/\//i.test(base)) throw new Error("The address must start with http:// or https://");
+    if (!base) throw expectedError("Enter the server address first.");
+    if (!/^https?:\/\//i.test(base)) throw expectedError("The address must start with http:// or https://");
     const root = base.replace(/\/v1$/i, "");
     const attempts = [`${root}/v1/models`, `${root}/api/tags`];
     const problems: string[] = [];
@@ -2377,7 +2385,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
     }
     // Say where it looked, so "no models" is diagnosable rather than mysterious.
-    throw new Error(
+    throw expectedError(
       `No models found. Checked ${attempts.join(" and ")}. ` +
         `Is the server running? ${problems.slice(0, 2).join("; ")}`
     );

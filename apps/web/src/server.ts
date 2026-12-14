@@ -241,8 +241,27 @@ fastify.post<{ Params: { name: string }; Body: { args?: unknown[] } }>(
       return { ok: true, result };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
-      fastify.log.error({ err: error, ipc: name }, "IPC handler error");
-      reply.code(500);
+      /**
+       * Separate "you typed an address that is not there" from "this broke".
+       *
+       * Every rejection used to be logged at error level with a stack and
+       * answered with a 500. Mistyping a local AI address, or probing a server
+       * that is not running, is an ordinary and expected outcome that the UI
+       * already explains, so it was filling the log with false alarms: four
+       * 500s appeared in one pass of simply trying bad addresses. A log where
+       * routine input mistakes look identical to real faults is a log nobody
+       * reads. Handlers mark these by setting `expected` on the error; the
+       * renderer reads the message rather than the status, so the code only
+       * affects logs and monitoring.
+       */
+      const expected = Boolean((error as { expected?: unknown })?.expected);
+      if (expected) {
+        fastify.log.warn({ ipc: name, reason: message }, "IPC handler refused");
+        reply.code(400);
+      } else {
+        fastify.log.error({ err: error, ipc: name }, "IPC handler error");
+        reply.code(500);
+      }
       return { ok: false, error: message };
     }
   }

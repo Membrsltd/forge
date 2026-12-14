@@ -107,6 +107,25 @@ class FakeWebContents {
   once() {}
   removeAllListeners() {}
   setWindowOpenHandler() {}
+  /**
+   * Printing needs Chromium, which the browser adapter does not embed.
+   *
+   * Without this the call reached an undefined property and threw
+   * "pdfWindow.webContents.printToPDF is not a function", logged as an
+   * unhandled IPC error with a stack trace. The renderer already recognises
+   * that wording and tells the reader to use the desktop app, so the behaviour
+   * a person sees was right, but the log read like a crash rather than a
+   * feature that is not available here. The same wording is kept so the
+   * renderer's check still matches.
+   */
+  printToPDF(): Promise<Buffer> {
+    return Promise.reject(
+      new Error(
+        "printToPDF is not available in the browser version: making a PDF needs the desktop app, " +
+          "which embeds Chromium. Open the full report and print it from your browser instead."
+      )
+    );
+  }
 }
 
 class FakeBrowserWindow {

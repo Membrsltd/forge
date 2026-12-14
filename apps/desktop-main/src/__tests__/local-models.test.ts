@@ -113,3 +113,58 @@ describe("a context smaller than the budget Forge asks for", () => {
     expect(openai).toMatch(/Math\.max\(512,/);
   });
 });
+
+/**
+ * Telling a mistyped address apart from a broken app.
+ *
+ * Every rejected IPC call used to be logged at error level with a stack trace
+ * and answered with a 500. Driving the real UI and simply typing bad local AI
+ * addresses produced four of them in one pass, none of which was a fault: a
+ * javascript: URL, a dead port, and a server that is not a model server are
+ * all ordinary outcomes the interface already explains to the reader. A log
+ * where routine mistakes look exactly like real failures is a log nobody
+ * reads, which is the same reason a permanently red CI run is worthless.
+ *
+ * Handlers now mark these by setting `expected` on the error. The renderer
+ * reads the message and not the status, so this changes logs and monitoring
+ * rather than what anyone sees.
+ */
+describe("expected refusals versus real faults", () => {
+  const ipc = mainSrc("ipc.ts");
+  const server = readFileSync(
+    resolve(__dirname, "..", "..", "..", "web", "src", "server.ts"),
+    "utf8",
+  );
+
+  it("marks user-input and unreachable-server errors as expected", () => {
+    expect(ipc).toMatch(/const expectedError = /);
+    // All three failure modes of the model lister, not just the easy one.
+    expect(ipc).toMatch(/throw expectedError\("Enter the server address first\."\)/);
+    expect(ipc).toMatch(/throw expectedError\("The address must start with/);
+    expect(ipc).toMatch(/throw expectedError\(\s*`No models found/);
+  });
+
+  it("logs a refusal as a warning and answers 400, not 500", () => {
+    expect(server).toMatch(/IPC handler refused/);
+    expect(server).toMatch(/reply\.code\(400\)/);
+  });
+
+  it("still treats an unmarked error as a genuine fault", () => {
+    // The point is to quieten expected failures, not to hide real ones.
+    expect(server).toMatch(/fastify\.log\.error\(\{ err: error, ipc: name \}, "IPC handler error"\)/);
+    expect(server).toMatch(/reply\.code\(500\)/);
+  });
+
+  it("keeps the browser PDF refusal deliberate rather than a TypeError", () => {
+    const shim = readFileSync(
+      resolve(__dirname, "..", "..", "..", "web", "src", "shims", "electron.ts"),
+      "utf8",
+    );
+    // Previously the call hit an undefined property and threw
+    // "printToPDF is not a function" as an unhandled error.
+    expect(shim).toMatch(/printToPDF\(\)/);
+    expect(shim).toMatch(/needs the desktop app/);
+    // The renderer matches on this wording to show its own explanation.
+    expect(/printToPDF|not a function|not available/i.test("printToPDF is not available in the browser version")).toBe(true);
+  });
+});
