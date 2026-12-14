@@ -37,7 +37,7 @@ Useful commands:
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Vite renderer plus Electron main process |
-| `npm run dev:web` | Loopback-only browser adapter for development |
+| `npm run dev:web` | Loopback-only browser adapter for development. Open it from the address it prints, which carries a launch key; the bare address shows a notice instead of the app |
 | `npm run typecheck` | TypeScript checks for renderer and main process |
 | `npm run lint` | Currently an alias for the type checks |
 | `npm test` | Jest tests for the main process |

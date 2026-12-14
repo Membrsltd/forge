@@ -119,7 +119,7 @@ The first push publishes everything in the working tree. Check before
   git init -b main
   git add .
   git status            # read it
-  git commit -m "Forge 0.2.0: first public source-available release"
+  git commit -m "Forge 0.3.0: first public source-available release"
   git remote add origin git@github.com:Membrsltd/forge.git
   git push -u origin main
   ```
@@ -174,12 +174,12 @@ builds unsigned installers when they are absent.
 
 ## G. Create the release
 
-- [ ] `package.json` version is `0.2.0` and matches the changelog.
+- [ ] `package.json` version is `0.3.0` and matches the changelog.
 - [ ] Tag and push:
 
   ```bash
-  git tag v0.2.0
-  git push origin v0.2.0
+  git tag v0.3.0
+  git push origin v0.3.0
   ```
 
 - [ ] The "Release" workflow builds Windows, macOS and Linux and creates a

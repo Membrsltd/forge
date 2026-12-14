@@ -172,6 +172,13 @@ jobs:
   draft-release:
     name: Create draft release
     needs: build
+    # Run even when a platform failed. The build matrix sets fail-fast to false
+    # so one platform cannot stop the others building, but a plain "needs" still
+    # skipped this job when any of them failed, so nothing was published at all:
+    # the first tagged run built Windows, Linux and Intel macOS, GitHub had no
+    # Apple-silicon runner to give, and the three finished installers were
+    # thrown away. Publish what was built and say what is missing.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -196,9 +203,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          missing=""
+          ls ./*.exe >/dev/null 2>&1 || missing="${missing}- Windows installer\n"
+          ls ./*.AppImage >/dev/null 2>&1 || missing="${missing}- Linux AppImage\n"
+          ls ./*.deb >/dev/null 2>&1 || missing="${missing}- Linux .deb\n"
+          ls ./*arm64*.dmg >/dev/null 2>&1 || missing="${missing}- macOS (Apple silicon) disk image\n"
+          ls ./*x64*.dmg >/dev/null 2>&1 || ls ./*x86_64*.dmg >/dev/null 2>&1 || missing="${missing}- macOS (Intel) disk image\n"
+          notes=""
+          if [ -n "$missing" ]; then
+            notes="$(printf 'Not included in this build, because that platform did not finish building:\n\n%b\nRe-run the failed jobs for this tag to add them.\n' "$missing")"
+            echo "::warning::Publishing a partial release. Missing: $(printf '%b' "$missing" | tr '\n' ' ')"
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --draft \
             --verify-tag \
             --title "Forge ${GITHUB_REF_NAME#v}" \
+            --notes "$notes" \
             --generate-notes \
             ./*

@@ -140,7 +140,9 @@ updater that reads it.
 
 `apps/web` exists for local development and reuses the Electron IPC handlers
 through a Fastify adapter. It is loopback-only, validates the host and origin,
-requires JSON plus a per-process CSRF header for IPC calls, and protects
+requires JSON plus a per-process CSRF header for IPC calls, issues its first
+session only to a browser opened from the address it prints at startup (that
+address carries a one-process launch key in its fragment), and protects
 API/media routes with a same-site, HTTP-only local session cookie. Media is
 constrained to the media root and served with a sandboxing CSP. Its data
 directory is separate from the desktop app. It is not a hosted version of the
