@@ -12,7 +12,7 @@ type CodexStatus = {
 
 declare global {
   interface Window {
-    feasibility?: {
+    forge?: {
       ping: () => string;
       checkForUpdate?: () => Promise<{
         status: "disabled" | "unconfigured" | "error" | "current" | "available";

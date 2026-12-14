@@ -1,5 +1,5 @@
 {
-  "name": "@feasibilityai/desktop-main",
+  "name": "@forge/desktop-main",
   "private": true,
   "version": "0.0.1",
   "type": "module",

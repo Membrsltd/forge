@@ -2,7 +2,7 @@ import { checkForUpdate, isNewerVersion, parseGithubRepo } from "../updates.js";
 
 const manifest = (owner = "someone") => ({
   version: "0.2.0",
-  repository: { url: `git+https://github.com/${owner}/feasibilityai.git` },
+  repository: { url: `git+https://github.com/${owner}/forge.git` },
 });
 
 const respond = (body: unknown, ok = true) =>
@@ -19,7 +19,7 @@ describe("update check", () => {
   });
 
   it("reads the GitHub repository and ignores the template placeholder", () => {
-    expect(parseGithubRepo(manifest())).toEqual({ owner: "someone", repo: "feasibilityai" });
+    expect(parseGithubRepo(manifest())).toEqual({ owner: "someone", repo: "forge" });
     expect(parseGithubRepo(manifest("YOUR_GITHUB_USERNAME"))).toBeNull();
     expect(parseGithubRepo({ version: "1.0.0" })).toBeNull();
   });
@@ -37,13 +37,13 @@ describe("update check", () => {
     const result = await checkForUpdate({
       manifest: manifest(),
       enabled: true,
-      fetchImpl: respond({ tag_name: "v0.3.0", html_url: "https://github.com/someone/feasibilityai/releases/tag/v0.3.0" }),
+      fetchImpl: respond({ tag_name: "v0.3.0", html_url: "https://github.com/someone/forge/releases/tag/v0.3.0" }),
     });
     expect(result).toEqual({
       status: "available",
       current: "0.2.0",
       latest: "0.3.0",
-      url: "https://github.com/someone/feasibilityai/releases/tag/v0.3.0",
+      url: "https://github.com/someone/forge/releases/tag/v0.3.0",
     });
   });
 

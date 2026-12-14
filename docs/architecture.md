@@ -20,7 +20,7 @@ flowchart LR
 ```
 
 The renderer has no Node.js integration and does not read local credential
-files. Production assets load through the private `feasibility-app://`
+files. Production assets load through the private `forge-app://`
 protocol. Privileged work is performed in the Electron main process through a
 narrow preload bridge, and packaged builds disable Node runtime switches,
 enforce ASAR integrity, and remove extra `file://` privileges (see
@@ -122,7 +122,7 @@ updater that reads it.
 ## Local data
 
 - Project records, drafts, evidence, reports, and run logs are stored in
-  SQLite (`feasibilityai.db`) under the application user-data directory.
+  SQLite (`forge.db`) under the application user-data directory.
 - Generated media and exports stay under controlled user-data or
   user-selected export paths.
 - Desktop provider secrets are encrypted with Electron `safeStorage` when the
@@ -133,7 +133,7 @@ updater that reads it.
 - Decrypted provider values are replaced with a non-secret placeholder before
   configuration crosses the renderer bridge; custom simulator keys are
   likewise redacted.
-- The `feasibility-media` protocol accepts only files contained by the media
+- The `forge-media` protocol accepts only files contained by the media
   root.
 
 ## Browser adapter

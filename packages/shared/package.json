@@ -1,5 +1,5 @@
 {
-  "name": "@feasibilityai/shared",
+  "name": "@forge/shared",
   "private": true,
   "types": "dist/index.d.ts",
   "scripts": {

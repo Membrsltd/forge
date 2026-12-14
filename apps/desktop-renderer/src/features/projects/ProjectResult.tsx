@@ -124,7 +124,7 @@ export const ProjectResult = ({
     setLoading(true);
     setError(null);
     try {
-      const latest = await window.feasibility?.getLatestReport?.(project.id);
+      const latest = await window.forge?.getLatestReport?.(project.id);
       setReport((latest as unknown as Report) ?? null);
     } catch {
       setError("The result could not be loaded.");
@@ -138,11 +138,11 @@ export const ProjectResult = ({
   }, [load, project.lastRunAt]);
 
   const exportPdf = async () => {
-    if (!report || !window.feasibility?.exportJobPdf) return;
+    if (!report || !window.forge?.exportJobPdf) return;
     setExporting(true);
     setExportNote(null);
     try {
-      const filePath = await window.feasibility.exportJobPdf(report.jobId);
+      const filePath = await window.forge.exportJobPdf(report.jobId);
       setExportNote({ tone: "good", text: filePath ? `PDF saved to ${filePath}` : "PDF saved.", filePath: filePath || undefined });
     } catch (error) {
       // The browser version has no PDF engine; only the desktop app can print one.
@@ -326,11 +326,11 @@ export const ProjectResult = ({
         <p className={`notice notice--${exportNote.tone}`} role={exportNote.tone === "bad" ? "alert" : "status"}>
           <Icon name={exportNote.tone === "bad" ? "alert" : "circleCheck"} size={16} />
           <span className="notice__text">{exportNote.text}</span>
-          {exportNote.filePath && window.feasibility?.showExport && (
+          {exportNote.filePath && window.forge?.showExport && (
             <button
               type="button"
               className="btn btn--secondary btn--sm"
-              onClick={() => void window.feasibility?.showExport?.(exportNote.filePath as string)}
+              onClick={() => void window.forge?.showExport?.(exportNote.filePath as string)}
             >
               Show in folder
             </button>

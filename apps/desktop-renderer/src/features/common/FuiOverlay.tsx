@@ -17,7 +17,7 @@ const labels = [
 ];
 
 const getSeed = () => {
-  const key = "feasibilityai.fuiSeed";
+  const key = "forge.fuiSeed";
   let seed = window.localStorage.getItem(key);
   if (!seed) {
     seed = Math.random().toString(36).slice(2, 10);

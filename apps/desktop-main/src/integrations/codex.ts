@@ -317,7 +317,7 @@ export class CodexAppServerService {
       throw new Error("Codex is not connected. Sign in with ChatGPT first.");
     }
 
-    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "feasibilityai-codex-"));
+    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "forge-codex-"));
     let threadId: string | undefined;
     let turnId: string | undefined;
     let turnCompleted = false;
@@ -473,7 +473,7 @@ export class CodexAppServerService {
         "initialize",
         {
           clientInfo: {
-            name: "feasibility_ai",
+            name: "forge",
             title: "Forge",
             version: "0.0.1",
           },

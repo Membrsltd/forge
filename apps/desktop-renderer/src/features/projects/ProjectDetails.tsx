@@ -896,13 +896,13 @@ export const ProjectDetails = ({
     }));
   };
   const handleGenerateSop = async (detail: RoadmapDetail) => {
-    if (!report || !window.feasibility?.generateRoadmapSop) {
+    if (!report || !window.forge?.generateRoadmapSop) {
       notify("SOP generator unavailable.");
       return;
     }
     setSopGenerating(true);
     try {
-      const result = await window.feasibility.generateRoadmapSop({
+      const result = await window.forge.generateRoadmapSop({
         projectId: report.projectId,
         jobId: report.jobId,
         label: detail.title,
@@ -1155,14 +1155,14 @@ export const ProjectDetails = ({
 
   useEffect(() => {
     window.localStorage.setItem(
-      "feasibilityai.execMode",
+      "forge.execMode",
       executiveMode ? "true" : "false"
     );
   }, [executiveMode]);
 
   useEffect(() => {
     window.localStorage.setItem(
-      "feasibilityai.execHud",
+      "forge.execHud",
       hudMode ? "true" : "false"
     );
   }, [hudMode]);
@@ -1177,7 +1177,7 @@ export const ProjectDetails = ({
       buildPlanComplete ||
       buildPlanGenerating ||
       autoBuildPlanRef.current ||
-      !window.feasibility?.generateBuildPlan
+      !window.forge?.generateBuildPlan
     ) {
       return;
     }
@@ -1193,7 +1193,7 @@ export const ProjectDetails = ({
   }, [report?.jobId]);
 
   useEffect(() => {
-    const key = `feasibilityai.roadmap.${project.id}.${report?.jobId ?? "latest"}`;
+    const key = `forge.roadmap.${project.id}.${report?.jobId ?? "latest"}`;
     const raw = window.localStorage.getItem(key);
     if (!raw) {
       setRoadmapMeta({});
@@ -1224,12 +1224,12 @@ export const ProjectDetails = ({
   }, [report?.jobId, report?.payload.roadmapSops]);
 
   useEffect(() => {
-    const key = `feasibilityai.roadmap.${project.id}.${report?.jobId ?? "latest"}`;
+    const key = `forge.roadmap.${project.id}.${report?.jobId ?? "latest"}`;
     window.localStorage.setItem(key, JSON.stringify(roadmapMeta));
   }, [project.id, report?.jobId, roadmapMeta]);
 
   useEffect(() => {
-    const key = `feasibilityai.bom.${project.id}.${report?.jobId ?? "latest"}`;
+    const key = `forge.bom.${project.id}.${report?.jobId ?? "latest"}`;
     const raw = window.localStorage.getItem(key);
     if (!raw) {
       setBomCosts({});
@@ -1244,7 +1244,7 @@ export const ProjectDetails = ({
   }, [project.id, report?.jobId]);
 
   useEffect(() => {
-    const key = `feasibilityai.bom.${project.id}.${report?.jobId ?? "latest"}`;
+    const key = `forge.bom.${project.id}.${report?.jobId ?? "latest"}`;
     window.localStorage.setItem(key, JSON.stringify(bomCosts));
   }, [project.id, report?.jobId, bomCosts]);
 
@@ -1257,7 +1257,7 @@ export const ProjectDetails = ({
   }, []);
 
   useEffect(() => {
-    const storageKey = `feasibilityai.milestones.${project.id}.${report?.jobId ?? "latest"}`;
+    const storageKey = `forge.milestones.${project.id}.${report?.jobId ?? "latest"}`;
     const raw = window.localStorage.getItem(storageKey);
     if (!raw) {
       setCompletedMilestones([]);
@@ -1272,30 +1272,30 @@ export const ProjectDetails = ({
   }, [project.id, report?.jobId]);
 
   useEffect(() => {
-    const storageKey = `feasibilityai.milestones.${project.id}.${report?.jobId ?? "latest"}`;
+    const storageKey = `forge.milestones.${project.id}.${report?.jobId ?? "latest"}`;
     window.localStorage.setItem(storageKey, JSON.stringify(completedMilestones));
   }, [project.id, report?.jobId, completedMilestones]);
 
   useEffect(() => {
-    const target = window.localStorage.getItem("feasibilityai.scrollToSection");
+    const target = window.localStorage.getItem("forge.scrollToSection");
     if (!target) {
       return;
     }
-    window.localStorage.removeItem("feasibilityai.scrollToSection");
+    window.localStorage.removeItem("forge.scrollToSection");
     window.setTimeout(() => scrollToSection(target), 50);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     const loadParsed = async () => {
-      if (!window.feasibility?.getParsedIdea) {
+      if (!window.forge?.getParsedIdea) {
         setParsedError("Parsed idea API unavailable.");
         setParsedLoading(false);
         return;
       }
 
       try {
-        const parsed = await window.feasibility.getParsedIdea(project.id);
+        const parsed = await window.forge.getParsedIdea(project.id);
         if (!cancelled) {
           setParsedIdea(parsed);
           setParsedError(null);
@@ -1322,7 +1322,7 @@ export const ProjectDetails = ({
   useEffect(() => {
     let cancelled = false;
     const loadCodexStatus = async () => {
-      const api = window.feasibility as typeof window.feasibility & {
+      const api = window.forge as typeof window.forge & {
         getCodexStatus?: () => Promise<{ authenticated?: boolean }>;
       };
       if (!api?.getCodexStatus) {
@@ -1352,11 +1352,11 @@ export const ProjectDetails = ({
   useEffect(() => {
     let cancelled = false;
     const loadOpenScad = async () => {
-      if (!window.feasibility?.getOpenScadStatus) {
+      if (!window.forge?.getOpenScadStatus) {
         return;
       }
       try {
-        const status = await window.feasibility.getOpenScadStatus();
+        const status = await window.forge.getOpenScadStatus();
         if (!cancelled) {
           setOpenScadStatus(status);
         }
@@ -1376,14 +1376,14 @@ export const ProjectDetails = ({
     let cancelled = false;
 
     const loadJobs = async () => {
-      if (!window.feasibility?.listJobs) {
+      if (!window.forge?.listJobs) {
         setJobsError("Run history API unavailable.");
         setJobsLoading(false);
         return;
       }
 
       try {
-        const items = await window.feasibility.listJobs(project.id);
+        const items = await window.forge.listJobs(project.id);
         if (!cancelled) {
           setJobs(items);
           setSelectedJob(null);
@@ -1418,12 +1418,12 @@ export const ProjectDetails = ({
       setTrellisMesh(null);
       return;
     }
-    if (!window.feasibility?.listReportMedia) {
+    if (!window.forge?.listReportMedia) {
       setConceptError("Media API unavailable.");
       setConceptLoading(false);
       return;
     }
-    const listReportMedia = window.feasibility.listReportMedia;
+    const listReportMedia = window.forge.listReportMedia;
 
     let cancelled = false;
 
@@ -1455,8 +1455,8 @@ export const ProjectDetails = ({
           return;
         }
 
-        if (window.feasibility?.listProjectMedia) {
-          const projectMedia = await window.feasibility.listProjectMedia(
+        if (window.forge?.listProjectMedia) {
+          const projectMedia = await window.forge.listProjectMedia(
             report.projectId
           );
           const projectItems = projectMedia as ReportMedia[];
@@ -1542,7 +1542,7 @@ export const ProjectDetails = ({
   }, [fullscreenImage]);
 
   const handleRegenerateConcepts = async () => {
-    if (!report || !window.feasibility?.generateReportImage) {
+    if (!report || !window.forge?.generateReportImage) {
       setConceptError("Image generation API unavailable.");
       return;
     }
@@ -1576,7 +1576,7 @@ export const ProjectDetails = ({
       let generatedCount = 0;
       for (const item of prompts) {
         try {
-          await window.feasibility.generateReportImage({
+          await window.forge.generateReportImage({
             projectId: report.projectId,
             jobId: report.jobId,
             prompt: item.prompt,
@@ -1590,7 +1590,7 @@ export const ProjectDetails = ({
       if (generatedCount === 0) {
         throw new Error("Concept render generation failed");
       }
-      const refreshed = await window.feasibility.listReportMedia(report.jobId);
+      const refreshed = await window.forge.listReportMedia(report.jobId);
       const refreshedConcepts = collectConceptImages(refreshed as ReportMedia[], 3);
       setConceptImages(refreshedConcepts);
       setActiveConceptId(refreshedConcepts[0]?.id ?? null);
@@ -1605,14 +1605,14 @@ export const ProjectDetails = ({
     let cancelled = false;
 
     const loadEvidence = async () => {
-      if (!window.feasibility?.listEvidence) {
+      if (!window.forge?.listEvidence) {
         setEvidenceError("Evidence API unavailable.");
         setEvidenceLoading(false);
         return;
       }
 
       try {
-        const items = await window.feasibility.listEvidence(project.id);
+        const items = await window.forge.listEvidence(project.id);
         if (!cancelled) {
           setEvidence(items);
           if (items.length > 0) {
@@ -1643,14 +1643,14 @@ export const ProjectDetails = ({
     let cancelled = false;
 
     const loadConfig = async () => {
-      if (!window.feasibility?.getConfig) {
+      if (!window.forge?.getConfig) {
         setConfigError("Config API unavailable.");
         setConfigLoading(false);
         return;
       }
 
       try {
-        const current = await window.feasibility.getConfig();
+        const current = await window.forge.getConfig();
         if (!cancelled) {
         setConfig({
           llmProvider: (current.llmProvider as ApiConfig["llmProvider"]) ?? "meridian",
@@ -1717,14 +1717,14 @@ export const ProjectDetails = ({
     let cancelled = false;
 
     const loadReport = async () => {
-      if (!window.feasibility?.getLatestReport) {
+      if (!window.forge?.getLatestReport) {
         setReportError("Report API unavailable.");
         setReportLoading(false);
         return;
       }
 
       try {
-        const latest = await window.feasibility.getLatestReport(project.id);
+        const latest = await window.forge.getLatestReport(project.id);
         if (!cancelled) {
           setReport(latest);
           setReportError(null);
@@ -1816,13 +1816,13 @@ export const ProjectDetails = ({
   };
 
   const handleViewLogs = async (job: JobSummary) => {
-    if (!window.feasibility?.getJob) {
+    if (!window.forge?.getJob) {
       setJobsError("Run details API unavailable.");
       return;
     }
 
     try {
-      const record = await window.feasibility.getJob(job.id);
+      const record = await window.forge.getJob(job.id);
       if (record) {
         setSelectedJob(record);
       }
@@ -1850,7 +1850,7 @@ export const ProjectDetails = ({
     setError(null);
     setIsSaving(true);
     try {
-      const updated = await window.feasibility?.renameProject(project.id, name.trim());
+      const updated = await window.forge?.renameProject(project.id, name.trim());
       if (!updated) {
         throw new Error("Rename failed");
       }
@@ -1868,7 +1868,7 @@ export const ProjectDetails = ({
       return;
     }
     try {
-      await window.feasibility?.deleteProject(project.id);
+      await window.forge?.deleteProject(project.id);
       (onDeleted ?? onBack)();
     } catch {
       setError("Unable to delete project.");
@@ -1876,7 +1876,7 @@ export const ProjectDetails = ({
   };
 
   const handleSaveConfig = async () => {
-    if (!window.feasibility?.saveConfig) {
+    if (!window.forge?.saveConfig) {
       setConfigError("Config API unavailable.");
       return;
     }
@@ -1979,7 +1979,7 @@ export const ProjectDetails = ({
     )
       ? config.cadProvider
       : "primitive";
-      const saved = await (window.feasibility.saveConfig as (config: Record<string, unknown>) => Promise<any>)({
+      const saved = await (window.forge.saveConfig as (config: Record<string, unknown>) => Promise<any>)({
         llmProvider: config.llmProvider,
         meridianBaseUrl: config.meridianBaseUrl.trim() || undefined,
         meridianModel: config.meridianModel.trim() || undefined,
@@ -2068,11 +2068,11 @@ export const ProjectDetails = ({
   };
 
   const loadSimulationProviders = async () => {
-    if (!window.feasibility?.listSimulationProviders) {
+    if (!window.forge?.listSimulationProviders) {
       return;
     }
     try {
-      const providers = await window.feasibility.listSimulationProviders();
+      const providers = await window.forge.listSimulationProviders();
       setSimulationProviders(providers);
     } catch {
       setProviderError("Unable to load simulation providers.");
@@ -2080,7 +2080,7 @@ export const ProjectDetails = ({
   };
 
   const handleSaveProvider = async () => {
-    if (!window.feasibility?.saveSimulationProvider) {
+    if (!window.forge?.saveSimulationProvider) {
       setProviderError("Simulation provider API unavailable.");
       return;
     }
@@ -2093,7 +2093,7 @@ export const ProjectDetails = ({
     setProviderSaving(true);
     setProviderError(null);
     try {
-      const saved = await window.feasibility.saveSimulationProvider({
+      const saved = await window.forge.saveSimulationProvider({
         id: providerForm.id || undefined,
         name,
         baseUrl,
@@ -2115,13 +2115,13 @@ export const ProjectDetails = ({
   };
 
   const handleDeleteProvider = async (id: string) => {
-    if (!window.feasibility?.deleteSimulationProvider) {
+    if (!window.forge?.deleteSimulationProvider) {
       setProviderError("Simulation provider API unavailable.");
       return;
     }
     setProviderError(null);
     try {
-      await window.feasibility.deleteSimulationProvider({ id });
+      await window.forge.deleteSimulationProvider({ id });
       await loadSimulationProviders();
       if (config.simulationExternalProviderId === id) {
         setConfig((current) => ({ ...current, simulationExternalProviderId: "" }));
@@ -2132,14 +2132,14 @@ export const ProjectDetails = ({
   };
 
   const handleCheckExternalSimulation = async () => {
-    if (!window.feasibility?.checkExternalSimulation) {
+    if (!window.forge?.checkExternalSimulation) {
       setExternalCheckStatus("External engine check unavailable.");
       return;
     }
     setExternalCheckLoading(true);
     setExternalCheckStatus(null);
     try {
-      const result = await window.feasibility.checkExternalSimulation(
+      const result = await window.forge.checkExternalSimulation(
         config.simulationExternalProviderId
           ? { providerId: config.simulationExternalProviderId }
           : undefined
@@ -2158,7 +2158,7 @@ export const ProjectDetails = ({
   };
 
   const handleCheckTrellis = async () => {
-    if (!window.feasibility?.checkTrellis) {
+    if (!window.forge?.checkTrellis) {
       setTrellisCheckStatus("Trellis check unavailable.");
       return;
     }
@@ -2169,7 +2169,7 @@ export const ProjectDetails = ({
     setTrellisCheckLoading(true);
     setTrellisCheckStatus(null);
     try {
-      const result = await window.feasibility.checkTrellis();
+      const result = await window.forge.checkTrellis();
       if (result.ok) {
         setTrellisCheckStatus(`Trellis online (${result.status ?? "OK"}).`);
       } else {
@@ -2183,7 +2183,7 @@ export const ProjectDetails = ({
   };
 
   const handleCheckTrellisAuth = async () => {
-    if (!window.feasibility?.checkTrellisAuth) {
+    if (!window.forge?.checkTrellisAuth) {
       setTrellisAuthStatus("Trellis auth check unavailable.");
       return;
     }
@@ -2194,7 +2194,7 @@ export const ProjectDetails = ({
     setTrellisAuthLoading(true);
     setTrellisAuthStatus(null);
     try {
-      const result = await window.feasibility.checkTrellisAuth();
+      const result = await window.forge.checkTrellisAuth();
       if (result.ok) {
         const detail = result.details ? ` ${result.details}` : "";
         setTrellisAuthStatus(`${result.message ?? "Token accepted."}${detail}`);
@@ -2316,7 +2316,7 @@ export const ProjectDetails = ({
       setTrellisMessage("Generate a concept render before converting to 3D.");
       return;
     }
-    if (!window.feasibility?.generateTrellisMesh) {
+    if (!window.forge?.generateTrellisMesh) {
       setTrellisMessage("Trellis converter API unavailable.");
       return;
     }
@@ -2324,7 +2324,7 @@ export const ProjectDetails = ({
     setTrellisMessage(null);
     startTrellisProgress();
     try {
-      const result = await window.feasibility.generateTrellisMesh({
+      const result = await window.forge.generateTrellisMesh({
         projectId: report.projectId,
         jobId: report.jobId,
         mediaId: activeConcept.id,
@@ -2370,14 +2370,14 @@ export const ProjectDetails = ({
   };
 
   const refreshModelCatalog = async () => {
-    if (!window.feasibility?.listOpenAiModels) {
+    if (!window.forge?.listOpenAiModels) {
       setModelsError("Model list API unavailable.");
       return;
     }
     setModelsLoading(true);
     setModelsError(null);
     try {
-      const models = await window.feasibility.listOpenAiModels();
+      const models = await window.forge.listOpenAiModels();
       setModelCatalog(models);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to load models.";
@@ -2404,11 +2404,11 @@ export const ProjectDetails = ({
   };
 
   const handleQuickExport = async () => {
-    if (!report || !window.feasibility?.exportJobPdf) {
+    if (!report || !window.forge?.exportJobPdf) {
       return;
     }
     try {
-      const filePath = await window.feasibility.exportJobPdf(report.jobId);
+      const filePath = await window.forge.exportJobPdf(report.jobId);
       notify(`PDF saved to: ${filePath}`);
     } catch {
       notify("Unable to export PDF.");
@@ -2416,12 +2416,12 @@ export const ProjectDetails = ({
   };
 
   const handleExecutiveExport = async () => {
-    if (!report || !window.feasibility?.exportExecutivePdf) {
+    if (!report || !window.forge?.exportExecutivePdf) {
       return;
     }
     setExecutiveExporting(true);
     try {
-      const filePath = await window.feasibility.exportExecutivePdf(report.jobId);
+      const filePath = await window.forge.exportExecutivePdf(report.jobId);
       notify(`Executive PDF saved to: ${filePath}`);
     } catch {
       notify("Unable to export executive PDF.");
@@ -2431,12 +2431,12 @@ export const ProjectDetails = ({
   };
 
   const handleExecutiveReelExport = async () => {
-    if (!report || !window.feasibility?.exportExecutiveReel) {
+    if (!report || !window.forge?.exportExecutiveReel) {
       return;
     }
     setExecutiveReelExporting(true);
     try {
-      const filePath = await window.feasibility.exportExecutiveReel(report.jobId);
+      const filePath = await window.forge.exportExecutiveReel(report.jobId);
       notify(`Executive reel saved to: ${filePath}`);
     } catch {
       notify("Unable to export executive reel.");
@@ -2446,18 +2446,18 @@ export const ProjectDetails = ({
   };
 
   const handleGenerateBuildPlan = async () => {
-    if (!report || !window.feasibility?.generateBuildPlan) {
+    if (!report || !window.forge?.generateBuildPlan) {
       setBuildPackMessage("Build roadmap unavailable.");
       return;
     }
     setBuildPackMessage(null);
     setBuildPlanGenerating(true);
     try {
-      await window.feasibility.generateBuildPlan({
+      await window.forge.generateBuildPlan({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const refreshed = await window.feasibility?.getReportByJob?.(report.jobId);
+      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }
@@ -2473,14 +2473,14 @@ export const ProjectDetails = ({
   };
 
   const handleExportBom = async (format: "csv" | "json") => {
-    if (!report || !window.feasibility?.exportSimulationBom) {
+    if (!report || !window.forge?.exportSimulationBom) {
       setBuildPackMessage("BOM export unavailable.");
       return;
     }
     setBuildPackMessage(null);
     setBomExporting(true);
     try {
-      const filePath = await window.feasibility.exportSimulationBom({
+      const filePath = await window.forge.exportSimulationBom({
         projectId: report.projectId,
         jobId: report.jobId,
         format,
@@ -2495,14 +2495,14 @@ export const ProjectDetails = ({
   };
 
   const handleExportPitchPack = async () => {
-    if (!report || !window.feasibility?.exportPitchPack) {
+    if (!report || !window.forge?.exportPitchPack) {
       setBuildPackMessage("Pitch pack export unavailable.");
       return;
     }
     setBuildPackMessage(null);
     setPitchPackExporting(true);
     try {
-      const filePath = await window.feasibility.exportPitchPack(report.jobId);
+      const filePath = await window.forge.exportPitchPack(report.jobId);
       setBuildPackMessage(`Pitch pack exported: ${filePath}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to export pitch pack.";
@@ -2513,14 +2513,14 @@ export const ProjectDetails = ({
   };
 
   const refreshExperiments = async () => {
-    if (!report || !window.feasibility?.listExperiments) {
+    if (!report || !window.forge?.listExperiments) {
       setExperimentsError("Experiment ledger unavailable.");
       return;
     }
     setExperimentsLoading(true);
     setExperimentsError(null);
     try {
-      const items = await window.feasibility.listExperiments({
+      const items = await window.forge.listExperiments({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -2535,14 +2535,14 @@ export const ProjectDetails = ({
   };
 
   const refreshDecisions = async () => {
-    if (!report || !window.feasibility?.listDecisions) {
+    if (!report || !window.forge?.listDecisions) {
       setDecisionsError("Decision log unavailable.");
       return;
     }
     setDecisionsLoading(true);
     setDecisionsError(null);
     try {
-      const items = await window.feasibility.listDecisions({
+      const items = await window.forge.listDecisions({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -2557,12 +2557,12 @@ export const ProjectDetails = ({
   };
 
   const handleSaveExperiment = async (entry: ExperimentEntry) => {
-    if (!window.feasibility?.saveExperiment) {
+    if (!window.forge?.saveExperiment) {
       setExperimentsError("Experiment save unavailable.");
       return;
     }
     try {
-      const saved = await window.feasibility.saveExperiment({
+      const saved = await window.forge.saveExperiment({
         id: entry.id,
         projectId: entry.projectId,
         jobId: entry.jobId,
@@ -2587,7 +2587,7 @@ export const ProjectDetails = ({
   };
 
   const handleAddExperiment = async () => {
-    if (!report || !window.feasibility?.saveExperiment) {
+    if (!report || !window.forge?.saveExperiment) {
       setExperimentsError("Experiment save unavailable.");
       return;
     }
@@ -2622,7 +2622,7 @@ export const ProjectDetails = ({
   };
 
   const handleAddDecision = async () => {
-    if (!report || !window.feasibility?.addDecision) {
+    if (!report || !window.forge?.addDecision) {
       setDecisionsError("Decision log unavailable.");
       return;
     }
@@ -2631,7 +2631,7 @@ export const ProjectDetails = ({
       return;
     }
     try {
-      const entry = await window.feasibility.addDecision({
+      const entry = await window.forge.addDecision({
         projectId: report.projectId,
         jobId: report.jobId,
         decision: decisionForm.decision.trim(),
@@ -2654,18 +2654,18 @@ export const ProjectDetails = ({
   };
 
   const handleGenerateAssumptionMap = async () => {
-    if (!report || !window.feasibility?.generateAssumptionMap) {
+    if (!report || !window.forge?.generateAssumptionMap) {
       setAssumptionMapMessage("Assumption lab unavailable.");
       return;
     }
     setAssumptionMapGenerating(true);
     setAssumptionMapMessage(null);
     try {
-      await window.feasibility.generateAssumptionMap({
+      await window.forge.generateAssumptionMap({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const refreshed = await window.feasibility?.getReportByJob?.(report.jobId);
+      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }
@@ -2680,14 +2680,14 @@ export const ProjectDetails = ({
   };
 
   const handleExportCompliancePack = async () => {
-    if (!report || !window.feasibility?.exportCompliancePack) {
+    if (!report || !window.forge?.exportCompliancePack) {
       setBuildPackMessage("Compliance pack export unavailable.");
       return;
     }
     setComplianceExporting(true);
     setBuildPackMessage(null);
     try {
-      const filePath = await window.feasibility.exportCompliancePack({
+      const filePath = await window.forge.exportCompliancePack({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -2702,14 +2702,14 @@ export const ProjectDetails = ({
   };
 
   const handleExportRfqPack = async () => {
-    if (!report || !window.feasibility?.exportRfqPack) {
+    if (!report || !window.forge?.exportRfqPack) {
       setBuildPackMessage("RFQ pack export unavailable.");
       return;
     }
     setRfqExporting(true);
     setBuildPackMessage(null);
     try {
-      const filePath = await window.feasibility.exportRfqPack({
+      const filePath = await window.forge.exportRfqPack({
         projectId: report.projectId,
         jobId: report.jobId,
         costOverrides: bomCosts,
@@ -2731,32 +2731,32 @@ export const ProjectDetails = ({
     setBusinessPackRunning(true);
     setBuildPackMessage(null);
     try {
-      if (window.feasibility?.generateBuildPlan) {
-        await window.feasibility.generateBuildPlan({
+      if (window.forge?.generateBuildPlan) {
+        await window.forge.generateBuildPlan({
           projectId: report.projectId,
           jobId: report.jobId,
         });
       }
-      if (window.feasibility?.generateAssumptionMap) {
-        await window.feasibility.generateAssumptionMap({
+      if (window.forge?.generateAssumptionMap) {
+        await window.forge.generateAssumptionMap({
           projectId: report.projectId,
           jobId: report.jobId,
         });
       }
-      const refreshed = await window.feasibility?.getReportByJob?.(report.jobId);
+      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }
       await refreshExperiments();
-      if (window.feasibility?.exportRfqPack) {
-        await window.feasibility.exportRfqPack({
+      if (window.forge?.exportRfqPack) {
+        await window.forge.exportRfqPack({
           projectId: report.projectId,
           jobId: report.jobId,
           costOverrides: bomCosts,
         });
       }
-      if (window.feasibility?.exportCompliancePack) {
-        await window.feasibility.exportCompliancePack({
+      if (window.forge?.exportCompliancePack) {
+        await window.forge.exportCompliancePack({
           projectId: report.projectId,
           jobId: report.jobId,
         });
@@ -2815,30 +2815,30 @@ export const ProjectDetails = ({
     setBuildPackMessage(null);
     let trellisWarning: string | null = null;
     try {
-      if (window.feasibility?.generateBlueprint) {
+      if (window.forge?.generateBlueprint) {
         setPackBlueprintGenerating(true);
-        await window.feasibility.generateBlueprint({
+        await window.forge.generateBlueprint({
           projectId: report.projectId,
           jobId: report.jobId,
           label: "Build pack blueprint",
         });
         setPackBlueprintGenerating(false);
       }
-      if (openScadStatus?.available && window.feasibility?.generateCadPreview) {
+      if (openScadStatus?.available && window.forge?.generateCadPreview) {
         setPackPreviewGenerating(true);
-        await window.feasibility.generateCadPreview({
+        await window.forge.generateCadPreview({
           projectId: report.projectId,
           jobId: report.jobId,
           label: "Build pack 3D preview",
         });
         setPackPreviewGenerating(false);
       }
-      if (config.cadProvider === "trellis-2" && window.feasibility?.generateTrellisMesh) {
+      if (config.cadProvider === "trellis-2" && window.forge?.generateTrellisMesh) {
         if (activeConcept) {
           try {
             setPackTrellisConverting(true);
             startTrellisProgress();
-            const result = await window.feasibility.generateTrellisMesh({
+            const result = await window.forge.generateTrellisMesh({
               projectId: report.projectId,
               jobId: report.jobId,
               mediaId: activeConcept.id,
@@ -2859,17 +2859,17 @@ export const ProjectDetails = ({
           trellisWarning = "Concept image missing for Trellis conversion.";
         }
       }
-      if (window.feasibility?.exportPrototypeStl) {
+      if (window.forge?.exportPrototypeStl) {
         setPackStlExporting(true);
-        await window.feasibility.exportPrototypeStl({
+        await window.forge.exportPrototypeStl({
           projectId: report.projectId,
           jobId: report.jobId,
         });
         setPackStlExporting(false);
       }
-      if (window.feasibility?.generateSimulationInfographic) {
+      if (window.forge?.generateSimulationInfographic) {
         setPackInfographicGenerating(true);
-        await window.feasibility.generateSimulationInfographic({
+        await window.forge.generateSimulationInfographic({
           projectId: report.projectId,
           jobId: report.jobId,
           label: "Build pack infographic",
@@ -5853,13 +5853,13 @@ export const ProjectDetails = ({
                 setReportLoading(true);
                 setReportError(null);
                 void (async () => {
-                  if (!window.feasibility?.getLatestReport) {
+                  if (!window.forge?.getLatestReport) {
                     setReportError("Report API unavailable.");
                     setReportLoading(false);
                     return;
                   }
                   try {
-                    const latest = await window.feasibility.getLatestReport(project.id);
+                    const latest = await window.forge.getLatestReport(project.id);
                     setReport(latest);
                   } catch {
                     setReportError("Unable to load report.");
@@ -6075,13 +6075,13 @@ export const ProjectDetails = ({
               setEvidenceLoading(true);
               setEvidenceError(null);
               void (async () => {
-                if (!window.feasibility?.listEvidence) {
+                if (!window.forge?.listEvidence) {
                   setEvidenceError("Evidence API unavailable.");
                   setEvidenceLoading(false);
                   return;
                 }
                 try {
-                  const items = await window.feasibility.listEvidence(project.id);
+                  const items = await window.forge.listEvidence(project.id);
                   setEvidence(items);
                   if (items.length > 0) {
                     setSelectedEvidenceId((current) => current ?? items[0].id);
@@ -6186,13 +6186,13 @@ export const ProjectDetails = ({
               setSelectedJob(null);
               setJobsError(null);
               void (async () => {
-                if (!window.feasibility?.listJobs) {
+                if (!window.forge?.listJobs) {
                   setJobsError("Run history API unavailable.");
                   setJobsLoading(false);
                   return;
                 }
                 try {
-                  const items = await window.feasibility.listJobs(project.id);
+                  const items = await window.forge.listJobs(project.id);
                   setJobs(items);
                 } catch {
                   setJobsError("Unable to load run history.");

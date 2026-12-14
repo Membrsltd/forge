@@ -195,7 +195,7 @@ export const MeshViewer = ({ open, filePath, label, onClose }: MeshViewerProps) 
       setError(null);
       return;
     }
-    if (!window.feasibility?.loadModel) {
+    if (!window.forge?.loadModel) {
       setError("Model loader unavailable.");
       return;
     }
@@ -204,7 +204,7 @@ export const MeshViewer = ({ open, filePath, label, onClose }: MeshViewerProps) 
     setError(null);
     setRotation({ x: -0.4, y: 0.6 });
     setZoom(1);
-    window.feasibility
+    window.forge
       .loadModel({ filePath })
       .then((result) => {
         if (cancelled) {

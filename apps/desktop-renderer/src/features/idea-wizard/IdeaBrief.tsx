@@ -82,7 +82,7 @@ export const IdeaBrief = ({
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
   const [researchMode, setResearchMode] = useState<string>("browser");
   useEffect(() => {
-    void (window.feasibility as any)
+    void (window.forge as any)
       ?.getConfig?.()
       .then((config: { researchMode?: string }) => setResearchMode(config?.researchMode ?? "browser"))
       .catch(() => undefined);
@@ -103,7 +103,7 @@ export const IdeaBrief = ({
     let cancelled = false;
     const load = async () => {
       try {
-        const stored = await window.feasibility?.getDraft?.(project.id);
+        const stored = await window.forge?.getDraft?.(project.id);
         if (cancelled) return;
         if (stored) {
           const next: DraftState = {
@@ -136,12 +136,12 @@ export const IdeaBrief = ({
 
   // Auto-save shortly after the last keystroke; there is no Save button to forget.
   useEffect(() => {
-    if (loading || !dirtyRef.current || !window.feasibility?.saveDraft) {
+    if (loading || !dirtyRef.current || !window.forge?.saveDraft) {
       return;
     }
     setSaveState("saving");
     const timer = window.setTimeout(() => {
-      window.feasibility
+      window.forge
         ?.saveDraft(project.id, draft)
         .then(() => setSaveState("saved"))
         .catch(() => setSaveState("error"));
@@ -171,7 +171,7 @@ export const IdeaBrief = ({
       setError("Tick the box to confirm you have read the notice, then start.");
       return;
     }
-    const api = window.feasibility;
+    const api = window.forge;
     if (!api?.saveDraft || !api.saveParsedIdea) {
       setError("Analysis is unavailable in this build.");
       return;

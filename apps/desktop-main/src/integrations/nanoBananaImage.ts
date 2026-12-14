@@ -75,7 +75,7 @@ export const generateNanoBananaImage = async (
   config: NanoBananaConfig = {}
 ): Promise<{ buffer: Buffer; mime: string }> => {
   const bin = config.binPath ?? DEFAULT_BIN;
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "feasibility-nb-"));
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "forge-nb-"));
   const outName = `nb-${Date.now()}`;
   const args = [
     prompt,

@@ -82,13 +82,13 @@ describe("Python discovery, all platforms", () => {
     expect(guessPython("/definitely/not/here/python3")).not.toBe("/definitely/not/here/python3");
   });
 
-  it("honours FEASIBILITYAI_PYTHON when it points at a real file", () => {
-    process.env.FEASIBILITYAI_PYTHON = process.execPath;
+  it("honours FORGE_PYTHON when it points at a real file", () => {
+    process.env.FORGE_PYTHON = process.execPath;
     expect(guessPython()).toBe(process.execPath);
   });
 
   it("falls back to a name the host platform can actually spawn", () => {
-    delete process.env.FEASIBILITYAI_PYTHON;
+    delete process.env.FORGE_PYTHON;
     const fallback = guessPython();
     if (process.platform === "win32") {
       // Not "python3": that is the Store alias, which opens the Store rather

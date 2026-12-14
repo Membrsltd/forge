@@ -1,7 +1,7 @@
 // The research notice is acknowledged once per device, then recorded against
 // each project automatically so nobody hits a dead end when starting a run.
 
-const ACK_KEY = "feasibilityai.disclaimerAck.v1";
+const ACK_KEY = "forge.disclaimerAck.v1";
 
 export const DISCLAIMER_TEXT =
   "Forge gives decision support based on AI analysis and the sources it can find. It is not legal, patent, safety, medical or engineering certification advice. Check important findings with a qualified professional before you spend money or file anything.";
@@ -24,7 +24,7 @@ export const rememberDisclaimer = () => {
 
 /** True when this project can start an analysis without asking again. */
 export const ensureProjectDisclaimer = async (projectId: string) => {
-  const api = window.feasibility;
+  const api = window.forge;
   if (!api?.getProjectSettings || !api.acceptDisclaimer) {
     return hasAcknowledgedDisclaimer();
   }
@@ -41,5 +41,5 @@ export const ensureProjectDisclaimer = async (projectId: string) => {
 
 export const acceptDisclaimerFor = async (projectId: string) => {
   rememberDisclaimer();
-  await window.feasibility?.acceptDisclaimer?.(projectId);
+  await window.forge?.acceptDisclaimer?.(projectId);
 };

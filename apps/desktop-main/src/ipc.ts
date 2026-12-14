@@ -529,14 +529,14 @@ export const registerIpcHandlers = (db: Database.Database) => {
       `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
     const facet = (nx: number, ny: number, nz: number, a: [number, number, number], b: [number, number, number], c: [number, number, number]) =>
       `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(...a)}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-    return `solid feasibilityai\n${facet(0, 0, -1, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0])}${facet(0, 0, -1, [x0, y0, z0], [x1, y1, z0], [x0, y1, z0])}${facet(0, 0, 1, [x0, y0, z1], [x1, y1, z1], [x1, y0, z1])}${facet(0, 0, 1, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1])}${facet(0, -1, 0, [x0, y0, z0], [x1, y0, z1], [x1, y0, z0])}${facet(0, -1, 0, [x0, y0, z0], [x0, y0, z1], [x1, y0, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z1], [x0, y1, z1])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y1, z1], [x0, y1, z0])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z1], [x1, y0, z1])}endsolid feasibilityai\n`;
+    return `solid forge\n${facet(0, 0, -1, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0])}${facet(0, 0, -1, [x0, y0, z0], [x1, y1, z0], [x0, y1, z0])}${facet(0, 0, 1, [x0, y0, z1], [x1, y1, z1], [x1, y0, z1])}${facet(0, 0, 1, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1])}${facet(0, -1, 0, [x0, y0, z0], [x1, y0, z1], [x1, y0, z0])}${facet(0, -1, 0, [x0, y0, z0], [x0, y0, z1], [x1, y0, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z1], [x0, y1, z1])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y1, z1], [x0, y1, z0])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z1], [x1, y0, z1])}endsolid forge\n`;
   };
 
   const buildCylinderStl = (dims: { width: number; height: number; depth: number }) => {
     const radius = Math.max(10, Math.min(dims.width, dims.depth) / 2);
     const height = Math.max(10, dims.height);
     const segments = 32;
-    const lines: string[] = ["solid feasibilityai\n"];
+    const lines: string[] = ["solid forge\n"];
     const fmt = (value: number) => value.toFixed(4);
     const v = (x: number, y: number, z: number) =>
       `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
@@ -581,7 +581,7 @@ export const registerIpcHandlers = (db: Database.Database) => {
         )
       );
     }
-    lines.push("endsolid feasibilityai\n");
+    lines.push("endsolid forge\n");
     return lines.join("");
   };
 
@@ -589,7 +589,7 @@ export const registerIpcHandlers = (db: Database.Database) => {
     const radius = Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2);
     const latSegments = 12;
     const lonSegments = 24;
-    const lines: string[] = ["solid feasibilityai\n"];
+    const lines: string[] = ["solid forge\n"];
     const fmt = (value: number) => value.toFixed(4);
     const v = (x: number, y: number, z: number) =>
       `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
@@ -634,7 +634,7 @@ export const registerIpcHandlers = (db: Database.Database) => {
         lines.push(facet(0, 0, 0, p1, p2, p3), facet(0, 0, 0, p1, p3, p4));
       }
     }
-    lines.push("endsolid feasibilityai\n");
+    lines.push("endsolid forge\n");
     return lines.join("");
   };
 
@@ -2250,7 +2250,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       const result = await showSaveDialog({
         title: "Save report bundle",
-        defaultPath: path.join(app.getPath("downloads"), "feasibility-report-bundle.zip"),
+        defaultPath: path.join(app.getPath("downloads"), "forge-report-bundle.zip"),
         filters: [{ name: "Zip archive", extensions: ["zip"] }],
       });
       if (result.canceled || !result.filePath) {
@@ -4530,7 +4530,7 @@ ${evidenceList || "No evidence"}\n`;
           exportReportBundle: autoExport
             ? async (jobIdToExport: string) => {
                 const isHeadless =
-                  process.env.FEASIBILITY_HEADLESS === "1" ||
+                  process.env.FORGE_HEADLESS === "1" ||
                   app.commandLine.hasSwitch("headless");
                 const includePdf = currentConfig.autoExportSkipPdfWhenHeadless
                   ? !isHeadless

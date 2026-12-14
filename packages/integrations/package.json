@@ -1,5 +1,5 @@
 {
-  "name": "@feasibilityai/integrations",
+  "name": "@forge/integrations",
   "private": true,
   "types": "dist/index.d.ts",
   "scripts": {

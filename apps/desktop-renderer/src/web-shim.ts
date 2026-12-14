@@ -1,18 +1,19 @@
-// Browser-only shim that emulates the Electron preload-injected `window.feasibility`
+// Browser-only shim that emulates the Electron preload-injected `window.forge`
 // API by calling our Fastify server. No-op when running inside Electron (preload
 // already attached the real bridge).
 
 const installed = (() => {
   if (typeof window === "undefined") return false;
-  if ((window as any).feasibility) return false;
+  if ((window as any).forge) return false;
 
   // The launch key arrives in the URL fragment of the address Forge prints at
   // startup. Read it once, then take it out of the address bar and history so it
   // is not bookmarked, shared or left on screen. After the first session the
   // cookie is enough, so reloads work without it.
   let launchKey: string | null = null;
-  const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  if (fragment.has("k")) {
+  const takeLaunchKey = () => {
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    if (!fragment.has("k")) return false;
     launchKey = fragment.get("k");
     fragment.delete("k");
     const rest = fragment.toString();
@@ -21,7 +22,35 @@ const installed = (() => {
       "",
       window.location.pathname + window.location.search + (rest ? `#${rest}` : "")
     );
-  }
+    return true;
+  };
+  takeLaunchKey();
+
+  // Shown when this browser has neither the key nor a session. Without it the
+  // page is an empty shell with every request refused and no reason given.
+  const NOTICE_ID = "forge-launch-notice";
+  const showLaunchNotice = (message: string) => {
+    if (document.getElementById(NOTICE_ID)) return;
+    const notice = document.createElement("div");
+    notice.id = NOTICE_ID;
+    notice.setAttribute("role", "alert");
+    notice.style.cssText =
+      "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;" +
+      "justify-content:center;padding:24px;background:rgba(12,14,18,.92);color:#f4f5f7;" +
+      "font:16px/1.5 system-ui,sans-serif;text-align:center";
+    const box = document.createElement("div");
+    box.style.maxWidth = "520px";
+    const title = document.createElement("strong");
+    title.textContent = "Open Forge from its own address";
+    title.style.cssText = "display:block;font-size:20px;margin-bottom:10px";
+    const text = document.createElement("p");
+    text.textContent = message;
+    text.style.margin = "0";
+    box.append(title, text);
+    notice.append(box);
+    document.body.append(notice);
+  };
+  const hideLaunchNotice = () => document.getElementById(NOTICE_ID)?.remove();
 
   let sessionPromise: Promise<string> | null = null;
   const ensureSession = () => {
@@ -33,16 +62,18 @@ const installed = (() => {
       }).then(async (response) => {
         if (response.status === 401) {
           const body = (await response.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(
-            body?.error ?? "Open Forge from the address printed when it started."
-          );
+          const message =
+            body?.error ?? "Open Forge from the address printed when it started.";
+          showLaunchNotice(message);
+          throw new Error(message);
         }
         if (!response.ok) throw new Error(`Local session failed (${response.status})`);
         const payload = (await response.json()) as { csrfToken?: unknown };
         if (typeof payload.csrfToken !== "string" || !payload.csrfToken) {
           throw new Error("Local session did not return a request token.");
         }
-        (window as any).__feasibilityCsrfToken = payload.csrfToken;
+        hideLaunchNotice();
+        (window as any).__forgeCsrfToken = payload.csrfToken;
         return payload.csrfToken;
       }).catch((error) => {
         sessionPromise = null;
@@ -51,6 +82,15 @@ const installed = (() => {
     }
     return sessionPromise;
   };
+
+  // Pasting the printed address into a tab that is already open changes only
+  // the fragment, which does not reload the page. Pick the key up and reload so
+  // the app starts again with a session.
+  window.addEventListener("hashchange", () => {
+    if (!takeLaunchKey()) return;
+    sessionPromise = null;
+    void ensureSession().then(() => window.location.reload(), () => undefined);
+  });
 
   const invokeRequest = async (
     name: string,
@@ -63,7 +103,7 @@ const installed = (() => {
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        "X-Feasibility-CSRF": csrfToken,
+        "X-Forge-CSRF": csrfToken,
       },
       body: JSON.stringify({ args }),
     });
@@ -97,7 +137,7 @@ const installed = (() => {
     try {
       const response = await fetch(url, {
         credentials: "same-origin",
-        headers: { "X-Feasibility-CSRF": csrfToken },
+        headers: { "X-Forge-CSRF": csrfToken },
       });
       if (!response.ok) {
         const body = await response.text().catch(() => "");
@@ -153,7 +193,7 @@ const installed = (() => {
     };
   };
 
-  const feasibility = {
+  const forge = {
     __webMode: true as const,
     ping: () => "pong",
 
@@ -222,7 +262,7 @@ const installed = (() => {
     getJob: (jobId: string) => invoke("analysis:get", jobId),
     exportJobPdf: async (jobId: string) => {
       const filePath: string = await invoke("analysis:export-pdf", jobId);
-      await downloadFromServer(filePath, `feasibility-${jobId}.pdf`);
+      await downloadFromServer(filePath, `forge-${jobId}.pdf`);
       return filePath;
     },
     exportPitchPack: async (jobId: string) => {
@@ -322,7 +362,7 @@ const installed = (() => {
     },
   };
 
-  (window as any).feasibility = feasibility;
+  (window as any).forge = forge;
   return true;
 })();
 

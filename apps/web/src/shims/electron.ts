@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const HOME = os.homedir();
-const USER_DATA = path.join(HOME, ".config", "@feasibilityai", "web");
+const USER_DATA = path.join(HOME, ".config", "@forge", "web");
 // Repo root, derived from this file (apps/web/src/shims/electron.ts) so the web
 // adapter works from any checkout location.
 const APP_PATH = path.resolve(
@@ -171,7 +171,7 @@ export const dialog = {
       canceled: false,
       filePath:
         options?.defaultPath ??
-        path.join(os.tmpdir(), `feasibility-export-${Date.now()}`),
+        path.join(os.tmpdir(), `forge-export-${Date.now()}`),
     };
   },
   showOpenDialog: async (..._args: unknown[]) => ({

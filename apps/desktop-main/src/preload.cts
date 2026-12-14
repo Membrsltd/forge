@@ -35,7 +35,7 @@ const invokeWithPlainError = async (channel: string, ...args: unknown[]) => {
   }
 };
 
-contextBridge.exposeInMainWorld("feasibility", {
+contextBridge.exposeInMainWorld("forge", {
   ping: () => "pong",
   checkForUpdate: () => ipcRenderer.invoke("app:check-update"),
   testResearch: (query: string) => ipcRenderer.invoke("research:test", query),

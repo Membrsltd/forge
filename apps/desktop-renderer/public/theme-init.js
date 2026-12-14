@@ -4,7 +4,7 @@
 (function () {
   var theme = "dark";
   try {
-    var stored = window.localStorage.getItem("feasibilityai.theme");
+    var stored = window.localStorage.getItem("forge.theme");
     if (stored === "light" || stored === "dark") {
       theme = stored;
     } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {

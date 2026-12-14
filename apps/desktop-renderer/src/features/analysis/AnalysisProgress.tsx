@@ -318,20 +318,20 @@ export const AnalysisProgress = ({
     if (typeof window === "undefined") {
       return false;
     }
-    return window.localStorage.getItem("feasibilityai.forceOpenScad") === "true";
+    return window.localStorage.getItem("forge.forceOpenScad") === "true";
   });
   const [mockMode, setMockMode] = useState(false);
   const [executiveMode, setExecutiveMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return true;
     }
-    return window.localStorage.getItem("feasibilityai.execMode") !== "false";
+    return window.localStorage.getItem("forge.execMode") !== "false";
   });
   const [hudMode, setHudMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
     }
-    return window.localStorage.getItem("feasibilityai.execHud") === "true";
+    return window.localStorage.getItem("forge.execHud") === "true";
   });
   const [showSimDetail, setShowSimDetail] = useState(false);
   const [showVisual, setShowVisual] = useState(false);
@@ -437,14 +437,14 @@ export const AnalysisProgress = ({
 
   useEffect(() => {
     window.localStorage.setItem(
-      "feasibilityai.execMode",
+      "forge.execMode",
       executiveMode ? "true" : "false"
     );
   }, [executiveMode]);
 
   useEffect(() => {
     window.localStorage.setItem(
-      "feasibilityai.execHud",
+      "forge.execHud",
       hudMode ? "true" : "false"
     );
   }, [hudMode]);
@@ -460,11 +460,11 @@ export const AnalysisProgress = ({
   useEffect(() => {
     let cancelled = false;
     const loadConfig = async () => {
-      if (!window.feasibility?.getConfig) {
+      if (!window.forge?.getConfig) {
         return;
       }
       try {
-        const config = await window.feasibility.getConfig();
+        const config = await window.forge.getConfig();
         if (!cancelled) {
           setMockMode(Boolean(config.useMockAgents));
         }
@@ -505,7 +505,7 @@ export const AnalysisProgress = ({
       setLogEntries([]);
       setStartedAt(Date.now());
       setJobStatus("queued");
-      const api = window.feasibility;
+      const api = window.forge;
       const canStart =
         mode === "simulation"
           ? api?.runSimulation && api.onAnalysisStatus
@@ -587,13 +587,13 @@ export const AnalysisProgress = ({
   // The browser adapter can miss the one-shot IPC status event while the
   // analysis runs. Re-read the job so the progress screen never appears stuck.
   useEffect(() => {
-    if (!jobId || !window.feasibility?.getJob || ["completed", "failed", "cancelled"].includes(jobStatus)) {
+    if (!jobId || !window.forge?.getJob || ["completed", "failed", "cancelled"].includes(jobStatus)) {
       return undefined;
     }
     let cancelled = false;
     const poll = async () => {
       try {
-        const job = await window.feasibility?.getJob(jobId);
+        const job = await window.forge?.getJob(jobId);
         if (cancelled || !job) return;
         setJobStatus(job.status);
         if (job.stages) setStageStates(normalizeStages(job.stages, activeStages));
@@ -612,7 +612,7 @@ export const AnalysisProgress = ({
   }, [jobId, jobStatus, activeStages]);
 
   useEffect(() => {
-    const api = window.feasibility;
+    const api = window.forge;
     if (!jobId || !api?.listReportMedia) {
       return undefined;
     }
@@ -724,7 +724,7 @@ export const AnalysisProgress = ({
   ]);
 
   useEffect(() => {
-    const api = window.feasibility;
+    const api = window.forge;
     if (!jobId || !api?.getReportByJob) {
       return;
     }
@@ -760,11 +760,11 @@ export const AnalysisProgress = ({
   useEffect(() => {
     let cancelled = false;
     const loadOpenScad = async () => {
-      if (!window.feasibility?.getOpenScadStatus) {
+      if (!window.forge?.getOpenScadStatus) {
         return;
       }
       try {
-        const status = await window.feasibility.getOpenScadStatus();
+        const status = await window.forge.getOpenScadStatus();
         if (!cancelled) {
           setOpenScadStatus(status);
         }
@@ -785,19 +785,19 @@ export const AnalysisProgress = ({
       return;
     }
     window.localStorage.setItem(
-      "feasibilityai.forceOpenScad",
+      "forge.forceOpenScad",
       forceOpenScad ? "true" : "false"
     );
   }, [forceOpenScad]);
 
   const handleGenerateBlueprint = async () => {
-    if (!jobId || !window.feasibility?.generateBlueprint) {
+    if (!jobId || !window.forge?.generateBlueprint) {
       setRecordError("Blueprint API unavailable.");
       return;
     }
     setBlueprintGenerating(true);
     try {
-      const record = await window.feasibility.generateBlueprint({
+      const record = await window.forge.generateBlueprint({
         projectId,
         jobId,
       });
@@ -814,13 +814,13 @@ export const AnalysisProgress = ({
   };
 
   const handleGeneratePreview = async () => {
-    if (!jobId || !window.feasibility?.generateCadPreview) {
+    if (!jobId || !window.forge?.generateCadPreview) {
       setRecordError("3D preview API unavailable.");
       return;
     }
     setPreviewGenerating(true);
     try {
-      const record = await window.feasibility.generateCadPreview({
+      const record = await window.forge.generateCadPreview({
         projectId,
         jobId,
       });
@@ -839,13 +839,13 @@ export const AnalysisProgress = ({
   };
 
   const handleGenerateInfographic = async () => {
-    if (!jobId || !window.feasibility?.generateSimulationInfographic) {
+    if (!jobId || !window.forge?.generateSimulationInfographic) {
       setRecordError("Simulation infographic API unavailable.");
       return;
     }
     setInfographicGenerating(true);
     try {
-      const record = await window.feasibility.generateSimulationInfographic({
+      const record = await window.forge.generateSimulationInfographic({
         projectId,
         jobId,
       });
@@ -888,14 +888,14 @@ export const AnalysisProgress = ({
   };
 
   const handleExportBom = async (format: "csv" | "json") => {
-    if (!jobId || !window.feasibility?.exportSimulationBom) {
+    if (!jobId || !window.forge?.exportSimulationBom) {
       setRecordError("BOM export API unavailable.");
       return;
     }
     setExportingBom(true);
     setRecordError(null);
     try {
-      const path = await window.feasibility.exportSimulationBom({
+      const path = await window.forge.exportSimulationBom({
         projectId,
         jobId,
         format,
@@ -910,16 +910,16 @@ export const AnalysisProgress = ({
   };
 
   const handleGenerateBuildPlan = async () => {
-    if (!jobId || !window.feasibility?.generateBuildPlan) {
+    if (!jobId || !window.forge?.generateBuildPlan) {
       setRecordError("Build plan API unavailable.");
       return;
     }
     setGeneratingBuildPlan(true);
     setRecordError(null);
     try {
-      await window.feasibility.generateBuildPlan({ projectId, jobId });
+      await window.forge.generateBuildPlan({ projectId, jobId });
       setReportLoading(true);
-      const latest = await window.feasibility.getReportByJob(jobId);
+      const latest = await window.forge.getReportByJob(jobId);
       setReport(latest);
       setReportLoading(false);
       setRecordError("Build roadmap generated.");
@@ -932,13 +932,13 @@ export const AnalysisProgress = ({
   };
 
   const handleExportStl = async () => {
-    if (!jobId || !window.feasibility?.exportPrototypeStl) {
+    if (!jobId || !window.forge?.exportPrototypeStl) {
       setRecordError("STL export API unavailable.");
       return;
     }
     setStlExporting(true);
     try {
-      const result = await window.feasibility.exportPrototypeStl({
+      const result = await window.forge.exportPrototypeStl({
         projectId,
         jobId,
         forceOpenScad,
@@ -1035,13 +1035,13 @@ export const AnalysisProgress = ({
   ].filter((item): item is string => Boolean(item));
 
   const handleCancel = async () => {
-    if (!jobIdRef.current || !window.feasibility?.cancelAnalysis) {
+    if (!jobIdRef.current || !window.forge?.cancelAnalysis) {
       setError("Cancel API unavailable.");
       return;
     }
     setCanceling(true);
     try {
-      await window.feasibility.cancelAnalysis(jobIdRef.current);
+      await window.forge.cancelAnalysis(jobIdRef.current);
     } catch {
       setCanceling(false);
       setError("Unable to cancel analysis.");
@@ -1064,7 +1064,7 @@ export const AnalysisProgress = ({
       setRecordError("Run not ready yet.");
       return;
     }
-    if (!window.feasibility?.saveReportVideo) {
+    if (!window.forge?.saveReportVideo) {
       setRecordError("Media API unavailable.");
       return;
     }
@@ -1097,7 +1097,7 @@ export const AnalysisProgress = ({
 
       const blob = new Blob(chunks, { type: recorder.mimeType || "video/webm" });
       const data = await blob.arrayBuffer();
-      await window.feasibility.saveReportVideo({
+      await window.forge.saveReportVideo({
         projectId,
         jobId: jobIdRef.current,
         label: "Simulation timelapse",

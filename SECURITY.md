@@ -53,7 +53,7 @@ bug bounty.
 
 - Anything that lets web content or model output reach Node.js, the file
   system or credentials from the renderer (preload bridge, the
-  `feasibility-app://` and `feasibility-media://` protocols, IPC handlers).
+  `forge-app://` and `forge-media://` protocols, IPC handlers).
 - Provider secrets leaking to the renderer, logs, exports or reports.
 - Path traversal or arbitrary file read or write through media and export
   paths.

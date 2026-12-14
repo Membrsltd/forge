@@ -23,8 +23,8 @@ export const CHECKING: ConnectionState = {
 };
 
 export const loadConnection = async (): Promise<ConnectionState> => {
-  const api = window.feasibility as
-    | (NonNullable<typeof window.feasibility> & { getConfig?: () => Promise<ConfigLike> })
+  const api = window.forge as
+    | (NonNullable<typeof window.forge> & { getConfig?: () => Promise<ConfigLike> })
     | undefined;
   if (!api?.getConfig) {
     return { kind: "none", label: "Not connected", detail: "Settings are unavailable in this build." };

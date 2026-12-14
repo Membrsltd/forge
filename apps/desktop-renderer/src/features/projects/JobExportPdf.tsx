@@ -9,14 +9,14 @@ export const JobExportPdf = ({ jobId }: JobExportPdfProps) => {
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExport = async () => {
-    if (!window.feasibility?.exportJobPdf) {
+    if (!window.forge?.exportJobPdf) {
       notify("PDF export API unavailable.");
       return;
     }
 
     setIsExporting(true);
     try {
-      const filePath = await window.feasibility.exportJobPdf(jobId);
+      const filePath = await window.forge.exportJobPdf(jobId);
       notify(`PDF exported to ${filePath}`);
     } catch {
       notify("Unable to export PDF.");

@@ -33,7 +33,7 @@ type ConfigShape = Record<string, unknown> & {
   omnirouteModel?: string;
 };
 
-const api = () => window.feasibility as any;
+const api = () => window.forge as any;
 
 const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: "ai", label: "AI connection", icon: "cpu" },
@@ -84,7 +84,7 @@ const GpuRuntimeCard = () => {
 
   const refresh = React.useCallback(async () => {
     try {
-      const api = (window as any).feasibility;
+      const api = (window as any).forge;
       const result = await api?.detectGpu?.();
       setInfo(result ?? { error: "This build cannot detect a GPU." });
       // Weights only exist once a runtime does, so this is cheap to skip.
@@ -104,7 +104,7 @@ const GpuRuntimeCard = () => {
 
   React.useEffect(() => {
     void refresh();
-    const api = (window as any).feasibility;
+    const api = (window as any).forge;
     // Progress arrives on a main-process channel; unsubscribe on unmount so a
     // finished install does not keep writing into a dead component.
     return api?.onGpuProgress?.((payload: any) => {
@@ -118,7 +118,7 @@ const GpuRuntimeCard = () => {
     setError(null);
     setProgress({ phase: "detect", message: "Starting…" });
     try {
-      const api = (window as any).feasibility;
+      const api = (window as any).forge;
       const packs = withRfd ? ["boltz2", "rfdiffusion"] : ["boltz2"];
       const result = await api?.installGpuRuntime?.({ packs });
       if (result && result.ok === false) setError(result.message || "The install did not finish.");
@@ -133,7 +133,7 @@ const GpuRuntimeCard = () => {
   const remove = async () => {
     setInstalling(true);
     try {
-      await (window as any).feasibility?.removeGpuRuntime?.();
+      await (window as any).forge?.removeGpuRuntime?.();
       setProgress(null);
       await refresh();
     } catch (e: any) {
@@ -148,7 +148,7 @@ const GpuRuntimeCard = () => {
     setError(null);
     setProgress({ phase: "models", message: "Starting the download…" });
     try {
-      const result = await (window as any).feasibility?.downloadGpuWeights?.();
+      const result = await (window as any).forge?.downloadGpuWeights?.();
       if (result && result.ok === false) setError(result.message || "The weights could not be downloaded.");
       await refresh();
     } catch (e: any) {
@@ -266,7 +266,7 @@ const GpuRuntimeCard = () => {
           </button>
         )}
         {installing && (
-          <button type="button" className="btn btn--ghost" onClick={() => void (window as any).feasibility?.cancelGpuInstall?.()}>
+          <button type="button" className="btn btn--ghost" onClick={() => void (window as any).forge?.cancelGpuInstall?.()}>
             Cancel
           </button>
         )}
@@ -298,7 +298,7 @@ const LabPacksCard = () => {
     const run = async () => {
       setBusy(true);
       try {
-        const api = (window as any).feasibility;
+        const api = (window as any).forge;
         const result = await api?.probeLabs?.();
         if (!result) throw new Error("This build cannot probe the lab packs.");
         setState(result);
@@ -397,13 +397,13 @@ const PythonPathEditor = () => {
   const [saved, setSaved] = React.useState(false);
   React.useEffect(() => {
     (async () => {
-      const api = (window as any).feasibility;
+      const api = (window as any).forge;
       const config = await api?.getConfig?.();
       if (config?.pythonPath) setValue(config.pythonPath);
     })();
   }, []);
   const save = async () => {
-    const api = (window as any).feasibility;
+    const api = (window as any).forge;
     await api?.saveConfig?.({ pythonPath: value.trim() || undefined });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);

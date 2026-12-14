@@ -140,7 +140,7 @@ const createDesktopLoader = (): PageLoader => {
 
     const contents = page.webContents;
     // Look like the ordinary browser engine it is, without the app's own name tokens.
-    contents.setUserAgent(contents.getUserAgent().replace(/\s(?:feasibilityai|Electron)\/\S+/gi, ""));
+    contents.setUserAgent(contents.getUserAgent().replace(/\s(?:forge|Electron)\/\S+/gi, ""));
     contents.setAudioMuted(true);
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.session.setPermissionRequestHandler((_contents: unknown, _permission: unknown, callback: (ok: boolean) => void) =>
@@ -208,7 +208,7 @@ const createDesktopLoader = (): PageLoader => {
 
 export const findInstalledBrowser = (env: NodeJS.ProcessEnv = process.env): string | null => {
   const candidates: string[] = [];
-  if (env.FEASIBILITY_BROWSER) candidates.push(env.FEASIBILITY_BROWSER);
+  if (env.FORGE_BROWSER) candidates.push(env.FORGE_BROWSER);
   if (process.platform === "win32") {
     for (const root of [env["PROGRAMFILES"], env["PROGRAMFILES(X86)"], env["LOCALAPPDATA"]]) {
       if (!root) continue;

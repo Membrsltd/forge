@@ -37,7 +37,7 @@ type SetupApi = {
   }>;
 };
 
-const api = () => window.feasibility as unknown as SetupApi | undefined;
+const api = () => window.forge as unknown as SetupApi | undefined;
 
 type ChoiceId = Detected["id"] | "claude-setup" | "codex-signin" | "openai-key" | "anthropic-key" | "custom";
 

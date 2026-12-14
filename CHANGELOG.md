@@ -7,7 +7,7 @@ All notable changes to Forge are recorded here. The format follows
 Each released version is licensed under FSL-1.1-MIT and converts to MIT two
 years after its release date (see [LICENSE](LICENSE)).
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-14
 
 Rebrand from FeasibilityAI → **Forge**. Universal invention simulator with
 autonomous candidate exploration, multi-domain fan-out, and 11 live public
@@ -20,11 +20,19 @@ so that directory moves; nothing has been released (there are no tags), so no
 user has data to migrate, but a local development install will start from a
 fresh directory.
 
-Internal npm workspace names (`@feasibilityai/*`), the SQLite filename and the
-web adapter's `~/.config/@feasibilityai/web` are deliberately unchanged: they
-are not user-visible, and renaming them would orphan existing local data for no
-gain. Existing `FAI1.…` offline licence keys are unaffected — the key format
-and its verification never reference the application's name or id.
+The rename then went all the way down, once the source was published and the
+old name was the first thing a reader of the code met. Workspace packages are
+`@forge/*`, the preload bridge is `window.forge`, the protocols are
+`forge-app://` and `forge-media://`, the database is `forge.db`, and the
+environment variables are `FORGE_PYTHON`, `FORGE_LAB_ROOT`, `FORGE_BROWSER`
+and `FORGE_HEADLESS`. An existing profile is carried over on first start: the
+previous directory is copied (never moved), and a database still under its old
+name is renamed together with its journal files. Two things do not carry over.
+Preferences the interface keeps in the browser's own storage (theme, the notice
+acknowledgement, roadmap and parts-list tick marks) start fresh, because that
+storage belongs to the page's address and the address changed. And the old
+`FEASIBILITYAI_*` variable names are no longer read. "Feasibility" as an
+ordinary word, in scores and prose, is unchanged.
 
 ### Added
 
@@ -102,6 +110,13 @@ and its verification never reference the application's name or id.
 
 ### Removed
 
+- The licence system and the three-analysis free tier: key verification, the
+  vendor tooling, the settings panel, the usage counter and every upgrade
+  prompt. The limit was enforced on the user's own machine, so it could be
+  reset by deleting rows in a local table before the source was public and by
+  a one-line edit after. It also protected no cost: every analysis runs on the
+  user's own AI account. Forge is free to use without limit. The FSL-1.1-MIT
+  licence on the code is unchanged.
 - `docs/PRIVACY.md` and `docs/TERMS.md`. Both were templates with unfilled
   legal fields, and the landing page footer linked to them as though they were
   settled policies. A privacy notice naming no one is worse than none at all.
@@ -146,6 +161,22 @@ and its verification never reference the application's name or id.
 
 ### Security
 
+- Formulas returned by the language model were executed rather than parsed.
+  The maths lab passed them to SymPy's `parse_expr`, which evaluates with
+  Python's built-ins in scope, so a formula could be a function call. They are
+  now checked against a fixed vocabulary, may not contain attribute access, and
+  are evaluated with no built-ins. Found by review on the day of publication;
+  no released build contained it.
+- The browser version's session check could be skipped by percent-encoding the
+  path (`/%61pi/...`), because the check read the raw URL and the router
+  matched the decoded one. Requests are now classified by the route they
+  matched.
+- The browser version handed its session to any local program that asked. The
+  first session now requires a key carried in the address printed at startup.
+  **Open the browser version from that printed address**; the bare
+  `http://127.0.0.1:<port>` shows a notice instead of the app.
+- A stored key for the patent, simulation or Trellis service no longer follows
+  a change of that service's address.
 - Dependency advisories reduced from 53 to 31, with critical 4 → 0 and
   high 18 → 2: `@fastify/static` 9.1.1 → 11.0.0 (authorization bypass via
   non-canonical URL paths, which mattered because the web adapter does guard

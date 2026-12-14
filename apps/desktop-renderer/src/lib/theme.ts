@@ -8,7 +8,7 @@
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "feasibilityai.theme";
+export const THEME_STORAGE_KEY = "forge.theme";
 
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 const THEME_COLOURS: Record<ResolvedTheme, string> = { light: "#f6f7f9", dark: "#11141a" };

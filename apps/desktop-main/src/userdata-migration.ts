@@ -29,18 +29,33 @@ import path from "node:path";
 const PREVIOUS_APP_NAMES = ["feasibilityai", "FeasibilityAI"];
 
 /**
- * Files and directories that hold data the user would miss. The database name
- * is unchanged by the rebrand: renaming the file as well would have orphaned it
- * for no benefit.
+ * The scope the workspace packages used before the rename. A development run
+ * and the browser version name their directory after the package, so theirs
+ * moved from "@feasibilityai/<package>" to "@forge/<package>".
  */
-const CARRIED_OVER = [
-  "config.json",
-  "feasibilityai.db",
-  "feasibilityai.db-shm",
-  "feasibilityai.db-wal",
-  "media",
-  "exports",
-  "gpu-runtime",
+const PREVIOUS_SCOPE = "@feasibilityai";
+
+/** What the database file was called before it was renamed to match the app. */
+const LEGACY_DATABASE = "feasibilityai.db";
+export const DATABASE_FILE = "forge.db";
+const DATABASE_SUFFIXES = ["", "-shm", "-wal"];
+
+/**
+ * Files and directories that hold data the user would miss, and the name each
+ * takes in the new directory. The database is carried under its new name so a
+ * migrated profile and a fresh one look the same.
+ */
+const CARRIED_OVER: Array<[from: string, to: string]> = [
+  ["config.json", "config.json"],
+  ...DATABASE_SUFFIXES.map(
+    (suffix): [string, string] => [`${DATABASE_FILE}${suffix}`, `${DATABASE_FILE}${suffix}`]
+  ),
+  ...DATABASE_SUFFIXES.map(
+    (suffix): [string, string] => [`${LEGACY_DATABASE}${suffix}`, `${DATABASE_FILE}${suffix}`]
+  ),
+  ["media", "media"],
+  ["exports", "exports"],
+  ["gpu-runtime", "gpu-runtime"],
 ];
 
 /** True when the directory holds no database and no configuration. */
@@ -59,13 +74,13 @@ const looksEmpty = (dir: string): boolean => {
 
 const copyInto = (from: string, to: string): string[] => {
   const copied: string[] = [];
-  for (const entry of CARRIED_OVER) {
-    const source = path.join(from, entry);
-    const target = path.join(to, entry);
+  for (const [sourceName, targetName] of CARRIED_OVER) {
+    const source = path.join(from, sourceName);
+    const target = path.join(to, targetName);
     if (!fs.existsSync(source) || fs.existsSync(target)) continue;
     try {
       fs.cpSync(source, target, { recursive: true, errorOnExist: false });
-      copied.push(entry);
+      copied.push(targetName);
     } catch {
       // One unreadable file should not abandon the rest of the migration.
     }
@@ -94,9 +109,17 @@ export const migratePreviousUserData = (
   const parent = path.dirname(userDataDir);
   const currentName = path.basename(userDataDir);
 
-  for (const name of PREVIOUS_APP_NAMES) {
-    if (name === currentName) continue;
-    const candidate = path.join(parent, name);
+  const candidates = PREVIOUS_APP_NAMES.filter((name) => name !== currentName).map((name) =>
+    path.join(parent, name)
+  );
+  // A scoped directory ("@forge/desktop-main") has its predecessor one level
+  // up, under the old scope, with the same package name. Tried first: it is the
+  // exact counterpart of this directory, where the plain names are a fallback.
+  if (path.basename(parent).startsWith("@") && path.basename(parent) !== PREVIOUS_SCOPE) {
+    candidates.unshift(path.join(path.dirname(parent), PREVIOUS_SCOPE, currentName));
+  }
+
+  for (const candidate of candidates) {
     if (!fs.existsSync(candidate) || looksEmpty(candidate)) continue;
 
     try {
@@ -113,4 +136,30 @@ export const migratePreviousUserData = (
   }
 
   return { migrated: false, reason: "no previous user data found" };
+};
+
+/**
+ * Gives an existing profile's database its current name.
+ *
+ * Renaming the application moved the user-data directory, and the copy above
+ * handles that. This handles the other case: a profile that is already in the
+ * right directory but still holds "feasibilityai.db", which is every profile
+ * created by a build that used the new application name and the old file name.
+ * Without it the app would open a new, empty "forge.db" beside the real one.
+ *
+ * The journal files are renamed with the database. SQLite finds them by name,
+ * so leaving a "-wal" behind would silently drop whatever had not yet been
+ * checkpointed into the main file.
+ *
+ * Must run before the database is opened. Does nothing if "forge.db" exists.
+ */
+export const adoptLegacyDatabase = (userDataDir: string): boolean => {
+  const current = path.join(userDataDir, DATABASE_FILE);
+  const legacy = path.join(userDataDir, LEGACY_DATABASE);
+  if (fs.existsSync(current) || !fs.existsSync(legacy)) return false;
+  for (const suffix of DATABASE_SUFFIXES) {
+    const from = `${legacy}${suffix}`;
+    if (fs.existsSync(from)) fs.renameSync(from, `${current}${suffix}`);
+  }
+  return true;
 };

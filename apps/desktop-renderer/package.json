@@ -1,5 +1,5 @@
 {
-  "name": "@feasibilityai/desktop-renderer",
+  "name": "@forge/desktop-renderer",
   "private": true,
   "version": "0.0.1",
   "type": "module",

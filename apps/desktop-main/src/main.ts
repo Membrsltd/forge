@@ -32,7 +32,7 @@ const isDev = Boolean(devServerUrl);
 
 protocol.registerSchemesAsPrivileged([
   {
-    scheme: "feasibility-app",
+    scheme: "forge-app",
     privileges: {
       standard: true,
       secure: true,
@@ -159,7 +159,7 @@ const createWindow = () => {
     mainWindow.loadURL(devServerUrl as string);
     mainWindow.webContents.openDevTools({ mode: "detach" });
   } else {
-    mainWindow.loadURL("feasibility-app://renderer/index.html");
+    mainWindow.loadURL("forge-app://renderer/index.html");
   }
 };
 
@@ -192,7 +192,7 @@ app.whenReady().then(() => {
     "desktop-renderer",
     "dist"
   );
-  protocol.registerFileProtocol("feasibility-app", (request, callback) => {
+  protocol.registerFileProtocol("forge-app", (request, callback) => {
     let requestPath: string;
     try {
       requestPath = decodeURIComponent(new URL(request.url).pathname);
@@ -214,8 +214,8 @@ app.whenReady().then(() => {
   });
 
   const mediaRoot = path.join(app.getPath("userData"), "media");
-  protocol.registerFileProtocol("feasibility-media", (request, callback) => {
-    const rawPath = request.url.replace("feasibility-media://", "");
+  protocol.registerFileProtocol("forge-media", (request, callback) => {
+    const rawPath = request.url.replace("forge-media://", "");
     let decodedPath: string;
     try {
       decodedPath = decodeURIComponent(rawPath);

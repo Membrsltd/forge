@@ -1,5 +1,5 @@
 {
-  "name": "@feasibilityai/agents",
+  "name": "@forge/agents",
   "private": true,
   "types": "dist/index.d.ts",
   "scripts": {

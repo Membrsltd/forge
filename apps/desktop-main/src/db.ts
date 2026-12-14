@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { app } from "electron";
 import { protectLocalSecret, revealLocalSecret } from "./env.js";
+import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
 
 export type DraftInput = {
   title: string;
@@ -874,8 +875,12 @@ export type ProjectSettingsRecord = {
 export const CURRENT_SCHEMA_VERSION = 13;
 
 export const createDatabase = () => {
-  const dbPath = path.join(app.getPath("userData"), "feasibilityai.db");
+  const userDataDir = app.getPath("userData");
+  const dbPath = path.join(userDataDir, DATABASE_FILE);
   fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  // A profile from before the file was renamed keeps its data under the old
+  // name; take it over rather than opening an empty database beside it.
+  adoptLegacyDatabase(userDataDir);
   const db = new Database(dbPath);
 
   db.pragma("journal_mode = WAL");

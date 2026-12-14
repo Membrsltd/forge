@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { migratePreviousUserData } from "../userdata-migration.js";
+import { adoptLegacyDatabase, migratePreviousUserData } from "../userdata-migration.js";
 
 /**
  * The failure this guards against is silent and looks like data loss: a build
@@ -42,9 +42,12 @@ describe("user data migration across the rename", () => {
     const result = migratePreviousUserData(current);
 
     expect(result).toMatchObject({ migrated: true, from: old });
-    expect(fs.readFileSync(path.join(current, "feasibilityai.db"), "utf8")).toContain(
+    // Carried under its current name, so a migrated profile and a fresh one
+    // look the same.
+    expect(fs.readFileSync(path.join(current, "forge.db"), "utf8")).toContain(
       "real-database-bytes"
     );
+    expect(fs.existsSync(path.join(current, "feasibilityai.db"))).toBe(false);
     expect(fs.readFileSync(path.join(current, "config.json"), "utf8")).toContain(
       "meridian"
     );
@@ -63,7 +66,7 @@ describe("user data migration across the rename", () => {
     makeOldDir("feasibilityai");
     const current = path.join(root, "Forge");
     fs.mkdirSync(current, { recursive: true });
-    fs.writeFileSync(path.join(current, "feasibilityai.db"), "NEWER-DATA");
+    fs.writeFileSync(path.join(current, "forge.db"), "NEWER-DATA");
 
     const result = migratePreviousUserData(current);
 
@@ -72,9 +75,7 @@ describe("user data migration across the rename", () => {
       reason: "current user data already present",
     });
     // Overwriting newer data would be worse than the problem being solved.
-    expect(fs.readFileSync(path.join(current, "feasibilityai.db"), "utf8")).toBe(
-      "NEWER-DATA"
-    );
+    expect(fs.readFileSync(path.join(current, "forge.db"), "utf8")).toBe("NEWER-DATA");
   });
 
   it("refuses to touch a directory that already holds a configuration", () => {
@@ -148,5 +149,69 @@ describe("user data migration across the rename", () => {
     const current = makeOldDir("feasibilityai");
     const result = migratePreviousUserData(current);
     expect(result.migrated).toBe(false);
+  });
+
+  it("finds a scoped development profile under the old scope", () => {
+    // A development run and the browser version name their directory after the
+    // package, which moved from @feasibilityai/<name> to @forge/<name>.
+    const old = makeOldDir(path.join("@feasibilityai", "desktop-main"));
+    const current = path.join(root, "@forge", "desktop-main");
+
+    const result = migratePreviousUserData(current);
+
+    expect(result).toMatchObject({ migrated: true, from: old });
+    expect(fs.existsSync(path.join(current, "forge.db"))).toBe(true);
+  });
+
+  it("carries the journal files under the new name with the database", () => {
+    // SQLite finds its write-ahead log by name. A log left under the old name
+    // would silently drop whatever had not been checkpointed.
+    const old = makeOldDir("feasibilityai", {
+      "feasibilityai.db-wal": "wal-bytes",
+      "feasibilityai.db-shm": "shm-bytes",
+    });
+    const current = path.join(root, "Forge");
+
+    expect(migratePreviousUserData(current)).toMatchObject({ migrated: true, from: old });
+    expect(fs.readFileSync(path.join(current, "forge.db-wal"), "utf8")).toBe("wal-bytes");
+    expect(fs.readFileSync(path.join(current, "forge.db-shm"), "utf8")).toBe("shm-bytes");
+  });
+});
+
+describe("a profile already in place but holding the old database name", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-adopt-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("renames the database and its journal together", () => {
+    fs.writeFileSync(path.join(dir, "feasibilityai.db"), "data");
+    fs.writeFileSync(path.join(dir, "feasibilityai.db-wal"), "wal");
+
+    expect(adoptLegacyDatabase(dir)).toBe(true);
+
+    expect(fs.readFileSync(path.join(dir, "forge.db"), "utf8")).toBe("data");
+    expect(fs.readFileSync(path.join(dir, "forge.db-wal"), "utf8")).toBe("wal");
+    expect(fs.existsSync(path.join(dir, "feasibilityai.db"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "feasibilityai.db-wal"))).toBe(false);
+  });
+
+  it("never replaces a database that already has the current name", () => {
+    fs.writeFileSync(path.join(dir, "feasibilityai.db"), "old");
+    fs.writeFileSync(path.join(dir, "forge.db"), "current");
+
+    expect(adoptLegacyDatabase(dir)).toBe(false);
+    expect(fs.readFileSync(path.join(dir, "forge.db"), "utf8")).toBe("current");
+    expect(fs.readFileSync(path.join(dir, "feasibilityai.db"), "utf8")).toBe("old");
+  });
+
+  it("does nothing in a fresh profile", () => {
+    expect(adoptLegacyDatabase(dir)).toBe(false);
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 });

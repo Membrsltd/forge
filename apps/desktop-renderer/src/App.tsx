@@ -52,7 +52,7 @@ type View = "home" | "brief" | "details" | "workshop" | "progress" | "report" | 
 type AnalysisOptions = { forceReparse?: boolean; mode?: "analysis" | "simulation" };
 
 const loadSummaries = async (items: Project[]) => {
-  const api = window.feasibility;
+  const api = window.forge;
   if (!api?.getLatestReport) {
     return {};
   }
@@ -109,7 +109,7 @@ export const App = () => {
   // One quiet check a few seconds after launch; the backend honours the opt-out.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void window.feasibility
+      void window.forge
         ?.checkForUpdate?.()
         .then((info) => {
           if (info?.status === "available" && info.latest && info.url) {
@@ -140,10 +140,10 @@ export const App = () => {
   const reloadProjects = useCallback(async () => {
     setProjectsError(null);
     try {
-      if (!window.feasibility?.listProjects) {
+      if (!window.forge?.listProjects) {
         throw new Error("unavailable");
       }
-      const items = await window.feasibility.listProjects();
+      const items = await window.forge.listProjects();
       setProjects(items);
       setActiveProject((current) => (current ? items.find((item) => item.id === current.id) ?? current : current));
       setSummaries(await loadSummaries(items));
@@ -167,7 +167,7 @@ export const App = () => {
   useEffect(() => {
     if (restoredRuns.current || projects.length === 0) return;
     restoredRuns.current = true;
-    const api = window.feasibility as any;
+    const api = window.forge as any;
     if (!api?.getLatestJob) return;
     void Promise.all(
       projects.slice(0, 40).map(async (project) => {
@@ -192,7 +192,7 @@ export const App = () => {
       if (current) setConnection(current);
       let seen = false;
       try {
-        seen = window.localStorage.getItem("feasibility.setupSeen") === "1";
+        seen = window.localStorage.getItem("forge.setupSeen") === "1";
       } catch {
         seen = false;
       }
@@ -205,7 +205,7 @@ export const App = () => {
 
   const closeSetup = () => {
     try {
-      window.localStorage.setItem("feasibility.setupSeen", "1");
+      window.localStorage.setItem("forge.setupSeen", "1");
     } catch {
       // Private browsing: the setup may be offered again next time.
     }
@@ -214,7 +214,7 @@ export const App = () => {
   };
 
   useEffect(() => {
-    const api = window.feasibility;
+    const api = window.forge;
     if (!api?.onAnalysisStatus) return undefined;
     return api.onAnalysisStatus((payload) => {
       const data = payload as { jobId?: string; projectId?: string; jobStatus?: string };
@@ -340,7 +340,7 @@ export const App = () => {
   };
 
   const handleCreateFromIdea = async (ideaText: string, title: string, summary: string) => {
-    const api = window.feasibility;
+    const api = window.forge;
     if (!api?.createProject || !api.saveDraft) {
       throw new Error("Project tools are unavailable in this build.");
     }
@@ -367,7 +367,7 @@ export const App = () => {
   };
 
   const handleDemo = async () => {
-    const api = window.feasibility as any;
+    const api = window.forge as any;
     const current = (await api?.getConfig?.()) ?? {};
     await api?.saveConfig?.({ ...current, useMockAgents: true });
     const project = await createDemoProject();
@@ -382,7 +382,7 @@ export const App = () => {
   };
 
   const handleDeleteProject = async (project: Project) => {
-    await window.feasibility?.deleteProject(project.id);
+    await window.forge?.deleteProject(project.id);
     if (activeProject?.id === project.id) {
       setActiveProject(null);
       setView("home");
@@ -506,7 +506,7 @@ export const App = () => {
               }}
               onStart={(options) => beginRun(activeProject.id, { ...options, mode: "analysis" })}
               onUseDemo={async () => {
-                const api = window.feasibility as any;
+                const api = window.forge as any;
                 const current = (await api?.getConfig?.()) ?? {};
                 await api?.saveConfig?.({ ...current, useMockAgents: true });
                 await reloadConnection();

@@ -23,7 +23,7 @@ const MEDIA_ROOT = path.join(electronApp.getPath("userData"), "media");
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? "127.0.0.1";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-const SESSION_COOKIE = "feasibility_session";
+const SESSION_COOKIE = "forge_session";
 const sessionToken = crypto.randomBytes(32).toString("base64url");
 const csrfToken = crypto.randomBytes(32).toString("base64url");
 /**
@@ -146,8 +146,8 @@ fastify.addHook("onRequest", async (request, reply) => {
   if (!isProtected) return;
 
   const csrfHeader =
-    typeof request.headers["x-feasibility-csrf"] === "string"
-      ? request.headers["x-feasibility-csrf"]
+    typeof request.headers["x-forge-csrf"] === "string"
+      ? request.headers["x-forge-csrf"]
       : undefined;
   if (route === "/api/ipc/:name") {
     const expectedOrigin = `http://${request.headers.host}`;
@@ -212,6 +212,18 @@ setSsePush((channel, payload) => {
 // ---------- Boot the desktop-main IPC layer ----------
 const bootDesktopHandlers = async () => {
   // Dynamic imports so the electron shim's setIpcRouteRegistrar is set first
+  // The browser version keeps its own profile, which moved with the package
+  // rename. Carry the previous one over before anything reads configuration.
+  const { migratePreviousUserData } = await import(
+    "../../desktop-main/src/userdata-migration.js" as any
+  );
+  const carried = migratePreviousUserData(electronApp.getPath("userData"));
+  if (carried.migrated) {
+    fastify.log.info(
+      `Carried user data over from ${carried.from} (${carried.copied.join(", ")}). ` +
+        "The old directory was left in place."
+    );
+  }
   const { createDatabase } = await import(
     "../../desktop-main/src/db.js" as any
   );

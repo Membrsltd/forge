@@ -6,7 +6,7 @@ allow-listed bridge in `src/preload.cts`.
 
 | Path | Role |
 | --- | --- |
-| `src/main.ts` | App lifecycle, window creation, `feasibility-app://` and `feasibility-media://` protocols |
+| `src/main.ts` | App lifecycle, window creation, `forge-app://` and `forge-media://` protocols |
 | `src/preload.cts` | The `contextBridge` API exposed to the renderer |
 | `src/ipc.ts` | IPC handlers: projects, settings, analysis, exports, media, licence |
 | `src/pipeline.ts` | Staged analysis runner with progress, logs and cancellation |

@@ -27,7 +27,7 @@ export const demoDraft: DraftState = {
 };
 
 export const createDemoProject = async (): Promise<DemoProject> => {
-  const api = window.feasibility;
+  const api = window.forge;
   if (!api?.createProject || !api.saveDraft) {
     throw new Error("Project tools are unavailable.");
   }

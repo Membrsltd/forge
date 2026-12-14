@@ -179,7 +179,7 @@ export const windowsPythonGuesses = (): string[] => {
 
 export const guessPython = (configuredPath?: string): string => {
   if (configuredPath && existsSync(configuredPath)) return configuredPath;
-  const envPath = process.env.FEASIBILITYAI_PYTHON;
+  const envPath = process.env.FORGE_PYTHON;
   if (envPath && existsSync(envPath)) return envPath;
   const onWindows = process.platform === "win32";
   // Common locations where a user who installed rdkit via pip or conda will
@@ -212,7 +212,7 @@ export const guessPython = (configuredPath?: string): string => {
 export const findLabRunnerCandidates = (overrideRoot?: string): string[] =>
   [
     overrideRoot,
-    process.env.FEASIBILITYAI_LAB_ROOT,
+    process.env.FORGE_LAB_ROOT,
     // Packaged: files are extracted next to the asar with the same tree
     (process as any).resourcesPath
       ? join((process as any).resourcesPath, "app.asar.unpacked", "tools", "lab-runner")
@@ -343,7 +343,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       // repository root, so the cwd-relative candidate does not resolve.
       installHint:
         `Forge could not find its science tools (runner.py and the receptors folder). It looked in: ` +
-        `${findLabRunnerCandidates().join(" · ")}. If you are running from source, set FEASIBILITYAI_LAB_ROOT ` +
+        `${findLabRunnerCandidates().join(" · ")}. If you are running from source, set FORGE_LAB_ROOT ` +
         `to the tools/lab-runner folder. If you installed Forge normally, reinstalling will restore them.`,
     };
   }

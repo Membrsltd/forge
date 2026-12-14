@@ -347,7 +347,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     if (typeof window === "undefined") {
       return false;
     }
-    return window.localStorage.getItem("feasibilityai.execHud") === "true";
+    return window.localStorage.getItem("forge.execHud") === "true";
   });
   const [speaking, setSpeaking] = useState(false);
   const [voiceStyle, setVoiceStyle] = useState<"jarvis" | "neutral" | "fast">("jarvis");
@@ -383,7 +383,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     if (typeof window === "undefined") {
       return false;
     }
-    return window.localStorage.getItem("feasibilityai.forceOpenScad") === "true";
+    return window.localStorage.getItem("forge.forceOpenScad") === "true";
   });
 
   const handleCopyPath = async (path: string) => {
@@ -589,7 +589,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       return;
     }
     window.localStorage.setItem(
-      "feasibilityai.execHud",
+      "forge.execHud",
       hudMode ? "true" : "false"
     );
   }, [hudMode]);
@@ -613,9 +613,9 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
 
     const loadReport = async () => {
       if (
-        !window.feasibility?.getLatestReport ||
-        !window.feasibility?.getReportByJob ||
-        !window.feasibility?.listReportMedia
+        !window.forge?.getLatestReport ||
+        !window.forge?.getReportByJob ||
+        !window.forge?.listReportMedia
       ) {
         setError("Report API unavailable.");
         setLoading(false);
@@ -624,15 +624,15 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
 
       try {
         const data = jobId
-          ? await window.feasibility.getReportByJob(jobId)
-          : await window.feasibility.getLatestReport(projectId);
+          ? await window.forge.getReportByJob(jobId)
+          : await window.forge.getLatestReport(projectId);
         const mediaItems =
           data && data.jobId
-            ? await window.feasibility.listReportMedia(data.jobId)
+            ? await window.forge.listReportMedia(data.jobId)
             : [];
         const bundles =
-          data && window.feasibility?.listReportBundles
-            ? await window.feasibility.listReportBundles(data.projectId)
+          data && window.forge?.listReportBundles
+            ? await window.forge.listReportBundles(data.projectId)
             : [];
         if (!cancelled) {
           setReport(data);
@@ -674,11 +674,11 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   useEffect(() => {
     let cancelled = false;
     const loadOpenScad = async () => {
-      if (!window.feasibility?.getOpenScadStatus) {
+      if (!window.forge?.getOpenScadStatus) {
         return;
       }
       try {
-        const status = await window.feasibility.getOpenScadStatus();
+        const status = await window.forge.getOpenScadStatus();
         if (!cancelled) {
           setOpenScadStatus(status);
         }
@@ -699,20 +699,20 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       return;
     }
     window.localStorage.setItem(
-      "feasibilityai.forceOpenScad",
+      "forge.forceOpenScad",
       forceOpenScad ? "true" : "false"
     );
   }, [forceOpenScad]);
 
   const handleGenerateImage = async () => {
-    if (!report || !window.feasibility?.generateReportImage) {
+    if (!report || !window.forge?.generateReportImage) {
       setMediaMessage("Image API unavailable.");
       return;
     }
     setMediaMessage(null);
     setGeneratingImage(true);
     try {
-      const record = await window.feasibility.generateReportImage({
+      const record = await window.forge.generateReportImage({
         projectId: report.projectId,
         jobId: report.jobId,
         label: "Manual concept render",
@@ -727,22 +727,22 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportBundle = async () => {
-    if (!report || !window.feasibility?.exportReportBundle) {
+    if (!report || !window.forge?.exportReportBundle) {
       setBundleMessage("Bundle export unavailable.");
       return;
     }
     setBundleMessage(null);
     setExportingBundle(true);
     try {
-      const result = await window.feasibility.exportReportBundle({
+      const result = await window.forge.exportReportBundle({
         projectId: report.projectId,
         jobId: report.jobId,
         format: bundleFormat,
         destination: bundleDestination || undefined,
       });
       setBundleMessage(`Bundle exported: ${result.bundlePath}`);
-      if (window.feasibility?.listReportBundles) {
-        const bundles = await window.feasibility.listReportBundles(report.projectId);
+      if (window.forge?.listReportBundles) {
+        const bundles = await window.forge.listReportBundles(report.projectId);
         setBundleEntries(bundles);
       }
     } catch (error) {
@@ -754,12 +754,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handlePickDestination = async () => {
-    if (!window.feasibility?.pickExportDestination) {
+    if (!window.forge?.pickExportDestination) {
       setBundleMessage("Destination picker unavailable.");
       return;
     }
     try {
-      const path = await window.feasibility.pickExportDestination({ format: bundleFormat });
+      const path = await window.forge.pickExportDestination({ format: bundleFormat });
       if (path) {
         setBundleDestination(path);
       }
@@ -770,14 +770,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleRefreshMedia = async () => {
-    if (!report || !window.feasibility?.listReportMedia) {
+    if (!report || !window.forge?.listReportMedia) {
       setMediaMessage("Media API unavailable.");
       return;
     }
     setMediaMessage(null);
     setRefreshingMedia(true);
     try {
-      const items = await window.feasibility.listReportMedia(report.jobId);
+      const items = await window.forge.listReportMedia(report.jobId);
       setMedia(items);
     } finally {
       setRefreshingMedia(false);
@@ -785,14 +785,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleGenerateBlueprint = async () => {
-    if (!report || !window.feasibility?.generateBlueprint) {
+    if (!report || !window.forge?.generateBlueprint) {
       setMediaMessage("Blueprint API unavailable.");
       return;
     }
     setMediaMessage(null);
     setGeneratingBlueprint(true);
     try {
-      const record = await window.feasibility.generateBlueprint({
+      const record = await window.forge.generateBlueprint({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -807,14 +807,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleGeneratePreview = async () => {
-    if (!report || !window.feasibility?.generateCadPreview) {
+    if (!report || !window.forge?.generateCadPreview) {
       setMediaMessage("3D preview API unavailable.");
       return;
     }
     setMediaMessage(null);
     setGeneratingPreview(true);
     try {
-      const record = await window.feasibility.generateCadPreview({
+      const record = await window.forge.generateCadPreview({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -831,14 +831,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleGenerateInfographic = async () => {
-    if (!report || !window.feasibility?.generateSimulationInfographic) {
+    if (!report || !window.forge?.generateSimulationInfographic) {
       setMediaMessage("Simulation infographic API unavailable.");
       return;
     }
     setMediaMessage(null);
     setGeneratingInfographic(true);
     try {
-      const record = await window.feasibility.generateSimulationInfographic({
+      const record = await window.forge.generateSimulationInfographic({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -867,11 +867,11 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       if (openScadStatus?.available) {
         await handleGeneratePreview();
       }
-      if (window.feasibility?.getConfig && window.feasibility?.generateTrellisMesh) {
+      if (window.forge?.getConfig && window.forge?.generateTrellisMesh) {
         try {
-          const config = await window.feasibility.getConfig();
+          const config = await window.forge.getConfig();
           if (config.cadProvider === "trellis-2" && config.trellisBaseUrl) {
-            await window.feasibility.generateTrellisMesh({
+            await window.forge.generateTrellisMesh({
               projectId: report.projectId,
               jobId: report.jobId,
               label: "Prototype pack Trellis mesh",
@@ -899,14 +899,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportBom = async (format: "csv" | "json") => {
-    if (!report || !window.feasibility?.exportSimulationBom) {
+    if (!report || !window.forge?.exportSimulationBom) {
       setMediaMessage("BOM export unavailable.");
       return;
     }
     setExportingBom(true);
     setMediaMessage(null);
     try {
-      const filePath = await window.feasibility.exportSimulationBom({
+      const filePath = await window.forge.exportSimulationBom({
         projectId: report.projectId,
         jobId: report.jobId,
         format,
@@ -921,18 +921,18 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleGenerateBuildPlan = async () => {
-    if (!report || !window.feasibility?.generateBuildPlan) {
+    if (!report || !window.forge?.generateBuildPlan) {
       setMediaMessage("Build roadmap unavailable.");
       return;
     }
     setGeneratingBuildPlan(true);
     setMediaMessage(null);
     try {
-      await window.feasibility.generateBuildPlan({
+      await window.forge.generateBuildPlan({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const updated = await window.feasibility.getReportByJob(report.jobId);
+      const updated = await window.forge.getReportByJob(report.jobId);
       setReport(updated);
       setMediaMessage("Build roadmap generated.");
     } catch (error) {
@@ -945,12 +945,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const refreshExperiments = async () => {
-    if (!report || !window.feasibility?.listExperiments) {
+    if (!report || !window.forge?.listExperiments) {
       return;
     }
     setExperimentsLoading(true);
     try {
-      const items = await window.feasibility.listExperiments({
+      const items = await window.forge.listExperiments({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -961,12 +961,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const refreshDecisions = async () => {
-    if (!report || !window.feasibility?.listDecisions) {
+    if (!report || !window.forge?.listDecisions) {
       return;
     }
     setDecisionsLoading(true);
     try {
-      const items = await window.feasibility.listDecisions({
+      const items = await window.forge.listDecisions({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -977,14 +977,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportCompliancePack = async () => {
-    if (!report || !window.feasibility?.exportCompliancePack) {
+    if (!report || !window.forge?.exportCompliancePack) {
       setMediaMessage("Compliance pack export unavailable.");
       return;
     }
     setComplianceExporting(true);
     setMediaMessage(null);
     try {
-      const filePath = await window.feasibility.exportCompliancePack({
+      const filePath = await window.forge.exportCompliancePack({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -999,14 +999,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportRfqPack = async () => {
-    if (!report || !window.feasibility?.exportRfqPack) {
+    if (!report || !window.forge?.exportRfqPack) {
       setMediaMessage("RFQ pack export unavailable.");
       return;
     }
     setRfqExporting(true);
     setMediaMessage(null);
     try {
-      const filePath = await window.feasibility.exportRfqPack({
+      const filePath = await window.forge.exportRfqPack({
         projectId: report.projectId,
         jobId: report.jobId,
       });
@@ -1020,14 +1020,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportStl = async () => {
-    if (!report || !window.feasibility?.exportPrototypeStl) {
+    if (!report || !window.forge?.exportPrototypeStl) {
       setMediaMessage("STL export API unavailable.");
       return;
     }
     setMediaMessage(null);
     setExportingStl(true);
     try {
-      const result = await window.feasibility.exportPrototypeStl({
+      const result = await window.forge.exportPrototypeStl({
         projectId: report.projectId,
         jobId: report.jobId,
         forceOpenScad,
@@ -1044,12 +1044,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportPdf = async () => {
-    if (!report || !window.feasibility?.exportJobPdf) {
+    if (!report || !window.forge?.exportJobPdf) {
       return;
     }
     setExporting(true);
     try {
-      const filePath = await window.feasibility.exportJobPdf(report.jobId);
+      const filePath = await window.forge.exportJobPdf(report.jobId);
       notify(`PDF saved to ${filePath}`);
     } catch {
       notify("Unable to export PDF.");
@@ -1059,12 +1059,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportExecutivePdf = async () => {
-    if (!report || !window.feasibility?.exportExecutivePdf) {
+    if (!report || !window.forge?.exportExecutivePdf) {
       return;
     }
     setExportingExecutive(true);
     try {
-      const filePath = await window.feasibility.exportExecutivePdf(report.jobId);
+      const filePath = await window.forge.exportExecutivePdf(report.jobId);
       notify(`Executive PDF saved to ${filePath}`);
     } catch {
       notify("Unable to export executive PDF.");
@@ -1074,12 +1074,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportExecutiveReel = async () => {
-    if (!report || !window.feasibility?.exportExecutiveReel) {
+    if (!report || !window.forge?.exportExecutiveReel) {
       return;
     }
     setExportingExecutiveReel(true);
     try {
-      const filePath = await window.feasibility.exportExecutiveReel(report.jobId);
+      const filePath = await window.forge.exportExecutiveReel(report.jobId);
       notify(`Executive reel saved to: ${filePath}`);
     } catch {
       notify("Unable to export executive reel.");
@@ -1089,12 +1089,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportPitchPack = async () => {
-    if (!report || !window.feasibility?.exportPitchPack) {
+    if (!report || !window.forge?.exportPitchPack) {
       return;
     }
     setExportingPitchPack(true);
     try {
-      const filePath = await window.feasibility.exportPitchPack(report.jobId);
+      const filePath = await window.forge.exportPitchPack(report.jobId);
       notify(`Pitch pack saved to: ${filePath}`);
     } catch {
       notify("Unable to export pitch pack.");
@@ -1104,7 +1104,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleOpenBuildPack = () => {
-    window.localStorage.setItem("feasibilityai.scrollToSection", "section-build-pack");
+    window.localStorage.setItem("forge.scrollToSection", "section-build-pack");
     onBack();
   };
 
