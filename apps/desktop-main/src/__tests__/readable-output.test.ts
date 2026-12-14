@@ -84,7 +84,9 @@ describe("ties in autonomous exploration", () => {
    * each oversized card turned into blank space beside its neighbour.
    */
   it("folds the long reference lists away without removing them", () => {
-    expect(ui).toMatch(/See all \{Math\.min\(8, labs\.explorer\.candidates\.length\)\} approaches/);
+    // Eight are listed; the label must not call eight "all" when more were tried.
+    expect(ui).toMatch(/See the top 8 of the \$\{labs\.explorer\.candidates\.length\} approaches/);
+    expect(ui).toMatch(/See all \$\{labs\.explorer\.candidates\.length\} approaches/);
     expect(ui).toMatch(/papers?\{labs\.papers\.length === 1 \? "" : "s"\} found/);
     expect(ui).toMatch(/sources?\{sources\.length === 1 \? "" : "s"\} checked/);
   });
