@@ -66,6 +66,31 @@ const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value
 
 const idOf = (round: number, index: number) => `r${round}c${index + 1}`;
 
+/**
+ * Shorten to a length without cutting a word in half.
+ *
+ * A plain slice at 240 characters chopped these mid-word, so the interface
+ * showed candidates ending "...before condensation, improvin" and "...desert
+ * studio, Phoenix" with no mark that anything had been removed. A sentence
+ * that simply stops reads as a glitch, or worse, as the analysis having run
+ * out of something to say. Prefer the last sentence that fits; failing that
+ * the last word, and say plainly that there is more by ending with a single
+ * character rather than inventing a "show more" control for text the reader
+ * cannot ask for anyway.
+ */
+export const trimToWord = (text: string, limit: number): string => {
+  const clean = text.trim();
+  if (clean.length <= limit) return clean;
+  // Keep room for the ellipsis itself, so the result never exceeds the limit.
+  const head = clean.slice(0, Math.max(0, limit - 1));
+  const sentenceEnd = Math.max(head.lastIndexOf(". "), head.lastIndexOf("; "));
+  // Only end on a sentence when that keeps most of the text; otherwise a short
+  // first sentence would throw away almost everything the limit allowed.
+  if (sentenceEnd > limit * 0.6) return head.slice(0, sentenceEnd + 1);
+  const wordEnd = head.lastIndexOf(" ");
+  return `${(wordEnd > 0 ? head.slice(0, wordEnd) : head).replace(/[,;:\s]+$/, "")}…`;
+};
+
 // --------------- scoring per domain
 
 const scoreDrug = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
@@ -603,8 +628,8 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
         id: idOf(round, i),
         round: round + 1,
         parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
-        title: String(proposal.title ?? `Candidate ${i + 1}`).slice(0, 120),
-        rationale: String(proposal.rationale ?? "").slice(0, 240),
+        title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
+        rationale: trimToWord(String(proposal.rationale ?? ""), 240),
         domain: inputs.domain,
         score,
         outcomes,

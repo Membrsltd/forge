@@ -1,0 +1,91 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { trimToWord } from "../labs/explorer.js";
+
+/**
+ * Text that stops mid-word reads as a glitch.
+ *
+ * Driving the real interface and reading the result page with a person's eyes
+ * showed candidates ending "...before condensation, improvin" and "...desert
+ * studio, Phoenix" — a plain slice at 240 characters, with nothing to say that
+ * anything had been cut. A reader cannot tell that from an analysis that ran
+ * out of things to say, which is exactly the impression this product must not
+ * give.
+ */
+describe("trimToWord", () => {
+  it("leaves text that already fits completely alone", () => {
+    expect(trimToWord("Short enough.", 240)).toBe("Short enough.");
+    // No ellipsis should appear on text that was never cut.
+    expect(trimToWord("Short enough.", 240)).not.toMatch(/…/);
+  });
+
+  it("never splits a word in half", () => {
+    const text = "Silica-gel rotor adsorbs moisture at night and desorbs into a small sealed loop, improving yield";
+    const out = trimToWord(text, 60);
+    expect(out.length).toBeLessThanOrEqual(60);
+    // The real regression: the old code produced "improvin".
+    expect(out).not.toMatch(/improvin$/);
+    const lastWord = out.replace(/…$/, "").trim().split(" ").pop()!;
+    expect(text).toContain(lastWord);
+  });
+
+  it("marks that something was removed", () => {
+    const out = trimToWord("a".repeat(50) + " " + "b".repeat(50), 60);
+    expect(out).toMatch(/…$/);
+  });
+
+  it("prefers a sentence end when that keeps most of the text", () => {
+    const text = "Replace the Peltier with an R-290 rotary micro-compressor. It scales better for humid rooms.";
+    const out = trimToWord(text, 70);
+    expect(out).toBe("Replace the Peltier with an R-290 rotary micro-compressor.");
+    // Ending on a full stop needs no ellipsis: nothing looks broken.
+    expect(out).not.toMatch(/…/);
+  });
+
+  it("does not end on a stray comma before the ellipsis", () => {
+    expect(trimToWord("one two three, four five six seven", 20)).not.toMatch(/,…$/);
+  });
+
+  it("stays within the limit it was given", () => {
+    for (const limit of [10, 24, 60, 120, 240]) {
+      expect(trimToWord("word ".repeat(200), limit).length).toBeLessThanOrEqual(limit);
+    }
+  });
+});
+
+/**
+ * Do not announce a winner that the scoring did not pick.
+ *
+ * A real run produced twelve candidates that every one scored 20/100, and the
+ * page still said "Top candidate: ..." and drew one with an accent border and
+ * a "top" badge. The order came from the sort, not from any difference the
+ * tools measured, so that presented an arbitrary choice as a result.
+ */
+describe("ties in autonomous exploration", () => {
+  const ui = readFileSync(
+    resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", "ProjectResult.tsx"),
+    "utf8",
+  );
+
+  it("says the candidates tied instead of crowning one", () => {
+    expect(ui).toMatch(/candidates scored the same/);
+    expect(ui).toMatch(/did not\s*\n?\s*find one approach better than another/);
+  });
+
+  it("only marks a leader when the top score is not shared", () => {
+    expect(ui).toMatch(/const outright =/);
+    expect(ui).toMatch(/const isTop = outright &&/);
+  });
+
+  /**
+   * The result page is a summary; ReportViewer holds the complete document.
+   * Long reference lists were making it 10.7 screens with 3557 words at once,
+   * and because the cards sit in grid rows whose height is the taller card,
+   * each oversized card turned into blank space beside its neighbour.
+   */
+  it("folds the long reference lists away without removing them", () => {
+    expect(ui).toMatch(/See all \{Math\.min\(8, labs\.explorer\.candidates\.length\)\} approaches/);
+    expect(ui).toMatch(/papers?\{labs\.papers\.length === 1 \? "" : "s"\} found/);
+    expect(ui).toMatch(/sources?\{sources\.length === 1 \? "" : "s"\} checked/);
+  });
+});

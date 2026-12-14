@@ -925,14 +925,65 @@ export const ProjectResult = ({
                 <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
                   The AI proposed many different concrete approaches; each was then run through the real lab tools
                   (docking, cheminfo, physics, circuit MNA, business arithmetic, engineering formulas) and scored on
-                  actual numbers, not opinion. Top candidate: <strong>{labs.explorer.candidates[0].title}</strong> at <strong>{labs.explorer.candidates[0].score}/100</strong>.
+                  actual numbers, not opinion.{" "}
+                  {(() => {
+                    /**
+                     * Do not crown a winner of a tie.
+                     *
+                     * Every one of the twelve candidates in a real run scored
+                     * 20/100, and this still announced a "top candidate" and
+                     * drew one with an accent border and a "top" badge. The
+                     * scoring had not separated them at all; the one shown
+                     * first was whichever the sort happened to leave there.
+                     * Presenting that as a result is inventing a finding, so
+                     * when the best score is shared, say that instead.
+                     */
+                    const best = labs.explorer.candidates[0];
+                    const tied = labs.explorer.candidates.filter(
+                      (c: any) => c.score === best.score,
+                    ).length;
+                    return tied > 1 ? (
+                      <>
+                        All {tied} candidates scored the same{" "}
+                        <strong>{best.score}/100</strong>, so this run did not
+                        find one approach better than another.
+                      </>
+                    ) : (
+                      <>
+                        Top candidate: <strong>{best.title}</strong> at{" "}
+                        <strong>{best.score}/100</strong>.
+                      </>
+                    );
+                  })()}
                 </p>
+                {/*
+                  * Twelve candidates, each a dense technical paragraph, made
+                  * this one card 3623px tall: nearly four screens inside a
+                  * two-column grid whose rows are as tall as their tallest
+                  * card, so the 298px card beside it left 3325px of blank
+                  * space. Folding the list away shortens the card to roughly
+                  * its heading and summary, which both removes that dead zone
+                  * and stops the page opening on a wall of jargon nobody asked
+                  * for yet. Nothing is removed: the line above says what the
+                  * run found, and the full report still prints every one.
+                  */}
+                <details className="tests__model">
+                  <summary>
+                    See all {Math.min(8, labs.explorer.candidates.length)} approaches it tried and how each was tested
+                  </summary>
                 <ul className="overlap-list">
-                  {labs.explorer.candidates.slice(0, 8).map((candidate: any) => (
-                    <li key={candidate.id} style={{ borderLeft: candidate.id === labs.explorer.topCandidateId ? "3px solid var(--color-accent)" : undefined, paddingLeft: candidate.id === labs.explorer.topCandidateId ? 12 : undefined }}>
+                  {(() => {
+                    const best = labs.explorer.candidates[0];
+                    const outright =
+                      labs.explorer.candidates.filter((c: any) => c.score === best.score).length === 1;
+                    return labs.explorer.candidates.slice(0, 8).map((candidate: any) => {
+                      // Only mark a leader when it actually leads.
+                      const isTop = outright && candidate.id === labs.explorer.topCandidateId;
+                      return (
+                    <li key={candidate.id} style={{ borderLeft: isTop ? "3px solid var(--color-accent)" : undefined, paddingLeft: isTop ? 12 : undefined }}>
                       <span className={candidate.score >= 70 ? "badge badge--go" : candidate.score >= 40 ? "badge" : "badge badge--nogo"}>{candidate.score}/100</span>
                       <strong>{candidate.title}</strong>
-                      {candidate.id === labs.explorer.topCandidateId && <> <span className="badge badge--go">top</span></>}
+                      {isTop && <> <span className="badge badge--go">top</span></>}
                       <p style={{ margin: "2px 0 0" }}>Round {candidate.round} · {candidate.rationale}</p>
                       {candidate.outcomes && candidate.outcomes.length > 0 && (
                         <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
@@ -945,8 +996,11 @@ export const ProjectResult = ({
                         </p>
                       )}
                     </li>
-                  ))}
+                      );
+                    });
+                  })()}
                 </ul>
+                </details>
               </div>
             )}
 
@@ -1089,6 +1143,18 @@ export const ProjectResult = ({
             {labs.papers && labs.papers.length > 0 && (
               <div style={{ marginTop: 14 }}>
                 <h3 className="review__sub">Scholarly papers</h3>
+                {/*
+                  * A citation list is consulted, not read in sequence. At 846px
+                  * this was the tallest block in its card and helped push that
+                  * card to 2515px against a 298px neighbour, and the grid rows
+                  * turn every such mismatch into blank space. Folded away, the
+                  * count still says what was found and one click still opens
+                  * every reference.
+                  */}
+                <details className="tests__model">
+                  <summary>
+                    {labs.papers.length} paper{labs.papers.length === 1 ? "" : "s"} found — see titles, authors and links
+                  </summary>
                 <ul className="overlap-list">
                   {labs.papers.map((paper: any, i: number) => (
                     <li key={i}>
@@ -1103,6 +1169,7 @@ export const ProjectResult = ({
                     </li>
                   ))}
                 </ul>
+                </details>
               </div>
             )}
 
@@ -1293,6 +1360,11 @@ export const ProjectResult = ({
           {sources.length > 0 && (
             <>
               <h3>Sources found</h3>
+              {/* Another list to consult rather than read: see the note on papers above. */}
+              <details className="tests__model">
+                <summary>
+                  {sources.length} source{sources.length === 1 ? "" : "s"} checked — see titles and links
+                </summary>
               <ul className="source-list">
                 {sources.map((source) => {
                   const url = safeUrl(source.url);
@@ -1310,6 +1382,7 @@ export const ProjectResult = ({
                   );
                 })}
               </ul>
+              </details>
             </>
           )}
           <p className="card__fine">
