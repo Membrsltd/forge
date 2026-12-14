@@ -352,8 +352,10 @@ from day one** — it works without Forge and is free for any use.
   Forge shows the measured figure beside every docking result, and says "not
   measured" where there is none rather than letting silence read as a good
   result. Real drug discovery still takes a wet lab, not a laptop.
-- **Circuit solver is DC only.** AC and switching behaviour need a transient
-  simulator (ngspice integration is on the roadmap).
+- **The built-in circuit solver handles linear parts only.** DC, AC and
+  transient analysis of resistors, capacitors, inductors and sources are built
+  in. Diodes and transistors need ngspice installed, which Forge uses when it
+  finds it.
 - **Engineering formulas are textbook closed-form.** Not FEA; not CFD.
 - **You are responsible** for what you send to your AI provider and for that
   provider's terms.
