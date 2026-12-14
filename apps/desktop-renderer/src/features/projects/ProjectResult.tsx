@@ -969,7 +969,10 @@ export const ProjectResult = ({
                   */}
                 <details className="tests__model">
                   <summary>
-                    See all {Math.min(8, labs.explorer.candidates.length)} approaches it tried and how each was tested
+                    {/* Eight are listed. Say so when more were tried, rather than calling eight "all". */}
+                    {labs.explorer.candidates.length > 8
+                      ? `See the top 8 of the ${labs.explorer.candidates.length} approaches it tried and how each was tested`
+                      : `See all ${labs.explorer.candidates.length} approaches it tried and how each was tested`}
                   </summary>
                 <ul className="overlap-list">
                   {(() => {

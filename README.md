@@ -49,7 +49,20 @@ then asks for 6 refined variants of those and runs them too. You get a ranked
 leaderboard of 12 candidates with real molecular docking affinities, real
 circuit solve voltages, real Monte-Carlo market medians, real safety factors.
 
-![Example: migraine drug — 12 COX-2 candidates ranked by real docking](docs/screenshots/explorer-migraine.png)
+![A real run: "find a better treatment for migraine". Twelve candidates, each docked with AutoDock Vina and scored on the result](docs/screenshots/explorer-migraine.png)
+
+That picture is one real run, not a mock-up. The idea typed in was "find a
+better treatment for migraine"; Forge proposed twelve molecules over two rounds
+and docked every one. Seven were structures it invented, and those carry the
+label *newly designed — predicted, never made* and no database records, because
+nothing has ever been measured on them.
+
+| What each compound was measured with | What the whole run came to |
+| --- | --- |
+| ![Docking poses, RDKit properties and ChEMBL bioactivities for celecoxib and rofecoxib](docs/screenshots/realworld.png) | ![The verdict for the migraine run: Hold, 30 out of 100, with the reasons](docs/screenshots/result.png) |
+| AutoDock Vina against the bundled COX-2 structure (PDB 5KIR), RDKit properties, measured bioactivities from ChEMBL, hazard data from PubChem. | **Hold, 30/100.** The docking was fine; the idea lost on being a me-too against an approved celecoxib solution. Forge is built to say so. |
+| ![The eleven stages of an analysis, six done and real-world simulations in progress](docs/screenshots/analysis.png) | ![ClinicalTrials.gov, Open Targets and UniProt results for the migraine run](docs/screenshots/data-sources.png) |
+| Eleven stages, each shown as it runs. This one took about ten minutes. | Live public data: ClinicalTrials.gov, Open Targets, UniProt, openFDA, Europe PMC. |
 
 > **What to trust in a numerical test, and what not to.** The Monte Carlo runs
 > 20,000 trials over a model the AI writes for your specific idea: it chooses
