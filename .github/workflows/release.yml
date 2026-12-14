@@ -45,8 +45,16 @@ jobs:
             os: ubuntu-latest
           - name: windows-x64
             os: windows-latest
+          # Apple silicon. Pinned to a named image rather than "macos-latest":
+          # the first tagged run asked for macos-latest and GitHub never
+          # supplied a runner ("not acquired by Runner of type hosted even
+          # after multiple attempts"), cancelling the job after fifteen minutes
+          # in the queue. A named image draws from its own pool and does not
+          # move under the workflow when "latest" is repointed. If it still
+          # cannot be scheduled, re-run the failed job: the release step below
+          # adds its installer to the existing draft.
           - name: macos-arm64
-            os: macos-latest
+            os: macos-14
           # Intel Macs: the native SQLite module is built for the runner's own
           # architecture, so an x64 DMG needs a genuinely Intel runner rather
           # than a cross-compile. GitHub documents macos-15-intel with support
@@ -213,6 +221,19 @@ jobs:
           if [ -n "$missing" ]; then
             notes="$(printf 'Not included in this build, because that platform did not finish building:\n\n%b\nRe-run the failed jobs for this tag to add them.\n' "$missing")"
             echo "::warning::Publishing a partial release. Missing: $(printf '%b' "$missing" | tr '\n' ' ')"
+          fi
+          # A re-run of a failed platform comes back through here with the
+          # draft already in place. Add to it instead of failing on "already
+          # exists", and refresh the note about what is missing.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" != "true" ]; then
+              echo "::error::Release $GITHUB_REF_NAME is already published; not replacing its files."
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" --clobber ./*
+            body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body | sed '/^Not included in this build/,/^Re-run the failed jobs/d')"
+            gh release edit "$GITHUB_REF_NAME" --draft --notes "$(printf '%s\n\n%s\n' "$notes" "$body")"
+            exit 0
           fi
           gh release create "$GITHUB_REF_NAME" \
             --draft \
