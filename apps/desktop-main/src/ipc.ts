@@ -2073,6 +2073,25 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
       normalized.omnirouteApiKey = undefined;
     }
+    // The same rule for the other services that pair an address with a key:
+    // if the address changed and no new key came with it, the stored key was
+    // meant for the old server and is not sent to the new one. A key typed in
+    // the same save is kept, since that is the person choosing it.
+    const previous = normalizeConfig(current);
+    const incoming = (config ?? {}) as Record<string, unknown>;
+    const pairs = [
+      ["patentBaseUrl", "patentApiKey"],
+      ["simulationBaseUrl", "simulationApiKey"],
+      ["trellisBaseUrl", "trellisApiKey"],
+    ] as const;
+    for (const [address, key] of pairs) {
+      const keyCarriedOver = normalized[key] !== undefined && normalized[key] === previous[key];
+      const freshKeyTyped =
+        typeof incoming[key] === "string" && incoming[key] !== "" && incoming[key] !== previous[key];
+      if (normalized[address] !== previous[address] && keyCarriedOver && !freshKeyTyped) {
+        normalized[key] = undefined;
+      }
+    }
     saveConfig(normalized);
     const saved = loadConfig();
     applyNetworkOverrides(saved);

@@ -6,13 +6,37 @@ const installed = (() => {
   if (typeof window === "undefined") return false;
   if ((window as any).feasibility) return false;
 
+  // The launch key arrives in the URL fragment of the address Forge prints at
+  // startup. Read it once, then take it out of the address bar and history so it
+  // is not bookmarked, shared or left on screen. After the first session the
+  // cookie is enough, so reloads work without it.
+  let launchKey: string | null = null;
+  const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  if (fragment.has("k")) {
+    launchKey = fragment.get("k");
+    fragment.delete("k");
+    const rest = fragment.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.search + (rest ? `#${rest}` : "")
+    );
+  }
+
   let sessionPromise: Promise<string> | null = null;
   const ensureSession = () => {
     if (!sessionPromise) {
       sessionPromise = fetch("/api/session", {
         credentials: "same-origin",
         cache: "no-store",
+        headers: launchKey ? { "X-Forge-Launch": launchKey } : undefined,
       }).then(async (response) => {
+        if (response.status === 401) {
+          const body = (await response.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(
+            body?.error ?? "Open Forge from the address printed when it started."
+          );
+        }
         if (!response.ok) throw new Error(`Local session failed (${response.status})`);
         const payload = (await response.json()) as { csrfToken?: unknown };
         if (typeof payload.csrfToken !== "string" || !payload.csrfToken) {

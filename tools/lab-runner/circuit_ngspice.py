@@ -45,6 +45,24 @@ import tempfile
 import time
 
 
+_NETLIST_TOKEN = re.compile(r"^[A-Za-z0-9_.+\-]{1,40}$")
+
+
+def _token(value: Any) -> str:
+    """One netlist word, or an error.
+
+    A netlist is line-oriented and ngspice will run shell commands from a
+    ".control" block. Component names, node names and values come from a
+    language model, so a value containing a newline could add lines of its own.
+    Every word placed in the netlist goes through here, which admits no
+    whitespace at all.
+    """
+    text = str(value).strip()
+    if not _NETLIST_TOKEN.match(text):
+        raise ValueError(f"not a valid netlist word: {text[:40]!r}")
+    return text
+
+
 def _format_component(part: Dict[str, Any]) -> Optional[str]:
     """Produce a single ngspice netlist line from Forge's component dict."""
     kind = str(part.get("kind") or "").upper()
@@ -53,7 +71,13 @@ def _format_component(part: Dict[str, Any]) -> Optional[str]:
     value = part.get("value")
     if not kind or not name or len(nodes) < 2 or value is None:
         return None
-    nodes_str = " ".join(str(node) for node in nodes)
+    if kind not in ("V", "I", "R", "C", "L"):
+        return None
+    name = _token(name)
+    value = _token(value)
+    if part.get("ac") is not None:
+        part = {**part, "ac": _token(part.get("ac"))}
+    nodes_str = " ".join(_token(node) for node in nodes)
     # Standard SPICE prefixes: V/I/R/C/L. If the component name doesn't already
     # start with the kind letter, prefix it so ngspice knows what it's parsing.
     if not name.lower().startswith(kind.lower()):
@@ -73,6 +97,7 @@ def _format_component(part: Dict[str, Any]) -> Optional[str]:
 
 
 def _build_netlist(netlist: List[Dict[str, Any]], analysis: Dict[str, Any], measure_nodes: List[str]) -> Optional[str]:
+    measure_nodes = [_token(node) for node in (measure_nodes or [])]
     lines = ["* Forge-generated ngspice netlist"]
     for part in netlist:
         line = _format_component(part)
@@ -90,6 +115,8 @@ def _build_netlist(netlist: List[Dict[str, Any]], analysis: Dict[str, Any], meas
         lines.append(".print tran " + " ".join(f"v({node})" for node in measure_nodes) if measure_nodes else ".print tran v(1)")
     elif atype == "ac":
         sweep = str(analysis.get("sweep") or "dec")
+        if sweep not in ("dec", "oct", "lin"):
+            sweep = "dec"
         points = int(analysis.get("points_per_decade") or 10)
         f_start = float(analysis.get("f_start") or 1.0)
         f_stop = float(analysis.get("f_stop") or 1e6)

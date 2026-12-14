@@ -1,9 +1,12 @@
 // Wrapper around the Python lab runner (tools/lab-runner/runner.py) that does
 // real cheminformatics (RDKit) and real molecular docking (AutoDock Vina).
 //
-// Nothing the model writes is ever eval'd here: the AI only provides SMILES
-// (validated by RDKit) and a receptor_key (allowlisted in runner.py against
-// files inside the app's bundled receptors directory).
+// What the model supplies is data, never code: SMILES (validated by RDKit), a
+// receptor_key (allowlisted in runner.py against files inside the app's bundled
+// receptors directory), and formulas. Formulas are the one place that needs
+// care, because the libraries that read them are built on Python's eval(); the
+// runner checks every formula against a fixed vocabulary first and evaluates it
+// with no built-ins (math_check.py, physics_check.py).
 
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

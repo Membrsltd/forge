@@ -22,15 +22,80 @@ from scipy import stats
 SYM_WHITELIST = re.compile(r"^[A-Za-z0-9_\s+\-*/^().,=!<>%]+$")
 TRANSFORMATIONS = standard_transformations + (implicit_multiplication_application,)
 
+# The only names an expression may call. Everything else is read as a plain
+# symbol. Kept explicit on purpose: SymPy's own namespace also holds things that
+# parse strings, print, import or write to the caller's globals, and none of
+# those has any business being reachable from text a language model produced.
+_MATH_NAMES = (
+    # constants
+    "pi", "E", "I", "oo", "zoo", "nan", "EulerGamma", "GoldenRatio", "Catalan",
+    # elementary functions
+    "sqrt", "cbrt", "root", "exp", "log", "ln", "Abs", "sign", "floor", "ceiling",
+    "Min", "Max", "Mod", "re", "im", "conjugate", "arg",
+    # trigonometric and hyperbolic
+    "sin", "cos", "tan", "cot", "sec", "csc", "asin", "acos", "atan", "atan2",
+    "acot", "asec", "acsc", "sinh", "cosh", "tanh", "coth", "sech", "csch",
+    "asinh", "acosh", "atanh", "acoth",
+    # combinatorics and number theory
+    "factorial", "factorial2", "binomial", "gcd", "lcm", "fibonacci", "prime",
+    # special functions
+    "gamma", "loggamma", "beta", "erf", "erfc", "zeta", "LambertW", "Heaviside",
+    "DiracDelta", "Piecewise",
+    # relations and structure
+    "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "And", "Or", "Not",
+    "Sum", "Product", "Integral", "Derivative", "Limit",
+    # operations a formula may spell out by name
+    "diff", "integrate", "limit", "summation", "product", "expand", "factor", "simplify",
+    "Symbol", "Integer", "Float", "Rational", "Function", "Pow", "Mul", "Add",
+)
+_MATH_SCOPE: Dict[str, Any] = {name: getattr(sympy, name) for name in _MATH_NAMES if hasattr(sympy, name)}
+_MATH_SCOPE["ln"] = sympy.log
+_MATH_SCOPE["max"] = sympy.Max
+_MATH_SCOPE["min"] = sympy.Min
+_MATH_SCOPE["abs"] = sympy.Abs
 
-def _parse_math(expression: str) -> Any:
-    """Parse an algebraic expression safely — only arithmetic and sympy symbols, no imports."""
+_NUMBER = re.compile(r"\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?")
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+
+
+def _check_math_text(expression: str) -> str:
+    """Refuse anything that is not plain algebra, before SymPy ever sees it.
+
+    SymPy's parse_expr is a front end to Python's eval(). Called the ordinary
+    way it evaluates with every built-in function in scope, so text such as
+    "__import__(...)" was not parsed as mathematics: it was run. The character
+    allow-list did not help, because letters, digits, underscores, dots and
+    brackets are all a call needs. The expressions here come from a language
+    model, which means from whatever steered that model, so this is treated as
+    hostile input.
+
+    Three things make an expression harmless, and all three are enforced:
+      - no attribute access: a dot may only appear inside a number;
+      - no reserved names: nothing beginning with an underscore;
+      - nothing to call: evaluation gets an empty set of built-ins and only the
+        mathematical names listed above.
+    """
     if not isinstance(expression, str) or len(expression) > 400:
         raise ValueError("expression must be a string under 400 characters")
     if not SYM_WHITELIST.match(expression):
         raise ValueError("expression contains unsupported characters")
-    # SymPy's parser knows its own grammar; disable automatic evaluation so radicals stay exact.
-    return parse_expr(expression.replace("^", "**"), transformations=TRANSFORMATIONS, evaluate=True)
+    if "." in _NUMBER.sub("", expression):
+        raise ValueError("a dot may only appear inside a number")
+    for name in _IDENTIFIER.findall(_NUMBER.sub(" ", expression)):
+        if name.startswith("_") or "__" in name:
+            raise ValueError(f"name {name!r} is not allowed")
+    return expression.replace("^", "**")
+
+
+def _parse_math(expression: str, evaluate: bool = True) -> Any:
+    """Parse an algebraic expression: arithmetic, symbols and named maths functions only."""
+    text = _check_math_text(expression)
+    # A fresh scope each call: parse_expr may add symbols to the dictionary it is
+    # given. "__builtins__" is set explicitly because eval() supplies the real
+    # ones whenever the key is missing.
+    scope = dict(_MATH_SCOPE)
+    scope["__builtins__"] = {}
+    return parse_expr(text, global_dict=scope, transformations=TRANSFORMATIONS, evaluate=evaluate)
 
 
 def math_solve(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -320,8 +385,7 @@ def math_conjecture(args: Dict[str, Any]) -> Dict[str, Any]:
             for text_side in (left_text, right_text):
                 try:
                     unevaluated.append(
-                        parse_expr(text_side.strip().replace("^", "**"),
-                                   transformations=TRANSFORMATIONS, evaluate=False)
+                        _parse_math(text_side.strip(), evaluate=False)
                     )
                 except Exception:
                     pass

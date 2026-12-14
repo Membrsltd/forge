@@ -26,6 +26,23 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const SESSION_COOKIE = "feasibility_session";
 const sessionToken = crypto.randomBytes(32).toString("base64url");
 const csrfToken = crypto.randomBytes(32).toString("base64url");
+/**
+ * Proof that a browser was opened from this process's own launch address.
+ *
+ * The session cookie used to be handed to anything that asked for it. That is
+ * fine against a web page, which cannot read the reply cross-origin, but not
+ * against another program or another account on the same machine: one request
+ * yielded the cookie and request token, and with those every handler and the
+ * download route, which can read the configuration file holding the API keys.
+ * Binding to loopback keeps other machines out, not other processes.
+ *
+ * So the first session now has to present this key. It travels in the URL
+ * fragment printed at startup, which browsers never send to a server and never
+ * expose to other origins. FORGE_WEB_LAUNCH_KEY pins it for scripted runs.
+ */
+const launchKey =
+  process.env.FORGE_WEB_LAUNCH_KEY?.trim() || crypto.randomBytes(24).toString("base64url");
+const LAUNCH_HEADER = "x-forge-launch";
 
 if (!LOOPBACK_HOSTS.has(HOST.toLowerCase())) {
   throw new Error("Forge web must bind to a loopback host.");
@@ -101,10 +118,28 @@ fastify.addHook("onRequest", async (request, reply) => {
   reply.header("Referrer-Policy", "no-referrer");
   reply.header("X-Frame-Options", "DENY");
 
-  const requestPath = request.raw.url?.split("?", 1)[0] ?? "";
+  /**
+   * Decide what a request is from the route it MATCHED, never from the raw URL.
+   *
+   * The router percent-decodes a path before matching, so "/%61pi/ipc/x" is
+   * served by the "/api/ipc/:name" route. Testing the raw string for an "/api/"
+   * prefix therefore let an encoded path reach every handler with no session,
+   * no request token and no origin check. The matched pattern cannot be
+   * disguised that way. A request that matched nothing has no pattern and falls
+   * through to the not-found handler, which serves only the static shell.
+   */
+  const route = request.routeOptions?.url ?? "";
+  const rawPath = request.raw.url?.split("?", 1)[0] ?? "";
   const isProtected =
-    (requestPath.startsWith("/api/") && requestPath !== "/api/session") ||
-    requestPath.startsWith("/media");
+    (route.startsWith("/api/") && route !== "/api/session") || route.startsWith("/media");
+  if (isProtected) {
+    // The fixed part of a protected route is never legitimately encoded. Refuse
+    // rather than guess, so no later check can be handed a disguised path.
+    const literalPrefix = route.split(/[:*]/, 1)[0];
+    if (!rawPath.startsWith(literalPrefix)) {
+      return reply.code(400).send({ error: "encoded route path refused" });
+    }
+  }
   if (isProtected && !hasValidSession(request)) {
     return reply.code(401).send({ error: "local session required" });
   }
@@ -114,7 +149,7 @@ fastify.addHook("onRequest", async (request, reply) => {
     typeof request.headers["x-feasibility-csrf"] === "string"
       ? request.headers["x-feasibility-csrf"]
       : undefined;
-  if (requestPath.startsWith("/api/ipc/")) {
+  if (route === "/api/ipc/:name") {
     const expectedOrigin = `http://${request.headers.host}`;
     const contentType = request.headers["content-type"]?.split(";", 1)[0].trim();
     if (
@@ -126,7 +161,7 @@ fastify.addHook("onRequest", async (request, reply) => {
     }
     return;
   }
-  if (requestPath === "/api/events") {
+  if (route === "/api/events") {
     // Browsers omit Origin on same-origin GETs (which is how EventSource
     // connects), so require Sec-Fetch-Site and only compare Origin when present.
     const eventOrigin = request.headers.origin;
@@ -138,7 +173,7 @@ fastify.addHook("onRequest", async (request, reply) => {
     }
     return;
   }
-  if (requestPath.startsWith("/media")) {
+  if (route.startsWith("/media")) {
     if (request.headers["sec-fetch-site"] !== "same-origin") {
       return reply.code(403).send({ error: "same-origin media request required" });
     }
@@ -192,7 +227,20 @@ const bootDesktopHandlers = async () => {
 
 // ---------- Routes ----------
 
-fastify.get("/api/session", async (_request, reply) => {
+fastify.get("/api/session", async (request, reply) => {
+  // A browser that already holds the cookie may refresh its request token (a
+  // page reload has no fragment left to offer). Anything else must show the
+  // launch key.
+  const offered = request.headers[LAUNCH_HEADER];
+  const launched = tokensMatch(typeof offered === "string" ? offered : undefined, launchKey);
+  if (!launched && !hasValidSession(request)) {
+    reply.header("Cache-Control", "no-store");
+    return reply.code(401).send({
+      error:
+        "Open Forge from the address printed when it started. That address carries a key " +
+        "that proves the browser was opened from this computer's own Forge.",
+    });
+  }
   reply.header(
     "Set-Cookie",
     `${SESSION_COOKIE}=${sessionToken}; Path=/; HttpOnly; SameSite=Strict`
@@ -393,7 +441,14 @@ if (fs.existsSync(RENDERER_DIST)) {
   });
   // SPA fallback
   fastify.setNotFoundHandler((request: FastifyRequest, reply: FastifyReply) => {
-    if (request.url.startsWith("/api") || request.url.startsWith("/media")) {
+    let decoded = request.url;
+    try {
+      decoded = decodeURIComponent(request.url);
+    } catch {
+      reply.code(400);
+      return reply.send({ error: "malformed path" });
+    }
+    if (decoded.startsWith("/api") || decoded.startsWith("/media")) {
       reply.code(404);
       return reply.send({ error: "not found" });
     }
@@ -413,9 +468,12 @@ if (fs.existsSync(RENDERER_DIST)) {
 const main = async () => {
   await bootDesktopHandlers();
   await fastify.listen({ port: PORT, host: HOST });
-  fastify.log.info(
-    `Forge web running at http://${HOST}:${PORT}  ·  ipcHandlers=${ipcHandlers.size}`
-  );
+  fastify.log.info(`Forge web running  ·  ipcHandlers=${ipcHandlers.size}`);
+  // Written straight to the terminal, not through the logger: this address
+  // carries the launch key, and a log line is the kind of thing that gets
+  // pasted into a bug report.
+  const shownHost = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
+  process.stdout.write(`\n  Open Forge:  http://${shownHost}:${PORT}/#k=${launchKey}\n\n`);
 };
 
 main().catch((error) => {
