@@ -19,6 +19,23 @@ describe("inventing from a goal", () => {
   const router = read("labs", "agent.ts");
   const explorer = read("labs", "explorer.ts");
 
+  /**
+   * A real migraine run showed an invented molecule, "Celecoxib
+   * sulfonamide to sulfone swap", credited with 25 ChEMBL bioactivities and
+   * 2,045,362 adverse-event reports. Every figure was real and every one
+   * belonged to celecoxib: the records are found by name, and an invented
+   * structure is named after its parent.
+   */
+  it("gives an invented structure no records looked up under its parent's name", () => {
+    const lookups = explorer.match(/if \(name[^)]*\) \{\s*try \{\s*const chembl = await fetchChemblBioactivity/g) ?? [];
+    expect(lookups.length).toBe(2);
+    for (const lookup of lookups) expect(lookup).toContain("name && !candidate.novel");
+    // The adverse-event and trial lookups sit inside the same guarded block.
+    const guarded = explorer.slice(explorer.indexOf("if (name && !candidate.novel)"));
+    expect(guarded.indexOf("fetchOpenFda(name")).toBeLessThan(guarded.indexOf("candidate.domain === \"chemistry\""));
+    expect(explorer).toMatch(/novel: isInvented\(proposal\) \}, \{/);
+  });
+
   it("routes by the science that decides the outcome, not by the words used", () => {
     expect(router).toMatch(/Classify by WHAT DECIDES WHETHER IT WORKS/);
     // The specific trap: "product" is about selling, never about working.
@@ -45,7 +62,8 @@ describe("inventing from a goal", () => {
     expect(explorer).toMatch(/chemically valid SMILES/);
     // Novelty must be declared so the report can mark it as a prediction.
     expect(explorer).toMatch(/set "novel" to true/);
-    expect(explorer).toMatch(/novel: proposal\.novel === true/);
+    expect(explorer).toMatch(/proposal\?\.novel === true/);
+    expect(explorer).toMatch(/novel: isInvented\(proposal\),/);
   });
 
   it("scores biology and chemistry on measurements instead of a flat default", () => {

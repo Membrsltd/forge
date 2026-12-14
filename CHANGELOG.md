@@ -125,6 +125,15 @@ ordinary word, in scores and prose, is unchanged.
 
 ### Fixed
 
+- An invented molecule no longer inherits the records of the drug it is named
+  after. Bioactivity, adverse-event and trial records are found by name, and a
+  structure the model invents is usually named after its parent, so a real run
+  credited "celecoxib sulfone swap" with celecoxib's 25 ChEMBL bioactivities
+  and 2,045,362 adverse-event reports. Invented structures are now measured
+  only by what can be computed from the structure itself.
+- A symbol with a digit in it (`v0`, `x1`) is kept whole by the maths lab. It
+  was being read as a product, so `v0` became zero and vanished from the answer.
+
 - The landing page's "Buy Personal" and "Buy Pro" buttons linked to
   `https://YOUR_PERSONAL_CHECKOUT_URL`. They rendered as working purchase
   buttons and failed at the click. Now inert until a checkout URL exists.

@@ -211,8 +211,12 @@ const scoreEngineering = (realNumbers: Record<string, unknown>, outcomes: string
 
 // --------------- run lab tools for one candidate
 
+/** True when the model marked a proposal as a structure of its own invention. */
+export const isInvented = (proposal: { novel?: unknown } | null | undefined): boolean =>
+  proposal?.novel === true || proposal?.novel === "true";
+
 const runLabsForCandidate = async (
-  candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[] },
+  candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
   options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean } }
 ): Promise<{ real: Record<string, unknown>; failures: string[] }> => {
   const real: Record<string, unknown> = {};
@@ -270,7 +274,13 @@ const runLabsForCandidate = async (
         }
       }
     }
-    if (name) {
+    // Records are looked up by name, and a name only identifies a molecule
+    // that exists. An invented structure is usually named after its parent
+    // ("celecoxib sulfone analogue"), so a lookup would hand it the parent's
+    // bioactivities, trials and two million adverse-event reports: real
+    // numbers, about a different molecule. Nothing has been measured on a
+    // structure nobody has made, and the record says so by being empty.
+    if (name && !candidate.novel) {
       try {
         const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
         if (chembl) real.chemblActivities = chembl.activityCount;
@@ -323,7 +333,8 @@ const runLabsForCandidate = async (
       }
     }
     const name = String(candidate.data?.name ?? "").trim();
-    if (name) {
+    // As above: no records by name for a structure that does not exist yet.
+    if (name && !candidate.novel) {
       try {
         const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
         if (chembl) real.chemblActivities = chembl.activityCount;
@@ -737,7 +748,7 @@ You may propose molecules that do not exist yet, and you should when an existing
       let real: Record<string, unknown> = {};
       let failures: string[] = [];
       try {
-        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice } });
+        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice } });
         real = run.real;
         failures = run.failures;
       } catch (error) {
@@ -750,7 +761,7 @@ You may propose molecules that do not exist yet, and you should when an existing
         parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
         title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
         rationale: trimToWord(String(proposal.rationale ?? ""), 240),
-        novel: proposal.novel === true || proposal.novel === "true",
+        novel: isInvented(proposal),
         smiles: String(proposal.smiles ?? "").trim() || undefined,
         domain: inputs.domain,
         score,
