@@ -4,7 +4,10 @@
 // search engine's results page, reads the results, then opens the most
 // promising pages and reads those too.
 //
-//  - In the desktop app it uses a hidden window of the app's own engine.
+//  - In the desktop app it uses a window of the app's own engine, on screen
+//    so the person can watch. When a site asks to check for a human, the
+//    browser waits for the check to clear and, if it wants an answer, brings
+//    the window forward for the person to give it (research-challenge.ts).
 //  - In the browser version it drives a copy of Chrome, Edge or Chromium that
 //    is already installed, without showing a window.
 //
@@ -20,12 +23,20 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ResearchHit } from "./research.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
+import { PERSON_WAIT_MS, SELF_CLEAR_MS, createPersonPolicy, waitForClear } from "./research-challenge.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
 type PageLoader = {
   kind: "desktop" | "chrome";
   html: (url: string, options?: LoadOptions) => Promise<string>;
   dispose: () => void;
+  /** The page as it stands now, without loading it again. */
+  current: () => Promise<string>;
+  /** Desktop only: bring the window forward and say what the person is being asked to do. */
+  askPerson?: (text: string, url: string) => void;
+  /** Desktop only: the person pressed "Skip this site", or closed the window. */
+  skipPressed?: () => boolean;
+  doneAsking?: () => void;
   /** Desktop only: say in the browser's top bar what is being done. */
   status?: (text: string, url?: string) => void;
   idle?: (text: string) => void;
@@ -81,8 +92,11 @@ const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   #status{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #url{color:#9aa3b2;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .tag{flex:none;color:#9aa3b2;font-size:12px}
+  #skip{flex:none;display:none;font:inherit;font-weight:600;color:#11141a;background:#e8ebf0;border:0;border-radius:6px;padding:7px 12px;cursor:pointer}
+  #skip.on{display:block}
 </style></head><body><div class="bar"><span id="dot" class="dot"></span>
   <div class="text"><div id="status">Research browser ready</div><div id="url"></div></div>
+  <button id="skip" type="button" onclick="location.hash='skip-'+Date.now()">Skip this site</button>
   <span class="tag">Forge research browser</span></div></body></html>`;
 
 const createDesktopLoader = (): PageLoader => {
@@ -101,10 +115,15 @@ const createDesktopLoader = (): PageLoader => {
     page?.setBounds({ x: 0, y: BAR_HEIGHT, width, height: Math.max(0, height - BAR_HEIGHT) });
   };
 
+  // Set when the person presses "Skip this site" in the bar.
+  let skipPressed = false;
+  let skipOffered = false;
+
   const setStatus = (status: string, url = "", busy = false) => {
     if (!bar || bar.webContents.isDestroyed()) return;
     void bar.webContents
       .executeJavaScript(
+        `document.getElementById('skip').className=${JSON.stringify(skipOffered ? "on" : "")};` +
         `document.getElementById('status').textContent=${JSON.stringify(status)};` +
           `document.getElementById('url').textContent=${JSON.stringify(url)};` +
           `document.getElementById('dot').className=${JSON.stringify(busy ? "dot busy" : "dot")};`
@@ -137,6 +156,11 @@ const createDesktopLoader = (): PageLoader => {
     win.contentView.addChildView(page);
     void bar.webContents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(BAR_HTML)}`);
     bar.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    // The bar is a sandboxed page with no bridge to the app. Its one button
+    // changes the page's own #fragment, and that is all this listens for.
+    bar.webContents.on("did-navigate-in-page", (_event: unknown, url: string) => {
+      if (/#skip-\d+$/.test(url)) skipPressed = true;
+    });
 
     const contents = page.webContents;
     // Look like the ordinary browser engine it is, without the app's own name tokens.
@@ -186,6 +210,30 @@ const createDesktopLoader = (): PageLoader => {
         await sleep(700);
       }
       return html;
+    },
+    current: async () => {
+      const contents = getPage();
+      if (contents.isDestroyed()) return "";
+      return String(
+        await contents.executeJavaScriptInIsolatedWorld(999, [
+          { code: "document.documentElement ? document.documentElement.outerHTML : ''" },
+        ])
+      );
+    },
+    askPerson: (text, url) => {
+      getPage();
+      // Forward and focused this once: the person has to see it to answer it.
+      if (win.isMinimized?.()) win.restore();
+      win.show();
+      win.focus?.();
+      skipPressed = false;
+      skipOffered = true;
+      setStatus(text, url, true);
+    },
+    skipPressed: () => skipPressed || !win || win.isDestroyed(),
+    doneAsking: () => {
+      skipOffered = false;
+      skipPressed = false;
     },
     show: async (url) => {
       const contents = getPage();
@@ -334,6 +382,14 @@ const createChromeLoader = (executable: string): PageLoader => {
       }
       return html;
     },
+    current: async () => {
+      const result = await send(
+        "Runtime.evaluate",
+        { expression: "document.documentElement ? document.documentElement.outerHTML : ''", returnByValue: true },
+        session!
+      ).catch(() => null);
+      return String(result?.result?.value ?? "");
+    },
     dispose: () => {
       if (child && child.exitCode === null) child.kill();
       child = null;
@@ -392,6 +448,61 @@ const serial = <T>(task: (active: PageLoader) => Promise<T>): Promise<T> => {
   return run;
 };
 
+const person = createPersonPolicy();
+
+/**
+ * Given a page that came back as a "prove you are human" check, waits for it
+ * to clear by itself and, in the desktop app, brings the window forward so the
+ * person can answer it. Returns the page once the check is gone, or the page
+ * it was given if it never went.
+ */
+const passCheck = async (
+  active: PageLoader,
+  url: string,
+  html: string,
+  stuck: (page: string) => boolean,
+  options: { askPerson: boolean; signal?: AbortSignal }
+): Promise<string> => {
+  if (!stuck(html)) return html;
+  const site = (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return "this site";
+    }
+  })();
+  active.status?.(`${site} is checking the browser. Waiting for it to finish`, url);
+  const cleared = await waitForClear({ read: active.current, stuck, timeoutMs: SELF_CLEAR_MS, signal: options.signal });
+  if (cleared) return cleared;
+  if (!options.askPerson || !active.askPerson || options.signal?.aborted || !person.mayAsk(url)) return html;
+  active.askPerson(
+    `${site} wants to check you are a person. Answer it below, or press Skip this site. Skipping by itself in ${Math.round(PERSON_WAIT_MS / 1000)} seconds.`,
+    url
+  );
+  const answered = await waitForClear({
+    read: active.current,
+    stuck,
+    timeoutMs: PERSON_WAIT_MS,
+    signal: options.signal,
+    skip: active.skipPressed,
+  });
+  const pressedSkip = Boolean(active.skipPressed?.());
+  active.doneAsking?.();
+  if (answered) {
+    person.answered();
+    active.status?.("Thank you. Carrying on with the research", url);
+    return answered;
+  }
+  if (pressedSkip) {
+    person.skipped(url);
+    active.idle?.(`Skipped ${site}, as you asked. Moving on to the next source`);
+  } else {
+    person.unanswered(url);
+    active.idle?.(`Skipped ${site}: its check was not answered. Moving on to the next source`);
+  }
+  return html;
+};
+
 export const browserSearch = (
   query: string,
   options?: { limit?: number; signal?: AbortSignal }
@@ -404,6 +515,10 @@ export const browserSearch = (
     const merged = new Map<string, ParsedResult & { score: number }>();
     const engines: string[] = [];
     const blocked: string[] = [];
+    // The first engine that answered with a check. A person is asked about it
+    // only if every engine came back empty: while any of them works, there is
+    // nothing to interrupt anyone for.
+    let challenged: (typeof ENGINES)[number] | null = null;
     for (const engine of ENGINES) {
       if (options?.signal?.aborted) break;
       try {
@@ -412,9 +527,12 @@ export const browserSearch = (
           signal: options?.signal,
           ready: (page) => looksLikeChallenge(page) || parseSearchHtml(page, query).results.length > 0,
         });
-        const parsed = parseSearchHtml(html, query, 10, engine.strict ? 3 : 2);
+        const searchStuck = (page: string) => looksLikeChallenge(page) && parseSearchHtml(page, query).results.length === 0;
+        const settled = await passCheck(active, engine.url(query), html, searchStuck, { askPerson: false, signal: options?.signal });
+        const parsed = parseSearchHtml(settled, query, 10, engine.strict ? 3 : 2);
         if (parsed.results.length === 0) {
           blocked.push(engine.name);
+          if (!challenged && searchStuck(settled)) challenged = engine;
         } else {
           engines.push(engine.name);
           parsed.results.forEach((row, index) => {
@@ -431,6 +549,28 @@ export const browserSearch = (
       lastAt = Date.now();
       if (merged.size >= Math.min(limit, 4)) break;
       await sleep(rand(500, 1100));
+    }
+
+    if (merged.size === 0 && challenged && !options?.signal?.aborted) {
+      const engine = challenged;
+      try {
+        const searchStuck = (page: string) => looksLikeChallenge(page) && parseSearchHtml(page, query).results.length === 0;
+        const html = await active.html(engine.url(query), { signal: options?.signal, ready: (page) => looksLikeChallenge(page) || parseSearchHtml(page, query).results.length > 0 });
+        const settled = await passCheck(active, engine.url(query), html, searchStuck, { askPerson: true, signal: options?.signal });
+        const parsed = parseSearchHtml(settled, query, 10, engine.strict ? 3 : 2);
+        if (parsed.results.length > 0) {
+          engines.push(engine.name);
+          blocked.splice(blocked.indexOf(engine.name), 1);
+          parsed.results.forEach((row, index) => {
+            if (!isPublicWebAddress(row.url)) return;
+            const key = normUrl(row.url);
+            if (!merged.has(key)) merged.set(key, { ...row, score: 1 / (index + 1) });
+          });
+        }
+      } catch {
+        // Still blocked; reported as such below.
+      }
+      lastAt = Date.now();
     }
 
     const ranked = [...merged.values()].sort((a, b) => b.score - a.score).slice(0, limit);
@@ -457,9 +597,11 @@ export const browserReadPage = (url: string, options?: { maxChars?: number; sign
     await sleep(rand(300, 700));
     try {
       active.status?.("Reading this page", url);
-      const html = await active.html(url, { settleMs: 1200, signal: options?.signal });
+      const pageStuck = (page: string) => looksLikeChallenge(page) && extractPageText(page, 400).length < 200;
+      const loaded = await active.html(url, { settleMs: 1200, signal: options?.signal });
+      const html = await passCheck(active, url, loaded, pageStuck, { askPerson: true, signal: options?.signal });
+      if (pageStuck(html)) return "";
       active.idle?.("Finished reading this page");
-      if (looksLikeChallenge(html) && extractPageText(html, 400).length < 200) return "";
       return extractPageText(html, options?.maxChars ?? 900);
     } catch {
       return "";

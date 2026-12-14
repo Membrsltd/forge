@@ -17,7 +17,9 @@
  *   npm run native:node       # before npm test or the web adapter
  */
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const target = process.argv[2];
@@ -26,6 +28,15 @@ if (target !== "electron" && target !== "node") {
   console.error("Usage: node scripts/native-for.mjs <electron|node>");
   process.exit(2);
 }
+
+// Remove the old build before compiling a new one. A rebuild otherwise
+// writes the new better_sqlite3.node over the file a running Forge window
+// has loaded, and that window then segfaults on its next database call
+// (for example on opening the Prototype workshop). A deleted file stays
+// intact for any process that still has it open, so deleting first keeps
+// running windows alive.
+const buildDir = fileURLToPath(new URL("../node_modules/better-sqlite3/build", import.meta.url));
+rmSync(buildDir, { recursive: true, force: true });
 
 try {
   if (target === "electron") {

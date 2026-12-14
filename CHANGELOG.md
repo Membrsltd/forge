@@ -7,6 +7,20 @@ All notable changes to Forge are recorded here. The format follows
 Each released version is licensed under FSL-1.1-MIT and converts to MIT two
 years after its release date (see [LICENSE](LICENSE)).
 
+## [Unreleased]
+
+### Changed
+
+- The research browser no longer gives up on a site the moment it answers with
+  a "checking you are human" page. It waits up to twelve seconds for the check
+  to clear by itself. If the check wants an answer, the desktop app brings the
+  research window forward and asks the person, with a **Skip this site**
+  button. Answered, the research carries on from that page; skipped or left for
+  ninety seconds, it moves to the next source. After one unanswered request it
+  stops asking for ten minutes, so a run left alone is not held up page after
+  page. A search asks only when every search engine came back empty. Nothing
+  solves or sidesteps a check: the browser waits, or a person answers.
+
 ## [0.3.0] - 2026-12-14
 
 Rebrand from FeasibilityAI → **Forge**. Universal invention simulator with
