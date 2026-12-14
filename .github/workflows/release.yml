@@ -53,8 +53,12 @@ jobs:
           # move under the workflow when "latest" is repointed. If it still
           # cannot be scheduled, re-run the failed job: the release step below
           # adds its installer to the existing draft.
+          #
+          # macos-15, not macos-14: GitHub retired the macOS 14 image, and a
+          # job asking for it is refused at once ("The configuration
+          # 'macos-14-arm64-us-default' is not supported").
           - name: macos-arm64
-            os: macos-14
+            os: macos-15
           # Intel Macs: the native SQLite module is built for the runner's own
           # architecture, so an x64 DMG needs a genuinely Intel runner rather
           # than a cross-compile. GitHub documents macos-15-intel with support
