@@ -15,10 +15,7 @@
   This page is ready to publish as it stands. Repository links, the support
   address and the four screenshots in site/screenshots/ are all set.
 
-  The only thing it does not do is sell anything: the Personal and Pro buttons
-  are inert spans reading "Not yet on sale", because there is no checkout URL
-  yet. Each carries a comment next to it with the anchor to restore once there
-  is one. See docs/LAUNCH-CHECKLIST.md.
+  It sells nothing: Forge is free and unlimited, and the page says so.
 
   Self-contained by design: no scripts, fonts, analytics or other external
   requests, so opening it sends nothing anywhere.
@@ -179,7 +176,7 @@
         <li><a href="#how">How it works</a></li>
         <li><a href="#report">The report</a></li>
         <li><a href="#privacy">Privacy</a></li>
-        <li><a href="#pricing">Pricing</a></li>
+        <li><a href="#pricing">Cost</a></li>
         <li><a href="#faq">FAQ</a></li>
       </ul>
     </nav>
@@ -195,9 +192,9 @@
       <p class="lede">Forge is the private pre-patent, pre-prototype feasibility check for hardware and invention ideas. Your idea stays on your machine and goes only to the AI account you control.</p>
       <div class="actions">
         <a class="btn btn-primary" href="https://github.com/Membrsltd/forge/releases/latest">Download free</a>
-        <a class="btn btn-secondary" href="#pricing">See pricing</a>
+        <a class="btn btn-secondary" href="#pricing">What it costs</a>
       </div>
-      <p class="hero-note">Free to try: unlimited demo mode and 3 full AI analyses. No account, no card.</p>
+      <p class="hero-note">Free, with no limit on analyses. No account, no card.</p>
       <ul class="verdicts" aria-label="Possible verdicts">
         <li class="v-go">Go</li>
         <li class="v-hold">Hold</li>
@@ -311,7 +308,6 @@
           <li><span>API keys</span><span>Stored locally, encrypted by your operating system where available</span></li>
           <li><span>Idea text</span><span>Only the AI provider you select</span></li>
           <li><span>Prior-art queries</span><span>Only a patent search service you configure, if any</span></li>
-          <li><span>Licence key</span><span>Checked offline. No activation server</span></li>
           <li><span>Telemetry and analytics</span><span>None</span></li>
         </ul>
         <div>
@@ -330,59 +326,26 @@
   <section id="pricing" aria-labelledby="pricing-title">
     <div class="wrap">
       <div class="section-head">
-        <p class="eyebrow">Pricing</p>
-        <h2 id="pricing-title">Pay once. No subscription.</h2>
-        <p>You bring your own AI account, so there is nothing for us to bill you for each month.</p>
+        <p class="eyebrow">What it costs</p>
+        <h2 id="pricing-title">Free, with no limit.</h2>
+        <p>Forge runs on your own machine with your own AI account, or a local model you host yourself. Nobody is paying per analysis on your behalf, so there is nothing to meter and nothing to sell.</p>
       </div>
       <div class="plans">
-        <article class="plan" aria-labelledby="plan-free">
-          <h3 id="plan-free">Free</h3>
+        <article class="plan featured" aria-labelledby="plan-free">
+          <h3 id="plan-free">Everything</h3>
           <p class="price">£0</p>
-          <p>To see whether it is useful to you.</p>
+          <p>Every feature, for everyone.</p>
           <ul>
-            <li>Unlimited demo mode</li>
-            <li>3 full AI analyses</li>
+            <li>Unlimited analyses</li>
+            <li>Every simulation tool and data source</li>
             <li>All report sections and exports</li>
-            <li>Your reports stay accessible</li>
+            <li>Source code you can read and build</li>
           </ul>
-          <a class="btn btn-secondary" href="https://github.com/Membrsltd/forge/releases/latest">Download free</a>
-        </article>
-        <article class="plan featured" aria-labelledby="plan-personal">
-          <h3 id="plan-personal">Personal</h3>
-          <p class="price">£39 <small>one-time</small></p>
-          <p>For individuals working on their own ideas.</p>
-          <ul>
-            <li>Unlimited analyses</li>
-            <li>1 year of updates</li>
-            <li>14-day refund</li>
-            <li>Offline licence key</li>
-          </ul>
-          <!-- Personal tier has no checkout link yet. To put it on sale, replace the
-               span below with an anchor of class "btn btn-primary", href set to your
-               Polar (or other) checkout URL, text "Buy Personal".
-               scripts/check-placeholders.sh reports this while it is unset. -->
-          <span class="btn btn-unavailable" role="link" aria-disabled="true">Not yet on sale</span>
-        </article>
-        <article class="plan" aria-labelledby="plan-pro">
-          <h3 id="plan-pro">Pro</h3>
-          <p class="price">£129 <small>one-time</small></p>
-          <p>For commercial and client work.</p>
-          <ul>
-            <li>Unlimited analyses</li>
-            <li>Commercial and client use</li>
-            <li>1 year of updates</li>
-            <li>14-day refund</li>
-          </ul>
-          <!-- Pro tier has no checkout link yet. To put it on sale, replace the
-               span below with an anchor of class "btn btn-secondary", href set to your
-               Polar (or other) checkout URL, text "Buy Pro".
-               scripts/check-placeholders.sh reports this while it is unset. -->
-          <span class="btn btn-unavailable" role="link" aria-disabled="true">Not yet on sale</span>
+          <a class="btn btn-primary" href="https://github.com/Membrsltd/forge/releases/latest">Download</a>
         </article>
       </div>
       <div class="pricing-notes">
-        <p>AI usage is not included: you pay your AI provider directly, or nothing if you run a local model. Prices may have VAT added at checkout depending on where you are.</p>
-        <p>After the update year, the version you have keeps working. Reports you have already made are never locked. Your licence key arrives by email and is entered under Settings → Licence.</p>
+        <p>AI usage is not included: you pay your AI provider directly, or nothing if you run a local model.</p>
       </div>
     </div>
   </section>

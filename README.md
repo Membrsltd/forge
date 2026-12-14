@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/brand/banner.png" alt="Forge: test any invention idea against reality" width="100%">
+</p>
+
 # Forge
 
 **An imagination studio for real-world inventions.**
@@ -11,7 +15,7 @@ produced along the way.
 
 ![Forge home screen](docs/screenshots/home.png)
 
-[Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [Pricing](#free-and-paid) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
+[Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [What it costs](#what-it-costs) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
 
 > Forge is decision support. It is not legal, patent, freedom-to-operate
 > or engineering certification advice. See [Limits](#limits-and-disclaimer).
