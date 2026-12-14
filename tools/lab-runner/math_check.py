@@ -46,7 +46,8 @@ _MATH_NAMES = (
     "Sum", "Product", "Integral", "Derivative", "Limit",
     # operations a formula may spell out by name
     "diff", "integrate", "limit", "summation", "product", "expand", "factor", "simplify",
-    "Symbol", "Integer", "Float", "Rational", "Function", "Pow", "Mul", "Add",
+    # "Number" is what the parser emits for the digits in a name such as x1
+    "Symbol", "Integer", "Float", "Rational", "Number", "Function", "Pow", "Mul", "Add",
 )
 _MATH_SCOPE: Dict[str, Any] = {name: getattr(sympy, name) for name in _MATH_NAMES if hasattr(sympy, name)}
 _MATH_SCOPE["ln"] = sympy.log
@@ -54,7 +55,12 @@ _MATH_SCOPE["max"] = sympy.Max
 _MATH_SCOPE["min"] = sympy.Min
 _MATH_SCOPE["abs"] = sympy.Abs
 
-_NUMBER = re.compile(r"\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?")
+# A number only where a number can start: not straight after a letter, digit or
+# underscore. Without that, the digit ending a name such as "atan2" counted as
+# a number and the dot after it was let through, which is attribute access.
+_NUMBER = re.compile(
+    r"(?<![A-Za-z_0-9.])(?:\d+\.\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?)"
+)
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 
 
@@ -95,7 +101,18 @@ def _parse_math(expression: str, evaluate: bool = True) -> Any:
     # ones whenever the key is missing.
     scope = dict(_MATH_SCOPE)
     scope["__builtins__"] = {}
-    return parse_expr(text, global_dict=scope, transformations=TRANSFORMATIONS, evaluate=evaluate)
+    # A name with a digit in it (x1, v0, t2) is one symbol. Left to itself the
+    # parser reads it as a product, x*1 or v*0, and "v0" quietly becomes zero:
+    # a wrong answer with nothing to show for it. Declaring such names up front
+    # keeps them whole.
+    whole = {
+        name: sympy.Symbol(name)
+        for name in _IDENTIFIER.findall(_NUMBER.sub(" ", expression))
+        if any(character.isdigit() for character in name) and name not in scope
+    }
+    return parse_expr(
+        text, local_dict=whole, global_dict=scope, transformations=TRANSFORMATIONS, evaluate=evaluate
+    )
 
 
 def math_solve(args: Dict[str, Any]) -> Dict[str, Any]:

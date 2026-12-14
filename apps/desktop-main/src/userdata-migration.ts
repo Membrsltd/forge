@@ -74,7 +74,12 @@ const looksEmpty = (dir: string): boolean => {
 
 const copyInto = (from: string, to: string): string[] => {
   const copied: string[] = [];
+  // One database, with its own journal. If the old directory somehow holds
+  // both names, the current one wins outright: a journal from the other file
+  // must never be paired with it.
+  const hasCurrentDatabase = fs.existsSync(path.join(from, DATABASE_FILE));
   for (const [sourceName, targetName] of CARRIED_OVER) {
+    if (hasCurrentDatabase && sourceName.startsWith(LEGACY_DATABASE)) continue;
     const source = path.join(from, sourceName);
     const target = path.join(to, targetName);
     if (!fs.existsSync(source) || fs.existsSync(target)) continue;
@@ -159,7 +164,11 @@ export const adoptLegacyDatabase = (userDataDir: string): boolean => {
   if (fs.existsSync(current) || !fs.existsSync(legacy)) return false;
   for (const suffix of DATABASE_SUFFIXES) {
     const from = `${legacy}${suffix}`;
-    if (fs.existsSync(from)) fs.renameSync(from, `${current}${suffix}`);
+    const to = `${current}${suffix}`;
+    // A journal under the new name with no database beside it is a leftover
+    // from something else. Left there it would be applied to this database.
+    if (suffix && fs.existsSync(to)) fs.rmSync(to, { force: true });
+    if (fs.existsSync(from)) fs.renameSync(from, to);
   }
   return true;
 };

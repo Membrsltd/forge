@@ -64,6 +64,7 @@ import {
   redactConfigSecrets,
   saveConfig,
   type AppConfig,
+  staleKeyForChangedAddress,
 } from "./env.js";
 import { createOpenAIClient } from "./integrations/openai.js";
 import { createLLMClient, resolveLlm } from "./integrations/llm.js";
@@ -2077,6 +2078,12 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     // if the address changed and no new key came with it, the stored key was
     // meant for the old server and is not sent to the new one. A key typed in
     // the same save is kept, since that is the person choosing it.
+    //
+    // "No new key" has to include the masked placeholder. The settings screens
+    // never hold a real key: they are shown the placeholder and send it back
+    // with whatever was edited, so a save that changes only the address still
+    // carries a non-empty key field. Reading that as a freshly typed key kept
+    // the old key for the new address in exactly the ordinary case.
     const previous = normalizeConfig(current);
     const incoming = (config ?? {}) as Record<string, unknown>;
     const pairs = [
@@ -2085,10 +2092,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       ["trellisBaseUrl", "trellisApiKey"],
     ] as const;
     for (const [address, key] of pairs) {
-      const keyCarriedOver = normalized[key] !== undefined && normalized[key] === previous[key];
-      const freshKeyTyped =
-        typeof incoming[key] === "string" && incoming[key] !== "" && incoming[key] !== previous[key];
-      if (normalized[address] !== previous[address] && keyCarriedOver && !freshKeyTyped) {
+      if (staleKeyForChangedAddress(normalized[address], previous[address], incoming[key])) {
         normalized[key] = undefined;
       }
     }

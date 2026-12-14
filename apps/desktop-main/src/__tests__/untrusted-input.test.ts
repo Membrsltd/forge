@@ -92,9 +92,49 @@ describe("formulas from the model are data, not code", () => {
     const text = read("tools", "lab-runner", "math_check.py");
     // Evaluation gets no built-ins and an explicit scope.
     expect(text).toMatch(/scope\["__builtins__"\] = \{\}/);
-    expect(text).toMatch(/parse_expr\(text, global_dict=scope/);
+    expect(text).toMatch(/global_dict=scope/);
     // And there is exactly one way into the parser.
     expect(text.match(/parse_expr\(/g)).toHaveLength(1);
+  });
+
+  live("does not run the escape through a function's own attributes (physics)", () => {
+    // The physics evaluator once called eval() with empty built-ins, which a
+    // function's __builtins__ attribute walks straight back out of.
+    const script = [
+      "import json, os, sys",
+      `sys.path.insert(0, ${JSON.stringify(labRunner)})`,
+      "import physics_check",
+      "attack = {'formula': '().__class__(sqrt.__builtins__.values()).__getitem__(6)(cos.__name__.__getitem__(1)+cos.__name__.__getitem__(2)).getpid()',",
+      "  'substitutions': {'__class__': '1', '__builtins__': '1', 'values': '1', '__getitem__': '1', '__name__': '1', 'getpid': '1'}}",
+      "plain = physics_check.check({'formula': 'sqrt.__builtins__'})",
+      "real = physics_check.check({'formula': 'm*g*h', 'substitutions': {'m': '2*kg', 'g': '9.81*m/s**2', 'h': '10*m'}})",
+      "print(json.dumps({'attack': physics_check.check(attack), 'plain': plain, 'real': real.get('si_magnitude'), 'pid': os.getpid()}))",
+    ].join("\n");
+    const run = spawnSync(python!, ["-c", script], { timeout: 60000 });
+    const out = JSON.parse(run.stdout.toString().trim().split("\n").pop() ?? "{}");
+    expect(out.attack.error).toBeDefined();
+    expect(JSON.stringify(out.attack)).not.toContain(String(out.pid));
+    expect(out.plain.error).toBeDefined();
+    // And it still computes: 2 kg lifted 10 m is 196.2 J.
+    expect(out.real).toBeCloseTo(196.2, 3);
+  });
+
+  live("refuses a dot after a name that ends in a digit", () => {
+    for (const text of ["atan2.diff", "factorial2.expand", "x1.diff"]) {
+      expect(parse(python!, text).ok).toBe(false);
+    }
+  });
+
+  live("keeps a symbol with a digit in it whole", () => {
+    // Read as a product, "v0" is v times zero and silently vanishes.
+    expect(parse(python!, "x1 + v0*t2").value).toBe("t2*v0 + x1");
+  });
+
+  it("computes physics formulas without eval", () => {
+    const text = read("tools", "lab-runner", "physics_check.py");
+    expect(text).not.toMatch(/\beval\(rebuilt/);
+    expect(text).toMatch(/ast\.parse\(/);
+    expect(text).toMatch(/unsupported syntax in formula/);
   });
 
   it("admits no whitespace into a circuit netlist word", () => {

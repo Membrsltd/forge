@@ -93,7 +93,26 @@ const SECRET_FIELDS = [
   "trellisApiKey",
   "trellisHfToken",
 ] as const satisfies readonly (keyof AppConfig)[];
-const SECRET_PLACEHOLDER = "••••••••";
+/** What the renderer is shown in place of a stored secret, and sends back unchanged. */
+export const SECRET_PLACEHOLDER = "••••••••";
+
+/**
+ * True when a service's address changed and the save brought no key of its own,
+ * so the key on file belongs to the previous address and must not follow.
+ *
+ * @param offeredKey the key field exactly as the caller sent it: absent, empty,
+ *   the masked placeholder, or something the person typed.
+ */
+export const staleKeyForChangedAddress = (
+  nextAddress: string | undefined,
+  previousAddress: string | undefined,
+  offeredKey: unknown
+): boolean => {
+  if (nextAddress === previousAddress) return false;
+  const typedNewKey =
+    typeof offeredKey === "string" && offeredKey !== "" && offeredKey !== SECRET_PLACEHOLDER;
+  return !typedNewKey;
+};
 
 export const redactConfigSecrets = (config: AppConfig): AppConfig => {
   const redacted = { ...config } as Record<string, unknown>;

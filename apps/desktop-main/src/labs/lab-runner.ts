@@ -4,9 +4,11 @@
 // What the model supplies is data, never code: SMILES (validated by RDKit), a
 // receptor_key (allowlisted in runner.py against files inside the app's bundled
 // receptors directory), and formulas. Formulas are the one place that needs
-// care, because the libraries that read them are built on Python's eval(); the
-// runner checks every formula against a fixed vocabulary first and evaluates it
-// with no built-ins (math_check.py, physics_check.py).
+// care, because the obvious ways to read them are built on Python's eval().
+// Physics formulas are computed by walking their syntax tree, with no eval at
+// all (physics_check.py). Maths goes through SymPy's parser, which does eval,
+// so it is checked against a fixed vocabulary first, may contain no attribute
+// access, and is evaluated with no built-ins (math_check.py).
 
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

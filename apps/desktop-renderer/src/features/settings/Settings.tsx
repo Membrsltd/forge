@@ -404,7 +404,10 @@ const PythonPathEditor = () => {
   }, []);
   const save = async () => {
     const api = (window as any).forge;
-    await api?.saveConfig?.({ pythonPath: value.trim() || undefined });
+    // Saving replaces the whole configuration, so send the rest of it back
+    // too; sending the path alone would drop every other setting.
+    const current = (await api?.getConfig?.()) ?? {};
+    await api?.saveConfig?.({ ...current, pythonPath: value.trim() || undefined });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };

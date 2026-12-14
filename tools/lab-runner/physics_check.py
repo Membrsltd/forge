@@ -6,6 +6,8 @@ whether the numerical result is within tolerance. Deterministic, using SymPy
 + scipy.constants.
 """
 
+import ast
+import operator
 from typing import Any, Dict
 import re
 import math
@@ -103,8 +105,60 @@ CONSTANT_ALIASES = {
 ALLOWED_FUNCS = {"sqrt": sympy.sqrt, "exp": sympy.exp, "log": sympy.log, "sin": sympy.sin, "cos": sympy.cos, "tan": sympy.tan, "pi": sympy.pi}
 
 
+_BINARY_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+_UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+
+def _walk(node: ast.AST, scope: Dict[str, Any]) -> Any:
+    """Compute one node of a formula. Anything not listed here is refused."""
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("only numbers are allowed as literals")
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id not in scope:
+            raise ValueError(f"Unknown symbol {node.id!r}. Known units: {', '.join(sorted(UNIT_MAP))}.")
+        value = scope[node.id]
+        if callable(value) and node.id in ALLOWED_FUNCS:
+            raise ValueError(f"{node.id} needs an argument, as in {node.id}(x)")
+        return value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPS:
+        left, right = _walk(node.left, scope), _walk(node.right, scope)
+        if isinstance(node.op, ast.Pow) and isinstance(right, (int, float)) and abs(right) > 200:
+            raise ValueError("exponent is too large")
+        return _BINARY_OPS[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_walk(node.operand, scope))
+    if isinstance(node, ast.Call):
+        # Only a bare, named maths function: never a method, never something
+        # reached through another value.
+        if not isinstance(node.func, ast.Name) or node.keywords:
+            raise ValueError("only plain function calls such as sqrt(x) are allowed")
+        function = ALLOWED_FUNCS.get(node.func.id)
+        if not callable(function):
+            raise ValueError(f"{node.func.id!r} is not a function that can be called here")
+        return function(*[_walk(argument, scope) for argument in node.args])
+    raise ValueError("unsupported syntax in formula")
+
+
 def _eval_expression(expression: str, extra_symbols: Dict[str, Any] = None) -> Any:
-    """Parse a formula with units, constants, symbols and math functions. Nothing is eval'd by Python."""
+    """Compute a formula with units, constants, symbols and maths functions.
+
+    The formula comes from a language model, so it is read as data. It is parsed
+    into a syntax tree and each node is computed here; Python's eval() is not
+    involved. An earlier version did call eval() with an empty set of built-ins
+    after checking the names, and that was not enough: a dot was accepted, and
+    any function carries a reference to the real built-ins, so
+    "sqrt.__builtins__" led straight back to everything the empty set was meant
+    to withhold. A tree walk that has no case for attribute access cannot be
+    talked into performing one.
+    """
     if not isinstance(expression, str) or len(expression) > 500:
         raise ValueError("expression must be a string, under 500 chars")
     extra_symbols = extra_symbols or {}
@@ -116,16 +170,11 @@ def _eval_expression(expression: str, extra_symbols: Dict[str, Any] = None) -> A
         scope.setdefault(alias, CONSTANTS[key])
     for name, unit in UNIT_MAP.items():
         scope.setdefault(name, unit)
-    # Lex + check tokens
-    allowed = set(scope.keys())
-    tokens = re.findall(r"[A-Za-z_][A-Za-z_0-9]*|\d+\.?\d*(?:[eE][+-]?\d+)?|\*\*|[+\-*/^(),.]|\s+", expression.replace("^", "**"))
-    rebuilt = "".join(tokens)
-    if rebuilt.replace(" ", "") != expression.replace("^", "**").replace(" ", ""):
+    try:
+        tree = ast.parse(expression.replace("^", "**").strip(), mode="eval")
+    except SyntaxError:
         raise ValueError(f"Unexpected characters in expression: {expression!r}")
-    for token in tokens:
-        if token.strip() and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", token) and token not in allowed:
-            raise ValueError(f"Unknown symbol {token!r}. Known units: {', '.join(sorted(UNIT_MAP))}.")
-    return eval(rebuilt, {"__builtins__": {}}, scope)
+    return _walk(tree.body, scope)
 
 
 def _to_si(quantity: Any) -> Any:
@@ -195,7 +244,9 @@ def check(args: Dict[str, Any]) -> Dict[str, Any]:
     # Each substitution is a user symbol with a quantity (e.g. {"h": "10 * m"}).
     sub_quantities: Dict[str, Any] = {}
     for name, value in subs.items():
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", str(name)):
+        # A plain symbol name: no leading underscore, and never one that would
+        # replace a built-in maths function with a value the model chose.
+        if not re.fullmatch(r"[A-Za-z][A-Za-z_0-9]*", str(name)) or "__" in str(name) or str(name) in ALLOWED_FUNCS:
             return {"error": f"substitution name {name!r} is invalid"}
         try:
             sub_quantities[str(name)] = _eval_expression(str(value))
