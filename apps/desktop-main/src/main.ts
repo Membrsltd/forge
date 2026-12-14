@@ -1,6 +1,6 @@
 import { disposeResearchBrowser } from "./research-browser.js";
 import { disposeClaudeGateway } from "./integrations/claude-signin.js";
-import { app, BrowserWindow, Menu, nativeTheme, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,6 +11,19 @@ import { registerIpcHandlers } from "./ipc.js";
 import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
+import {
+  MIN_SIZE,
+  contextMenuTemplate,
+  menuTemplate,
+  overallProgress,
+  readShellState,
+  restoreBounds,
+  startupBackground,
+  writeShellState,
+  type ShellCommand,
+  type ShellState,
+  type ThemeChoice,
+} from "./shell.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -75,51 +88,71 @@ const readManifest = (): { homepage?: string; bugs?: { url?: string } } => {
   }
 };
 
-// A short, ordinary menu: the default Electron one exposes developer tools.
-const buildMenu = () => {
-  const manifest = readManifest();
-  const link = (label: string, url?: string): MenuItemConstructorOptions[] =>
-    url && !url.includes("YOUR_") ? [{ label, click: () => void openExternalUrl(url) }] : [];
-  const template: MenuItemConstructorOptions[] = [
-    ...(process.platform === "darwin" ? [{ role: "appMenu" } as MenuItemConstructorOptions] : []),
-    { role: "editMenu" },
-    {
-      label: "View",
-      submenu: [
-        { role: "resetZoom" },
-        { role: "zoomIn" },
-        { role: "zoomOut" },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-        ...(isDev ? ([{ type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }] as MenuItemConstructorOptions[]) : []),
-      ],
-    },
-    { role: "windowMenu" },
-    {
-      role: "help",
-      submenu: [
-        ...link("Forge website", manifest.homepage),
-        ...link("Report a problem", manifest.bugs?.url),
-        { label: `Version ${app.getVersion()}`, enabled: false },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+let mainWindowRef: BrowserWindow | null = null;
+let shellState: ShellState = { theme: "system" };
+
+const sendCommand = (command: ShellCommand) => {
+  const target = mainWindowRef;
+  if (!target || target.isDestroyed()) return;
+  if (target.isMinimized()) target.restore();
+  target.show();
+  target.webContents.send("shell:command", command);
 };
 
-let mainWindowRef: BrowserWindow | null = null;
+// The menu itself is decided in shell.ts; the default Electron one exposes
+// developer tools and has no entry for anything Forge does.
+const buildMenu = () => {
+  const manifest = readManifest();
+  const template = menuTemplate({
+    platform: process.platform,
+    isDev,
+    version: app.getVersion(),
+    homepage: manifest.homepage,
+    bugsUrl: manifest.bugs?.url,
+    send: sendCommand,
+    openUrl: (url) => void openExternalUrl(url),
+    showAbout: () => app.showAboutPanel(),
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template as MenuItemConstructorOptions[]));
+};
+
+/** The caption buttons Windows draws over the page: clear behind, coloured to be seen on the theme. */
+const captionOverlay = () => ({
+  color: "#00000000",
+  symbolColor: nativeTheme.shouldUseDarkColors ? "#e8ebf0" : "#1b2130",
+  height: 32,
+});
+
+const applyTheme = (theme: ThemeChoice) => {
+  // Everything the system draws follows this: menus, dialogs, the frame, and
+  // what the page sees as the system's light or dark preference.
+  nativeTheme.themeSource = theme;
+  const target = mainWindowRef;
+  if (!target || target.isDestroyed()) return;
+  target.setBackgroundColor(startupBackground(theme, nativeTheme.shouldUseDarkColors));
+  if (process.platform === "win32") target.setTitleBarOverlay(captionOverlay());
+};
 
 const createWindow = () => {
   const iconPath = path.join(app.getAppPath(), "build", "icon.png");
+  const bounds = restoreBounds(
+    shellState.bounds,
+    screen.getAllDisplays().map((display) => display.workArea)
+  );
   const mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 860,
-    minWidth: 480,
-    minHeight: 560,
+    ...bounds,
+    minWidth: MIN_SIZE.width,
+    minHeight: MIN_SIZE.height,
     title: "Forge",
     // Match the page background so the window never flashes the wrong colour.
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#11141a" : "#f6f7f9",
+    backgroundColor: startupBackground(shellState.theme, nativeTheme.shouldUseDarkColors),
     autoHideMenuBar: true,
+    // The page runs to the top of the window and the system draws only its
+    // own buttons over it: the traffic lights on a Mac, the caption buttons on
+    // Windows. Linux keeps its ordinary frame, where window decorations vary
+    // too much between desktops to take over safely.
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
+    ...(process.platform === "win32" ? { titleBarStyle: "hidden" as const, titleBarOverlay: captionOverlay() } : {}),
     ...(process.platform === "linux" && fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     show: false,
     webPreferences: {
@@ -129,6 +162,9 @@ const createWindow = () => {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      // Tells the page which system it is on before any of it runs, so it can
+      // leave room for that system's window buttons and use its text sizes.
+      additionalArguments: [`--forge-platform=${process.platform}`],
     },
   });
 
@@ -147,8 +183,75 @@ const createWindow = () => {
     event.preventDefault();
   });
 
+  mainWindow.webContents.on("context-menu", (_event, params) => {
+    const contents = mainWindow.webContents;
+    const template = contextMenuTemplate(
+      {
+        isEditable: params.isEditable,
+        selectionText: params.selectionText,
+        misspelledWord: params.misspelledWord,
+        dictionarySuggestions: params.dictionarySuggestions,
+        linkURL: /^https?:/i.test(params.linkURL) ? params.linkURL : "",
+        editFlags: params.editFlags,
+      },
+      {
+        replaceMisspelling: (word) => contents.replaceMisspelling(word),
+        addToDictionary: (word) => contents.session.addWordToSpellCheckerDictionary(word),
+        copyLink: (url) => clipboard.writeText(url),
+      }
+    );
+    if (template.length === 0) return;
+    Menu.buildFromTemplate(template as MenuItemConstructorOptions[]).popup({ window: mainWindow });
+  });
+
+  // Remember where the window was. getNormalBounds is the size it returns to
+  // when un-maximised, which is the one worth keeping.
+  let saveTimer: NodeJS.Timeout | null = null;
+  // Some Linux window managers report a window a title bar's height away from
+  // where it was asked to open. Saving that would walk the window down the
+  // screen a little on every launch, so the place it settled is noted, and
+  // the saved position only changes once the window has really been moved.
+  let settled: string | null = null;
+  const rememberWindow = () => {
+    if (mainWindow.isDestroyed() || mainWindow.isMinimized() || mainWindow.isFullScreen()) return;
+    const now = mainWindow.getNormalBounds();
+    const moved = settled !== null && JSON.stringify(now) !== settled;
+    shellState = {
+      ...shellState,
+      bounds: moved || !shellState.bounds ? now : shellState.bounds,
+      maximized: mainWindow.isMaximized(),
+    };
+    writeShellState(app.getPath("userData"), shellState);
+  };
+  const rememberSoon = () => {
+    if (settled === null) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(rememberWindow, 600);
+  };
+  mainWindow.on("resize", rememberSoon);
+  mainWindow.on("move", rememberSoon);
+  mainWindow.on("close", () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    rememberWindow();
+  });
+
+  // The page dims its sidebar and title area while another window has focus,
+  // as both systems expect of a window that is not the active one.
+  const tellFocus = (focused: boolean) => {
+    if (!mainWindow.isDestroyed()) mainWindow.webContents.send("shell:focus", focused);
+  };
+  mainWindow.on("focus", () => {
+    tellFocus(true);
+    mainWindow.flashFrame(false);
+  });
+  mainWindow.on("blur", () => tellFocus(false));
+
   mainWindow.once("ready-to-show", () => {
+    if (shellState.maximized) mainWindow.maximize();
     mainWindow.show();
+    setTimeout(() => {
+      if (!mainWindow.isDestroyed()) settled = JSON.stringify(mainWindow.getNormalBounds());
+    }, 1000);
   });
   mainWindowRef = mainWindow;
   mainWindow.on("closed", () => {
@@ -161,6 +264,39 @@ const createWindow = () => {
   } else {
     mainWindow.loadURL("forge-app://renderer/index.html");
   }
+};
+
+// What is running, by job, so the taskbar or Dock can show how far along it is.
+const runningStages = new Map<string, Record<string, string>>();
+
+/** Called for every analysis update: progress on the taskbar, and a word when one finishes unseen. */
+const onAnalysisStatus = (
+  payload: { jobId: string; projectId: string; jobStatus: string; stages: Record<string, string> },
+  projectName: (projectId: string) => string
+) => {
+  const running = payload.jobStatus === "running" || payload.jobStatus === "queued";
+  if (running) runningStages.set(payload.jobId, payload.stages);
+  const justFinished = !running && runningStages.delete(payload.jobId);
+  const target = mainWindowRef;
+  if (!target || target.isDestroyed()) return;
+  target.setProgressBar(overallProgress(runningStages.values()));
+  if (!justFinished || target.isFocused()) return;
+  if (payload.jobStatus !== "completed" && payload.jobStatus !== "failed") return;
+  // They were looking at something else: say so where the system says things.
+  target.flashFrame(true);
+  if (!Notification.isSupported()) return;
+  const name = projectName(payload.projectId);
+  const notice = new Notification({
+    title: payload.jobStatus === "completed" ? "Analysis finished" : "Analysis stopped",
+    body: payload.jobStatus === "completed" ? `${name} is ready to review.` : `${name} did not finish. Open Forge to see why.`,
+  });
+  notice.on("click", () => {
+    if (target.isDestroyed()) return;
+    if (target.isMinimized()) target.restore();
+    target.show();
+    target.focus();
+  });
+  notice.show();
 };
 
 // One copy at a time: two windows writing the same database would conflict.
@@ -184,8 +320,28 @@ if (userDataMigration.migrated) {
   );
 }
 
+// Windows groups taskbar buttons and attributes notifications by this id. It
+// has to match the appId the installer writes into the Start menu shortcut.
+if (process.platform === "win32") app.setAppUserModelId("com.forge.app");
+
+// The theme chosen in Settings, read before the window exists so that it and
+// everything the system draws open in the right colour.
+shellState = readShellState(app.getPath("userData"));
+nativeTheme.themeSource = shellState.theme ?? "system";
+
 app.whenReady().then(() => {
   buildMenu();
+  app.setAboutPanelOptions({
+    applicationName: "Forge",
+    applicationVersion: app.getVersion(),
+    copyright: "Tests invention ideas against reality with real scientific tools.",
+  });
+  ipcMain.handle("shell:set-theme", (_event, theme: unknown) => {
+    const choice: ThemeChoice = theme === "light" || theme === "dark" ? theme : "system";
+    shellState = { ...shellState, theme: choice };
+    writeShellState(app.getPath("userData"), shellState);
+    applyTheme(choice);
+  });
   const rendererRoot = path.join(
     app.getAppPath(),
     "apps",
@@ -243,7 +399,17 @@ app.whenReady().then(() => {
   });
 
   const db = createDatabase();
-  registerIpcHandlers(db);
+  const nameOf = db.prepare("SELECT name FROM projects WHERE id = ?");
+  registerIpcHandlers(db, {
+    onAnalysisStatus: (payload) =>
+      onAnalysisStatus(payload, (projectId) => {
+        try {
+          return String((nameOf.get(projectId) as { name?: string } | undefined)?.name ?? "Your idea");
+        } catch {
+          return "Your idea";
+        }
+      }),
+  });
 
   // Pick up a GPU runtime the user provisioned in an earlier session, so the
   // deep-learning labs are available immediately rather than after a visit to

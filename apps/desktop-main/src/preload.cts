@@ -35,8 +35,29 @@ const invokeWithPlainError = async (channel: string, ...args: unknown[]) => {
   }
 };
 
+// Passed by the main process as a launch argument, so the page knows which
+// system it is on before any of it runs.
+const platform =
+  process.argv.find((argument) => argument.startsWith("--forge-platform="))?.slice("--forge-platform=".length) ?? "";
+
 contextBridge.exposeInMainWorld("forge", {
   ping: () => "pong",
+  /** "darwin", "win32" or "linux" in the desktop app; absent in the browser version. */
+  platform,
+  /** Tells the system which theme was chosen, so its frame, menus and dialogs match. */
+  setNativeTheme: (theme: "system" | "light" | "dark") => ipcRenderer.invoke("shell:set-theme", theme),
+  /** A menu item or shortcut asked for something: "new-idea", "settings" or "toggle-sidebar". */
+  onShellCommand: (callback: (command: string) => void) => {
+    const listener = (_event: IpcRendererEvent, command: string) => callback(command);
+    ipcRenderer.on("shell:command", listener);
+    return () => ipcRenderer.removeListener("shell:command", listener);
+  },
+  /** The window gained or lost focus. */
+  onWindowFocus: (callback: (focused: boolean) => void) => {
+    const listener = (_event: IpcRendererEvent, focused: boolean) => callback(focused);
+    ipcRenderer.on("shell:focus", listener);
+    return () => ipcRenderer.removeListener("shell:focus", listener);
+  },
   checkForUpdate: () => ipcRenderer.invoke("app:check-update"),
   testResearch: (query: string) => ipcRenderer.invoke("research:test", query),
   openResearchBrowser: () => ipcRenderer.invoke("research:open"),

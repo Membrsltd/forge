@@ -97,7 +97,12 @@ import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 
-export const registerIpcHandlers = (db: Database.Database) => {
+export type IpcHooks = {
+  /** Desktop app: every analysis update, for the taskbar and notifications. */
+  onAnalysisStatus?: (payload: AnalysisStatusPayload) => void;
+};
+
+export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {}) => {
   // Nothing can be running yet, so anything still marked as running was cut off last time.
   try {
     failInterruptedJobs(db);
@@ -109,6 +114,11 @@ export const registerIpcHandlers = (db: Database.Database) => {
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
     });
+    try {
+      hooks.onAnalysisStatus?.(payload);
+    } catch {
+      // A taskbar or notification problem must never disturb an analysis.
+    }
   };
 
   const ensureMediaDir = () => {

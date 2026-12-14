@@ -13,6 +13,11 @@ type CodexStatus = {
 declare global {
   interface Window {
     forge?: {
+      /** "darwin", "win32" or "linux" in the desktop app; absent in the browser version. */
+      platform?: string;
+      setNativeTheme?: (theme: "system" | "light" | "dark") => Promise<void>;
+      onShellCommand?: (callback: (command: string) => void) => () => void;
+      onWindowFocus?: (callback: (focused: boolean) => void) => () => void;
       ping: () => string;
       checkForUpdate?: () => Promise<{
         status: "disabled" | "unconfigured" | "error" | "current" | "available";

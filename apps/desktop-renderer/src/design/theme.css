@@ -1444,3 +1444,100 @@ body {
 .field__row { display: flex; gap: 8px; align-items: center; }
 .field__row input { flex: 1 1 auto; min-width: 0; }
 .field__row .btn { flex: 0 0 auto; white-space: nowrap; }
+
+/* ------------------------------------------------- Desktop window, by platform
+ *
+ * The desktop app tells the page which system it is on (data-platform) and
+ * whether the page runs to the top of the window (data-frame="hidden": a Mac
+ * and Windows; Linux keeps its ordinary frame). None of this applies to the
+ * browser version, which sets neither.
+ */
+
+/* A Mac's own text is 13 points where Windows uses 14. Every size here is in
+   rem, so one root size moves the whole scale: 14px body text becomes 13. */
+html[data-platform="darwin"] { font-size: 93.75%; }
+
+/* The parts of the window that are controls rather than content use the
+   system's own typeface, as the rest of the desktop does. Headings, reports
+   and results keep the app's typeface. */
+html[data-platform="darwin"] { --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+html[data-platform="win32"] { --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
+html[data-platform] .sidebar,
+html[data-platform] .sidebar button,
+html[data-platform] .btn,
+html[data-platform] .icon-button {
+  font-family: var(--font-ui, var(--font-sans));
+}
+
+/* Thinning text with antialiased smoothing only does anything on a Mac, and
+   there it suits light text on dark. On a light background it just makes the
+   text fainter, so it is left to the system. */
+html[data-platform="darwin"][data-theme="light"] .shell__main { -webkit-font-smoothing: auto; }
+
+/* Labels and buttons are not text to be selected: dragging across the sidebar
+   should not highlight it. What the app tells you (results, reports, anything
+   in the main area) stays selectable. */
+html[data-platform] .sidebar,
+html[data-platform] .shell__titlebar,
+html[data-platform] button,
+html[data-platform] .shell__mobile-bar {
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-platform] button { cursor: default; }
+
+/* The title area. Hidden unless the page runs to the top of the window. */
+.shell__titlebar { display: none; }
+
+html[data-frame="hidden"] .shell { grid-template-rows: 32px minmax(0, 1fr); }
+html[data-frame="hidden"] .shell__titlebar {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+  background: var(--color-bg);
+  /* This strip is what you drag the window by. */
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+html[data-frame="hidden"] .sidebar { grid-column: 1; grid-row: 1 / span 2; }
+html[data-frame="hidden"] .shell__main { grid-column: 2; grid-row: 2; min-height: 0; }
+
+/* The empty parts of the sidebar drag the window too; everything in it that
+   can be clicked is excluded, or it would stop receiving clicks at all. */
+html[data-frame="hidden"] .sidebar { -webkit-app-region: drag; app-region: drag; }
+html[data-frame="hidden"] .sidebar > *,
+html[data-frame="hidden"] .sidebar button,
+html[data-frame="hidden"] .sidebar a {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* A Mac draws its three window buttons over the top-left corner. */
+html[data-platform="darwin"][data-frame="hidden"] .sidebar { padding-top: 46px; }
+
+/* View > Show or hide sidebar. */
+.shell--sidebar-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+.shell--sidebar-hidden .sidebar { display: none; }
+html[data-frame="hidden"] .shell--sidebar-hidden .shell__titlebar,
+html[data-frame="hidden"] .shell--sidebar-hidden .shell__main { grid-column: 1 / span 2; }
+
+/* A window that is not the active one steps back, as both systems expect. */
+html[data-window="inactive"] .sidebar > * { opacity: 0.72; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-platform] .sidebar > * { transition: opacity 120ms ease; }
+}
+
+/* Windows High Contrast and other forced-colour modes replace the app's
+   colours with the person's own and drop every shadow, so anything that was
+   told apart by a shadow or a tint needs a real border instead. */
+@media (forced-colors: active) {
+  .sidebar { border-right: 1px solid CanvasText; }
+  .btn, .icon-button, .card, .panel, .modal, .badge, input, select, textarea { border: 1px solid ButtonText; }
+  .shell__titlebar { border-bottom: 1px solid CanvasText; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+}
+
+/* "Reduce transparency" in the system's accessibility settings. */
+@media (prefers-reduced-transparency: reduce) {
+  * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}

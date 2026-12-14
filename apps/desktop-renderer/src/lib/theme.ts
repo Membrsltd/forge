@@ -45,6 +45,15 @@ export const applyTheme = (preference: ThemePreference = getThemePreference()): 
   return theme;
 };
 
+/**
+ * Desktop app: tells the system which theme was chosen. Without this the page
+ * could be dark while the window frame, the menus and every dialog stayed
+ * light, because those are drawn by the system and follow its own setting.
+ */
+const tellSystem = (preference: ThemePreference): void => {
+  void window.forge?.setNativeTheme?.(preference)?.catch?.(() => undefined);
+};
+
 export const setThemePreference = (preference: ThemePreference): void => {
   try {
     if (preference === "system") window.localStorage.removeItem(THEME_STORAGE_KEY);
@@ -53,6 +62,7 @@ export const setThemePreference = (preference: ThemePreference): void => {
     // Storage unavailable: the choice still applies for this session.
   }
   applyTheme(preference);
+  tellSystem(preference);
   listeners.forEach((listener) => listener());
 };
 
@@ -71,6 +81,7 @@ export const initTheme = (): void => {
   applyTheme();
   if (started) return;
   started = true;
+  tellSystem(getThemePreference());
 
   const onSystemChange = () => {
     if (getThemePreference() === "system") applyTheme("system");

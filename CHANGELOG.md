@@ -9,7 +9,41 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
+### Added
+
+- **A real menu.** File > New idea (Ctrl/Cmd+N), Settings (Ctrl/Cmd+comma, in
+  the app menu on a Mac and under File elsewhere), View > Show or hide sidebar
+  (Ctrl/Cmd+B), and Help > About Forge on Windows and Linux.
+- **Right-click works.** Copy for selected text; cut, copy, paste and select
+  all in text boxes; spelling suggestions and "Add to dictionary" for a
+  misspelt word. Before this a right-click did nothing.
+- **The window is remembered.** Forge reopens at the size and place it was
+  closed, and maximised if it was. A window last used on a monitor that is no
+  longer attached opens on a screen that is.
+- **Progress on the taskbar or Dock** while an analysis runs. When one finishes
+  while you are in another window, the icon asks for attention and the system
+  shows a notification. The old in-page notification relied on a permission
+  the app itself refuses, so it never appeared.
+
 ### Changed
+
+- **The window on Windows and Mac.** The page now runs to the top of the
+  window, with only the system's own buttons drawn over it, in place of a
+  separate title bar. Linux keeps its ordinary frame. This has been checked as
+  a layout but **not yet opened on a real Mac**; on Windows it is checked from
+  the installer build.
+- **The theme chosen in Settings now reaches the system**, so the window frame,
+  menus and dialogs match it, and the next launch opens in the right colour
+  instead of flashing the system's.
+- **Text sizes follow the platform**: 13px body text on a Mac, 14px on Windows
+  and Linux. The sidebar and buttons use the system's own typeface; headings,
+  results and reports keep IBM Plex.
+- The desktop window can no longer be narrowed into the phone layout (minimum
+  900 by 600; it was 480 by 560).
+- Sidebar labels and buttons are no longer selectable as text, and the sidebar
+  steps back when another window has focus.
+- Windows High Contrast (forced colours) and "reduce transparency" are
+  respected.
 
 - The research browser no longer gives up on a site the moment it answers with
   a "checking you are human" page. It waits up to twelve seconds for the check

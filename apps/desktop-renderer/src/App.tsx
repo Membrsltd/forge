@@ -98,6 +98,7 @@ export const App = () => {
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [view, setView] = useState<View>("home");
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("ai");
   const [analysisOptions, setAnalysisOptions] = useState<AnalysisOptions>({ mode: "analysis" });
   const [runKey, setRunKey] = useState(0);
@@ -132,8 +133,6 @@ export const App = () => {
   // idea shows the same run instead of starting another.
   const [activeRuns, setActiveRuns] = useState<Record<string, string>>({});
   const [attachJobId, setAttachJobId] = useState<string | undefined>(undefined);
-  const projectsRef = useRef<Project[]>([]);
-  projectsRef.current = projects;
   const mainRef = useRef<HTMLElement | null>(null);
   const hasMountedRef = useRef(false);
 
@@ -232,12 +231,18 @@ export const App = () => {
         return next;
       });
       void reloadProjects();
-        if (data.jobStatus === "completed" && document.hidden && "Notification" in window && Notification.permission === "granted") {
-        const name = projectsRef.current.find((item) => item.id === projectId)?.name ?? "Your idea";
-        new Notification("Analysis finished", { body: `${name} is ready to review.` });
-      }
+      // The desktop app tells you an analysis has finished through the system
+      // itself (main.ts): a notification, and the taskbar or Dock icon.
     });
   }, [reloadProjects]);
+
+  // Menu items and their shortcuts (File > New idea, Settings, View > sidebar)
+  // arrive here from the main process. A ref keeps the handlers current
+  // without re-subscribing on every render.
+  const shellCommands = useRef<Record<string, () => void>>({});
+  useEffect(() => {
+    return window.forge?.onShellCommand?.((command) => shellCommands.current[command]?.());
+  }, []);
 
   const navigate = (update: () => void) => {
     setNavOpen(false);
@@ -395,8 +400,18 @@ export const App = () => {
     void reloadProjects();
   };
 
+  shellCommands.current = {
+    "new-idea": goHome,
+    settings: () => openSettings(),
+    "toggle-sidebar": () => setSidebarHidden((hidden) => !hidden),
+  };
+
   return (
-    <div className={`shell ${navOpen ? "shell--nav-open" : ""}`}>
+    <div className={`shell ${navOpen ? "shell--nav-open" : ""} ${sidebarHidden ? "shell--sidebar-hidden" : ""}`}>
+      {/* Where the system's title bar would be. Empty on purpose: it is the
+          part of the window you drag, and the system draws its own buttons
+          over it. Only shown when the page runs to the top of the window. */}
+      <div className="shell__titlebar" aria-hidden="true" />
       <a className="shell__skip" href="#main-content">
         Skip to content
       </a>
