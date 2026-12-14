@@ -984,7 +984,19 @@ export const ProjectResult = ({
                       <span className={candidate.score >= 70 ? "badge badge--go" : candidate.score >= 40 ? "badge" : "badge badge--nogo"}>{candidate.score}/100</span>
                       <strong>{candidate.title}</strong>
                       {isTop && <> <span className="badge badge--go">top</span></>}
+                      {/*
+                        * An invented structure is measured for real — RDKit
+                        * parsed it, docking scored it — but nobody has ever
+                        * made the substance. Saying so is the difference
+                        * between a prediction and a claim.
+                        */}
+                      {candidate.novel && <> <span className="badge">newly designed — predicted, never made</span></>}
                       <p style={{ margin: "2px 0 0" }}>Round {candidate.round} · {candidate.rationale}</p>
+                      {candidate.smiles && (
+                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontFamily: "var(--font-mono, monospace)", fontSize: "0.82em", wordBreak: "break-all" }}>
+                          {candidate.smiles}
+                        </p>
+                      )}
                       {candidate.outcomes && candidate.outcomes.length > 0 && (
                         <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
                           Real-tool outcomes: {candidate.outcomes.join("; ")}

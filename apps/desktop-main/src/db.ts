@@ -660,6 +660,9 @@ export type LabResults = {
       outcomes: string[];
       realNumbers: Record<string, unknown>;
       failures?: string[];
+      /** The structure was invented here, so its numbers are predictions. */
+      novel?: boolean;
+      smiles?: string;
     }[];
   };
 };

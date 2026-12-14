@@ -46,6 +46,15 @@ export type ExplorerCandidate = {
   outcomes: string[];
   realNumbers: Record<string, unknown>;
   failures?: string[];
+  /**
+   * True when the structure was invented here rather than taken from a known
+   * compound. The measurements on it are real — RDKit parsed it, docking
+   * scored it — but nobody has made or tested the substance, so the report
+   * must present it as a computational prediction and never as a finding.
+   */
+  novel?: boolean;
+  /** The structure itself, so a reader can check or synthesise what was proposed. */
+  smiles?: string;
 };
 
 export type ExplorerReport = {
@@ -209,7 +218,15 @@ const runLabsForCandidate = async (
   const real: Record<string, unknown> = {};
   const failures: string[] = [];
 
-  if (candidate.domain === "drug") {
+  /**
+   * Biology is run down the drug path on purpose.
+   *
+   * A pathway claim only becomes testable once something acts on it, so a
+   * biology candidate carries a molecule and a protein exactly as a drug
+   * candidate does, and earns its score from the same docking and RDKit
+   * measurements rather than from the AI's own description of itself.
+   */
+  if (candidate.domain === "drug" || candidate.domain === "biology") {
     const smiles = String(candidate.data?.smiles ?? "").trim();
     const name = String(candidate.data?.name ?? "").trim();
     const receptorKey = String(candidate.data?.receptor_key ?? "").trim();
@@ -268,6 +285,48 @@ const runLabsForCandidate = async (
           const trials = await fetchClinicalTrials([name, disease], { signal: options.signal, limit: 1 });
           if (trials?.totalCount !== undefined) real.trials = trials.totalCount;
         }
+      } catch {}
+    }
+  } else if (candidate.domain === "chemistry") {
+    // Measure the proposed structure for real. An invented molecule is parsed
+    // and characterised by RDKit exactly as an established one is, so novelty
+    // costs it nothing and buys it nothing: only the numbers count.
+    const smiles = String(candidate.data?.smiles ?? "").trim();
+    if (smiles) {
+      try {
+        const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
+        real.qed = cheminfo.qedDrugLikeness;
+        real.logP = cheminfo.logP;
+        real.molecularWeight = (cheminfo as Record<string, unknown>).molecularWeight;
+        real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
+        real.smilesParsed = true;
+      } catch (error) {
+        // An unparseable structure is a real result: it means the proposal was
+        // not a chemically valid molecule, and it should score accordingly.
+        real.smilesParsed = false;
+        failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const material = String(candidate.data?.material ?? "").trim();
+    if (material) {
+      try {
+        const found = await runMaterialLookup({ name: material }, { pythonPath: options.pythonPath, signal: options.signal });
+        const props = found as Record<string, unknown>;
+        if (props) {
+          real.materialName = props.key ?? material;
+          real.materialDensity = props.density_kg_per_m3 ?? props.density;
+          real.materialFound = true;
+        }
+      } catch (error) {
+        real.materialFound = false;
+        failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    }
+    const name = String(candidate.data?.name ?? "").trim();
+    if (name) {
+      try {
+        const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
+        if (chembl) real.chemblActivities = chembl.activityCount;
       } catch {}
     }
   } else if (candidate.domain === "physics") {
@@ -513,9 +572,57 @@ const runLabsForCandidate = async (
   return { real, failures };
 };
 
+/**
+ * Score a chemistry candidate on what RDKit and the materials table measured.
+ *
+ * Without this every chemistry and biology candidate fell through to a flat
+ * 50, so a round of twelve proposals came back twelve-way tied and the second
+ * round had no idea which to refine. Exploration that cannot tell its
+ * candidates apart is not exploration: there is no hill to climb.
+ */
+const scoreChemistry = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  let score = 40;
+  // A structure that will not parse is not a molecule, whoever proposed it.
+  if (realNumbers.smilesParsed === false) {
+    outcomes.push("structure could not be parsed as a molecule");
+    return clampScore(15);
+  }
+  if (realNumbers.smilesParsed === true) {
+    score += 10;
+    outcomes.push("structure parses as a valid molecule");
+  }
+  const qed = Number(realNumbers.qed);
+  if (Number.isFinite(qed)) {
+    score += qed >= 0.67 ? 20 : qed >= 0.4 ? 10 : 0;
+    outcomes.push(`QED ${qed}`);
+  }
+  const breaks = Number(realNumbers.lipinskiBreaks ?? 0);
+  if (Number.isFinite(breaks) && breaks > 1) {
+    score -= 10;
+    outcomes.push(`${breaks} Lipinski violations`);
+  }
+  if (realNumbers.materialFound === true) {
+    score += 10;
+    outcomes.push(`material ${String(realNumbers.materialName)} found with real properties`);
+  } else if (realNumbers.materialFound === false) {
+    score -= 5;
+    outcomes.push("named material is not in the reference table");
+  }
+  const chembl = Number(realNumbers.chemblActivities);
+  if (Number.isFinite(chembl) && chembl > 0) {
+    score += 10;
+    outcomes.push(`${chembl} measured bioactivities in ChEMBL`);
+  }
+  return clampScore(score);
+};
+
 const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unknown>, outcomes: string[]): number => {
   switch (domain) {
     case "drug": return scoreDrug(real, outcomes);
+    // Biology candidates carry a molecule and a protein, so they are judged on
+    // the same docking and drug-likeness numbers rather than tied at a default.
+    case "biology": return scoreDrug(real, outcomes);
+    case "chemistry": return scoreChemistry(real, outcomes);
     case "physics": return scorePhysics(real, outcomes);
     case "circuit": return scoreCircuit(real, outcomes);
     case "business": return scoreBusiness(real, outcomes);
@@ -568,7 +675,16 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
   const domainSchemas: Record<string, string> = {
-    drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
+    drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","novel":true if this structure is one you are inventing rather than an established compound, false if it is a known substance,"receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
+    // Biology candidates are tested the same way as drugs: a molecule docked
+    // against a named protein. Without this entry the explorer returned no
+    // candidates at all for anything routed to biology, which is the worst
+    // possible answer to "invent me a mechanism".
+    biology: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string for the molecule or probe that acts on this pathway","name":"compound or modality name","novel":true if you are inventing this structure, false if it is established,"receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession or gene name for the protein this acts on (eg AR, SRD5A2, IL4R) — used to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
+    // Chemistry candidates are measured by RDKit on the proposed structure and
+    // by a real materials table, so an invented molecule earns its score the
+    // same way a known one does.
+    chemistry: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string for the key molecule","name":"compound name","novel":true if you are inventing this structure, false if it is established,"material":"optional real engineering material name (eg PTFE, 6061 aluminium, graphite) that Forge looks up for real density, modulus and conductivity"}`,
     physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0,"wave":{"type":"sine|pulse|step|pwl|dc","amplitude":n,"freq":n,"low":n,"high":n,"width":n,"period":n}}],"vout_node":"name of output node","target_voltage":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"method":"backward_euler|trapezoidal","use_initial_conditions":true,"sweep":"dec","points_per_decade":20,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]} — all three analyses are always available (DC operating point, transient, and AC frequency sweep) on Forge's own solver. Use "ac" with a source carrying "ac":1.0 to get the -3 dB corner and roll-off of a filter; use "tran" with a "wave" on the source for step/switching behaviour, ripple and settling time. Op-amps (OA) take nodes [+in, -in, out].`,
     business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
@@ -586,7 +702,11 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   for (let round = 0; round < rounds; round += 1) {
     log(`Round ${round + 1}: asking AI for ${candidatesPerRound} diverse candidates.`);
     const basePrompt = round === 0
-      ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${inputs.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real compounds, real receptors from the allowlist, real numbers, real formulas), not placeholders.`
+      ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${inputs.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
+
+This is an invention tool, so the person may have described only an outcome — "a product to help my hair grow thicker", "find a cure for asthma" — and left the mechanism to you. That mechanism is what you are being asked to invent. Name a specific pathway, target and molecule for each candidate; never answer that the idea is too vague, and never propose "do more research" as a candidate.
+
+You may propose molecules that do not exist yet, and you should when an existing one cannot do the job. A structure you invent is tested exactly as a known one is: the SMILES goes through RDKit for drug-likeness and through docking for binding affinity, so a novel candidate earns its score from the same measurements. Two rules make that possible. Give chemically valid SMILES that a cheminformatics toolkit will parse, because an unparseable string scores nothing. And set "novel" to true for any structure that is not an established compound, so the report can mark it as a computational prediction rather than a known substance. Mixing known compounds with invented ones in the same round is good: it shows whether inventing something new actually beats what already exists.`
       : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
     const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
 
@@ -630,6 +750,8 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
         parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
         title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
         rationale: trimToWord(String(proposal.rationale ?? ""), 240),
+        novel: proposal.novel === true || proposal.novel === "true",
+        smiles: String(proposal.smiles ?? "").trim() || undefined,
         domain: inputs.domain,
         score,
         outcomes,

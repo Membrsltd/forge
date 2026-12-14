@@ -103,6 +103,16 @@ ${inputs.parsedIdea.summary.slice(0, 600)}
 
 Classify the idea's PRIMARY domain AND, if the idea genuinely spans multiple, list up to 2 SECONDARY domains to run alongside it (e.g. a satellite thruster is primary=physics, secondary=[engineering, business]; a SaaS idea is primary=business, secondary=[software]; a bridge is primary=engineering, secondary=[business]).
 
+Classify by WHAT DECIDES WHETHER IT WORKS, not by the words used. The word "product", "business", "service" or "app" describes how something is sold, never what makes it work, so it must not by itself send you to business. Ask instead: if this failed, which science would explain the failure? That science is the primary domain, and business belongs in secondary.
+
+Many people describe a GOAL rather than a design: "find a cure for asthma", "a product to help my hair grow thicker", "something to make batteries last longer". These name an outcome and no mechanism. Do NOT read a missing mechanism as a business idea, and do NOT treat it as unclassifiable — inventing the mechanism is this tool's job, and it cannot invent one without the right laboratory. Pick the domain that governs the outcome so the real tools can run:
+- "a product to help my hair grow thicker" → primary=drug (hair-follicle pharmacology: androgen receptor, 5-alpha-reductase, prostaglandin and vasodilator pathways), secondary=[business]
+- "find a cure for asthma" → primary=drug (airway inflammation targets), secondary=[biology, business]
+- "something to make batteries last longer" → primary=chemistry (electrode and electrolyte chemistry), secondary=[physics, business]
+- "a way to cool a house without air conditioning" → primary=physics (heat transfer), secondary=[engineering, business]
+
+For a goal like this, fill in the primary domain's schema with your best concrete opening guess — a real disease term, a real receptor from the allowlist, real starting compounds — so the laboratory has something to measure on the first pass. The exploration stage will then invent and test alternatives against it. Never leave the schema empty because the person did not supply a mechanism.
+
 Domains:
 - drug — a chemical compound or formulation whose feasibility turns on binding, pharmacology or safety
 - circuit — an electronic device whose feasibility turns on voltages, currents or circuit behaviour
@@ -789,5 +799,41 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
     lines.push(`- Engineering (${check.kind}): ${check.title} → ${outputs}${check.verdict ? ` (${check.verdict})` : ""}.`);
   }
   if (labResults.europePmc?.hits?.length) lines.push(`- EuropePMC: ${labResults.europePmc.hits.length} matches (${labResults.europePmc.total} total hits).`);
+  /**
+   * Show the judge what the exploration actually invented.
+   *
+   * This was the missing link. The explorer proposes concrete mechanisms and
+   * compounds, runs real tools against each and scores them on the numbers
+   * that come back — and then none of it reached the stage that writes the
+   * verdict. So a person who asked "a product to help my hair grow thicker"
+   * was told No-go because the submission "describes only a goal with no
+   * formulation or mechanism", while a dozen measured candidates for exactly
+   * that mechanism sat unused. Inventing the mechanism is this tool's job;
+   * throwing the invention away before judging it made the whole stage
+   * pointless.
+   */
+  const explorer = labResults.explorer;
+  if (explorer && explorer.candidates?.length) {
+    const ranked = [...explorer.candidates].sort((a, b) => b.score - a.score);
+    const best = ranked[0];
+    const tied = ranked.filter((c) => c.score === best.score).length;
+    lines.push(
+      `- Autonomous exploration invented and tested ${explorer.attempted} candidate approaches over ${explorer.rounds} round(s).`
+    );
+    lines.push(
+      tied > 1 && tied === ranked.length
+        ? `  All ${tied} scored ${best.score}/100, so the tools did not separate them: treat the ranking as uninformative.`
+        : `  Best: "${best.title}" at ${best.score}/100${best.novel ? " (a newly designed structure, predicted only)" : ""}.`
+    );
+    for (const candidate of ranked.slice(0, 5)) {
+      const marks = [`${candidate.score}/100`];
+      if (candidate.novel) marks.push("newly designed, never synthesised");
+      if (candidate.smiles) marks.push(candidate.smiles.slice(0, 60));
+      lines.push(`  · ${candidate.title} [${marks.join(" · ")}] — ${candidate.outcomes.slice(0, 3).join("; ") || "no measurements returned"}`);
+    }
+    lines.push(
+      `  These are candidate mechanisms this tool generated, each measured by the real tools above. When the person described a goal rather than a design, judge the BEST candidate here on its measurements — that is the answer to what they asked. Do not mark the idea down for failing to name a mechanism the person asked this tool to invent. Do say plainly that a newly designed structure is a computational prediction that nobody has made or tested.`
+    );
+  }
   return lines.length ? lines.join("\n") : "Real-world simulations ran but found nothing.";
 };

@@ -46,7 +46,9 @@
     "typecheck": "npm run typecheck:renderer && npm run typecheck:main",
     "typecheck:renderer": "tsc -p apps/desktop-renderer/tsconfig.json --noEmit",
     "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit",
-    "check:placeholders": "bash scripts/check-placeholders.sh"
+    "check:placeholders": "bash scripts/check-placeholders.sh",
+    "native:electron": "node scripts/native-for.mjs electron",
+    "native:node": "node scripts/native-for.mjs node"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.0",

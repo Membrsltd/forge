@@ -1489,6 +1489,10 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
               outcomes: candidate.outcomes,
               realNumbers: candidate.realNumbers,
               failures: candidate.failures,
+              // Carried so the report can mark an invented structure as a
+              // prediction rather than letting it read as a known substance.
+              novel: candidate.novel,
+              smiles: candidate.smiles,
             })),
           };
           outcome.labResults.ran.explorer = true;
