@@ -9,6 +9,8 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
 ### Added
 
 - **A real menu.** File > New idea (Ctrl/Cmd+N), Settings (Ctrl/Cmd+comma, in
