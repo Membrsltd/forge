@@ -37,9 +37,6 @@ const invokeWithPlainError = async (channel: string, ...args: unknown[]) => {
 
 contextBridge.exposeInMainWorld("feasibility", {
   ping: () => "pong",
-  getLicense: () => invokeWithPlainError("license:get"),
-  activateLicense: (key: string) => invokeWithPlainError("license:activate", key),
-  removeLicense: () => invokeWithPlainError("license:remove"),
   checkForUpdate: () => ipcRenderer.invoke("app:check-update"),
   testResearch: (query: string) => ipcRenderer.invoke("research:test", query),
   openResearchBrowser: () => ipcRenderer.invoke("research:open"),

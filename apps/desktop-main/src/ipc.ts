@@ -7,8 +7,6 @@ import crypto from "node:crypto";
 import Database from "better-sqlite3";
 import {
   acceptDisclaimer,
-  countRealAnalysesCompleted,
-  recordRealAnalysisCompleted,
   DraftInput,
   EvidenceHit,
   JobLogEntry,
@@ -60,13 +58,6 @@ import type {
   SimulationProviderRecord,
 } from "./db.js";
 import { runAnalysisPipeline, type AnalysisStatusPayload } from "./pipeline.js";
-import {
-  LICENSE_PUBLIC_KEY_PEM,
-  buildLicenseStatus,
-  checkAnalysisAllowed,
-  verifyLicenseKey,
-  type LicenseStatus,
-} from "./licensing/index.js";
 import {
   loadConfig,
   mergeConfigSecrets,
@@ -700,7 +691,7 @@ export const registerIpcHandlers = (db: Database.Database) => {
     const parsed = getParsedIdea(db, projectId);
     const config = loadConfig();
     const llm = resolveLlm(config);
-    if (!llm || !parsed || freeAiExhausted(config)) {
+    if (!llm || !parsed) {
       return null;
     }
     const client = createLLMClient({
@@ -773,7 +764,7 @@ ${materialText}`;
     const parsed = getParsedIdea(db, projectId);
     const config = loadConfig();
     const llm = resolveLlm(config);
-    if (!llm || !parsed || freeAiExhausted(config)) {
+    if (!llm || !parsed) {
       return null;
     }
     const client = createLLMClient({
@@ -1911,31 +1902,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     return null;
   };
 
-  const withLicenseKey = (config: AppConfig, licenseKey?: string): AppConfig => {
-    const { licenseKey: _dropped, ...rest } = config;
-    return licenseKey ? { ...rest, licenseKey } : rest;
-  };
-
   // Real (non-mock) analysis jobs currently running; counted against the free limit.
-  const realAnalysesInFlight = new Set<string>();
 
-  const getLicenseStatus = (config: AppConfig = loadConfig()): LicenseStatus =>
-    buildLicenseStatus({
-      storedKey: config.licenseKey,
-      publicKeyPem: LICENSE_PUBLIC_KEY_PEM,
-      freeAnalysesUsed: countRealAnalysesCompleted(db),
-    });
-
-  /**
-   * Follow-up AI tools (scenarios, build plans, procedures…) stay free while a
-   * free analysis is left, and need a licence after that. Demo mode and runs
-   * with no AI connected are never limited.
-   */
-  const freeAiExhausted = (config: AppConfig): boolean => {
-    if (config.useMockAgents || !resolveLlm(config)) return false;
-    const status = getLicenseStatus(config);
-    return !status.valid && status.freeAnalysesUsed >= status.freeAnalysesLimit;
-  };
   // Claude sign-in: make sure the local helper is answering before an AI call.
   const prepareClaudeSignin = async (config: AppConfig) => {
     if (!config.useMockAgents && config.llmProvider === "meridian") {
@@ -1943,13 +1911,6 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     }
   };
 
-  const assertFollowUpAiAllowed = (config: AppConfig) => {
-    if (freeAiExhausted(config)) {
-      throw new Error(
-        "You have used your free analyses, so AI follow-up tools are paused. Add a licence in Settings to keep using them. Everything you have already made stays available."
-      );
-    }
-  };
 
   const readManifest = (): { version?: string; repository?: { url?: string } } => {
     try {
@@ -2099,23 +2060,6 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     checkForUpdate({ manifest: readManifest(), enabled: loadConfig().checkForUpdates !== false })
   );
 
-  ipcMain.handle("license:get", () => getLicenseStatus());
-
-  ipcMain.handle("license:activate", (_event, key: string) => {
-    const result = verifyLicenseKey(key, LICENSE_PUBLIC_KEY_PEM);
-    if (result.ok === false) {
-      // Nothing is written on failure, so an already-active licence is untouched.
-      throw new Error(result.message);
-    }
-    saveConfig(withLicenseKey(loadConfig(), result.key));
-    return getLicenseStatus();
-  });
-
-  ipcMain.handle("license:remove", () => {
-    saveConfig(withLicenseKey(loadConfig(), undefined));
-    return getLicenseStatus();
-  });
-
   ipcMain.handle("config:get", () => {
     const config = loadConfig();
     applyNetworkOverrides(config);
@@ -2129,8 +2073,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
       normalized.omnirouteApiKey = undefined;
     }
-    // normalizeConfig only keeps renderer-editable settings; carry the licence over.
-    saveConfig(withLicenseKey(normalized, current.licenseKey));
+    saveConfig(normalized);
     const saved = loadConfig();
     applyNetworkOverrides(saved);
     return redactConfigSecrets(saved);
@@ -2186,7 +2129,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         // Always replace the stored key so one server's key is never sent to another.
         next.omnirouteApiKey = resolved.apiKey === "local" ? undefined : resolved.apiKey;
       }
-      saveConfig(withLicenseKey(normalizeConfig(next), current.licenseKey));
+      saveConfig(normalizeConfig(next));
       return { ...result, saved: true };
     }
   );
@@ -2651,8 +2594,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         throw new Error("Report or parsed idea missing.");
       }
       const config = loadConfig();
-      assertFollowUpAiAllowed(config);
-      await prepareClaudeSignin(config);
+        await prepareClaudeSignin(config);
       const llm = resolveLlm(config, { model: config.simulationModel });
       const shouldUseAi = Boolean(llm) && !config.useMockAgents;
       const client = shouldUseAi && llm
@@ -4168,8 +4110,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       if (!llm || config.useMockAgents) {
         throw new Error("This tool needs a connected AI. Connect one in Settings, then try again.");
       }
-      assertFollowUpAiAllowed(config);
-      await prepareClaudeSignin(config);
+        await prepareClaudeSignin(config);
       const client = createLLMClient({
         provider: llm.provider,
         apiKey: llm.apiKey,
@@ -4273,7 +4214,7 @@ Recommended path: ${simulation?.recommendedPath ?? "N/A"}`;
       );
       const config = loadConfig();
       const llm = resolveLlm(config);
-      if (llm && !config.useMockAgents && !freeAiExhausted(config)) {
+      if (llm && !config.useMockAgents) {
         try {
           const client = createLLMClient({
             provider: llm.provider,
@@ -4513,23 +4454,10 @@ ${evidenceList || "No evidence"}\n`;
           "No AI is connected. Connect one in Settings, or switch to demo mode to see sample results."
         );
       }
-      // A run is "real" only when it will actually use the AI provider. Demo mode
-      // and the offline fallback (no provider configured) are never limited or counted.
-      const isRealAnalysis =
-        !currentConfig.useMockAgents && Boolean(resolveLlm(currentConfig));
-      const gate = checkAnalysisAllowed({
-        status: getLicenseStatus(currentConfig),
-        isMock: !isRealAnalysis,
-        realAnalysesInFlight: realAnalysesInFlight.size,
-      });
-      if (gate.allowed === false) {
-        throw new Error(gate.message);
-      }
       const autoExport = Boolean(currentConfig.autoExportOnComplete);
       const job = createJob(db, projectId, runAnalysisPipeline.stages);
       const controller = new AbortController();
       activeJobs.set(job.id, { cancelled: false, controller });
-      if (isRealAnalysis) realAnalysesInFlight.add(job.id);
       const emitStatus = (payload: AnalysisStatusPayload) => {
         emitAnalysisStatus(payload);
       };
@@ -4543,15 +4471,7 @@ ${evidenceList || "No evidence"}\n`;
           appendJobLog: (entry: JobLogEntry) => appendJobLog(db, job.id, entry),
           updateJobStage: (stageId: string, status: string) =>
             updateJobStage(db, job.id, stageId, status),
-          completeJob: (status: string) => {
-            const completed = completeJob(db, job.id, status);
-            // Count free-tier usage exactly once, only for a real analysis that
-            // finished successfully (failed and cancelled jobs are free).
-            if (isRealAnalysis && status === "completed") {
-              recordRealAnalysisCompleted(db, job.id);
-            }
-            return completed;
-          },
+          completeJob: (status: string) => completeJob(db, job.id, status),
           recordRun: (status: string) => recordRun(db, projectId, status),
           loadDraft: () => getDraft(db, projectId),
           loadParsedIdea: () => {
@@ -4626,7 +4546,6 @@ ${evidenceList || "No evidence"}\n`;
         })
         .finally(() => {
           activeJobs.delete(job.id);
-          realAnalysesInFlight.delete(job.id);
         });
 
       return job;
@@ -4648,7 +4567,6 @@ ${evidenceList || "No evidence"}\n`;
     }
 
     const currentConfig = loadConfig();
-    assertFollowUpAiAllowed(currentConfig);
     await prepareClaudeSignin(currentConfig);
     const externalProvider = resolveExternalProvider(currentConfig);
     const job = createJob(db, projectId, ["simulation"]);

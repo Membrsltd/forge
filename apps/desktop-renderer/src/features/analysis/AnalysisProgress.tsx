@@ -4,7 +4,6 @@ import { SimulationVisual } from "./SimulationVisual";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { mediaUrl } from "../../web-helpers";
 import { Icon } from "../common/Icon";
-import { LicenseStatus, isLicenseRequiredError, stripLicensePrefix } from "../../lib/license";
 import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
@@ -73,7 +72,6 @@ type AnalysisProgressProps = {
   mode?: "analysis" | "simulation";
   /** Show a run that is already in progress instead of starting a new one. */
   attachJobId?: string;
-  license?: LicenseStatus | null;
   onBack: () => void;
   onComplete: () => void;
   onViewResult?: () => void;
@@ -131,7 +129,6 @@ export const AnalysisProgress = ({
   forceReparse = false,
   mode = "analysis",
   attachJobId,
-  license,
   onBack,
   onComplete,
   onViewResult,
@@ -1121,8 +1118,7 @@ export const AnalysisProgress = ({
   const latestForRunning = runningStage
     ? [...logEntries].reverse().find((entry) => entry.stage === runningStage.id && entry.message)
     : undefined;
-  const licenceBlocked = isLicenseRequiredError(error);
-  const failed = jobStatus === "failed" || (Boolean(error) && !licenceBlocked && jobStatus !== "cancelled" && jobStatus !== "completed" && jobStatus !== "running");
+  const failed = jobStatus === "failed" || (Boolean(error) && jobStatus !== "cancelled" && jobStatus !== "completed" && jobStatus !== "running");
   const cancelled = jobStatus === "cancelled";
   const done = jobStatus === "completed";
   const percent = Math.round((completedCount / activeStages.length) * 100);
@@ -1145,9 +1141,7 @@ export const AnalysisProgress = ({
           ? "Analysis stopped"
           : failed
             ? "The analysis could not finish"
-            : licenceBlocked
-              ? "Free analyses used up"
-              : "Analysing your idea";
+            : "Analysing your idea";
 
   return (
     <section className="progress run">
@@ -1174,29 +1168,6 @@ export const AnalysisProgress = ({
           )}
         </div>
       </header>
-
-      {licenceBlocked && (
-        <div className="run__outcome run__outcome--hold">
-          <Icon name="key" size={22} />
-          <div>
-            <strong>{stripLicensePrefix(error ?? "")}</strong>
-            <p>
-              {license
-                ? `You have used ${license.freeAnalysesUsed} of ${license.freeAnalysesLimit} free analyses. `
-                : ""}
-              Demo mode stays unlimited.
-            </p>
-            <div className="run__outcome-actions">
-              <button type="button" className="btn btn--primary" onClick={() => onOpenSettings?.("licence")}>
-                See licence options
-              </button>
-              <button type="button" className="btn btn--ghost" onClick={onBack}>
-                Back to idea
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {failed && (
         <div className="run__outcome run__outcome--bad" role="alert">
@@ -1294,7 +1265,7 @@ export const AnalysisProgress = ({
         </div>
       )}
 
-      {!licenceBlocked && (
+      {(
         <div className="run__body">
           <div className="run__stages card">
             <div className="run__summary" aria-live="polite">

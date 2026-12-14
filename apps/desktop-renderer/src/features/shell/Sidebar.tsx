@@ -2,7 +2,6 @@ import React from "react";
 import { Icon } from "../common/Icon";
 import type { Project, ProjectSummary } from "../../App";
 import type { ConnectionState } from "../../lib/connection";
-import { LicenseStatus, freeAnalysesLeft, tierLabel } from "../../lib/license";
 import type { SettingsSection } from "../settings/Settings";
 
 type SidebarProps = {
@@ -13,7 +12,6 @@ type SidebarProps = {
   activeProjectId: string | null;
   view: string;
   connection: ConnectionState;
-  license: LicenseStatus | null;
   onHome: () => void;
   onOpenProject: (project: Project) => void;
   onOpenSettings: (section?: SettingsSection) => void;
@@ -27,7 +25,6 @@ export const Sidebar = ({
   activeProjectId,
   view,
   connection,
-  license,
   onHome,
   onOpenProject,
   onOpenSettings,
@@ -102,19 +99,6 @@ export const Sidebar = ({
             <small>AI connection</small>
           </span>
         </button>
-        {license && (
-          <button type="button" className="sidebar__status" onClick={() => onOpenSettings("licence")}>
-            <Icon name="key" size={16} />
-            <span>
-              <strong>{license.tier === "free" ? "Free plan" : `${tierLabel(license.tier)} licence`}</strong>
-              <small>
-                {license.tier === "free"
-                  ? `${freeAnalysesLeft(license)} of ${license.freeAnalysesLimit} analyses left`
-                  : license.name ?? "Active"}
-              </small>
-            </span>
-          </button>
-        )}
         <button
           type="button"
           className={`sidebar__link ${view === "settings" ? "is-active" : ""}`}

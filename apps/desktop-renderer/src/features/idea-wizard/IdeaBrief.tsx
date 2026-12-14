@@ -7,13 +7,11 @@ import type { Project } from "../../App";
 import type { ConnectionState } from "../../lib/connection";
 import { DISCLAIMER_TEXT, acceptDisclaimerFor, hasAcknowledgedDisclaimer } from "../../lib/disclaimer";
 import { deriveSummary, deriveTitle } from "../../lib/ideaText";
-import { LicenseStatus, freeAnalysesLeft } from "../../lib/license";
 import type { SettingsSection } from "../settings/Settings";
 
 type IdeaBriefProps = {
   project: Project;
   connection: ConnectionState;
-  license: LicenseStatus | null;
   onBack: () => void;
   onRenamed: (project: Project) => void;
   onStart: (options: { forceReparse: boolean }) => void;
@@ -75,7 +73,6 @@ const CHECKS = [
 export const IdeaBrief = ({
   project,
   connection,
-  license,
   onBack,
   onRenamed,
   onStart,
@@ -162,7 +159,6 @@ export const IdeaBrief = ({
   const description = draft.description.trim();
   const needsMore = description.length < MIN_IDEA_LENGTH;
   const isDemo = connection.kind === "demo";
-  const blockedByLicence = Boolean(license && !license.canAnalyze && !isDemo);
   const filledOptional = OPTIONAL_FIELDS.filter(({ field }) => draft[field].trim()).length;
 
   const start = async () => {
@@ -336,15 +332,7 @@ export const IdeaBrief = ({
               : "Usually takes 3–8 minutes. You can leave this screen while it runs."}
           </p>
 
-          {blockedByLicence ? (
-            <div className="upgrade">
-              <strong>You have used your {license?.freeAnalysesLimit} free analyses</strong>
-              <p>Add a licence to keep analysing new ideas. Everything you have already made stays available.</p>
-              <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenSettings("licence")}>
-                See licence options
-              </button>
-            </div>
-          ) : connection.kind === "none" ? (
+          {connection.kind === "none" ? (
             <div className="upgrade">
               <strong>Connect an AI to run this</strong>
               <p>{connection.detail}</p>
@@ -415,9 +403,6 @@ export const IdeaBrief = ({
                 ) : (
                   <>
                     Using {connection.label.replace(" connected", "")}
-                    {license?.tier === "free" && license.canAnalyze && (
-                      <> · {freeAnalysesLeft(license)} free {freeAnalysesLeft(license) === 1 ? "analysis" : "analyses"} left</>
-                    )}
                   </>
                 )}
               </p>

@@ -45,7 +45,6 @@ enforce ASAR integrity, and remove extra `file://` privileges (see
 | `apps/web/` | Loopback-only browser adapter for development |
 | `tools/` | Optional external simulation engine and Trellis adapter |
 | `scripts/package.mjs` | Packaging wrapper around `electron-builder` |
-| `scripts/license.mjs` | Vendor-side licence key tooling |
 
 ## Analysis pipeline
 
@@ -136,25 +135,6 @@ updater that reads it.
   likewise redacted.
 - The `feasibility-media` protocol accepts only files contained by the media
   root.
-
-## Licensing
-
-- Licence keys have the form
-  `FAI1.<base64url payload>.<base64url Ed25519 signature>`.
-- The app verifies the signature offline against the public key embedded in
-  `apps/desktop-main/src/licensing/publicKey.ts`. No network call is made.
-- The payload carries the tier (`personal` or `pro`), licensee name and email,
-  issue date and the date updates are included until.
-- Without a licence, a fixed number of completed real analyses is allowed
-  (`FREE_ANALYSIS_LIMIT` in `licensing/constants.ts`). Demo-mode runs are not
-  counted.
-- The vendor private key is kept outside the repository at
-  `~/.config/feasibilityai-vendor/license-private.pem` and is used only by
-  `scripts/license.mjs`.
-
-Because the source is available, the licence check can be removed by anyone
-who rebuilds the app. That is accepted: the key is a purchase record, not
-copy protection.
 
 ## Browser adapter
 

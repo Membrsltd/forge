@@ -10,36 +10,10 @@ type CodexStatus = {
   message: string;
 };
 
-/**
- * Licence / free-tier status from the main process. The raw licence key is never
- * sent to the renderer. Import with: import type { LicenseStatus } from "<path>/global";
- */
-export type LicenseStatus = {
-  tier: "free" | "personal" | "pro";
-  /** True only when a verified paid licence is active. */
-  valid: boolean;
-  name: string | null;
-  email: string | null;
-  issuedAt: string | null;
-  /** Update entitlement date (informational); the licence itself never expires. */
-  updatesUntil: string | null;
-  /** Completed real (non-demo) AI analyses. */
-  freeAnalysesUsed: number;
-  freeAnalysesLimit: number;
-  /** Whether a real analysis may start now. Demo mode is always allowed. */
-  canAnalyze: boolean;
-  /** Store URL; empty string means hide the buy button. */
-  purchaseUrl: string;
-};
-
 declare global {
   interface Window {
     feasibility?: {
       ping: () => string;
-      getLicense: () => Promise<LicenseStatus>;
-      /** Rejects with a plain-English Error; a failure never removes an active licence. */
-      activateLicense: (key: string) => Promise<LicenseStatus>;
-      removeLicense: () => Promise<LicenseStatus>;
       checkForUpdate?: () => Promise<{
         status: "disabled" | "unconfigured" | "error" | "current" | "available";
         current: string;

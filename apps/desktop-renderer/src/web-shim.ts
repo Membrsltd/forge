@@ -179,10 +179,6 @@ const installed = (() => {
     saveParsedIdea: (projectId: string, parsed: unknown) =>
       invoke("parsed:save", projectId, parsed),
 
-    // Licence
-    getLicense: () => invoke("license:get"),
-    activateLicense: (key: string) => invoke("license:activate", key),
-    removeLicense: () => invoke("license:remove"),
     checkForUpdate: () => invoke("app:check-update"),
     testResearch: (query: string) => invoke("research:test", query),
     openResearchBrowser: () => invoke("research:open"),

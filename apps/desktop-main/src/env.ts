@@ -78,12 +78,6 @@ export type AppConfig = {
    * lab is skipped and classical docking (Vina, fully local) is used instead.
    */
   allowMsaServer?: boolean;
-  /**
-   * Activated licence key. Main-process only: it is stripped from everything sent
-   * to the renderer (which gets the parsed LicenseStatus instead) and can only be
-   * changed through the license:* IPC handlers, never through config:save.
-   */
-  licenseKey?: string;
 };
 
 const CONFIG_FILE = "config.json";
@@ -107,7 +101,6 @@ export const redactConfigSecrets = (config: AppConfig): AppConfig => {
     const value = redacted[field];
     if (typeof value === "string" && value) redacted[field] = SECRET_PLACEHOLDER;
   }
-  delete redacted.licenseKey;
   return redacted as AppConfig;
 };
 
@@ -118,12 +111,6 @@ export const mergeConfigSecrets = (incoming: AppConfig, current: AppConfig): App
     if (merged[field] === undefined || merged[field] === SECRET_PLACEHOLDER) {
       merged[field] = existing[field];
     }
-  }
-  // The renderer never sees or sets the licence key; always keep the stored one.
-  if (typeof existing.licenseKey === "string" && existing.licenseKey) {
-    merged.licenseKey = existing.licenseKey;
-  } else {
-    delete merged.licenseKey;
   }
   return merged as AppConfig;
 };

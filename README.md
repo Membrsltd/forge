@@ -217,18 +217,17 @@ need non-linear semiconductor device models (diodes, BJTs, MOSFETs).
 
 ---
 
-## Free and paid
+## What it costs
 
-| Tier | What you get | Price |
-| --- | --- | --- |
-| **Free** | 3 full analyses, every feature, every lab pack, every API. No credit card. | £0 |
-| **Personal** | Unlimited analyses, one computer, updates for 1 year then keep what you've got. | **£49 /year** or **£149 lifetime** |
-| **Pro** | Unlimited analyses, all lab packs, autonomous explorer, priority support, updates for 2 years. | **£199 lifetime** |
-| **Team** | Shared licence pool, invoice-friendly. | **£99 /seat /yr** |
-| **Enterprise** | Self-hosted, custom receptors, custom labs, dedicated support. | Contact sales |
+Nothing, and there is no limit on how much you can use it.
 
-Licences are **offline-verified** by Ed25519 against the public key baked
-into the app. Keys never phone home; your usage data never leaves your machine.
+Forge runs on your own machine and talks to **your** AI account — Claude
+sign-in, an OpenAI key, or a local model you host yourself. Nobody is paying
+per analysis on your behalf, so there is nothing to meter. Every feature, every
+lab pack and every API is available to everyone.
+
+Your ideas, your results and your usage never leave your computer except in the
+calls you configure yourself.
 
 ---
 
@@ -288,8 +287,7 @@ We welcome lab packs, receptors, API integrations, and UI improvements. See
 
 **FSL-1.1-MIT**. Source-available: use it, modify it, run it, learn from it,
 and after 2 years every version becomes MIT. The only restriction: don't resell
-it as a hosted service against the maintainers. See [LICENSE](LICENSE) and
-`docs/licensing-faq.md` for details.
+it as a hosted service against the maintainers. See [LICENSE](LICENSE) for details.
 
 The `skills/feasibility-rnd` folder is a standalone agent skill, **MIT-licensed
 from day one** — it works without Forge and is free for any use.

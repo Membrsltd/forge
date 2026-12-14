@@ -1,18 +1,15 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "../common/Icon";
 import type { ConnectionState } from "../../lib/connection";
-import { LicenseStatus, freeAnalysesLeft, licenseApi, tierLabel } from "../../lib/license";
 import { ThemePreference, getThemePreference, setThemePreference, subscribeTheme } from "../../lib/theme";
 
-export type SettingsSection = "ai" | "licence" | "privacy" | "appearance";
+export type SettingsSection = "ai" | "privacy" | "appearance";
 
 type SettingsProps = {
   section: SettingsSection;
   onSectionChange: (section: SettingsSection) => void;
   connection: ConnectionState;
-  license: LicenseStatus | null;
   onConnectionChanged: () => Promise<void>;
-  onLicenseChanged: () => Promise<void>;
   onTryDemo: () => Promise<void>;
   onGuidedSetup?: () => void;
 };
@@ -40,7 +37,6 @@ const api = () => window.feasibility as any;
 
 const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: "ai", label: "AI connection", icon: "cpu" },
-  { id: "licence", label: "Licence", icon: "key" },
   { id: "privacy", label: "Privacy & data", icon: "lock" },
   { id: "appearance", label: "Appearance", icon: "spark" },
 ];
@@ -438,9 +434,7 @@ export const Settings = ({
   section,
   onSectionChange,
   connection,
-  license,
   onConnectionChanged,
-  onLicenseChanged,
   onTryDemo,
   onGuidedSetup,
 }: SettingsProps) => {
@@ -491,10 +485,6 @@ export const Settings = ({
 
   const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference);
 
-  const [licenceKey, setLicenceKey] = useState("");
-  const [licenceBusy, setLicenceBusy] = useState(false);
-  const [licenceError, setLicenceError] = useState<string | null>(null);
-  const [licenceMessage, setLicenceMessage] = useState<string | null>(null);
 
   const selected: Provider | null = config.useMockAgents
     ? "demo"
@@ -663,45 +653,6 @@ export const Settings = ({
     );
   };
 
-  const activateLicence = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!licenceKey.trim()) {
-      setLicenceError("Paste your licence key first. It starts with “FAI1.”");
-      return;
-    }
-    setLicenceBusy(true);
-    setLicenceError(null);
-    setLicenceMessage(null);
-    try {
-      const status = await licenseApi().activateLicense?.(licenceKey);
-      await onLicenseChanged();
-      setLicenceKey("");
-      setLicenceMessage(
-        status ? `${tierLabel(status.tier)} licence activated. Thank you for supporting Forge.` : "Licence activated."
-      );
-    } catch (cause) {
-      setLicenceError(
-        cause instanceof Error && cause.message ? cause.message : "That key could not be activated. Check it and try again."
-      );
-    } finally {
-      setLicenceBusy(false);
-    }
-  };
-
-  const removeLicence = async () => {
-    setLicenceBusy(true);
-    setLicenceError(null);
-    try {
-      await licenseApi().removeLicense?.();
-      await onLicenseChanged();
-      setLicenceMessage("Licence removed from this computer. You can add it again at any time.");
-    } catch {
-      setLicenceError("The licence could not be removed. Try again.");
-    } finally {
-      setLicenceBusy(false);
-    }
-  };
-
   const toggleForm = (provider: Provider) => {
     setFormError(null);
     setKeyValue("");
@@ -721,7 +672,7 @@ export const Settings = ({
       <header className="page-head">
         <div>
           <h1>Settings</h1>
-          <p>Choose which AI does the analysis, manage your licence, see where your data goes, and pick a colour theme.</p>
+          <p>Choose which AI does the analysis, see where your data goes, and pick a colour theme.</p>
         </div>
       </header>
 
@@ -1422,148 +1373,6 @@ export const Settings = ({
             Patent search, image generation, 3D and simulation engines can be tuned per project under{" "}
             <strong>Show more detail → Advanced settings</strong>.
           </p>
-        </section>
-      )}
-
-      {section === "licence" && (
-        <section id="settings-panel-licence" role="tabpanel" aria-labelledby="settings-tab-licence" className="settings__panel">
-          {!license ? (
-            <p className="notice">Licence details are unavailable in this build.</p>
-          ) : license.tier === "free" ? (
-            <>
-              <div className="plan">
-                <div>
-                  <span className="badge">Free plan</span>
-                  <h2>
-                    {freeAnalysesLeft(license)} of {license.freeAnalysesLimit} free analyses left
-                  </h2>
-                  <p>
-                    Demo mode is always unlimited. Reports you have already made stay yours to view and export, whatever
-                    you decide.
-                  </p>
-                </div>
-                <div
-                  className="meter"
-                  role="img"
-                  aria-label={`${license.freeAnalysesUsed} of ${license.freeAnalysesLimit} free analyses used`}
-                >
-                  <span style={{ width: `${Math.min(100, (license.freeAnalysesUsed / Math.max(1, license.freeAnalysesLimit)) * 100)}%` }} />
-                </div>
-              </div>
-
-              <div className="pricing">
-                <article className="pricing__card">
-                  <h3>Personal</h3>
-                  <p className="pricing__price">
-                    £39 <small>one-time</small>
-                  </p>
-                  <ul>
-                    <li>Unlimited analyses</li>
-                    <li>For your own ideas and projects</li>
-                    <li>One year of updates included</li>
-                  </ul>
-                </article>
-                <article className="pricing__card pricing__card--featured">
-                  <h3>Pro</h3>
-                  <p className="pricing__price">
-                    £129 <small>one-time</small>
-                  </p>
-                  <ul>
-                    <li>Everything in Personal</li>
-                    <li>Use for clients and at work</li>
-                    <li>One year of updates included</li>
-                  </ul>
-                </article>
-              </div>
-              <p className="settings__foot">
-                No subscription: you pay your AI provider directly for what you use. The licence keeps working forever
-                on the versions released during your update year.
-              </p>
-              {license.purchaseUrl ? (
-                <a className="btn btn--primary" href={license.purchaseUrl} target="_blank" rel="noreferrer">
-                  Get a licence <Icon name="external" size={15} />
-                </a>
-              ) : (
-                <p className="notice">
-                  <Icon name="info" size={16} />
-                  Licences are not on sale yet. Until they are, keep using the free plan and demo mode.
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="plan plan--active">
-              <div>
-                <span className="badge badge--go">
-                  <Icon name="check" size={13} /> {tierLabel(license.tier)} licence active
-                </span>
-                <h2>Unlimited analyses</h2>
-                <dl className="facts">
-                  {license.name && (
-                    <>
-                      <dt>Licensed to</dt>
-                      <dd>{license.name}</dd>
-                    </>
-                  )}
-                  {license.email && (
-                    <>
-                      <dt>Email</dt>
-                      <dd>{license.email}</dd>
-                    </>
-                  )}
-                  {license.updatesUntil && (
-                    <>
-                      <dt>Updates included until</dt>
-                      <dd>{new Date(license.updatesUntil).toLocaleDateString([], { dateStyle: "long" })}</dd>
-                    </>
-                  )}
-                </dl>
-              </div>
-              <button type="button" className="btn btn--ghost" onClick={() => void removeLicence()} disabled={licenceBusy}>
-                Remove from this computer
-              </button>
-            </div>
-          )}
-
-          {license && (
-            <form className="card licence-form" onSubmit={activateLicence} noValidate>
-              <div className="field">
-                <label htmlFor="licence-key">{license.tier === "free" ? "Already have a licence key?" : "Replace licence key"}</label>
-                <p className="field__hint" id="licence-key-hint">
-                  Paste the whole key from your purchase email. It starts with “FAI1.” and is checked on this computer —
-                  no internet needed.
-                </p>
-                <textarea
-                  id="licence-key"
-                  rows={3}
-                  value={licenceKey}
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder="FAI1.…"
-                  aria-describedby={`licence-key-hint${licenceError ? " licence-key-error" : ""}`}
-                  aria-invalid={licenceError ? true : undefined}
-                  onChange={(event) => {
-                    setLicenceKey(event.target.value);
-                    setLicenceError(null);
-                  }}
-                />
-                {licenceError && (
-                  <p id="licence-key-error" className="field__error" role="alert">
-                    <Icon name="alert" size={14} />
-                    {licenceError}
-                  </p>
-                )}
-              </div>
-              <button type="submit" className="btn btn--secondary" disabled={licenceBusy}>
-                {licenceBusy ? "Checking…" : "Activate licence"}
-              </button>
-            </form>
-          )}
-          {licenceMessage && (
-            <p className="notice notice--good" role="status">
-              <Icon name="circleCheck" size={16} />
-              {licenceMessage}
-            </p>
-          )}
         </section>
       )}
 

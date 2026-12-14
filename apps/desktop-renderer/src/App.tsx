@@ -24,7 +24,6 @@ import { Icon } from "./features/common/Icon";
 import { createDemoProject } from "./features/projects/demoProject";
 import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
 import { ensureProjectDisclaimer, acceptDisclaimerFor } from "./lib/disclaimer";
-import { LicenseStatus, licenseApi } from "./lib/license";
 import { resolveVerdict, Verdict } from "./lib/verdict";
 
 export type Project = {
@@ -105,7 +104,6 @@ export const App = () => {
   const [skipAutoConceptByProject, setSkipAutoConceptByProject] = useState<Record<string, boolean>>({});
   const [reportTarget, setReportTarget] = useState<{ projectId: string; jobId?: string } | null>(null);
   const [connection, setConnection] = useState<ConnectionState>(CHECKING);
-  const [license, setLicense] = useState<LicenseStatus | null>(null);
   const [update, setUpdate] = useState<{ latest: string; url: string } | null>(null);
 
   // One quiet check a few seconds after launch; the backend honours the opt-out.
@@ -164,15 +162,6 @@ export const App = () => {
     }
   }, []);
 
-  const reloadLicense = useCallback(async () => {
-    try {
-      const status = await licenseApi().getLicense?.();
-      setLicense(status ?? null);
-    } catch {
-      setLicense(null);
-    }
-  }, []);
-
   // After a reload, find analyses that are still running so they are shown as running, not as drafts.
   const restoredRuns = useRef(false);
   useEffect(() => {
@@ -198,7 +187,6 @@ export const App = () => {
 
   const [setupFirstRun, setSetupFirstRun] = useState(false);
   useEffect(() => {
-    void reloadLicense();
     // First launch: nothing connected and no ideas yet, so offer the guided setup once.
     void Promise.all([reloadProjects(), loadConnection().catch(() => null)]).then(([, current]) => {
       if (current) setConnection(current);
@@ -213,7 +201,7 @@ export const App = () => {
         setView((view) => (view === "home" ? "setup" : view));
       }
     });
-  }, [reloadProjects, reloadLicense]);
+  }, [reloadProjects]);
 
   const closeSetup = () => {
     try {
@@ -244,13 +232,12 @@ export const App = () => {
         return next;
       });
       void reloadProjects();
-      void reloadLicense();
-      if (data.jobStatus === "completed" && document.hidden && "Notification" in window && Notification.permission === "granted") {
+        if (data.jobStatus === "completed" && document.hidden && "Notification" in window && Notification.permission === "granted") {
         const name = projectsRef.current.find((item) => item.id === projectId)?.name ?? "Your idea";
         new Notification("Analysis finished", { body: `${name} is ready to review.` });
       }
     });
-  }, [reloadProjects, reloadLicense]);
+  }, [reloadProjects]);
 
   const navigate = (update: () => void) => {
     setNavOpen(false);
@@ -421,7 +408,6 @@ export const App = () => {
         activeProjectId={view === "home" || view === "settings" || view === "setup" ? null : activeProject?.id ?? null}
         view={view}
         connection={connection}
-        license={license}
         onHome={goHome}
         onOpenProject={openProject}
         onOpenSettings={openSettings}
@@ -480,9 +466,7 @@ export const App = () => {
                 section={settingsSection}
                 onSectionChange={setSettingsSection}
                 connection={connection}
-                license={license}
                 onConnectionChanged={reloadConnection}
-                onLicenseChanged={reloadLicense}
                 onTryDemo={handleDemo}
                 onGuidedSetup={() => navigate(() => setView("setup"))}
               />
@@ -506,9 +490,7 @@ export const App = () => {
               section={settingsSection}
               onSectionChange={setSettingsSection}
               connection={connection}
-              license={license}
               onConnectionChanged={reloadConnection}
-              onLicenseChanged={reloadLicense}
               onTryDemo={handleDemo}
               onGuidedSetup={() => navigate(() => setView("setup"))}
             />
@@ -517,7 +499,6 @@ export const App = () => {
               key={activeProject.id}
               project={activeProject}
               connection={connection}
-              license={license}
               onBack={activeProject.lastRunAt ? () => navigate(() => setView("details")) : goHome}
               onRenamed={(project) => {
                 setActiveProject(project);
@@ -590,7 +571,6 @@ export const App = () => {
               forceReparse={analysisOptions.forceReparse}
               mode={analysisOptions.mode}
               attachJobId={attachJobId}
-              license={license}
               onBack={backToProject}
               onViewResult={() => {
                 void reloadProjects();
@@ -600,8 +580,7 @@ export const App = () => {
               onOpenSettings={openSettings}
               onComplete={() => {
                 void reloadProjects();
-                void reloadLicense();
-              }}
+                          }}
             />
           ) : view === "report" && reportTarget ? (
             <ReportViewer

@@ -2332,25 +2332,6 @@ export const listEvidenceSnapshots = (
   }));
 };
 
-/**
- * Records that a real (non-mock) analysis job completed. Idempotent per job id,
- * so a job can never be counted twice. Returns true when a new row was added.
- */
-export const recordRealAnalysisCompleted = (db: Database.Database, jobId: string): boolean => {
-  const result = db
-    .prepare("INSERT OR IGNORE INTO analysis_usage (job_id, completed_at) VALUES (?, ?)")
-    .run(jobId, new Date().toISOString());
-  return result.changes > 0;
-};
-
-/** Number of completed real (non-mock) analyses — the free-tier usage count. */
-export const countRealAnalysesCompleted = (db: Database.Database): number => {
-  const row = db.prepare("SELECT COUNT(*) AS count FROM analysis_usage").get() as
-    | { count: number }
-    | undefined;
-  return row?.count ?? 0;
-};
-
 export const getProjectSettings = (
   db: Database.Database,
   projectId: string
