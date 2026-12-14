@@ -6,8 +6,8 @@ Related: [MONETIZATION.md](MONETIZATION.md).
 ## A. Decide and replace placeholders
 
 The GitHub owner, repository name and contact addresses are **already set**:
-`github.com/Membrsltd/forge`, with `support@forge.membrs.ai` and
-`security@forge.membrs.ai`. The personal address is deliberately not published
+`github.com/Membrsltd/forge`, with `isla@membrs.ai` for support and
+security reports. The personal address is deliberately not published
 anywhere, so leave `package.json`'s `author` without an `email` field unless you
 want yours public. What remains below is yours to decide.
 

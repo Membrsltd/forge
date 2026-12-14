@@ -32,7 +32,7 @@ Please report privately. Do not open a public issue for a security problem.
 - Preferred: use **Security → Report a vulnerability** on the GitHub
   repository (`Membrsltd/forge`), which opens a private
   advisory.
-- Alternative: email `security@forge.membrs.ai` with the subject line
+- Alternative: email `isla@membrs.ai` with the subject line
   "Forge security".
 
 Please include:

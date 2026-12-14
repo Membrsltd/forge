@@ -134,7 +134,7 @@ node scripts/license.mjs issue --tier pro --name "Customer Name" \
   out, the key records no update end date.
 - The key (starting `FAI1.`) is printed to standard output. Check it with
   `node scripts/license.mjs verify <key>`.
-- Email it to the customer from `support@forge.membrs.ai` with these
+- Email it to the customer from `isla@membrs.ai` with these
   instructions: open Forge → **Settings → Licence** → paste the whole
   key including `FAI1.` → activate.
 - Keep a simple ledger (spreadsheet): order ID, date, tier, name, email,

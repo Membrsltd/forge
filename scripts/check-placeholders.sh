@@ -43,6 +43,10 @@ report() {
 
 report "Checkout and storefront links" 'YOUR_(PERSONAL|PRO)_CHECKOUT_URL|YOUR_POLAR_ORGANISATION|YOUR_KOFI_NAME|YOUR_BMC_NAME'
 report "Repository or account names"   'YOUR_GITHUB_USERNAME'
+# An address at example.com, or a note to self left in the text. The README
+# shipped "support@forge.example.com (replace before publishing)" on a public
+# repository because nothing here looked for it.
+report "Contact addresses and notes to self" '[A-Za-z0-9._-]+@[A-Za-z0-9.-]*example\.(com|org)|replace before publishing'
 # The legal documents were removed rather than shipped with unfilled fields, so
 # there is nothing to check here. If you add a privacy notice or terms, add a
 # report line for whatever placeholders they carry while drafting.

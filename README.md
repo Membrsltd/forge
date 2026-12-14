@@ -347,5 +347,6 @@ from day one** — it works without Forge and is free for any use.
 
 ## Support and contributing
 
-Open an issue on GitHub, or email support@forge.example.com (replace before
-publishing). For security issues see [SECURITY.md](SECURITY.md).
+Open an [issue on GitHub](https://github.com/Membrsltd/forge/issues), or email
+isla@membrs.ai. For security issues see [SECURITY.md](SECURITY.md).
+To contribute, start with [CONTRIBUTING.md](CONTRIBUTING.md).
