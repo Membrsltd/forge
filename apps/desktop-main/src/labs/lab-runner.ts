@@ -7,7 +7,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The packaged app runs as ESM so we use import.meta; under Jest (CommonJS) this
@@ -129,24 +129,75 @@ export const registerManagedPython = (pythonPath: string | null) => {
 };
 export const getManagedPython = () => managedPython;
 
-const guessPython = (configuredPath?: string): string => {
+/**
+ * Every place a Windows machine keeps a Python, newest layouts first.
+ *
+ * Needed because the previous list was POSIX only: /usr/bin/python3,
+ * /opt/homebrew and $HOME/miniconda3/bin/python3. On Windows HOME is usually
+ * unset, so that last one resolved to the literal string
+ * "undefined/miniconda3/bin/python3", and conda puts the interpreter at
+ * miniconda3\python.exe rather than under bin/. Every candidate missed, and the
+ * fallback was the bare name "python3", which on Windows is a Microsoft Store
+ * app-execution alias that opens the Store instead of running anything. So on
+ * the packaged .exe every lab failed, which is the whole scientific half of the
+ * app. gpu-runtime.ts in this same folder already handled Windows correctly;
+ * this path had simply never been given the same treatment.
+ */
+export const windowsPythonGuesses = (): string[] => {
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  const localAppData = process.env.LOCALAPPDATA || (home ? win32.join(home, "AppData", "Local") : "");
+  const guesses: string[] = [];
+  // Conda and mamba distributions, which are what an rdkit user most likely has.
+  for (const dir of ["miniconda3", "anaconda3", "miniforge3", "mambaforge"]) {
+    if (home) guesses.push(win32.join(home, dir, "python.exe"));
+  }
+  if (localAppData) {
+    for (const dir of ["miniconda3", "miniforge3"]) {
+      guesses.push(win32.join(localAppData, dir, "python.exe"));
+    }
+    // python.org installs land in a version-named folder, so the directory is
+    // read rather than guessed: Python314, Python313, Python312 and so on.
+    const programs = win32.join(localAppData, "Programs", "Python");
+    try {
+      const versions = readdirSync(programs)
+        .filter((name) => /^Python3\d+$/i.test(name))
+        .sort()
+        .reverse();
+      for (const version of versions) guesses.push(win32.join(programs, version, "python.exe"));
+    } catch {
+      // No python.org install, which is not an error.
+    }
+  }
+  for (const root of ["C:\\Python313", "C:\\Python312", "C:\\Python311", "C:\\ProgramData\\miniconda3"]) {
+    guesses.push(win32.join(root, "python.exe"));
+  }
+  return guesses;
+};
+
+export const guessPython = (configuredPath?: string): string => {
   if (configuredPath && existsSync(configuredPath)) return configuredPath;
   const envPath = process.env.FEASIBILITYAI_PYTHON;
   if (envPath && existsSync(envPath)) return envPath;
+  const onWindows = process.platform === "win32";
   // Common locations where a user who installed rdkit via pip or conda will
   // have their Python. We try these in turn and use whichever one answers.
-  const guesses = [
-    `${process.env.HOME}/miniconda3/bin/python3`,
-    `${process.env.HOME}/anaconda3/bin/python3`,
-    "/opt/homebrew/bin/python3",
-    "/usr/local/bin/python3",
-    "/usr/bin/python3",
-    "python3",
-  ];
+  const guesses = onWindows
+    ? windowsPythonGuesses()
+    : [
+        process.env.HOME ? join(process.env.HOME, "miniconda3", "bin", "python3") : "",
+        process.env.HOME ? join(process.env.HOME, "anaconda3", "bin", "python3") : "",
+        process.env.HOME ? join(process.env.HOME, "miniforge3", "bin", "python3") : "",
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+      ].filter(Boolean);
   for (const guess of guesses) {
-    if (guess === "python3" || existsSync(guess)) return guess;
+    if (existsSync(guess)) return guess;
   }
-  return "python3";
+  // Last resort, from PATH. Never "python3" on Windows: that name is the Store
+  // alias, and spawning it opens the Microsoft Store rather than failing, which
+  // is worse than a plain "not found".
+  return onWindows ? "python" : "python3";
 };
 
 /** Where the bundled runner and receptors live, in dev and in packaged app. */
@@ -213,6 +264,32 @@ const runPython = async (
     child.on("error", (error) => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
+      /**
+       * "spawn python3 ENOENT" means nothing to someone who downloaded an
+       * installer and has never installed Python. It is also the single most
+       * likely failure on a fresh machine, because Python is not bundled, so
+       * it gets a plain answer that names the cause and the fix.
+       */
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT") {
+        const install =
+          process.platform === "win32"
+            ? "Install Miniconda (or Python from python.org), then reopen Forge."
+            : process.platform === "darwin"
+              ? "Install it with: brew install python  — or install Miniconda, then reopen Forge."
+              : "Install it with your package manager, for example: sudo apt install python3";
+        reject(
+          new Error(
+            `The science tools need Python and Forge could not find it at "${python}". ${install} ` +
+              "If Python is already installed somewhere unusual, set its full path in Settings."
+          )
+        );
+        return;
+      }
+      if (code === "EACCES") {
+        reject(new Error(`Forge found Python at "${python}" but is not allowed to run it. Check the file's permissions.`));
+        return;
+      }
       reject(error);
     });
     child.on("close", (code) => {

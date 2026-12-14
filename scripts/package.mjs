@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,24 @@ const executable = (name) =>
   path.join(root, "node_modules", ".bin", `${name}${process.platform === "win32" ? ".cmd" : ""}`);
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
+/**
+ * The exact Electron version to rebuild native modules against.
+ *
+ * package.json holds a semver range, "^41.10.7", and electron-rebuild wants a
+ * single version: given the range it dies with `Invalid Version: ^41.10.7`
+ * before building anything. The installed package records the exact version,
+ * which is also the one the app will actually ship with, so it is the right
+ * answer rather than merely a parseable one. The range is only a fallback, with
+ * its leading ^ or ~ removed, for the case where node_modules is incomplete.
+ */
+const electronVersion = () => {
+  try {
+    return createRequire(import.meta.url)("electron/package.json").version;
+  } catch {
+    return String(manifest.devDependencies.electron).replace(/^[\^~>=<\s]+/, "");
+  }
+};
+
 const run = (command, args) => {
   // Windows can only start .cmd shims through a shell.
   const result = spawnSync(command, args, {
@@ -38,7 +57,7 @@ try {
   if (exitCode === 0) {
     exitCode = run(executable("electron-rebuild"), [
       "--version",
-      manifest.devDependencies.electron,
+      electronVersion(),
       "--module-dir",
       root,
       "--only",

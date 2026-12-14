@@ -48,10 +48,13 @@ jobs:
           - name: macos-arm64
             os: macos-latest
           # Intel Macs: the native SQLite module is built for the runner's own
-          # architecture, so an x64 DMG needs an Intel runner. Uncomment if
-          # GitHub still offers one when you read this.
-          # - name: macos-x64
-          #   os: macos-15-intel
+          # architecture, so an x64 DMG needs a genuinely Intel runner rather
+          # than a cross-compile. GitHub documents macos-15-intel with support
+          # stated to run to August 2027. fail-fast is false above, so if the
+          # label is ever withdrawn this leg fails alone and every other
+          # platform still publishes.
+          - name: macos-x64
+            os: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -145,7 +148,11 @@ jobs:
         shell: bash
         run: |
           npm run build
-          electron_version="$(node -p "require('./package.json').devDependencies.electron")"
+          # The installed package, not the "^41.10.7" range in devDependencies:
+          # electron-rebuild rejects a range with `Invalid Version` and builds
+          # nothing. scripts/package.mjs resolves it the same way for the other
+          # platforms.
+          electron_version="$(node -p "require('./node_modules/electron/package.json').version")"
           npx --no-install electron-rebuild --version "$electron_version" --module-dir . --only better-sqlite3 --force --sequential
           npx --no-install electron-builder --config electron-builder.yml --publish never
 
@@ -159,6 +166,8 @@ jobs:
             release/*.exe
             release/*.dmg
             release/*.AppImage
+            release/*.deb
+            release/*.zip
 
   draft-release:
     name: Create draft release

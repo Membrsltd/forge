@@ -86,11 +86,46 @@ circuit solve voltages, real Monte-Carlo market medians, real safety factors.
 Get the latest installer from
 **[GitHub Releases](https://github.com/rbhavsar101/forge/releases/latest)**.
 
+Each platform gets two formats, because they fail in different places. Take
+whichever suits the machine you are on.
+
 | Platform | File | Notes |
 | --- | --- | --- |
-| Windows 10/11 (x64) | `Forge-<version>-setup.exe` | Early builds show SmartScreen "unknown publisher" until reputation builds. Click **More info → Run anyway**. |
+| Windows 10/11 (x64) | `Forge-<version>-setup.exe` | The normal installer. Early builds show SmartScreen "unknown publisher" until reputation builds. Click **More info → Run anyway**. |
+| Windows 10/11 (x64) | `Forge-<version>-x64.zip` | No installer and no administrator rights needed. Unzip and run `forge.exe`. Use this on a locked-down work machine, or to get past a SmartScreen block. |
 | macOS (Apple silicon) | `Forge-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
-| Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. |
+| macOS (Intel) | `Forge-<version>-x64.dmg` | Same, for pre-2020 Macs. Built on a genuine Intel runner, not cross-compiled. |
+| macOS (either) | `Forge-<version>-<arch>.zip` | For anyone who prefers a zip to a disk image. |
+| Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. Works on any distribution. |
+| Linux (x64) | `Forge-<version>.deb` | For Debian and Ubuntu: `sudo apt install ./Forge-*.deb`. |
+
+Verify any download against `SHA256SUMS.txt`, which is attached to every release:
+`sha256sum -c SHA256SUMS.txt --ignore-missing`.
+
+### If macOS refuses to open it
+
+Until the builds are signed with an Apple Developer ID, macOS quarantines them
+and says Forge "is damaged and can't be opened". It is not damaged — that is
+what Gatekeeper says about any app without a signature it recognises. Either:
+
+- **Right-click the app → Open**, then confirm, or
+- clear the quarantine flag: `xattr -dr com.apple.quarantine /Applications/Forge.app`
+
+Releases are ad-hoc signed so they run on Apple silicon at all. Proper signing
+and notarisation switch on automatically once the certificate secrets are set;
+nothing else about the build changes.
+
+### The science tools need Python
+
+The labs — cheminformatics, docking, the symbolic maths — run through Python,
+and Python is **not** bundled with the installers. Forge looks for a usable
+interpreter in the usual places (Miniconda, Anaconda, Miniforge, Homebrew,
+python.org, your system Python) and uses the first that answers. If it finds
+none, it says so plainly and points at the fix rather than failing with a
+`spawn ENOENT`. You can also set the exact path in **Settings**.
+
+Everything else — the idea parsing, scoring, research and reports — works
+without Python.
 
 ### GPU acceleration — nothing to install  *(experimental)*
 

@@ -28,15 +28,29 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
   onlyLoadAppFromAsar: true
   grantFileProtocolExtraPrivileges: false
-win:
-  target: nsis
-  icon: build/icon.ico
+nsis:
   artifactName: Forge-${version}-setup.${ext}
+win:
+  # Two formats because they fail in different places. The installer is what
+  # most people want; the portable zip needs no installer and no administrator
+  # rights, which is the only option on a locked-down work machine and also the
+  # way past a SmartScreen block on an unsigned build.
+  target:
+    - nsis
+    - zip
+  icon: build/icon.ico
+  # Applies to every Windows target, so the zip becomes Forge-<v>-x64.zip.
+  # The installer keeps its established "-setup" name via the nsis block below,
+  # because a platform-wide template would otherwise have named the zip
+  # "Forge-<v>-setup.zip", which it is not.
+  artifactName: Forge-${version}-${arch}.${ext}
 mac:
   icon: build/icon.png
   # Built for the host architecture only: scripts/package.mjs rebuilds the
   # native better-sqlite3 module for the machine it runs on.
-  target: dmg
+  target:
+    - dmg
+    - zip
   category: public.app-category.productivity
   hardenedRuntime: true
   gatekeeperAssess: false
@@ -45,7 +59,17 @@ mac:
   # (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
   # APPLE_TEAM_ID). See docs/LAUNCH-CHECKLIST.md section F.
 linux:
-  target: AppImage
+  # AppImage runs anywhere without installing; deb is what Debian and Ubuntu
+  # users expect and integrates with the system package manager.
+  target:
+    - AppImage
+    - deb
+  # .deb embeds a maintainer address in the package metadata, where every
+  # downloader can read it, so this is deliberately the GitHub noreply form:
+  # it exposes only the handle that is already in the repository URL, never a
+  # personal address. AppImage needs no maintainer, which is why only deb
+  # requires this.
+  maintainer: Forge <rbhavsar101@users.noreply.github.com>
   icon: build/icon.png
   category: Office
   artifactName: Forge-${version}.${ext}
