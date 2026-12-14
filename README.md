@@ -103,6 +103,15 @@ nothing has ever been measured on them.
 Get the latest installer from
 **[GitHub Releases](https://github.com/Membrsltd/forge/releases/latest)**.
 
+On a Mac you can install with Homebrew instead:
+
+```sh
+brew install --cask membrsltd/forge/forge
+```
+
+A `winget` package for Windows has been submitted and is waiting for Microsoft's
+review; until it is accepted, use the installer below.
+
 Each platform gets two formats, because they fail in different places. Take
 whichever suits the machine you are on.
 
