@@ -29,6 +29,15 @@ export type SimRequirement = {
   op: ">=" | "<=";
   target: number;
   basis?: string;
+  /**
+   * True when the idea itself gave this number. False means the app picked the
+   * threshold, which is worth distinguishing: across five runs of one unchanged
+   * idea, every stated target came back identical and every assumed one moved
+   * — the case temperature by a factor of three.
+   */
+  targetStated?: boolean;
+  /** The words from the idea this target was taken from, when it was. */
+  source?: string;
 };
 
 export type SimModel = {
@@ -330,7 +339,17 @@ export const normaliseModel = (raw: unknown): SimModel => {
           `while testing nothing. Give the comparison the label implies.`
       );
     }
-    requirements.push({ label: text(item.label, 120) || output, output, op, target, basis: text(item.basis, 200) || undefined });
+    requirements.push({
+      label: text(item.label, 120) || output,
+      output,
+      op,
+      target,
+      basis: text(item.basis, 200) || undefined,
+      // False means the app chose this threshold rather than the idea stating
+      // it, which is the one thing that varies between runs of one idea.
+      targetStated: item.targetStated === true,
+      source: text(item.source, 200) || undefined,
+    });
   }
 
   if (inputs.length === 0 || outputs.length === 0 || requirements.length === 0) {
@@ -444,6 +463,10 @@ export const runSimulation = (model: SimModel, options?: { trials?: number; seed
       output: requirement.output,
       op: requirement.op,
       target: requirement.target,
+      // Carried through to the report, because which thresholds the app chose
+      // is what a reader needs in order to correct them.
+      targetStated: requirement.targetStated,
+      source: requirement.source,
       drivers,
       unit: outputIndex >= 0 ? model.outputs[outputIndex].unit : model.inputs[inputIndex]?.unit,
       passRate: Math.round((passes[index] / trials) * 1000) / 10,

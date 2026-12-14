@@ -329,6 +329,10 @@ export type NumericalTests = {
     label: string;
     op: ">=" | "<=";
     target: number;
+    /** True when the idea gave this number; false when the app assumed it. */
+    targetStated?: boolean;
+    /** The words from the idea the target was taken from. */
+    source?: string;
     unit?: string;
     passRate: number;
     p5: number;

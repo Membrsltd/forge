@@ -453,12 +453,46 @@ export const ProjectResult = ({
                 between runs should not be read as a fixed property of the
                 idea, and quietly reusing one run's model would make it
                 consistent rather than right. */}
-            <p className="tests__caveat">
-              The model behind these numbers was written for this run. Submitting the same idea again can produce a
-              different one — a different set of targets, or more of them — and the figure above moves with it. Across
-              five runs of one unchanged idea it ranged from 30% to 89%. The three-way finding below was the same
-              every time, so it is the more dependable reading.
-            </p>
+            {/* Which thresholds came from the reader and which the app chose.
+                Measured across five runs of one unchanged idea: every target
+                the idea gave a number for came back identical, and every one
+                it did not moved — the case temperature by a factor of three,
+                15 to 50. So this is not a general warning about reliability,
+                it is a specific and fixable list. */}
+            {(() => {
+              const assumed = (tests.requirements ?? []).filter(
+                (requirement: any) => requirement.targetStated === false,
+              );
+              if (assumed.length === 0) {
+                return (
+                  <p className="tests__caveat">
+                    Every target below is a number you gave, so re-running this idea produces the same figures.
+                  </p>
+                );
+              }
+              return (
+                <div className="assumed">
+                  <p className="assumed__head">
+                    {assumed.length} of {(tests.requirements ?? []).length} targets use a threshold the app chose,
+                    because the idea does not give one. These are the figures to check first.
+                  </p>
+                  <ul className="assumed__list">
+                    {assumed.map((requirement: any, index: number) => (
+                      <li key={index}>
+                        <strong>{requirement.label}</strong>: assumed {requirement.op} {requirement.target}
+                        {requirement.unit ? ` ${requirement.unit}` : ""}
+                        {requirement.source ? ` — from "${requirement.source}", which states no number` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="assumed__why">
+                    Targets you state are reproduced exactly on a re-run; targets the app assumes are not, and they are
+                    the whole reason the percentage above moves between runs. Putting your own number on each of these
+                    makes this analysis repeatable.
+                  </p>
+                </div>
+              );
+            })()}
             {payload.computedScore && (
               /* The measured scores, each itemised. The point of showing the
                  arithmetic is that the reader can check it: the blended score

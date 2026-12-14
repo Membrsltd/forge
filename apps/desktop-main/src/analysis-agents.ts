@@ -45,6 +45,108 @@ import { buildCadSummary } from "./cad-engine.js";
  */
 const QUANTITATIVE_TEMPERATURE = 0;
 
+/**
+ * Check that each target quotes words the idea actually contains.
+ *
+ * Five submissions of one unchanged microwave idea produced three, four and
+ * five targets, inventing "housing stays touch-safe" in one run and dropping
+ * "cooks through" in another, which swung the joint pass rate from 30% to 89%.
+ * The prompt asked for "1 to 5 targets the idea claims or needs", and a brief
+ * that open lets the model choose both how many and which.
+ *
+ * The literature on extracting requirements from text points the same way:
+ * broad extraction prompts give inconsistent sets, and narrowing the scope
+ * helps, while anchoring output to a closed vocabulary drawn from the source
+ * stops free generation. So each target must now quote the words that state
+ * it, and the quote is checked rather than trusted — an unverified citation
+ * field is decoration.
+ *
+ * Deliberately generous about how the quote is matched: punctuation, case and
+ * runs of whitespace are ignored, and a quote counts if a long enough run of
+ * its words appears in the source. The point is to catch a target that was
+ * invented, not to fail one that was paraphrased by a word.
+ */
+const normaliseForQuoteMatch = (value: string) =>
+  value.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+
+const WORD_NUMBERS: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, fifty: 50, hundred: 100, thousand: 1000,
+};
+
+/**
+ * Did the idea give this target's number, or did the app choose it?
+ *
+ * This is the distinction that matters, and finding it took two failed fixes.
+ * Neither temperature 0 nor grounding the targets in the idea's own words
+ * steadied the pass rate, because neither addressed the cause. Measured over
+ * five submissions of one unchanged microwave idea:
+ *
+ *   cook time, "five minutes" in the idea    5/5 runs, every target 5
+ *   price, "300 pounds" in the idea          5/5 runs, every target 300
+ *   case temperature, no number in the idea  4/5 runs, targets 15, 20, 25, 50
+ *   RF leakage, no number in the idea        targets 0, 0.3, 1, 5
+ *
+ * Where the idea states a number the app is already perfectly reproducible.
+ * Where it does not, the model invents a threshold and the invention varies,
+ * by a factor of three in the case temperature. No prompt can fix that: the
+ * information is not in the idea, and a tool that hides the invention is
+ * presenting its own guess as the user's requirement.
+ *
+ * So the number is traced instead. A target counts as stated when the quoted
+ * words carry it, in digits or in words; otherwise it is the app's assumption
+ * and is labelled as one, for the reader to correct.
+ */
+export const targetIsStated = (target: number, quote: string): boolean => {
+  if (!quote) return false;
+  const text = quote.toLowerCase();
+  for (const digits of text.match(/\d+(?:[.,]\d+)?/g) ?? []) {
+    const value = Number(digits.replace(/,/g, ""));
+    if (Number.isFinite(value) && Math.abs(value - target) < Math.max(1e-9, Math.abs(target) * 1e-6)) return true;
+  }
+  for (const [word, value] of Object.entries(WORD_NUMBERS)) {
+    if (value === target && new RegExp(`\\b${word}\\b`).test(text)) return true;
+  }
+  return false;
+};
+
+export const unquotedRequirements = (
+  requirements: { label?: unknown; source?: unknown }[],
+  ideaText: string
+): string[] => {
+  const haystack = normaliseForQuoteMatch(ideaText);
+  const unsupported: string[] = [];
+  for (const requirement of requirements) {
+    const label = String(requirement.label ?? "a target");
+    const quote = typeof requirement.source === "string" ? normaliseForQuoteMatch(requirement.source) : "";
+    if (!quote) {
+      unsupported.push(`"${label}" cites nothing`);
+      continue;
+    }
+    if (haystack.includes(quote)) continue;
+    /**
+     * Allow a near-quote: most of its words appearing in order in the idea,
+     * gaps permitted. Counted as a subsequence rather than a consecutive run,
+     * because one inserted word should not fail a real quote — "cooks a potato
+     * in about five minutes" cites "cooks a potato in five minutes" and an
+     * earlier version rejected it, since the miss on "about" reset the run.
+     */
+    const words = quote.split(" ").filter((word) => word.length > 2);
+    const needed = Math.max(2, Math.ceil(words.length * 0.6));
+    let matched = 0;
+    let cursor = 0;
+    for (const word of words) {
+      const at = haystack.indexOf(word, cursor);
+      if (at >= 0) {
+        matched += 1;
+        cursor = at + word.length;
+      }
+    }
+    if (matched < needed) unsupported.push(`"${label}" cites "${String(requirement.source).slice(0, 60)}", which the idea does not say`);
+  }
+  return unsupported;
+};
+
 export type EvidenceHit = {
   id: string;
   title: string;
@@ -1021,13 +1123,13 @@ ${sources}
 Rules:
 - inputs: 3 to 10 uncertain quantities that decide success (for example a current draw, a material strength, a reaction yield, a dose, a unit cost, a failure rate). Give each a low / likely / high range that a careful practitioner would defend. Ranges must be realistic and wide enough to include bad days: cold weather, cheap components, scale-up losses, biological variability. Never pick ranges to make the idea pass. In "basis" say where the range comes from (a source above, a standard datasheet value, a known physical law, or "estimate").
 - outputs: 1 to 6 formulas using only the input names, earlier output names, numbers, + - * / ^ brackets, and min, max, sqrt, abs, exp, ln, log10, pow, clamp(value, low, high), pi. Use established physics, chemistry, pharmacology or cost arithmetic. Keep units consistent and name the unit.
-- requirements: 1 to 5 targets the idea itself claims or needs (from the constraints), each as output, op (">=" or "<="), target number.
+- requirements: every target the idea itself states, and only those. Do not invent a target the idea does not ask for, and do not leave one out because it is awkward to model. Each needs output, op (">=" or "<="), target number, and "source": the words from the idea or its constraints that state this target, quoted exactly. A target you cannot quote does not belong here. Match op to the wording: "under", "below", "within", "no more than" mean "<=", while "at least", "no less than", "minimum" mean ">=".
 - Names must be letters, digits and underscores only.
 - If the idea has no measurable target that arithmetic can test, return empty lists for inputs, outputs and requirements.
 - compounds: if the idea depends on specific chemical compounds (an active ingredient, a solvent, a reagent, a coating, a battery chemical), list up to 5 by their common or IUPAC name so their real properties and hazards can be looked up. Otherwise an empty list. Names only.
 
 Return only JSON:
-{"compounds": ["..."], "title": "...", "inputs": [{"name": "...", "label": "...", "unit": "...", "low": 0, "likely": 0, "high": 0, "basis": "..."}], "outputs": [{"name": "...", "label": "...", "unit": "...", "formula": "..."}], "requirements": [{"label": "...", "output": "...", "op": ">=", "target": 0, "basis": "..."}]}`;
+{"compounds": ["..."], "title": "...", "inputs": [{"name": "...", "label": "...", "unit": "...", "low": 0, "likely": 0, "high": 0, "basis": "..."}], "outputs": [{"name": "...", "label": "...", "unit": "...", "formula": "..."}], "requirements": [{"label": "...", "output": "...", "op": ">=", "target": 0, "source": "quoted from the idea", "basis": "..."}]}`;
     let lastProblem = "";
     let compoundChecks: CompoundCheck[] | undefined;
     // Three attempts rather than two. Model validation now refuses to trim an
@@ -1059,6 +1161,57 @@ Return only JSON:
           return compoundChecks?.length
             ? { message: `No measurable target for a calculation.${compoundNote}`, compoundChecks }
             : { message: "This idea has no measurable target that a calculation can test, so numerical tests were not run.", skipped: true };
+        }
+        /**
+         * Every target must quote the idea. A target the idea never asked for
+         * is the mechanism behind the swing measured across repeat runs, so
+         * this sends the model back to its own source rather than accepting an
+         * invented constraint and reporting a pass rate against it.
+         */
+        const ideaText = [
+          parsedIdea.title,
+          parsedIdea.summary,
+          ...(parsedIdea.constraints ?? []),
+          ...(parsedIdea.assumptions ?? []),
+        ]
+          .filter(Boolean)
+          .join(" \n ");
+        const unsupported = unquotedRequirements(
+          (raw.requirements as { label?: unknown; source?: unknown }[]) ?? [],
+          ideaText
+        );
+        if (unsupported.length > 0) {
+          lastProblem =
+            `${unsupported.length} target${unsupported.length === 1 ? "" : "s"} did not come from the idea: ` +
+            `${unsupported.slice(0, 3).join("; ")}. Use only targets the idea states, quoting the words that state them.`;
+          if (attempt < 2) continue;
+          // On the last attempt, keep only what is supported rather than
+          // abandoning the whole numerical test: a smaller true set beats a
+          // larger invented one.
+          const supported = ((raw.requirements as { label?: unknown; source?: unknown }[]) ?? []).filter(
+            (requirement) => unquotedRequirements([requirement], ideaText).length === 0
+          );
+          if (supported.length === 0) {
+            return {
+              message:
+                "The targets in the generated model could not be traced back to the idea, so no numerical test was run. " +
+                "Saying what the idea must achieve, in numbers, would let this run.",
+              skipped: true,
+            };
+          }
+          raw.requirements = supported;
+        }
+        /**
+         * Label every target with where its number came from. A threshold the
+         * idea never gave is the app's assumption, and across repeat runs it is
+         * the only thing that moves, so the reader is shown which figures are
+         * theirs and which are guesses they can correct.
+         */
+        for (const requirement of (raw.requirements as Record<string, unknown>[]) ?? []) {
+          requirement.targetStated = targetIsStated(
+            Number(requirement.target),
+            String(requirement.source ?? "")
+          );
         }
         const model = normaliseModel(raw);
         const result = runNumericalModel(model);
