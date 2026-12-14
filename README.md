@@ -109,10 +109,10 @@ whichever suits the machine you are on.
 | Platform | File | Notes |
 | --- | --- | --- |
 | Windows 10/11 (x64) | `Forge-<version>-setup.exe` | The normal installer. Early builds show SmartScreen "unknown publisher" until reputation builds. Click **More info → Run anyway**. |
-| Windows 10/11 (x64) | `Forge-<version>-x64.zip` | No installer and no administrator rights needed. Unzip and run `forge.exe`. Use this on a locked-down work machine, or to get past a SmartScreen block. |
-| macOS (Apple silicon) | `Forge-<version>-arm64.dmg` | Open the DMG and drag the app to Applications. |
-| macOS (Intel) | `Forge-<version>-x64.dmg` | Same, for pre-2020 Macs. Built on a genuine Intel runner, not cross-compiled. |
-| macOS (either) | `Forge-<version>-<arch>.zip` | For anyone who prefers a zip to a disk image. |
+| Windows 10/11 (x64) | `Forge-<version>-win-x64.zip` | No installer and no administrator rights needed. Unzip and run `forge.exe`. Use this on a locked-down work machine, or to get past a SmartScreen block. |
+| macOS (Apple silicon) | `Forge-<version>-mac-arm64.dmg` | Open the DMG and drag the app to Applications. |
+| macOS (Intel) | `Forge-<version>-mac-x64.dmg` | Same, for pre-2020 Macs. Built on a genuine Intel runner, not cross-compiled. |
+| macOS (either) | `Forge-<version>-mac-<arch>.zip` | For anyone who prefers a zip to a disk image. |
 | Linux (x64) | `Forge-<version>.AppImage` | `chmod +x Forge-*.AppImage`, then run it. Works on any distribution. |
 | Linux (x64) | `Forge-<version>.deb` | For Debian and Ubuntu: `sudo apt install ./Forge-*.deb`. |
 

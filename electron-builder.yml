@@ -39,11 +39,15 @@ win:
     - nsis
     - zip
   icon: build/icon.ico
-  # Applies to every Windows target, so the zip becomes Forge-<v>-x64.zip.
+  # Applies to every Windows target, so the zip becomes Forge-<v>-win-x64.zip.
   # The installer keeps its established "-setup" name via the nsis block below,
   # because a platform-wide template would otherwise have named the zip
   # "Forge-<v>-setup.zip", which it is not.
-  artifactName: Forge-${version}-${arch}.${ext}
+  #
+  # The platform is in the name on purpose. Windows and Intel macOS both build
+  # an x64 zip, and when both were called Forge-<v>-x64.zip the release held
+  # one file under that name: whichever was uploaded second replaced the other.
+  artifactName: Forge-${version}-win-${arch}.${ext}
 mac:
   icon: build/icon.png
   # Built for the host architecture only: scripts/package.mjs rebuilds the
@@ -54,7 +58,7 @@ mac:
   category: public.app-category.productivity
   hardenedRuntime: true
   gatekeeperAssess: false
-  artifactName: Forge-${version}-${arch}.${ext}
+  artifactName: Forge-${version}-mac-${arch}.${ext}
   # Signing and notarisation are driven by environment variables
   # (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
   # APPLE_TEAM_ID). See docs/LAUNCH-CHECKLIST.md section F.
