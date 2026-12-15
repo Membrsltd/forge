@@ -190,8 +190,18 @@ describe("a chain that stalls", () => {
       candidate, inputs: NO_CHAIN_HELPS, baseline, labs: labs(), materialAlternatives: alternatives,
     });
     // "No chain survived" is only honest if a reader can see what was attempted.
-    expect(path.stalledAttempts!.map((a) => a.lever)).toEqual(["deeper-section", "wider-section", "shorter-span"]);
-    expect(path.stalledAttempts!.every((a) => a.verdict === "rejected")).toBe(true);
+    // All four engineering levers appear: the three geometric ones are rejected
+    // against real numbers, and stronger-material cannot run against this
+    // offline table, which lists only ABS at 44 MPa and so offers nothing
+    // stronger than the steel the beam already specifies.
+    expect(path.stalledAttempts!.map((a) => a.lever)).toEqual([
+      "deeper-section",
+      "wider-section",
+      "shorter-span",
+      "stronger-material",
+    ]);
+    expect(path.stalledAttempts!.slice(0, 3).every((a) => a.verdict === "rejected")).toBe(true);
+    expect(path.stalledAttempts![3].verdict).toBe("not-run");
   });
 
   it("does not dress the last state up as a solution", async () => {
