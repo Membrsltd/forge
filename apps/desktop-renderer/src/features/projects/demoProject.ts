@@ -96,6 +96,10 @@ export const demoVariationReport: ForgeVariationReport = {
       label: "lifetime value over acquisition cost",
       underConditions: ["acquisition cost doubled"],
     },
+    {
+      label: "payback period",
+      underConditions: ["acquisition cost doubled"],
+    },
   ],
 };
 
@@ -106,6 +110,10 @@ export const demoRedesignReport: ForgeRedesignReport = {
   originalBreaks: [
     {
       label: "lifetime value over acquisition cost",
+      underConditions: ["acquisition cost doubled"],
+    },
+    {
+      label: "payback period",
       underConditions: ["acquisition cost doubled"],
     },
   ],
@@ -124,7 +132,10 @@ export const demoRedesignReport: ForgeRedesignReport = {
           "The inventor sets subscription pricing directly; a £10/mo step stays below competing cold-chain telemetry subscriptions (£60–£90/mo).",
       },
       verdict: "repaired",
-      fixed: ["lifetime value over acquisition cost (under acquisition cost doubled)"],
+      fixed: [
+        "lifetime value over acquisition cost (under acquisition cost doubled)",
+        "payback period (under acquisition cost doubled)",
+      ],
       remaining: [],
       newlyBroken: [],
       costNote:
@@ -143,7 +154,10 @@ export const demoRedesignReport: ForgeRedesignReport = {
       },
       verdict: "unrepaired",
       fixed: [],
-      remaining: ["lifetime value over acquisition cost (under acquisition cost doubled)"],
+      remaining: [
+        "lifetime value over acquisition cost (under acquisition cost doubled)",
+        "payback period (under acquisition cost doubled)",
+      ],
       newlyBroken: [],
       costNote:
         "Requires renegotiating cellular and cloud rates; LTV reaches £1,912.50, leaving LTV/CAC at 2.66x and payback at 18.8 months when CAC doubles (still risky by the lab's 3x / 18-month standard).",

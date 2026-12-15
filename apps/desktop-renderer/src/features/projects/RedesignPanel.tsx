@@ -172,36 +172,44 @@ export const RedesignPanel = ({ redesign }: { redesign: ForgeRedesignReport }) =
                   <strong>Basis:</strong> {attempt.change.basis}
                 </p>
 
-                {attempt.fixed.length > 0 ? (
-                  <p className="redesign__detail">
-                    <span className="badge badge--go">fixed</span> {attempt.fixed.join("; ")}.
+                {attempt.verdict === "not-run" ? (
+                  <p className="redesign__detail redesign__muted">
+                    {attempt.note ?? "The lab did not return a measurement for this design change."}
                   </p>
                 ) : (
-                  <p className="redesign__detail redesign__muted">Fixed: none.</p>
-                )}
+                  <>
+                    {attempt.fixed.length > 0 ? (
+                      <p className="redesign__detail">
+                        <span className="badge badge--go">fixed</span> {attempt.fixed.join("; ")}.
+                      </p>
+                    ) : (
+                      <p className="redesign__detail redesign__muted">Fixed: none.</p>
+                    )}
 
-                {attempt.remaining.length > 0 ? (
-                  <p className="redesign__detail">
-                    <span className="badge badge--nogo badge--overlap-high">remains</span> {attempt.remaining.join("; ")}.
-                  </p>
-                ) : (
-                  <p className="redesign__detail redesign__muted">Remaining breaks: none.</p>
-                )}
+                    {attempt.remaining.length > 0 ? (
+                      <p className="redesign__detail">
+                        <span className="badge badge--nogo badge--overlap-high">remains</span> {attempt.remaining.join("; ")}.
+                      </p>
+                    ) : (
+                      <p className="redesign__detail redesign__muted">Remaining breaks: none.</p>
+                    )}
 
-                {attempt.newlyBroken.length > 0 ? (
-                  <p className="redesign__detail">
-                    <span className="badge badge--nogo badge--overlap-high">newly broke</span>{" "}
-                    {attempt.newlyBroken.join("; ")}.
-                  </p>
-                ) : (
-                  <p className="redesign__detail redesign__muted">Newly broke: none.</p>
+                    {attempt.newlyBroken.length > 0 ? (
+                      <p className="redesign__detail">
+                        <span className="badge badge--nogo badge--overlap-high">newly broke</span>{" "}
+                        {attempt.newlyBroken.join("; ")}.
+                      </p>
+                    ) : (
+                      <p className="redesign__detail redesign__muted">Newly broke: none.</p>
+                    )}
+                  </>
                 )}
 
                 <p className="redesign__cost">
                   <strong>Cost / trade-off:</strong> {costNote}
                 </p>
 
-                {attempt.note && (
+                {attempt.verdict !== "not-run" && attempt.note && (
                   <p className="redesign__cost">{attempt.note}</p>
                 )}
               </li>
