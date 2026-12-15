@@ -189,6 +189,7 @@ export const demoRedesignReport: ForgeRedesignReport = {
     breaksBefore: 2,
     breaksAfter: 1,
     fixed: ["payback period"],
+    regressed: [],
   },
 };
 

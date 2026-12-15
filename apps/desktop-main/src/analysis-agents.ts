@@ -658,6 +658,10 @@ export const exploreCandidates = async (
                         breaksBefore: redesign.kept.breaksBefore,
                         breaksAfter: redesign.kept.breaksAfter,
                         fixed: redesign.kept.fixed,
+                        // Dropping this left the stored record unable to show
+                        // that the kept change broke nothing that had held,
+                        // which is the whole basis for keeping it.
+                        regressed: redesign.kept.regressed,
                       },
                     }
                   : {}),

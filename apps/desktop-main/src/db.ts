@@ -755,6 +755,8 @@ export type LabResults = {
         breaksBefore: number;
         breaksAfter: number;
         fixed: string[];
+        /** What the change broke that had held. Empty is the point of keeping it. */
+        regressed: string[];
       };
       noLever?: { domain: string; why: string };
       error?: string;

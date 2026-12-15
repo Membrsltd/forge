@@ -1275,6 +1275,8 @@ declare global {
     breaksBefore: number;
     breaksAfter: number;
     fixed: string[];
+    /** What the change broke that had held. Empty is the point of keeping it. */
+    regressed: string[];
   }
 
   interface ForgeRedesignNoLever {

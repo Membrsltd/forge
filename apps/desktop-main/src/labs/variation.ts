@@ -685,9 +685,21 @@ export const runVariations = async (args: {
       const requirements = (args.inputs.circuitRequirements ?? args.inputs.requirements) as
         | { outputVoltsMin?: number; outputVoltsMax?: number; resistorPowerRatingW?: number }
         | undefined;
-      const outputMin = num(requirements?.outputVoltsMin);
-      const outputMax = num(requirements?.outputVoltsMax);
-      const powerRating = num(requirements?.resistorPowerRatingW);
+      /*
+       * A proposal states its requirement in the explorer's own schema, so the
+       * window is read from target_voltage and output_tolerance_pct when no
+       * explicit block was supplied. A target with no tolerance is still not a
+       * line -- "about 5 V" does not say how far off is too far -- so a missing
+       * tolerance leaves the figure with no standard rather than a guessed one.
+       */
+      const target = num(args.inputs.target_voltage ?? args.inputs.targetVoltage);
+      const tolerancePct = num(args.inputs.output_tolerance_pct ?? args.inputs.outputTolerancePct);
+      const band = target !== undefined && tolerancePct !== undefined ? Math.abs(target * (tolerancePct / 100)) : undefined;
+      const outputMin = num(requirements?.outputVoltsMin) ?? (band !== undefined ? target! - band : undefined);
+      const outputMax = num(requirements?.outputVoltsMax) ?? (band !== undefined ? target! + band : undefined);
+      const powerRating =
+        num(requirements?.resistorPowerRatingW) ??
+        num(args.inputs.resistor_power_rating_W ?? args.inputs.resistorPowerRatingW);
       const baseReply = await labs.runCircuit(netlist, options);
       const nodeOf = (reply: { nodeVoltages: Record<string, number> }) => {
         const names = Object.keys(reply.nodeVoltages).filter((name) => name !== "0" && name.toLowerCase() !== "gnd");
