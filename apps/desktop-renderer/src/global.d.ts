@@ -1,3 +1,7 @@
+// Renderer IPC contract declarations. Paired explorer variation/redesign shapes
+// are verified against main-process types by:
+// apps/desktop-main/src/__tests__/renderer-contract.test.ts
+
 export {};
 
 type CodexStatus = {
