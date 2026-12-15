@@ -234,6 +234,63 @@ describe("a circuit candidate through the analysis path", () => {
     expect(outcome.labResults.explorer?.redesignPath).toBeUndefined();
   });
 
+  it("takes an explicit circuitRequirements block through to a line and a lever", async () => {
+    /*
+     * The other tests here state the requirement in the explorer's loose
+     * proposal fields. A proposal may instead carry the block the engine reads
+     * directly, and that route has to reach the stored record too -- both the
+     * pass/fail line and the redesign result, in one pass through
+     * exploreCandidates.
+     */
+    const outcome = freshOutcome();
+    const withBlock = {
+      title: PROPOSAL.title,
+      rationale: PROPOSAL.rationale,
+      netlist: NETLIST,
+      vout_node: "OUT",
+      circuitRequirements: { outputVoltsMin: 9.5, outputVoltsMax: 12.5, resistorPowerRatingW: 0.13 },
+    };
+
+    await exploreCandidates(outcome, {
+      parsedIdea: idea,
+      client: {
+        chat: async (messages: any) => {
+          const prompt = String(messages[messages.length - 1]?.content ?? "");
+          if (prompt.includes("Two approaches scored highest")) return JSON.stringify({ candidates: [] });
+          if (prompt.includes("ordered route")) return JSON.stringify({ steps: [] });
+          if (prompt.includes("REFINED variants")) return JSON.stringify({ candidates: [] });
+          return JSON.stringify({ candidates: [withBlock] });
+        },
+      },
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: variationLabs(),
+    } as Parameters<typeof exploreCandidates>[1]);
+
+    // A pass/fail line, quoting the block's own numbers.
+    const high = outcome.labResults.explorer?.variation?.outcomes.find(
+      (entry) => entry.condition.key === "supply-high"
+    );
+    expect(high?.deltas.find((delta) => delta.key === "outputVolts")?.standard).toBe(
+      "the design requires OUT between 9.5 V and 12.5 V"
+    );
+    expect(high?.deltas.find((delta) => delta.key === "worstResistorPowerW")?.standard).toBe(
+      "the design rates its resistors at 0.13 W"
+    );
+    expect(high?.verdict).toBe("breaks");
+
+    // And a redesign lever result, on the same stored record.
+    expect(outcome.labResults.explorer?.redesign?.kept).toMatchObject({
+      lever: "raise-shunt-resistor",
+      variable: "netlist.shunt",
+      from: 1000,
+      to: 1200,
+      breaksBefore: 1,
+      breaksAfter: 0,
+      regressed: [],
+    });
+  });
+
   it("strips the raw re-measurements from what is stored", async () => {
     const outcome = await explore();
 
