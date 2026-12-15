@@ -321,6 +321,8 @@ export const JobExportPdf = ({ jobId, job, variation, redesign, redesignPath }: 
     }
   };
 
+  const variedConditionsSummary = formatVariedConditionsPdfSection(variation);
+
   return (
     <button
       type="button"
