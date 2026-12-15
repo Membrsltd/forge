@@ -893,22 +893,45 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
    */
   const explorer = labResults.explorer;
   if (explorer && explorer.candidates?.length) {
-    const ranked = [...explorer.candidates].sort((a, b) => b.score - a.score);
+    // Equal scores are separated by how completely each candidate was tested,
+    // matching the explorer's own ranking: on a tie, the one that stood up to
+    // more checks is the better answer to put in front of a reader.
+    const ranked = [...explorer.candidates].sort(
+      (a, b) => b.score - a.score || (b.tested?.completeness ?? 0) - (a.tested?.completeness ?? 0)
+    );
     const best = ranked[0];
     const tied = ranked.filter((c) => c.score === best.score).length;
+    // A tie on score is only uninformative if the evidence behind the tied
+    // candidates is equally thin. Where one of them stood up to more checks,
+    // the ranking does separate them and saying otherwise throws that away.
+    const coverageAlsoTied = ranked
+      .filter((c) => c.score === best.score)
+      .every((c) => (c.tested?.completeness ?? 0) === (best.tested?.completeness ?? 0));
     lines.push(
       `- Autonomous exploration invented and tested ${explorer.attempted} candidate approaches over ${explorer.rounds} round(s).`
     );
     lines.push(
-      tied > 1 && tied === ranked.length
-        ? `  All ${tied} scored ${best.score}/100, so the tools did not separate them: treat the ranking as uninformative.`
+      tied > 1 && tied === ranked.length && coverageAlsoTied
+        ? `  All ${tied} scored ${best.score}/100 on equally complete testing, so the tools did not separate them: treat the ranking as uninformative.`
         : `  Best: "${best.title}" at ${best.score}/100${best.novel ? " (a newly designed structure, predicted only)" : ""}.`
     );
     for (const candidate of ranked.slice(0, 5)) {
       const marks = [`${candidate.score}/100`];
+      // How much evidence the score rests on, next to the score itself. A 55
+      // from one measurement and a 55 from five are not the same claim, and a
+      // reader cannot tell them apart from the number alone.
+      if (candidate.tested) {
+        const total = candidate.tested.measured.length + candidate.tested.missing.length;
+        marks.push(total ? `tested on ${candidate.tested.measured.length}/${total} checks` : "nothing testable proposed");
+      }
       if (candidate.novel) marks.push("newly designed, never synthesised");
       if (candidate.smiles) marks.push(candidate.smiles.slice(0, 60));
       lines.push(`  · ${candidate.title} [${marks.join(" · ")}] — ${candidate.outcomes.slice(0, 3).join("; ") || "no measurements returned"}`);
+    }
+    if (best.tested?.missing.length) {
+      lines.push(
+        `  The leading candidate was not tested on: ${best.tested.missing.join("; ")}. Weigh its score against how much was actually measured, and say so if the evidence behind it is thin.`
+      );
     }
     lines.push(
       `  These are candidate mechanisms this tool generated, each measured by the real tools above. When the person described a goal rather than a design, judge the BEST candidate here on its measurements — that is the answer to what they asked. Do not mark the idea down for failing to name a mechanism the person asked this tool to invent. Do say plainly that a newly designed structure is a computational prediction that nobody has made or tested.`

@@ -700,6 +700,13 @@ export type LabResults = {
         failures?: string[];
         novel?: boolean;
         smiles?: string;
+        tested?: {
+          measured: string[];
+          missing: string[];
+          notApplicable: string[];
+          completeness: number;
+          depth: "thorough" | "partial" | "thin";
+        };
       }[];
     }[];
     candidates: {
@@ -716,6 +723,19 @@ export type LabResults = {
       /** The structure was invented here, so its numbers are predictions. */
       novel?: boolean;
       smiles?: string;
+      /**
+       * How completely the candidate was tested: which checks that apply to a
+       * candidate of its kind produced a number, which did not, and which
+       * could not apply at all. Separate from `score`, which says how good the
+       * numbers were rather than how many there are.
+       */
+      tested?: {
+        measured: string[];
+        missing: string[];
+        notApplicable: string[];
+        completeness: number;
+        depth: "thorough" | "partial" | "thin";
+      };
     }[];
   };
 };

@@ -8,6 +8,7 @@
 // — rather than relying on a single AI narrative.
 
 import type { ParsedIdeaInput, LabResults } from "../db.js";
+import { measureCoverage, type CandidateCoverage } from "./candidate-coverage.js";
 import { fetchChemblBioactivity, fetchClinicalTrials } from "./biomed.js";
 import { fetchOpenFda, fetchSecEdgar } from "./external-data.js";
 import {
@@ -126,6 +127,12 @@ export type ExplorerCandidate = {
   novel?: boolean;
   /** The structure itself, so a reader can check or synthesise what was proposed. */
   smiles?: string;
+  /**
+   * How completely this candidate was tested, which is a different question
+   * from how well it scored. Two candidates on the same score are not making
+   * the same claim if one rests on a single measurement and the other on five.
+   */
+  tested: CandidateCoverage;
 };
 
 export type ExplorerReport = {
@@ -748,6 +755,18 @@ const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unkno
   }
 };
 
+/**
+ * Rank by score, and break a tie on how completely each was tested.
+ *
+ * Ties are common and were previously settled by whichever order the model
+ * happened to return: a round of twelve chemistry proposals once came back
+ * twelve-way tied. Where two candidates scored the same, the one that stood up
+ * to more checks is the better answer to give a reader, and it is the one the
+ * next round should refine.
+ */
+const byScoreThenCoverage = (a: ExplorerCandidate, b: ExplorerCandidate): number =>
+  b.score - a.score || b.tested.completeness - a.tested.completeness || b.tested.measured.length - a.tested.measured.length;
+
 const dedupeByTitle = (candidates: ExplorerCandidate[]): ExplorerCandidate[] => {
   const seen = new Set<string>();
   return candidates.filter((candidate) => {
@@ -894,6 +913,10 @@ You may propose molecules that do not exist yet, and you should when an existing
           failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
         }
         const score = scoreForDomain(args.domain, real, outcomes);
+        // Counted after the labs have run and before the candidate is built,
+        // so the record carries both halves of the answer: how good the
+        // numbers were, and how many of them there are.
+        const tested = measureCoverage({ domain: args.domain, realNumbers: real, novel: isInvented(proposal) });
         const candidate: ExplorerCandidate = {
           id: `${args.idPrefix}${idOf(round, i)}`,
           round: round + 1,
@@ -907,6 +930,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           outcomes,
           realNumbers: real,
           failures: failures.length ? failures : undefined,
+          tested,
         };
         roundCandidates.push(candidate);
         allCandidates.push(candidate);
@@ -914,14 +938,14 @@ You may propose molecules that do not exist yet, and you should when an existing
         if (inputs.signal?.aborted) break;
       }
 
-      const sorted = dedupeByTitle([...roundCandidates]).sort((a, b) => b.score - a.score);
+      const sorted = dedupeByTitle([...roundCandidates]).sort(byScoreThenCoverage);
       seeds = sorted.slice(0, keepTopPerRound);
       if (inputs.signal?.aborted) break;
       if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
     }
 
     return {
-      candidates: dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score),
+      candidates: dedupeByTitle([...allCandidates]).sort(byScoreThenCoverage),
       attempted: allCandidates.length,
       roundsRun: seeds.length ? seeds[0].round : 0,
     };

@@ -505,6 +505,7 @@ export const exploreCandidates = async (
               // prediction rather than letting it read as a known substance.
               novel: candidate.novel,
               smiles: candidate.smiles,
+              tested: candidate.tested,
             })),
             ...(explorer.secondary?.length
               ? {
@@ -525,6 +526,7 @@ export const exploreCandidates = async (
                       failures: candidate.failures,
                       novel: candidate.novel,
                       smiles: candidate.smiles,
+                      tested: candidate.tested,
                     })),
                   })),
                 }
