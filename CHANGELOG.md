@@ -12,11 +12,19 @@ years after its release date (see [LICENSE](LICENSE)).
 ### Added
 
 - **Varied conditions: which of the winning candidate's numbers survive, and
-  which break.** Every figure Forge measures used to come from one operating
-  point -- the load the proposal named, the nominal supply, the acquisition
-  cost someone assumed. Forge now re-runs the winning candidate through the
-  same real tools at other operating points and reports what holds and what
-  does not.
+  which break.** Every figure Forge measures comes from one operating point --
+  the load the proposal named, the nominal supply, the acquisition cost
+  someone assumed. There is now an engine that re-runs the winning candidate
+  through the same real tools at other operating points and reports what holds
+  and what does not.
+
+  **Not yet part of an analysis run.** The engine is built, tested and has been
+  run against a real stored candidate, but nothing calls it during a normal
+  analysis and its findings do not appear in the app or the report. Wiring it
+  in needs each candidate's own proposal to be kept alongside its results,
+  because the tools take inputs and the record currently stores only outputs.
+  It is listed here as what it is -- working machinery, not a feature anyone
+  can use yet.
 
   On the first real candidate it was tried on -- a UK direct-to-consumer
   subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn
