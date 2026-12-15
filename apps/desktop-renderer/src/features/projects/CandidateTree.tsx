@@ -19,6 +19,10 @@
 // and a candidate's score sits next to how completely it was tested, so a high
 // number on thin evidence cannot read as a high number on thorough evidence.
 
+import { SurvivalPanel } from "./SurvivalPanel.js";
+
+export { SurvivalPanel };
+
 /** How complete the testing was, as a word and a colour. */
 const coverageBadge = (tested: ForgeCandidateCoverage | undefined) => {
   if (!tested) return null;
@@ -222,7 +226,12 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
     ...(children.get(candidate.id) ?? []).flatMap((child) => render(child, depth + 1)),
   ];
 
-  return <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>;
+  return (
+    <>
+      <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>
+      {explorer.variation && <SurvivalPanel variation={explorer.variation} />}
+    </>
+  );
 };
 
 /**
@@ -234,12 +243,25 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
  * returned, so a step showing no grounding genuinely has none, rather than
  * having had its citation quietly dropped.
  */
-export const BuildRouteView = ({ route }: { route: ForgeBuildRoute }) => {
+export const BuildRouteView = ({
+  route,
+  explorer,
+  variation,
+}: {
+  route: ForgeBuildRoute;
+  explorer?: ForgeExplorerReport;
+  variation?: ForgeVariationReport;
+}) => {
+  const variationReport = variation ?? explorer?.variation;
+
   if (route.error) {
     return (
-      <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
-        No build route was produced for this run. {route.error}
-      </p>
+      <>
+        <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
+          No build route was produced for this run. {route.error}
+        </p>
+        {variationReport && <SurvivalPanel variation={variationReport} />}
+      </>
     );
   }
 
@@ -292,6 +314,8 @@ export const BuildRouteView = ({ route }: { route: ForgeBuildRoute }) => {
           {route.unmeasured.join("; ")}. Treat each as work still to do, not as a detail.
         </p>
       )}
+
+      {variationReport && <SurvivalPanel variation={variationReport} />}
     </>
   );
 };

@@ -1200,6 +1200,50 @@ declare global {
     error?: string;
   }
 
+  interface ForgeVariationCondition {
+    key: string;
+    label: string;
+    kind: "load" | "tolerance" | "temperature" | "material" | "supply" | "repeat";
+    basis: string;
+  }
+
+  interface ForgeVariationDelta {
+    key: string;
+    label: string;
+    baseline: number;
+    varied: number;
+    changePct: number;
+    /** Whether this figure broke by the lab's own standard; null means the tool draws no pass/fail line (not a pass). */
+    broke: boolean | null;
+    standard: string;
+  }
+
+  interface ForgeVariationOutcome {
+    condition: ForgeVariationCondition;
+    measured: Record<string, number | string>;
+    deltas: ForgeVariationDelta[];
+    verdict: "holds" | "degrades" | "breaks" | "not-run";
+    note?: string;
+  }
+
+  interface ForgeVariationNotModelled {
+    key: string;
+    label: string;
+    why: string;
+  }
+
+  interface ForgeVariationReport {
+    candidateId: string;
+    candidateTitle: string;
+    domain?: string;
+    baseline: Record<string, number | string>;
+    outcomes: ForgeVariationOutcome[];
+    notModelled: ForgeVariationNotModelled[];
+    survived: string[];
+    broke: { label: string; underConditions: string[] }[];
+    error?: string;
+  }
+
   interface ForgeExplorerReport {
     rounds: number;
     attempted: number;
@@ -1207,6 +1251,7 @@ declare global {
     topCandidateId?: string;
     candidates: ForgeExplorerCandidate[];
     buildRoute?: ForgeBuildRoute;
+    variation?: ForgeVariationReport;
     secondary?: {
       domain: string;
       attempted: number;
