@@ -698,6 +698,9 @@ export type LabResults = {
         outcomes: string[];
         realNumbers: Record<string, unknown>;
         failures?: string[];
+        origin?: "proposed" | "refined" | "crossover";
+        parentIds?: string[];
+        inherited?: string[];
         novel?: boolean;
         smiles?: string;
         tested?: {
@@ -720,6 +723,12 @@ export type LabResults = {
       outcomes: string[];
       realNumbers: Record<string, unknown>;
       failures?: string[];
+      /** How it came about: proposed, refined from one parent, or combined from two. */
+      origin?: "proposed" | "refined" | "crossover";
+      /** For a crossover, the two candidates it was combined from. */
+      parentIds?: string[];
+      /** For a crossover, what it took from each parent, in the same order. */
+      inherited?: string[];
       /** The structure was invented here, so its numbers are predictions. */
       novel?: boolean;
       smiles?: string;

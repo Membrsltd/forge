@@ -133,6 +133,19 @@ export type ExplorerCandidate = {
    * the same claim if one rests on a single measurement and the other on five.
    */
   tested: CandidateCoverage;
+  /**
+   * How this candidate came about: proposed fresh in a round, refined from one
+   * earlier candidate, or combined from two.
+   */
+  origin: "proposed" | "refined" | "crossover";
+  /**
+   * For a crossover, the two candidates it was combined from. `parentId` holds
+   * the single parent of a refinement; a crossover has no single parent, so it
+   * records both here and leaves that field empty.
+   */
+  parentIds?: string[];
+  /** For a crossover, what it took from each parent, in the same order. */
+  inherited?: string[];
 };
 
 export type ExplorerReport = {
@@ -808,6 +821,12 @@ export type ExplorerInputs = {
   secondaryDomains?: NonNullable<LabResults["domain"]>[];
   /** Rounds to spend on each secondary domain. One by default, three at most. */
   secondaryRounds?: number;
+  /**
+   * How many combined candidates to ask for once the rounds are done, built
+   * from the two highest-ranked. None by default: it costs a further model
+   * call and a further set of lab runs, so the caller decides. Four at most.
+   */
+  crossoverCount?: number;
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
@@ -917,10 +936,12 @@ You may propose molecules that do not exist yet, and you should when an existing
         // so the record carries both halves of the answer: how good the
         // numbers were, and how many of them there are.
         const tested = measureCoverage({ domain: args.domain, realNumbers: real, novel: isInvented(proposal) });
+        const parentId = seeds.find((seed) => proposal.parent_title === seed.title)?.id;
         const candidate: ExplorerCandidate = {
           id: `${args.idPrefix}${idOf(round, i)}`,
           round: round + 1,
-          parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
+          parentId,
+          origin: round === 0 ? "proposed" : "refined",
           title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
           rationale: trimToWord(String(proposal.rationale ?? ""), 240),
           novel: isInvented(proposal),
@@ -952,7 +973,112 @@ You may propose molecules that do not exist yet, and you should when an existing
   };
 
   const primary = await exploreDomain({ domain: inputs.domain, schema, rounds, idPrefix: "", logSuffix: "" });
-  const sortedAll = primary.candidates;
+
+  /**
+   * Combine the two leading candidates into something neither of them is.
+   *
+   * Refinement changes one thing about one candidate, so a round of it
+   * explores a neighbourhood. It cannot reach an approach whose good
+   * properties are split across two different candidates — the compound with
+   * the better binding and the one with the better drug-likeness, the layout
+   * with the margin and the one with the reach. Those stay apart however many
+   * rounds run, because every round starts again from a single parent.
+   *
+   * So the parents are given to the model together, with what each was
+   * measured at, and it is asked for an approach that takes a named feature
+   * from each. The result is then measured by the same tools as everything
+   * else: a crossover earns its score, it is not credited with its parents'.
+   *
+   * Every crossover is marked novel whatever the model says about it. Two
+   * established compounds do not combine into a third established compound,
+   * and two shipped business models do not combine into a shipped one. The
+   * thing has not been made, so the report presents it as a computational
+   * prediction and no record is looked up under any name it was given.
+   */
+  const crossoverCount = Math.max(0, Math.min(Math.trunc(inputs.crossoverCount ?? 0), 4));
+  const crossed: ExplorerCandidate[] = [];
+  if (crossoverCount > 0 && primary.candidates.length >= 2 && !inputs.signal?.aborted) {
+    const [first, second] = primary.candidates;
+    log(`Crossover: combining "${first.title.slice(0, 40)}" and "${second.title.slice(0, 40)}".`);
+    const describeParent = (parent: ExplorerCandidate, label: string) =>
+      [
+        `${label}: "${parent.title}" scored ${parent.score}/100.`,
+        `  Why it was proposed: ${parent.rationale || "not stated"}.`,
+        `  What was measured: ${parent.outcomes.join("; ") || "nothing"}.`,
+        parent.smiles ? `  Structure: ${parent.smiles}` : "",
+        parent.tested.missing.length ? `  Not tested on: ${parent.tested.missing.join("; ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
+
+    let proposals: any[] = [];
+    try {
+      const reply = await inputs.client.chat(
+        [
+          { role: "system", content: "You combine two tested approaches into a new one as JSON. Never use placeholders; always fill in real values." },
+          { role: "user", content: prompt },
+        ],
+        { signal: inputs.signal, maxTokens: 9000 }
+      );
+      const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
+    } catch (error) {
+      log(`Crossover proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
+    }
+
+    for (let i = 0; i < proposals.length; i += 1) {
+      if (inputs.signal?.aborted) break;
+      const proposal = proposals[i];
+      const outcomes: string[] = [];
+      let real: Record<string, unknown> = {};
+      let failures: string[] = [];
+      try {
+        // Measured as a novel structure, so no database lookup can hand it a
+        // parent's bioactivities or adverse-event reports.
+        const run = await runLabsForCandidate(
+          { data: proposal, domain: inputs.domain, targets, novel: true },
+          { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs }
+        );
+        real = run.real;
+        failures = run.failures;
+      } catch (error) {
+        failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+      }
+      const score = scoreForDomain(inputs.domain, real, outcomes);
+      const candidate: ExplorerCandidate = {
+        id: `x${i + 1}`,
+        // Not a round of its own: it happens once, after the rounds, so it
+        // carries the last round's number and says what it is through `origin`.
+        round: primary.roundsRun,
+        origin: "crossover",
+        parentIds: [first.id, second.id],
+        inherited: [
+          trimToWord(String(proposal.from_a ?? "unstated"), 120),
+          trimToWord(String(proposal.from_b ?? "unstated"), 120),
+        ],
+        title: trimToWord(String(proposal.title ?? `Combination ${i + 1}`), 120),
+        rationale: trimToWord(String(proposal.rationale ?? ""), 240),
+        novel: true,
+        smiles: String(proposal.smiles ?? "").trim() || undefined,
+        domain: inputs.domain,
+        score,
+        outcomes,
+        realNumbers: real,
+        failures: failures.length ? failures : undefined,
+        tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
+      };
+      crossed.push(candidate);
+      log(`Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+    }
+  }
+
+  // Merged into the primary ranking, unlike the secondary domains: a crossover
+  // is in the same domain as its parents and scored by the same rubric, so the
+  // comparison this makes is one the numbers support.
+  const sortedAll = crossed.length
+    ? dedupeByTitle([...primary.candidates, ...crossed]).sort(byScoreThenCoverage)
+    : primary.candidates;
   const top = sortedAll[0];
 
   // Deep-learning verification of the winners only.
@@ -1008,12 +1134,12 @@ You may propose molecules that do not exist yet, and you should when an existing
     : "";
 
   const message = top
-    ? `Autonomous exploration tried ${primary.attempted} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}${secondaryNote}`
+    ? `Autonomous exploration tried ${primary.attempted + crossed.length} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}${secondaryNote}`
     : `Autonomous exploration did not produce any candidates.${secondaryNote}`;
   return {
     message,
     rounds: primary.roundsRun,
-    attempted: primary.attempted,
+    attempted: primary.attempted + crossed.length,
     candidates: sortedAll,
     topCandidate: top,
     ...(secondary.length ? { secondary } : {}),

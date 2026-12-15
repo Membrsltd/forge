@@ -924,9 +924,23 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
         const total = candidate.tested.measured.length + candidate.tested.missing.length;
         marks.push(total ? `tested on ${candidate.tested.measured.length}/${total} checks` : "nothing testable proposed");
       }
+      if (candidate.origin === "crossover") {
+        const parents = (candidate.parentIds ?? [])
+          .map((id) => explorer.candidates.find((other) => other.id === id)?.title)
+          .filter(Boolean);
+        marks.push(parents.length === 2 ? `combined from "${parents[0]}" and "${parents[1]}"` : "combined from two earlier candidates");
+      }
       if (candidate.novel) marks.push("newly designed, never synthesised");
       if (candidate.smiles) marks.push(candidate.smiles.slice(0, 60));
       lines.push(`  · ${candidate.title} [${marks.join(" · ")}] — ${candidate.outcomes.slice(0, 3).join("; ") || "no measurements returned"}`);
+    }
+    const crossovers = ranked.filter((candidate) => candidate.origin === "crossover");
+    if (crossovers.length) {
+      lines.push(
+        `  ${crossovers.length} of these ${crossovers.length === 1 ? "is a combination" : "are combinations"} of the two best-scoring approaches, taking a named feature from each: ${crossovers
+          .map((candidate) => `"${candidate.title}" (${(candidate.inherited ?? []).join(" + ") || "features unstated"})`)
+          .join("; ")}. A combination has never been built or tested by anyone — every figure for it is a computational prediction, and it must be reported as one.`
+      );
     }
     if (best.tested?.missing.length) {
       lines.push(

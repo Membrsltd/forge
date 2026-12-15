@@ -468,6 +468,11 @@ export const exploreCandidates = async (
           deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
         } as const;
         const depth = depthPresets[options.depth];
+        // Two combinations of the leading pair at any depth, three when the
+        // person asked for a deep run. One further model call, and the only
+        // way the explorer can reach an approach whose merits are split
+        // across two candidates.
+        const crossoverCount = options.depth === "deep" ? 3 : 2;
         const explorer = await runAutonomousExplorer({
           parsedIdea: options.parsedIdea,
           client: options.client,
@@ -483,6 +488,7 @@ export const exploreCandidates = async (
           // idea; until now that judgement reached the extra labs and stopped
           // there, so exploration only ever proposed candidates in one field.
           secondaryDomains: outcome.labResults.secondaryDomains,
+          crossoverCount,
         });
         if (explorer.candidates.length > 0) {
           outcome.labResults.explorer = {
@@ -494,6 +500,9 @@ export const exploreCandidates = async (
               id: candidate.id,
               round: candidate.round,
               parentId: candidate.parentId,
+              origin: candidate.origin,
+              parentIds: candidate.parentIds,
+              inherited: candidate.inherited,
               title: candidate.title,
               rationale: candidate.rationale,
               domain: String(candidate.domain ?? "general"),
@@ -517,6 +526,9 @@ export const exploreCandidates = async (
                       id: candidate.id,
                       round: candidate.round,
                       parentId: candidate.parentId,
+                      origin: candidate.origin,
+                      parentIds: candidate.parentIds,
+                      inherited: candidate.inherited,
                       title: candidate.title,
                       rationale: candidate.rationale,
                       domain: String(candidate.domain ?? "general"),
