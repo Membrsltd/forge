@@ -1,0 +1,265 @@
+import type { LabResults } from "../db.js";
+import { realVariationLabs, type VariationLabs, type VariationReport } from "./variation.js";
+import { runRedesign, leverKeysFor, type RedesignAttempt, type NoLever } from "./redesign.js";
+
+/**
+ * A chain of design changes, when no single change is enough.
+ *
+ * runRedesign changes one variable and keeps it if the design breaks under
+ * fewer conditions. Often one change is not enough: a beam wants both a deeper
+ * section and a shorter span, and neither alone clears every condition. This
+ * chains them — each step one variable, applied on top of the last kept state,
+ * each step re-measured by the same real labs, each step kept only if the
+ * design survives more conditions than the step before it.
+ *
+ * It invents nothing. Every change comes from runRedesign's own levers, which
+ * this module cannot add to; all it does is decide when to go round again and
+ * when to stop.
+ *
+ * Four things stop it.
+ *
+ * A variable is moved at most once. Each lever is bounded so that a kept change
+ * is one somebody could actually make, and applying the same one twice would
+ * compound straight past that bound. A chain of three changes is three
+ * different variables.
+ *
+ * The depth limit. A chain long enough to touch everything is not a redesign,
+ * it is a different product, and nobody reading it would know which change
+ * mattered.
+ *
+ * The wall-clock budget. Every step is a full re-measurement through the real
+ * labs, and a step can dock. The budget is checked before each step, and a
+ * chain that stops on it says so rather than presenting a partial search as a
+ * finished one.
+ *
+ * Stalling. When a step keeps nothing, the chain is over. It reports what it
+ * reached and what was still breaking, and does not dress up the last state as
+ * a solution.
+ */
+
+export const DEFAULT_PATH_DEPTH = 3;
+export const DEFAULT_PATH_BUDGET_MS = 5 * 60_000;
+
+/** One kept step in the chain. */
+export type PathStep = {
+  /** 1 for the first change, 2 for the one applied on top of it, and so on. */
+  order: number;
+  lever: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  /** Breaking conditions before this step and after it. */
+  breaksBefore: number;
+  breaksAfter: number;
+  /** Figures that were breaking before this step and no longer are. */
+  fixed: string[];
+  /** The re-measurement this step was judged on. */
+  report?: VariationReport;
+};
+
+export type RedesignPathReport = {
+  candidateId: string;
+  candidateTitle: string;
+  domain: LabResults["domain"];
+  /** False when there was nothing to chain for, or no lever to chain with. */
+  attempted: boolean;
+  /** The kept steps, in the order they were applied. */
+  steps: PathStep[];
+  /** The proposal with every kept step applied. */
+  revisedInputs?: Record<string, unknown>;
+  /** Breaking conditions at the start and at the end of the chain. */
+  breaksAtStart: number;
+  breaksAtEnd: number;
+  /** True when the chain reached a design that breaks under no condition. */
+  saved: boolean;
+  /** Figures still breaking when the chain stopped, and under what. */
+  stillBreaking: { label: string; underConditions: string[] }[];
+  /** Why it stopped: it ran out of road, of depth, of time, or it succeeded. */
+  stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
+  /** The changes tried at the step that stalled, so a reader can see what failed. */
+  stalledAttempts?: RedesignAttempt[];
+  noLever?: NoLever;
+  error?: string;
+};
+
+const breaksIn = (report: VariationReport): number =>
+  report.outcomes.filter((outcome) => outcome.verdict === "breaks").length;
+
+export const runRedesignPath = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
+  /** The proposal the candidate was measured from. */
+  inputs: Record<string, unknown>;
+  /** The variation run that found the breaks. */
+  baseline: VariationReport;
+  labs?: VariationLabs;
+  materialAlternatives?: string[];
+  /** How many changes may be chained. */
+  maxDepth?: number;
+  /** Wall-clock budget for the whole chain, checked before each step. */
+  budgetMs?: number;
+  /** Clock used to measure the budget. Defaults to Date.now. */
+  now?: () => number;
+  pythonPath?: string;
+  signal?: AbortSignal;
+}): Promise<RedesignPathReport> => {
+  const domain = args.candidate.domain;
+  const labs = args.labs ?? realVariationLabs;
+  const now = args.now ?? Date.now;
+  const startedAt = now();
+  const budgetMs = args.budgetMs ?? DEFAULT_PATH_BUDGET_MS;
+  const maxDepth = Math.max(1, args.maxDepth ?? DEFAULT_PATH_DEPTH);
+
+  const base: RedesignPathReport = {
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    domain,
+    attempted: false,
+    steps: [],
+    breaksAtStart: breaksIn(args.baseline),
+    breaksAtEnd: breaksIn(args.baseline),
+    saved: false,
+    stillBreaking: args.baseline.broke,
+    stoppedBecause: "stalled",
+  };
+
+  // No levers at all: say which domain and why, the same refusal runRedesign
+  // gives, rather than reporting a failed search that never happened.
+  const leverKeys = leverKeysFor(String(domain));
+  if (leverKeys.length === 0) {
+    const probe = await runRedesign({ candidate: args.candidate, inputs: args.inputs, baseline: args.baseline, labs });
+    return { ...base, noLever: probe.noLever, stoppedBecause: "stalled" };
+  }
+
+  if (args.baseline.broke.length === 0) return base;
+
+  const report: RedesignPathReport = { ...base, attempted: true };
+  let inputs = args.inputs;
+  let current = args.baseline;
+  const used: string[] = [];
+
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    if (args.signal?.aborted) {
+      report.stoppedBecause = "cancelled";
+      break;
+    }
+    /*
+     * Checked before the step, not during it. A re-measurement cannot be
+     * interrupted part way — a dock either runs or it does not — so a chain
+     * overshoots by at most the length of the step in flight, and the elapsed
+     * time it reports is the real one rather than the budget it aimed at.
+     */
+    if (now() - startedAt >= budgetMs) {
+      report.stoppedBecause = "budget";
+      break;
+    }
+    // Every lever already spent: there is nothing left that would not breach
+    // its own bound.
+    if (used.length >= leverKeys.length) {
+      report.stoppedBecause = "stalled";
+      break;
+    }
+
+    const step = await runRedesign({
+      candidate: args.candidate,
+      inputs,
+      baseline: current,
+      labs,
+      materialAlternatives: args.materialAlternatives,
+      excludeLevers: used,
+      pythonPath: args.pythonPath,
+      signal: args.signal,
+    });
+
+    if (!step.kept) {
+      // Nothing improved on this state, so the chain is over. What was tried is
+      // kept in the report, because "no chain survived" is only honest if a
+      // reader can see what was attempted.
+      report.stoppedBecause = "stalled";
+      report.stalledAttempts = step.attempts;
+      break;
+    }
+
+    const kept = step.kept;
+    const after = kept.report!;
+    used.push(kept.lever);
+    inputs = step.revisedInputs!;
+    current = after;
+    report.steps.push({
+      order: report.steps.length + 1,
+      lever: kept.lever,
+      label: kept.label,
+      variable: kept.variable,
+      from: kept.from,
+      to: kept.to,
+      breaksBefore: kept.breaksBefore,
+      breaksAfter: kept.breaksAfter,
+      fixed: kept.fixed,
+      report: after,
+    });
+    report.revisedInputs = inputs;
+    report.breaksAtEnd = breaksIn(after);
+    report.stillBreaking = after.broke;
+
+    if (after.broke.length === 0) {
+      report.saved = true;
+      report.stoppedBecause = "saved";
+      break;
+    }
+    // Round again from here. The next step is judged against this state, not
+    // against the original, so each step has to earn its place.
+    if (depth + 1 >= maxDepth) report.stoppedBecause = "depth";
+  }
+
+  return report;
+};
+
+/** The chain, in plain words, for the analysis message. */
+export const describeRedesignPath = (report: RedesignPathReport): string => {
+  if (report.noLever) {
+    return `No chain of changes was attempted for "${report.candidateTitle}": ${report.noLever.why}`;
+  }
+  if (!report.attempted) {
+    return `No chain of changes was needed for "${report.candidateTitle}": nothing broke under the conditions tried.`;
+  }
+
+  const lines: string[] = [];
+  lines.push(
+    `Chained redesign for "${report.candidateTitle}" — one variable per step, each step measured again by the same tools and kept only if it breaks under fewer conditions than the step before:`
+  );
+  for (const step of report.steps) {
+    lines.push(
+      `  Step ${step.order}: ${step.label} (${step.variable} ${step.from} → ${step.to}) — breaking conditions ${step.breaksBefore} → ${step.breaksAfter}${
+        step.fixed.length > 0 ? `, fixing ${step.fixed.join(", ")}` : ""
+      }.`
+    );
+  }
+
+  if (report.steps.length === 0) {
+    lines.push(`  No step survived more conditions than the original, so the chain never started.`);
+  }
+
+  if (report.saved) {
+    lines.push(
+      `${report.steps.length} change${report.steps.length === 1 ? "" : "s"} together bring it through every condition tried, from ${report.breaksAtStart} breaking to none. That is a computational prediction from the same tools, not a tested build, and it is ${report.steps.length} changes rather than one, so the design it describes is further from the original than the figures alone suggest.`
+    );
+  } else {
+    const why =
+      report.stoppedBecause === "budget"
+        ? "the chain ran out of its time budget"
+        : report.stoppedBecause === "depth"
+          ? "the chain reached its depth limit"
+          : report.stoppedBecause === "cancelled"
+            ? "the run was cancelled"
+            : "no further single change improved on the state it reached";
+    lines.push(
+      `It was not saved: ${why}. Breaking conditions went from ${report.breaksAtStart} to ${report.breaksAtEnd}${
+        report.stillBreaking.length > 0 ? `, and ${report.stillBreaking.map((entry) => entry.label).join(", ")} ${report.stillBreaking.length === 1 ? "is" : "are"} still breaking` : ""
+      }. Fixing the rest needs something this software cannot try: a different mechanism, a different material, or a change to a variable the labs do not take as an input.`
+    );
+  }
+  lines.push(
+    `Each variable is moved at most once, because every lever is bounded and applying one twice would compound past the bound that makes a change realistic.`
+  );
+  return lines.join("\n");
+};

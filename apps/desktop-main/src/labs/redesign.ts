@@ -310,6 +310,11 @@ export const isImprovement = (args: {
   nominalFell: boolean;
 }): boolean => args.breaksAfter < args.breaksBefore && args.regressed.length === 0 && !args.nominalFell;
 
+/** The levers a domain has, by key. Exported so a caller chaining changes can
+ * see what is left to try without redefining any of them. */
+export const leverKeysFor = (domain: string | undefined): string[] =>
+  (LEVERS[String(domain)] ?? []).map((lever) => lever.key);
+
 export const runRedesign = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
   /** The proposal the candidate was measured from. */
@@ -324,6 +329,12 @@ export const runRedesign = async (args: {
    * conditions both runs happened to share.
    */
   materialAlternatives?: string[];
+  /**
+   * Lever keys to leave alone, by key. Used when a caller is chaining changes
+   * and has already moved a variable: each lever is bounded, and applying one
+   * twice would compound past the bound that makes a kept change realistic.
+   */
+  excludeLevers?: string[];
   /** How many changes to try. Each one is a full re-measurement. */
   maxAttempts?: number;
   pythonPath?: string;
@@ -350,7 +361,10 @@ export const runRedesign = async (args: {
   if (broken.size === 0) return base;
 
   // Only levers aimed at something that actually broke.
-  const applicable = levers.filter((lever) => lever.targets.some((target) => broken.has(target)));
+  const excluded = new Set(args.excludeLevers ?? []);
+  const applicable = levers.filter(
+    (lever) => !excluded.has(lever.key) && lever.targets.some((target) => broken.has(target))
+  );
   if (applicable.length === 0) {
     return {
       ...base,

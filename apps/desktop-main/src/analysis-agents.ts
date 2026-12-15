@@ -6,6 +6,7 @@ import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
 import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
 import { runRedesign, describeRedesign } from "./labs/redesign.js";
+import { runRedesignPath, describeRedesignPath } from "./labs/redesign-path.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -665,6 +666,42 @@ export const exploreCandidates = async (
               };
               if (redesign.attempts.length > 0 || redesign.noLever) {
                 outcome.message = `${outcome.message} ${describeRedesign(redesign)}`;
+              }
+
+              /*
+               * One change was not enough. Chain them: each step one more
+               * variable on top of the last kept state, each step re-measured,
+               * each kept only if it breaks under fewer conditions than the
+               * step before. Only reached when a single change kept nothing,
+               * so the cheap answer is always tried first.
+               */
+              if (!redesign.kept && !redesign.noLever && !options.signal?.aborted) {
+                const path = await runRedesignPath({
+                  candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
+                  inputs: variationInputs,
+                  baseline: variation,
+                  labs: options.variationLabs,
+                  pythonPath: options.pythonPath,
+                  signal: options.signal,
+                });
+                // Same reasoning as the redesign record: the findings are kept
+                // and the raw re-measurements dropped.
+                outcome.labResults.explorer.redesignPath = {
+                  candidateId: path.candidateId,
+                  candidateTitle: path.candidateTitle,
+                  attempted: path.attempted,
+                  steps: path.steps.map(({ report: _unused, ...rest }) => rest),
+                  breaksAtStart: path.breaksAtStart,
+                  breaksAtEnd: path.breaksAtEnd,
+                  saved: path.saved,
+                  stillBreaking: path.stillBreaking,
+                  stoppedBecause: path.stoppedBecause,
+                  ...(path.noLever ? { noLever: path.noLever } : {}),
+                  ...(path.error ? { error: path.error } : {}),
+                };
+                if (path.attempted) {
+                  outcome.message = `${outcome.message} ${describeRedesignPath(path)}`;
+                }
               }
             }
             // Only worth saying out loud when something actually moved; a
