@@ -403,6 +403,53 @@ describe("re-docking the same compound", () => {
    * more than that means the reported affinity, and the ranking built on it,
    * is partly the search rather than the compound.
    */
+  /**
+   * The canary for the seed-42 defect.
+   *
+   * This fake returns one affinity at the lab's default search budget and a
+   * different one at a quarter of it, which is how the real Vina behaves. If
+   * the module ever goes back to docking the same input twice, both calls
+   * land on the same budget, both return the same figure, and the assertions
+   * below fail: a varied run identical to its baseline is the symptom the
+   * original defect presented with, and it must not pass silently again.
+   */
+  it("fails if the two docks are identical, because then nothing was varied", async () => {
+    const budgets: (number | undefined)[] = [];
+    const report = await runVariations({
+      candidate: { id: "x1", title: "Hybrid", domain: "drug", smiles: "CCO" },
+      inputs: { receptor_key: "cox2" },
+      labs: labsFor({
+        runDock: (async (_smiles: string, _target: string, options?: { exhaustiveness?: number }) => {
+          budgets.push(options?.exhaustiveness);
+          // Cheaper search, worse pose: the real behaviour, exaggerated so the
+          // difference cannot be mistaken for rounding.
+          return {
+            bestAffinity: options?.exhaustiveness === 2 ? -6.0 : -9.2,
+            exhaustiveness: options?.exhaustiveness ?? 8,
+            poses: [],
+            seconds: 1,
+            smiles: "CCO",
+            target: { key: "cox2", label: "COX-2" },
+          };
+        }) as unknown as VariationLabs["runDock"],
+      }),
+    });
+
+    const affinity = delta(report, "search-budget", "bestAffinityKcalPerMol");
+    // The load-bearing assertion: baseline and varied must not be the same
+    // figure. Re-running a fixed seed would make them equal.
+    expect(affinity.varied).not.toBe(affinity.baseline);
+    expect(affinity.changePct).not.toBe(0);
+    // And the two runs must genuinely have used different search budgets.
+    expect(budgets).toHaveLength(2);
+    expect(new Set(budgets).size).toBe(2);
+    expect(budgets[1]).toBe(2);
+    // With a 3.2 kcal/mol gap, past Vina's own stated error, this is a break.
+    expect(affinity.baseline).toBe(-9.2);
+    expect(affinity.varied).toBe(-6.0);
+    expect(at(report, "search-budget").verdict).toBe("breaks");
+  });
+
   it("breaks when a cheaper search disagrees by more than Vina's own error", async () => {
     const report = await dockRun([-9.2, -6.1]);
     expect(at(report, "search-budget").verdict).toBe("breaks");
