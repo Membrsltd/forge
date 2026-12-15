@@ -11,6 +11,34 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **One design change, tried against the real tools.** When the winning
+  candidate breaks under the varied conditions above, Forge now changes one
+  design variable, puts the changed design back through the same real labs
+  under the same conditions, and keeps the change only if it breaks under
+  fewer of them.
+
+  What it does: changes exactly one input field and names it, re-measures from
+  the lab's formulae rather than scaling the earlier answer, and refuses a
+  change that fixes one figure by breaking another that held, or that leaves
+  the design worse where it started. The levers are bounded -- dimensions
+  within 15%, price within 10% -- because a redesign free to move a variable
+  without limit would always "survive" and would mean nothing.
+
+  What it does not do: it will not invent a design variable the lab does not
+  take as an input, it will not combine two changes, and it will not redesign
+  a molecule, because changing one atom is a different compound and nothing
+  here can judge that from a docking score. Engineering and business are the
+  only domains with levers; the rest refuse by name and say why. A kept change
+  is a computational prediction from the same tools, not a tested build, and
+  the figures it did not fix are still open. Nothing in the app displays any of
+  this yet -- it reaches the analysis message and the stored report only.
+
+  A worked refusal, from the real labs: a steel beam safe at a safety factor of
+  3.21 breaks only when the supplier substitutes ABS plastic (0.56, which the
+  lab calls "fails"). Making the section 15% deeper improves the steel figure to
+  4.24 and leaves ABS at 0.75 -- still failing -- so the change is refused
+  rather than reported as progress because one number moved.
+
 - **Varied conditions: which of the winning candidate's numbers survive, and
   which break.** Every figure Forge measures comes from one operating point --
   the load the proposal named, the nominal supply, the acquisition cost

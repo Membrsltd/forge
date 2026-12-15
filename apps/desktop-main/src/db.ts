@@ -724,6 +724,41 @@ export type LabResults = {
       broke: { label: string; underConditions: string[] }[];
       error?: string;
     };
+    /**
+     * One design variable changed to answer what the variation run found, and
+     * whether the change survived more conditions. Absent when nothing broke,
+     * or when the domain has no variable this software can move.
+     */
+    redesign?: {
+      candidateId: string;
+      candidateTitle: string;
+      attempted: boolean;
+      attempts: {
+        lever: string;
+        label: string;
+        variable: string;
+        from: number | string;
+        to: number | string;
+        breaksBefore: number;
+        breaksAfter: number;
+        fixed: string[];
+        regressed: string[];
+        verdict: "kept" | "rejected" | "not-run";
+        note?: string;
+      }[];
+      kept?: {
+        lever: string;
+        label: string;
+        variable: string;
+        from: number | string;
+        to: number | string;
+        breaksBefore: number;
+        breaksAfter: number;
+        fixed: string[];
+      };
+      noLever?: { domain: string; why: string };
+      error?: string;
+    };
     /** Set when exploration stopped before its planned rounds. */
     stoppedEarly?: {
       reason: "budget" | "cancelled";
