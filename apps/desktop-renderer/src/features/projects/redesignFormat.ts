@@ -34,8 +34,18 @@ export const isExplicitlyNotRun = (path: ForgeRedesignPath): boolean =>
 export const isPathNotRun = (path: ForgeRedesignPath): boolean =>
   path.steps.length === 0 || isExplicitlyNotRun(path);
 
+/**
+ * The figures still breaking when the chain stopped, as plain labels.
+ *
+ * One helper rather than field access at each call site, because the producer
+ * stores objects carrying the conditions as well as the label, and every place
+ * that wants a readable list wants the same reduction.
+ */
+export const pathStillBreaking = (path: ForgeRedesignPath): string[] =>
+  (path.stillBreaking ?? []).map((entry) => entry.label);
+
 export const isPathFullySurvived = (path: ForgeRedesignPath): boolean =>
-  !isPathNotRun(path) && path.survivesAll && path.remaining.length === 0;
+  !isPathNotRun(path) && path.saved === true && pathStillBreaking(path).length === 0;
 
 export const hasValidKeptAttempt = (redesign: ForgeRedesignReport): boolean =>
   Boolean(

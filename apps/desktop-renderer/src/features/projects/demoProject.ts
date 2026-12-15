@@ -215,8 +215,8 @@ export const demoRedesignPath: ForgeRedesignPath = {
       fixed: ["lifetime value over acquisition cost"],
     },
   ],
-  survivesAll: true,
-  remaining: [],
+  saved: true,
+  stillBreaking: [],
   stoppedBecause: "survived-all",
 };
 

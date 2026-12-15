@@ -1295,6 +1295,8 @@ declare global {
   }
 
   interface ForgeRedesignPathStep {
+    /** 1 for the first change, 2 for the one applied on top of it. */
+    order?: number;
     lever: string;
     label: string;
     variable: string;
@@ -1305,11 +1307,27 @@ declare global {
     fixed: string[];
   }
 
+  /**
+   * Mirrors what the main process actually stores (see LabResults.explorer
+   * .redesignPath in apps/desktop-main/src/db.ts). This file is hand-written,
+   * so tsc cannot check it against the producer: an earlier version declared
+   * `survivesAll` and `remaining`, neither of which is ever emitted, and the
+   * panel rendered an empty state for every real run without any build error.
+   */
   interface ForgeRedesignPath {
+    candidateId?: string;
+    candidateTitle?: string;
+    attempted?: boolean;
     steps: ForgeRedesignPathStep[];
-    survivesAll: boolean;
-    remaining: string[];
+    breaksAtStart?: number;
+    breaksAtEnd?: number;
+    /** True when the chain reached a design that breaks under no condition. */
+    saved?: boolean;
+    /** Figures still breaking when the chain stopped, and under what. */
+    stillBreaking?: { label: string; underConditions: string[] }[];
     stoppedBecause: string;
+    noLever?: { domain: string; why: string };
+    error?: string;
   }
 
   interface ForgeExplorerReport {

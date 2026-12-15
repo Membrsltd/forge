@@ -14,6 +14,7 @@ import {
   isExplicitlyNotRun,
   isPathFullySurvived,
   isPathNotRun,
+  pathStillBreaking,
 } from "./redesignFormat";
 
 const formatNumber = (value: number): string => {
@@ -222,9 +223,9 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
           <p className="redesign__detail">
             <strong>Stopped because:</strong> {formatStopReason(redesignPath.stoppedBecause)}.
           </p>
-          {redesignPath.remaining.length > 0 && (
+          {pathStillBreaking(redesignPath).length > 0 && (
             <p className="redesign__detail">
-              <strong>Still breaks:</strong> {redesignPath.remaining.join("; ")}.
+              <strong>Still breaks:</strong> {pathStillBreaking(redesignPath).join("; ")}.
             </p>
           )}
         </div>
@@ -280,8 +281,8 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
                 </div>
                 <p className="redesign__detail">
                   <strong>Still breaks:</strong>{" "}
-                  {redesignPath.remaining.length > 0
-                    ? redesignPath.remaining.join("; ")
+                  {pathStillBreaking(redesignPath).length > 0
+                    ? pathStillBreaking(redesignPath).join("; ")
                     : "unspecified remaining breaks"}
                   .
                 </p>

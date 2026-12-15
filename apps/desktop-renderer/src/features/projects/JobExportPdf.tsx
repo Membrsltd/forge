@@ -7,6 +7,7 @@ import {
   isExplicitlyNotRun,
   isPathFullySurvived,
   isPathNotRun,
+  pathStillBreaking,
 } from "./redesignFormat";
 import { buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
 
@@ -160,9 +161,9 @@ export const formatRedesignPathPdfSection = (redesignPath?: ForgeRedesignPath): 
       `Status: ${explicitlyNotRun ? "not run" : "no path found"}.`,
       `Stopped because: ${formatStopReason(redesignPath.stoppedBecause)}.`
     );
-    if (redesignPath.remaining.length > 0) {
+    if (pathStillBreaking(redesignPath).length > 0) {
       lines.push("Still breaks:");
-      for (const item of redesignPath.remaining) {
+      for (const item of pathStillBreaking(redesignPath)) {
         lines.push(`  - ${item}`);
       }
     }
@@ -185,10 +186,10 @@ export const formatRedesignPathPdfSection = (redesignPath?: ForgeRedesignPath): 
       `Stopped because: ${formatStopReason(redesignPath.stoppedBecause)}.`,
       "Still breaks:"
     );
-    if (redesignPath.remaining.length === 0) {
+    if (pathStillBreaking(redesignPath).length === 0) {
       lines.push("  - Unspecified remaining breaks");
     } else {
-      for (const item of redesignPath.remaining) {
+      for (const item of pathStillBreaking(redesignPath)) {
         lines.push(`  - ${item}`);
       }
     }
