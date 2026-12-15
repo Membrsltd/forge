@@ -671,30 +671,88 @@ export const runVariations = async (args: {
 
     if (domain === "circuit" && Array.isArray(args.inputs.netlist)) {
       const netlist = args.inputs.netlist as CircuitComponent[];
+      /*
+       * The solver reports voltages and currents and draws no line of its own,
+       * which is why every circuit figure used to come back with broke: null --
+       * truthful, but it meant a circuit could never fail a varied condition.
+       *
+       * The line has to come from the design, not from here. A proposal that
+       * states what the circuit must deliver, or what its parts are rated for,
+       * gives a standard the inventor themselves set; absent that, there is
+       * still no line and the figures keep saying so. Nothing below invents a
+       * threshold.
+       */
+      const requirements = (args.inputs.circuitRequirements ?? args.inputs.requirements) as
+        | { outputVoltsMin?: number; outputVoltsMax?: number; resistorPowerRatingW?: number }
+        | undefined;
+      const outputMin = num(requirements?.outputVoltsMin);
+      const outputMax = num(requirements?.outputVoltsMax);
+      const powerRating = num(requirements?.resistorPowerRatingW);
       const baseReply = await labs.runCircuit(netlist, options);
       const nodeOf = (reply: { nodeVoltages: Record<string, number> }) => {
         const names = Object.keys(reply.nodeVoltages).filter((name) => name !== "0" && name.toLowerCase() !== "gnd");
         return names.sort()[names.length - 1] ?? names[0];
       };
       const watchNode = nodeOf(baseReply);
-      base.baseline = { outputNode: watchNode, outputVolts: baseReply.nodeVoltages[watchNode] ?? 0, totalPowerW: baseReply.totalResistorPowerW };
+      /*
+       * The worst single resistor, not the total. A resistor burns out on its
+       * own dissipation; summing the board tells you nothing about whether any
+       * one part is over its rating.
+       */
+      const worstResistor = (reply: Awaited<ReturnType<typeof runCircuit>>) => {
+        const resistors = reply.elements.filter((element) => element.kind === "R" && typeof element.power === "number");
+        if (resistors.length === 0) return undefined;
+        return resistors.reduce((worst, element) => ((element.power ?? 0) > (worst.power ?? 0) ? element : worst));
+      };
+      const baseWorst = worstResistor(baseReply);
+      base.baseline = {
+        outputNode: watchNode,
+        outputVolts: baseReply.nodeVoltages[watchNode] ?? 0,
+        totalPowerW: baseReply.totalResistorPowerW,
+        ...(baseWorst ? { worstResistorPowerW: baseWorst.power ?? 0, worstResistorName: baseWorst.name } : {}),
+      };
 
-      const asReply = (reply: Awaited<ReturnType<typeof runCircuit>>): Record<string, unknown> => ({
-        outputVolts: reply.nodeVoltages[watchNode],
-        totalPowerW: reply.totalResistorPowerW,
-      });
+      const asReply = (reply: Awaited<ReturnType<typeof runCircuit>>): Record<string, unknown> => {
+        const worst = worstResistor(reply);
+        return {
+          outputVolts: reply.nodeVoltages[watchNode],
+          totalPowerW: reply.totalResistorPowerW,
+          ...(worst ? { worstResistorPowerW: worst.power, worstResistorName: worst.name } : {}),
+        };
+      };
       const watched: Watched[] = [
         {
           key: "outputVolts",
           label: `voltage at node ${watchNode}`,
           read: (reply) => num(reply.outputVolts),
-          standard: "no pass/fail line: the solver is not told what the circuit is required to deliver",
+          standard:
+            outputMin !== undefined || outputMax !== undefined
+              ? `the design requires ${watchNode} between ${outputMin ?? "any"} V and ${outputMax ?? "any"} V`
+              : "no pass/fail line: the solver is not told what the circuit is required to deliver",
+          ...(outputMin !== undefined || outputMax !== undefined
+            ? {
+                broke: (_baseline: number, varied: number) =>
+                  (outputMin !== undefined && varied < outputMin) || (outputMax !== undefined && varied > outputMax),
+              }
+            : {}),
+        },
+        {
+          key: "worstResistorPowerW",
+          label: "power in the hottest resistor",
+          read: (reply) => num(reply.worstResistorPowerW),
+          standard:
+            powerRating !== undefined
+              ? `the design rates its resistors at ${powerRating} W`
+              : "no pass/fail line: the design does not state what its resistors are rated for",
+          ...(powerRating !== undefined
+            ? { broke: (_baseline: number, varied: number) => varied > powerRating }
+            : {}),
         },
         {
           key: "totalPowerW",
           label: "total resistor power",
           read: (reply) => num(reply.totalPowerW),
-          standard: "no pass/fail line: the solver is not told the parts' power ratings",
+          standard: "no pass/fail line: a board total is not a rating; it is the hottest single part that fails",
         },
       ];
       const baseAs = asReply(baseReply);

@@ -132,6 +132,56 @@ const tidy = (value: number): number => Number(value.toFixed(6));
  */
 const MAX_DIMENSION_CHANGE_PCT = 15;
 const MAX_PRICE_CHANGE_PCT = 10;
+/**
+ * Resistors come in preferred series, so a 20% step is roughly one E12 value --
+ * a change somebody can actually buy, rather than an arbitrary fraction.
+ */
+const MAX_RESISTOR_CHANGE_PCT = 20;
+
+const GROUND = new Set(["0", "gnd", "GND"]);
+
+type NetlistPart = { kind?: string; name?: string; nodes?: string[]; value?: number };
+
+/**
+ * Finds the resistor a lever names.
+ *
+ * "shunt" is the resistor that touches ground, "series" the one that does not.
+ * The reader and the mutator must agree on which part that is, or the report
+ * would quote one resistor's value while another resistor moved.
+ */
+const findResistor = (netlist: unknown, leg: string): NetlistPart | undefined => {
+  if (!Array.isArray(netlist)) return undefined;
+  const parts = netlist as NetlistPart[];
+  const touchesGround = (part: NetlistPart) => (part.nodes ?? []).some((node) => GROUND.has(node));
+  if (leg === "shunt") return parts.find((part) => part.kind === "R" && touchesGround(part));
+  if (leg === "series") return parts.find((part) => part.kind === "R" && !touchesGround(part));
+  return parts.find((part) => part.name === leg);
+};
+
+/**
+ * Changes one resistor's value, picked from the netlist's own topology.
+ *
+ * "shunt" is the resistor that touches ground, "series" the one that does not.
+ * Returns undefined when the netlist has no such part, so the attempt is
+ * reported as not-run rather than silently skipped.
+ */
+const changeResistor = (
+  inputs: Record<string, unknown>,
+  leg: "shunt" | "series",
+  change: (value: number) => number
+): Record<string, unknown> | undefined => {
+  const netlist = inputs.netlist;
+  if (!Array.isArray(netlist)) return undefined;
+  const parts = netlist as NetlistPart[];
+  const target = findResistor(netlist, leg);
+  if (!target || typeof target.value !== "number") return undefined;
+  const next = tidy(change(target.value));
+  if (!Number.isFinite(next) || next <= 0 || next === target.value) return undefined;
+  return {
+    ...inputs,
+    netlist: parts.map((part) => (part === target ? { ...part, value: next } : part)),
+  };
+};
 /** Mirrors variation.ts's 10% degradation line for held baseline figures without a lab pass/fail line. */
 const MAX_HELD_DEGRADATION_PCT = 10;
 
@@ -405,6 +455,41 @@ const LEVERS: Record<string, InternalLever[]> = {
       resolve: resolveStrongerMaterial,
     },
   ],
+  /*
+   * Circuits. Each lever changes the value of one named resistor and nothing
+   * else, identified from the netlist's own topology rather than guessed: the
+   * shunt leg is the resistor that touches ground, the series leg is the one
+   * that does not. Those are the two things an inventor actually turns when a
+   * divider sits outside its required window or a part runs too hot.
+   */
+  circuit: [
+    {
+      key: "raise-shunt-resistor",
+      label: `${MAX_RESISTOR_CHANGE_PCT}% larger shunt resistor`,
+      variable: "netlist.shunt",
+      rationale:
+        "In a divider the shunt leg sets the output: raising it lifts the node voltage and lowers the current through both parts.",
+      targets: ["voltage at node", "power in the hottest resistor"],
+      apply: (inputs) => changeResistor(inputs, "shunt", (r) => r * (1 + MAX_RESISTOR_CHANGE_PCT / 100)),
+    },
+    {
+      key: "lower-shunt-resistor",
+      label: `${MAX_RESISTOR_CHANGE_PCT}% smaller shunt resistor`,
+      variable: "netlist.shunt",
+      rationale: "The other direction, for a node sitting above the window rather than below it.",
+      targets: ["voltage at node"],
+      apply: (inputs) => changeResistor(inputs, "shunt", (r) => r * (1 - MAX_RESISTOR_CHANGE_PCT / 100)),
+    },
+    {
+      key: "raise-series-resistor",
+      label: `${MAX_RESISTOR_CHANGE_PCT}% larger series resistor`,
+      variable: "netlist.series",
+      rationale:
+        "Raising the series leg drops the node voltage and cuts the current, which is the cheapest way to take heat out of a resistor that is over its rating.",
+      targets: ["voltage at node", "power in the hottest resistor"],
+      apply: (inputs) => changeResistor(inputs, "series", (r) => r * (1 + MAX_RESISTOR_CHANGE_PCT / 100)),
+    },
+  ],
   business: [
     {
       key: "lower-acquisition-cost",
@@ -445,14 +530,26 @@ const LEVERS: Record<string, InternalLever[]> = {
  */
 const NO_LEVER: Record<string, string> = {
   drug: "A molecule has no single numeric design variable to move: changing one atom is a different compound, not a redesigned one, and nothing here can judge that from a docking score.",
-  circuit:
-    "The circuit solver reports voltages and currents but draws no pass/fail line of its own, so there is no break for a redesign to chase.",
   chemistry: "Nothing in this software changes a reaction's design variables and re-measures the result.",
   biology: "Nothing in this software changes a biological design variable and re-measures the result.",
   math: "A proof or a relation has no operating conditions to survive, so there is nothing to redesign against.",
   physics: "Nothing in this software changes a physical design variable and re-measures the result.",
   software: "Nothing in this software varies a software design's operating conditions, so there is no break to chase.",
   general: "Nothing in this software changes a design variable for an unclassified idea.",
+};
+
+/**
+ * Reads "group.field" out of a proposal.
+ *
+ * A netlist is an array of named components rather than an object, so
+ * "netlist.R2" means the component called R2, not a property of an array. One
+ * reader handles both rather than each lever reaching in differently.
+ */
+const readVariable = (inputs: Record<string, unknown>, path: string): number | undefined => {
+  const [group, field] = path.split(".");
+  const block = inputs[group];
+  if (Array.isArray(block)) return num(findResistor(block, field)?.value);
+  return num((block as Record<string, unknown> | undefined)?.[field]);
 };
 
 /**
@@ -610,9 +707,15 @@ export const runRedesign = async (args: {
 
   // Only levers aimed at something that actually broke.
   const excluded = new Set(args.excludeLevers ?? []);
-  const applicable = levers.filter(
-    (lever) => !excluded.has(lever.key) && lever.targets.some((target) => broken.has(target))
-  );
+  /*
+   * Matched by prefix, not equality: a circuit's figure is labelled "voltage at
+   * node OUT", and the node name is not known until the solver has run. An
+   * exact match would find no applicable lever and report that the domain had
+   * nothing to try, which would be untrue.
+   */
+  const matchesSomethingBroken = (lever: DesignLever): boolean =>
+    lever.targets.some((target) => [...broken].some((label) => label === target || label.startsWith(target)));
+  const applicable = levers.filter((lever) => !excluded.has(lever.key) && matchesSomethingBroken(lever));
   if (applicable.length === 0) {
     return {
       ...base,
@@ -677,9 +780,8 @@ export const runRedesign = async (args: {
         continue;
       }
 
-      const [group, field] = lever.variable.split(".");
-      from = num((args.inputs[group] as Record<string, unknown>)?.[field]) ?? "—";
-      to = num((revised[group] as Record<string, unknown>)?.[field]) ?? "—";
+      from = readVariable(args.inputs, lever.variable) ?? "—";
+      to = readVariable(revised, lever.variable) ?? "—";
     }
 
     let after: VariationReport;
