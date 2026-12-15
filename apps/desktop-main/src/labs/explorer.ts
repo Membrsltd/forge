@@ -35,6 +35,77 @@ import {
 
 type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
 
+/**
+ * Everything the explorer reaches for outside itself: the Python labs and the
+ * public databases. Collected here so a caller can hand over substitutes.
+ *
+ * The explorer is the one part of Forge that cannot be checked by reading it.
+ * Its behaviour is a loop over proposals, measurements, scores and a second
+ * round seeded from the first, and whether that loop does what it should
+ * depends on how those pieces fit together rather than on any one of them.
+ * Until this existed the only way to find out was to run a real analysis with
+ * an API key, RDKit, Vina and a network, which is why nothing tested it. With
+ * the tools injectable the whole engine runs offline in milliseconds against
+ * fakes, so the scoring, the ranking, the de-duplication, the round-two
+ * seeding and the novelty guard can all be pinned.
+ *
+ * Every member is the real function's own type, so a substitute that returns
+ * the wrong shape is a compile error rather than a test that passes while the
+ * product is broken.
+ */
+export type ExplorerLabs = {
+  listTargets: typeof listTargets;
+  probeLabs: typeof probeLabs;
+  runCheminfo: typeof runCheminfo;
+  runDock: typeof runDock;
+  runAlphaFoldDock: typeof runAlphaFoldDock;
+  runMaterialLookup: typeof runMaterialLookup;
+  runPhysicsCheck: typeof runPhysicsCheck;
+  runCircuit: typeof runCircuit;
+  runCircuitDynamic: typeof runCircuitDynamic;
+  runMarketSize: typeof runMarketSize;
+  runUnitEconomics: typeof runUnitEconomics;
+  runMathSolve: typeof runMathSolve;
+  runMathConjecture: typeof runMathConjecture;
+  runMathDiscover: typeof runMathDiscover;
+  runBeamBending: typeof runBeamBending;
+  runColumnBuckling: typeof runColumnBuckling;
+  runHeatConduction: typeof runHeatConduction;
+  runBoltz2: typeof runBoltz2;
+  runUniprotSequence: typeof runUniprotSequence;
+  fetchChemblBioactivity: typeof fetchChemblBioactivity;
+  fetchClinicalTrials: typeof fetchClinicalTrials;
+  fetchOpenFda: typeof fetchOpenFda;
+  fetchSecEdgar: typeof fetchSecEdgar;
+};
+
+/** The real tools. What a run uses unless a caller says otherwise. */
+export const realLabs: ExplorerLabs = {
+  listTargets,
+  probeLabs,
+  runCheminfo,
+  runDock,
+  runAlphaFoldDock,
+  runMaterialLookup,
+  runPhysicsCheck,
+  runCircuit,
+  runCircuitDynamic,
+  runMarketSize,
+  runUnitEconomics,
+  runMathSolve,
+  runMathConjecture,
+  runMathDiscover,
+  runBeamBending,
+  runColumnBuckling,
+  runHeatConduction,
+  runBoltz2,
+  runUniprotSequence,
+  fetchChemblBioactivity,
+  fetchClinicalTrials,
+  fetchOpenFda,
+  fetchSecEdgar,
+};
+
 export type ExplorerCandidate = {
   id: string;
   round: number;
@@ -217,10 +288,34 @@ export const isInvented = (proposal: { novel?: unknown } | null | undefined): bo
 
 const runLabsForCandidate = async (
   candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
-  options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean } }
+  options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
 ): Promise<{ real: Record<string, unknown>; failures: string[] }> => {
   const real: Record<string, unknown> = {};
   const failures: string[] = [];
+  // Unpacked under the names the body already uses, so which tool each branch
+  // reaches for is still readable as a call and the injection adds no noise to
+  // the measurements themselves. These deliberately shadow the imports above.
+  const {
+    runCheminfo,
+    runDock,
+    runAlphaFoldDock,
+    runMaterialLookup,
+    runPhysicsCheck,
+    runCircuit,
+    runCircuitDynamic,
+    runMarketSize,
+    runUnitEconomics,
+    runMathSolve,
+    runMathConjecture,
+    runMathDiscover,
+    runBeamBending,
+    runColumnBuckling,
+    runHeatConduction,
+    fetchChemblBioactivity,
+    fetchClinicalTrials,
+    fetchOpenFda,
+    fetchSecEdgar,
+  } = options.labs;
 
   /**
    * Biology is run down the drug path on purpose.
@@ -669,6 +764,11 @@ export type ExplorerInputs = {
   /** How many top candidates get the expensive Boltz-2 re-score. */
   verifyTopN?: number;
   logger?: (message: string) => void;
+  /**
+   * The tools to measure candidates with. Defaults to the real ones; a test
+   * passes fakes so the engine can be driven with no Python and no network.
+   */
+  labs?: ExplorerLabs;
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
@@ -681,8 +781,9 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   const log = inputs.logger ?? (() => {});
 
   if (!inputs.client) return { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] };
-  const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
-  const targets = listTargets();
+  const labs = inputs.labs ?? realLabs;
+  const probe = await labs.probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
+  const targets = labs.listTargets();
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
   const domainSchemas: Record<string, string> = {
@@ -748,7 +849,7 @@ You may propose molecules that do not exist yet, and you should when an existing
       let real: Record<string, unknown> = {};
       let failures: string[] = [];
       try {
-        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice } });
+        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
         real = run.real;
         failures = run.failures;
       } catch (error) {
@@ -791,7 +892,7 @@ You may propose molecules that do not exist yet, and you should when an existing
   // screening actually works: a cheap scoring function ranks the library, then
   // an expensive, more accurate method re-scores the shortlist. Two independent
   // oracles agreeing is far stronger evidence than either alone.
-  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe }, log);
+  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe, labs }, log);
 
   const message = top
     ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}`
@@ -807,9 +908,10 @@ You may propose molecules that do not exist yet, and you should when an existing
  */
 const verifyTopWithBoltz2 = async (
   sorted: ExplorerCandidate[],
-  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean } },
+  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean }; labs: ExplorerLabs },
   log: (message: string) => void
 ): Promise<string | null> => {
+  const { runUniprotSequence, runBoltz2 } = inputs.labs;
   if (inputs.domain !== "drug" || !inputs.probe.canBoltz2) return null;
   // The alignment step sends the protein sequence to a public server, so it
   // only happens with explicit consent. Without it the Vina numbers stand on
