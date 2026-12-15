@@ -8,6 +8,14 @@
 // 3. Describe kept changes, material swaps, and multi-step paths as
 //    computational predictions from the lab tools, not tested builds.
 
+import {
+  formatStopReason,
+  hasValidKeptAttempt,
+  isExplicitlyNotRun,
+  isPathFullySurvived,
+  isPathNotRun,
+} from "./redesignFormat";
+
 const formatNumber = (value: number): string => {
   if (!Number.isFinite(value)) return "n/a";
   if (Number.isInteger(value)) return value.toLocaleString("en-GB");
@@ -29,32 +37,6 @@ const formatNumericDeltaPct = (from: number | string, to: number | string): stri
   return `${pct > 0 ? "+" : ""}${pct}%`;
 };
 
-const formatStoppedReason = (reason: string): string => {
-  const trimmed = reason.trim();
-  if (!trimmed) return "no stop reason recorded";
-  switch (trimmed.toLowerCase()) {
-    case "max-steps":
-      return "reached the 3-step limit";
-    case "no-improvement":
-    case "no-further-improvement":
-      return "no further single change lowered breaks without regressions";
-    case "aborted":
-    case "cancelled":
-      return "stopped early (cancelled)";
-    case "no-lever":
-      return "no usable design lever remained";
-    case "not-run":
-      return "path search was not run";
-    case "survived-all":
-      return "survived every tested condition";
-    default:
-      return trimmed;
-  }
-};
-
-const isPathNotRun = (path: ForgeRedesignPath): boolean =>
-  path.steps.length === 0 || /^not[-_\s]?run$/i.test(path.stoppedBecause.trim());
-
 const attemptVerdictDisplay = (
   verdict: ForgeRedesignAttempt["verdict"]
 ): { label: string; className: string } => {
@@ -75,11 +57,7 @@ const singleLeverSummaryBadge = (
   if (ranAttempts.length === 0) {
     return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
   }
-  const keptMatches =
-    redesign.kept &&
-    redesign.attempts.some(
-      (attempt) => attempt.verdict === "kept" && attempt.lever === redesign.kept?.lever
-    );
+  const keptMatches = hasValidKeptAttempt(redesign);
   if (keptMatches && redesign.kept) {
     if (redesign.kept.breaksAfter === 0) {
       return { label: "kept — 0 breaks remaining", className: "badge badge--go" };
@@ -222,8 +200,8 @@ const SingleLeverSection = ({ redesign }: { redesign: ForgeRedesignReport }) => 
 
 const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath }) => {
   const notRun = isPathNotRun(redesignPath);
-  const explicitlyNotRun = /^not[-_\s]?run$/i.test(redesignPath.stoppedBecause.trim());
-  const fullySurvived = !notRun && redesignPath.survivesAll && redesignPath.remaining.length === 0;
+  const explicitlyNotRun = isExplicitlyNotRun(redesignPath);
+  const fullySurvived = isPathFullySurvived(redesignPath);
 
   return (
     <div className="redesign__path">
@@ -242,7 +220,7 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
             </span>
           </div>
           <p className="redesign__detail">
-            <strong>Stopped because:</strong> {formatStoppedReason(redesignPath.stoppedBecause)}.
+            <strong>Stopped because:</strong> {formatStopReason(redesignPath.stoppedBecause)}.
           </p>
           {redesignPath.remaining.length > 0 && (
             <p className="redesign__detail">
@@ -308,7 +286,7 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
                   .
                 </p>
                 <p className="redesign__detail">
-                  <strong>Path stopped because:</strong> {formatStoppedReason(redesignPath.stoppedBecause)}.
+                  <strong>Path stopped because:</strong> {formatStopReason(redesignPath.stoppedBecause)}.
                 </p>
               </>
             )}

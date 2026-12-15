@@ -30,14 +30,13 @@ years after its release date (see [LICENSE](LICENSE)).
   score. Engineering and business are the only domains with levers; the rest
   refuse by name and say why.
 
-  **Multi-step path to survival and material lever.** When no single design
-  change saves the winning candidate, Forge can chain up to three bounded
-  single-variable changes into an ordered path (including a beam material
-  swap where modelled). Each step in the path is re-measured by the same real
-  labs under the same conditions and kept only if it lowers the number of
-  breaks without regressing any figure that held before. Both the multi-step
-  path and the material lever are **computational predictions** from the lab
-  tools, **not tested builds**, and any figures left unfixed remain open.
+  **Multi-step path to survival.** When a run records a multi-step
+  `redesignPath` (chaining up to three bounded single-variable changes on top
+  of the last kept state, each re-measured by the same real labs under the same
+  conditions and kept only if it lowers breaks without regressions), Forge
+  surfaces both the ordered path and any material lever as **computational
+  predictions** from the lab tools, **not tested builds**, and leaves any
+  unfixed figures open.
 
   **What the app now shows.** In the project result view, `RedesignPanel`
   renders under the candidate tree and build route alongside `SurvivalPanel`,
@@ -45,9 +44,11 @@ years after its release date (see [LICENSE](LICENSE)).
   multi-step path with each step's variable, from/to values, break counts, and
   fixed figures, plus either survival across every tested condition or the
   remaining breaks and stop reason. Never-run or failed panels are shown
-  plainly as not run rather than as passes. Varied-condition survival,
-  single-lever attempts, and multi-step paths are also included in the run's
-  Markdown, JSON, and PDF exports.
+  plainly as not run rather than as passes. In the project workshop's run logs
+  view, the Markdown, JSON (`JobExport`), and renderer-generated run PDF
+  (`JobExportPdf`) exports include varied-condition survival, single-lever
+  attempts, and multi-step redesign paths when present on the run's report (the
+  separate main-process `analysis:export-pdf` report export is unchanged).
 
   A worked refusal, from the real labs: a steel beam safe at a safety factor of
   3.21 breaks only when the supplier substitutes ABS plastic (0.56, which the
@@ -62,10 +63,12 @@ years after its release date (see [LICENSE](LICENSE)).
   through the same real tools at other operating points and reports what holds
   and what does not.
 
-  Every analysis keeps each candidate's own proposal alongside its results,
-  re-measures the winning candidate under varied conditions during the
-  real-world simulations stage, and shows in the app and exports which
-  numbers survive, which break, and which conditions are not modelled.
+  In live (AI-connected) analyses, the `realworld` stage keeps each
+  candidate's proposal (`inputs`) alongside its results, re-measures the
+  winning candidate under varied conditions when those inputs are present, and
+  displays in `SurvivalPanel` and the run exports which numbers survive, which
+  break, and which conditions are not modelled (demo and offline runs skip
+  real-world simulations).
 
   On the first real candidate it was tried on -- a UK direct-to-consumer
   subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import "./project-details.css";
 import { JobExport } from "./JobExport";
 import { JobExportPdf } from "./JobExportPdf";
+import { extractJobExplorer } from "./redesignFormat";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
 import { FuiOverlay } from "../common/FuiOverlay";
@@ -359,6 +360,10 @@ type ReportSnapshot = {
         qaChecks?: string[];
       }
     >;
+    labResults?: {
+      explorer?: ForgeExplorerReport;
+      [key: string]: unknown;
+    };
   };
 };
 
@@ -498,6 +503,7 @@ export const ProjectDetails = ({
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<JobRecord | null>(null);
+  const [selectedJobExplorer, setSelectedJobExplorer] = useState<ForgeExplorerReport | null>(null);
   const [evidence, setEvidence] = useState<EvidenceSnapshot[]>([]);
   const [evidenceLoading, setEvidenceLoading] = useState(true);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
@@ -1387,6 +1393,7 @@ export const ProjectDetails = ({
         if (!cancelled) {
           setJobs(items);
           setSelectedJob(null);
+          setSelectedJobExplorer(null);
           setJobsError(null);
         }
       } catch {
@@ -1824,7 +1831,14 @@ export const ProjectDetails = ({
     try {
       const record = await window.forge.getJob(job.id);
       if (record) {
+        let explorerForJob =
+          report?.jobId === job.id ? extractJobExplorer(report) ?? null : null;
+        if (!explorerForJob && window.forge?.getReportByJob) {
+          const jobReport = await window.forge.getReportByJob(job.id).catch(() => null);
+          explorerForJob = extractJobExplorer(jobReport) ?? null;
+        }
         setSelectedJob(record);
+        setSelectedJobExplorer(explorerForJob);
       }
     } catch {
       setJobsError("Unable to load run details.");
@@ -6184,6 +6198,7 @@ export const ProjectDetails = ({
             onClick={() => {
               setJobsLoading(true);
               setSelectedJob(null);
+              setSelectedJobExplorer(null);
               setJobsError(null);
               void (async () => {
                 if (!window.forge?.listJobs) {
@@ -6245,8 +6260,19 @@ export const ProjectDetails = ({
                 >
                   View report
                 </button>
-                <JobExportPdf jobId={selectedJob.id} />
-                <JobExport job={selectedJob} />
+                <JobExportPdf
+                  jobId={selectedJob.id}
+                  job={selectedJob}
+                  variation={selectedJobExplorer?.variation}
+                  redesign={selectedJobExplorer?.redesign}
+                  redesignPath={selectedJobExplorer?.redesignPath}
+                />
+                <JobExport
+                  job={selectedJob}
+                  variation={selectedJobExplorer?.variation}
+                  redesign={selectedJobExplorer?.redesign}
+                  redesignPath={selectedJobExplorer?.redesignPath}
+                />
               </div>
             </div>
             <div className="details__log-body">

@@ -688,6 +688,10 @@ declare global {
               qaChecks?: string[];
             }
           >;
+          labResults?: {
+            explorer?: ForgeExplorerReport;
+            [key: string]: unknown;
+          };
         };
       } | null>;
       getReportByJob: (jobId: string) => Promise<{
@@ -902,6 +906,10 @@ declare global {
               qaChecks?: string[];
             }
           >;
+          labResults?: {
+            explorer?: ForgeExplorerReport;
+            [key: string]: unknown;
+          };
         };
       } | null>;
       listReportMedia: (jobId: string) => Promise<

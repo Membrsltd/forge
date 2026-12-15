@@ -1,4 +1,11 @@
 import React from "react";
+import {
+  formatStopReason,
+  hasValidKeptAttempt,
+  isExplicitlyNotRun,
+  isPathFullySurvived,
+  isPathNotRun,
+} from "./redesignFormat";
 
 type JobRecord = {
   id: string;
@@ -35,32 +42,6 @@ const downloadBlob = (filename: string, data: string, mimeType: string) => {
   link.click();
   URL.revokeObjectURL(url);
 };
-
-const formatStopReason = (reason: string): string => {
-  const trimmed = reason.trim();
-  if (!trimmed) return "no stop reason recorded";
-  switch (trimmed.toLowerCase()) {
-    case "max-steps":
-      return "reached the 3-step limit";
-    case "no-improvement":
-    case "no-further-improvement":
-      return "no further single change lowered breaks without regressions";
-    case "aborted":
-    case "cancelled":
-      return "stopped early (cancelled)";
-    case "no-lever":
-      return "no usable design lever remained";
-    case "not-run":
-      return "path search was not run";
-    case "survived-all":
-      return "survived every tested condition";
-    default:
-      return trimmed;
-  }
-};
-
-const isPathNotRun = (path: ForgeRedesignPath): boolean =>
-  path.steps.length === 0 || /^not[-_\s]?run$/i.test(path.stoppedBecause.trim());
 
 export const formatVariedConditionsMarkdown = (variation?: ForgeVariationReport): string => {
   if (!variation) return "";
@@ -133,10 +114,7 @@ export const formatRedesignMarkdown = (redesign?: ForgeRedesignReport): string =
   const ranAttempts = redesign.attempts.filter((attempt) => attempt.verdict !== "not-run");
   if (ranAttempts.length === 0) {
     lines.push("Status: not run (no attempt produced a usable lab measurement).");
-  } else if (
-    redesign.kept &&
-    redesign.attempts.some((attempt) => attempt.verdict === "kept" && attempt.lever === redesign.kept?.lever)
-  ) {
+  } else if (hasValidKeptAttempt(redesign) && redesign.kept) {
     lines.push(
       `Kept change: ${redesign.kept.label} (${redesign.kept.variable}: ${redesign.kept.from} -> ${redesign.kept.to}; breaks ${redesign.kept.breaksBefore} -> ${redesign.kept.breaksAfter}).`,
       "Note: any kept design change or material lever is a computational prediction from the lab tools, not a tested build."
@@ -179,7 +157,7 @@ export const formatRedesignPathMarkdown = (redesignPath?: ForgeRedesignPath): st
   ];
 
   if (isPathNotRun(redesignPath)) {
-    const explicitlyNotRun = /^not[-_\s]?run$/i.test(redesignPath.stoppedBecause.trim());
+    const explicitlyNotRun = isExplicitlyNotRun(redesignPath);
     lines.push(
       `Status: ${explicitlyNotRun ? "not run" : "no path found"}.`,
       `Stopped because: ${formatStopReason(redesignPath.stoppedBecause)}.`
@@ -202,7 +180,7 @@ export const formatRedesignPathMarkdown = (redesignPath?: ForgeRedesignPath): st
   });
 
   lines.push("");
-  if (redesignPath.survivesAll && redesignPath.remaining.length === 0) {
+  if (isPathFullySurvived(redesignPath)) {
     lines.push("Outcome: survives every tested condition (computational prediction, not a tested build).");
   } else {
     lines.push(
