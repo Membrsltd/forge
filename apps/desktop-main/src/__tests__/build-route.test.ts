@@ -612,4 +612,58 @@ describe("checking inventor constraints rather than trusting model claims", () =
     expect(text).toContain("Verdict: walkable-with-gaps");
     expect(text).toContain("Constraint gaps: timeline is unstated, so step 1's duration cannot be verified");
   });
+
+  it("flags a route step needing equipment the inventor lacks as a constraint gap", async () => {
+    const equipmentSteps = {
+      steps: [
+        {
+          action: "Print housing on 3D printer",
+          success: "Fits electronics board",
+          grounding: [],
+          assumptions: [],
+          costUsd: 120,
+          timeDays: 2,
+          requiredEquipment: ["3D printer"],
+        },
+        {
+          action: "Machine aluminum mount on CNC mill",
+          success: "Holds 10 kg load",
+          grounding: [],
+          assumptions: [],
+          costUsd: 250,
+          timeDays: 3,
+          requiredEquipment: ["CNC mill"],
+        },
+      ],
+    };
+
+    const route = await planBuildRoute({
+      parsedIdea: {
+        ...idea,
+        constraints: ["budget under $1,000", "within 14 days", "have a 3D printer"],
+      },
+      candidate: { ...candidate, novel: false, tested: undefined },
+      client: clientReturning(equipmentSteps).client,
+    });
+
+    expect(route.verdict).toBe("walkable-with-gaps");
+    expect(route.constraintViolations).toEqual([]);
+    expect(route.constraintGaps).toContain('step 2 requires "CNC mill", which is not listed in stated equipment');
+
+    const text = describeBuildRoute(route);
+    expect(text).toContain("Verdict: walkable-with-gaps");
+    expect(text).toContain("Constraint gaps:");
+    expect(text).toContain("CNC mill");
+
+    const overrideRoute = await planBuildRoute({
+      parsedIdea: { ...idea, constraints: [] },
+      candidate: { ...candidate, novel: false, tested: undefined },
+      constraints: ["budget under $1,000", "within 14 days", "have a 3D printer"],
+      client: clientReturning(equipmentSteps).client,
+    });
+
+    expect(overrideRoute.verdict).toBe("walkable-with-gaps");
+    expect(overrideRoute.constraintViolations).toEqual([]);
+    expect(overrideRoute.constraintGaps).toContain('step 2 requires "CNC mill", which is not listed in stated equipment');
+  });
 });
