@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ALLOWED_DOMAINS, pickSecondaryDomains } from "../labs/agent.js";
 
 /**
  * The chemistry domain exists because a real end-to-end run exposed a gap: an
@@ -41,10 +42,11 @@ describe("chemistry domain routing", () => {
   });
 
   it("accepts chemistry through the allow-list the router output is checked against", () => {
-    const source = agent();
-    const match = source.match(/const allowedDomains = \[([^\]]+)\]/);
-    expect(match).not.toBeNull();
-    expect(match![1]).toContain('"chemistry"');
+    // Checked against the exported value rather than the text of the source,
+    // so renaming the constant cannot break the test and deleting the entry
+    // cannot pass it.
+    expect(ALLOWED_DOMAINS).toContain("chemistry");
+    expect(pickSecondaryDomains("drug", ["chemistry"])).toEqual(["chemistry"]);
   });
 
   it("routes the chemistry domain to labs that actually exist", () => {

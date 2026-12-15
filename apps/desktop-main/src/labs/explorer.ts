@@ -134,6 +134,16 @@ export type ExplorerReport = {
   attempted: number;
   candidates: ExplorerCandidate[];
   topCandidate?: ExplorerCandidate;
+  /**
+   * One entry per secondary domain that produced candidates, each ranked only
+   * against the others in its own domain. Absent when none ran.
+   */
+  secondary?: {
+    domain: NonNullable<LabResults["domain"]>;
+    attempted: number;
+    topCandidateId?: string;
+    candidates: ExplorerCandidate[];
+  }[];
 };
 
 const parseJsonLoose = <T>(reply: string): T => {
@@ -769,6 +779,16 @@ export type ExplorerInputs = {
    * passes fakes so the engine can be driven with no Python and no network.
    */
   labs?: ExplorerLabs;
+  /**
+   * The other disciplines the router judged the idea to span, at most two and
+   * never including the primary. Each is explored with the same engine and
+   * reported on its own, because a real invention is rarely decided by one
+   * field alone: a thruster that works physically still has to be built and
+   * paid for.
+   */
+  secondaryDomains?: NonNullable<LabResults["domain"]>[];
+  /** Rounds to spend on each secondary domain. One by default, three at most. */
+  secondaryRounds?: number;
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
@@ -808,81 +828,107 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     return { message: `Autonomous exploration does not yet have a domain schema for '${inputs.domain}'.`, rounds: 0, attempted: 0, candidates: [] };
   }
 
-  const allCandidates: ExplorerCandidate[] = [];
-  let seeds: ExplorerCandidate[] = [];
+  /**
+   * One domain's exploration, start to finish: ask, measure, score, keep the
+   * best, ask again for refinements of those.
+   *
+   * Extracted so a secondary domain gets the identical engine rather than a
+   * second copy of it. The fan-out in labs/agent.ts took the other road and
+   * re-implemented three of its domain blocks; those copies have already
+   * drifted, down to the primary path recording a lab failure and the
+   * secondary path swallowing it.
+   */
+  const exploreDomain = async (args: {
+    domain: LabResults["domain"];
+    schema: string;
+    rounds: number;
+    idPrefix: string;
+    /** Appended to each log line, so a secondary pass is distinguishable. */
+    logSuffix: string;
+  }): Promise<{ candidates: ExplorerCandidate[]; attempted: number; roundsRun: number }> => {
+    const allCandidates: ExplorerCandidate[] = [];
+    let seeds: ExplorerCandidate[] = [];
 
-  for (let round = 0; round < rounds; round += 1) {
-    log(`Round ${round + 1}: asking AI for ${candidatesPerRound} diverse candidates.`);
-    const basePrompt = round === 0
-      ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${inputs.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
+    for (let round = 0; round < args.rounds; round += 1) {
+      log(`Round ${round + 1}${args.logSuffix}: asking AI for ${candidatesPerRound} diverse candidates.`);
+      const basePrompt = round === 0
+        ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${args.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
 
 This is an invention tool, so the person may have described only an outcome — "a product to help my hair grow thicker", "find a cure for asthma" — and left the mechanism to you. That mechanism is what you are being asked to invent. Name a specific pathway, target and molecule for each candidate; never answer that the idea is too vague, and never propose "do more research" as a candidate.
 
 You may propose molecules that do not exist yet, and you should when an existing one cannot do the job. A structure you invent is tested exactly as a known one is: the SMILES goes through RDKit for drug-likeness and through docking for binding affinity, so a novel candidate earns its score from the same measurements. Two rules make that possible. Give chemically valid SMILES that a cheminformatics toolkit will parse, because an unparseable string scores nothing. And set "novel" to true for any structure that is not an established compound, so the report can mark it as a computational prediction rather than a known substance. Mixing known compounds with invented ones in the same round is good: it shows whether inventing something new actually beats what already exists.`
-      : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
-    const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
+        : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
+      const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${args.schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
 
-    let proposals: any[] = [];
-    try {
-      const reply = await inputs.client.chat(
-        [
-          { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
-          { role: "user", content: prompt },
-        ],
-        { signal: inputs.signal, maxTokens: 9000 }
-      );
-      const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
-      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
-    } catch (error) {
-      log(`Round ${round + 1} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
-      break;
-    }
-    if (proposals.length === 0) {
-      log(`Round ${round + 1} produced no proposals.`);
-      break;
-    }
-
-    const roundCandidates: ExplorerCandidate[] = [];
-    for (let i = 0; i < proposals.length; i += 1) {
-      const proposal = proposals[i];
-      const outcomes: string[] = [];
-      let real: Record<string, unknown> = {};
-      let failures: string[] = [];
+      let proposals: any[] = [];
       try {
-        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
-        real = run.real;
-        failures = run.failures;
+        const reply = await inputs.client!.chat(
+          [
+            { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
+            { role: "user", content: prompt },
+          ],
+          { signal: inputs.signal, maxTokens: 9000 }
+        );
+        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
       } catch (error) {
-        failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+        log(`Round ${round + 1}${args.logSuffix} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
+        break;
       }
-      const score = scoreForDomain(inputs.domain, real, outcomes);
-      const candidate: ExplorerCandidate = {
-        id: idOf(round, i),
-        round: round + 1,
-        parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
-        title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
-        rationale: trimToWord(String(proposal.rationale ?? ""), 240),
-        novel: isInvented(proposal),
-        smiles: String(proposal.smiles ?? "").trim() || undefined,
-        domain: inputs.domain,
-        score,
-        outcomes,
-        realNumbers: real,
-        failures: failures.length ? failures : undefined,
-      };
-      roundCandidates.push(candidate);
-      allCandidates.push(candidate);
-      log(`Round ${round + 1} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+      if (proposals.length === 0) {
+        log(`Round ${round + 1}${args.logSuffix} produced no proposals.`);
+        break;
+      }
+
+      const roundCandidates: ExplorerCandidate[] = [];
+      for (let i = 0; i < proposals.length; i += 1) {
+        const proposal = proposals[i];
+        const outcomes: string[] = [];
+        let real: Record<string, unknown> = {};
+        let failures: string[] = [];
+        try {
+          const run = await runLabsForCandidate({ data: proposal, domain: args.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
+          real = run.real;
+          failures = run.failures;
+        } catch (error) {
+          failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+        }
+        const score = scoreForDomain(args.domain, real, outcomes);
+        const candidate: ExplorerCandidate = {
+          id: `${args.idPrefix}${idOf(round, i)}`,
+          round: round + 1,
+          parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
+          title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
+          rationale: trimToWord(String(proposal.rationale ?? ""), 240),
+          novel: isInvented(proposal),
+          smiles: String(proposal.smiles ?? "").trim() || undefined,
+          domain: args.domain,
+          score,
+          outcomes,
+          realNumbers: real,
+          failures: failures.length ? failures : undefined,
+        };
+        roundCandidates.push(candidate);
+        allCandidates.push(candidate);
+        log(`Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+        if (inputs.signal?.aborted) break;
+      }
+
+      const sorted = dedupeByTitle([...roundCandidates]).sort((a, b) => b.score - a.score);
+      seeds = sorted.slice(0, keepTopPerRound);
       if (inputs.signal?.aborted) break;
+      if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
     }
 
-    const sorted = dedupeByTitle([...roundCandidates]).sort((a, b) => b.score - a.score);
-    seeds = sorted.slice(0, keepTopPerRound);
-    if (inputs.signal?.aborted) break;
-    if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
-  }
+    return {
+      candidates: dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score),
+      attempted: allCandidates.length,
+      roundsRun: seeds.length ? seeds[0].round : 0,
+    };
+  };
 
-  const sortedAll = dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score);
+  const primary = await exploreDomain({ domain: inputs.domain, schema, rounds, idPrefix: "", logSuffix: "" });
+  const sortedAll = primary.candidates;
   const top = sortedAll[0];
 
   // Deep-learning verification of the winners only.
@@ -894,10 +940,60 @@ You may propose molecules that do not exist yet, and you should when an existing
   // oracles agreeing is far stronger evidence than either alone.
   const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe, labs }, log);
 
+  /**
+   * The secondary domains the router picked, explored with the same engine.
+   *
+   * Kept to a single round each and reported separately from the primary. The
+   * separation is not tidiness: a safety factor and an LTV/CAC ratio are
+   * scored by different rubrics with different bases, so putting a 78 from
+   * engineering next to a 78 from business in one ranked list would state a
+   * comparison that the numbers do not support.
+   */
+  const secondary: NonNullable<ExplorerReport["secondary"]> = [];
+  const secondaryRounds = Math.max(1, Math.min(inputs.secondaryRounds ?? 1, 3));
+  const requested = (inputs.secondaryDomains ?? []).filter(
+    (domain, index, all) => domain && domain !== inputs.domain && all.indexOf(domain) === index
+  );
+  for (const domain of requested.slice(0, 2)) {
+    if (inputs.signal?.aborted) break;
+    const secondarySchema = domain ? domainSchemas[domain] ?? null : null;
+    if (!secondarySchema) {
+      log(`Secondary domain '${domain}' has no exploration schema; skipping it.`);
+      continue;
+    }
+    const outcome = await exploreDomain({
+      domain,
+      schema: secondarySchema,
+      rounds: secondaryRounds,
+      idPrefix: `${domain}-`,
+      logSuffix: ` (${domain})`,
+    });
+    if (outcome.candidates.length === 0) continue;
+    secondary.push({
+      domain,
+      attempted: outcome.attempted,
+      topCandidateId: outcome.candidates[0]?.id,
+      candidates: outcome.candidates,
+    });
+  }
+
+  const secondaryNote = secondary.length
+    ? ` It also explored ${secondary
+        .map((entry) => `${entry.domain}, where the best of ${entry.attempted} scored ${entry.candidates[0]!.score}/100`)
+        .join("; ")}. Those scores come from each domain's own rubric and are not comparable with the figure above.`
+    : "";
+
   const message = top
-    ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}`
-    : `Autonomous exploration did not produce any candidates.`;
-  return { message, rounds: seeds.length ? seeds[0].round : 0, attempted: allCandidates.length, candidates: sortedAll, topCandidate: top };
+    ? `Autonomous exploration tried ${primary.attempted} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}${secondaryNote}`
+    : `Autonomous exploration did not produce any candidates.${secondaryNote}`;
+  return {
+    message,
+    rounds: primary.roundsRun,
+    attempted: primary.attempted,
+    candidates: sortedAll,
+    topCandidate: top,
+    ...(secondary.length ? { secondary } : {}),
+  };
 };
 
 /**

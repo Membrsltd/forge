@@ -85,6 +85,39 @@ export type LabAgentOutcome = {
   labResults?: LabResults;
 };
 
+/** Every laboratory the router may choose from. */
+export const ALLOWED_DOMAINS: NonNullable<LabResults["domain"]>[] = [
+  "drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry",
+];
+
+/**
+ * The secondary domains to keep from whatever the router replied with.
+ *
+ * Pulled out of the parse because it is the one part of routing with edge
+ * cases worth stating: a model that invents a domain name, repeats the primary
+ * as a secondary, lists the same field twice, returns a string where a list
+ * belongs, or offers five when two is the budget. Each of those used to be
+ * absorbed silently in the middle of a 70-line try block. Order is the
+ * router's, because it ranks them, and the primary is never among them: it
+ * already has the whole pipeline.
+ */
+export const pickSecondaryDomains = (
+  primary: LabResults["domain"],
+  raw: unknown
+): NonNullable<LabResults["domain"]>[] => {
+  if (!Array.isArray(raw)) return [];
+  const kept: NonNullable<LabResults["domain"]>[] = [];
+  for (const entry of raw) {
+    const domain = String(entry).trim().toLowerCase() as NonNullable<LabResults["domain"]>;
+    if (!ALLOWED_DOMAINS.includes(domain)) continue;
+    if (domain === primary) continue;
+    if (kept.includes(domain)) continue;
+    kept.push(domain);
+    if (kept.length === 2) break;
+  }
+  return kept;
+};
+
 export const runLabAgent = async (inputs: LabAgentInputs): Promise<LabAgentOutcome> => {
   if (!inputs.client) return { message: "Real-world simulations need an AI connection.", skipped: true };
   const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
@@ -153,12 +186,9 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       { signal: inputs.signal, maxTokens: 7000 }
     );
     const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
-    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry"];
-    if (allowedDomains.includes(String(parsed.domain))) domain = parsed.domain as LabResults["domain"];
+    if (ALLOWED_DOMAINS.includes(String(parsed.domain) as NonNullable<LabResults["domain"]>)) domain = parsed.domain as LabResults["domain"];
     data = parsed.data ?? {};
-    secondaryDomains = (parsed.secondary_domains ?? [])
-      .filter((d) => allowedDomains.includes(String(d)) && d !== parsed.domain)
-      .slice(0, 2) as NonNullable<LabResults["domain"]>[];
+    secondaryDomains = pickSecondaryDomains(domain, parsed.secondary_domains);
     secondaryData = parsed.secondary_data ?? {};
   } catch {
     // The AI did not return parseable JSON; carry on in "general" mode.
@@ -672,7 +702,24 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       }
     }
   };
+  // Recorded whether or not any of them has a lab block here, because the
+  // exploration stage can propose candidates in a domain this fan-out cannot
+  // measure, and a reader of the report is entitled to know which disciplines
+  // the idea was judged to span.
+  if (secondaryDomains.length > 0) results.secondaryDomains = [...secondaryDomains];
+
+  /** The secondary domains this fan-out can actually measure. */
+  const SECONDARY_LABS: NonNullable<LabResults["domain"]>[] = ["business", "engineering", "physics"];
+
   for (const secDomain of secondaryDomains) {
+    if (!SECONDARY_LABS.includes(secDomain)) {
+      // Silence here read as "the secondary domain had nothing to say", which
+      // is not the same as "there is no laboratory for it on this path".
+      results.skipped!.push(
+        `Secondary ${secDomain}: no laboratory on the secondary path; the exploration stage covers it instead.`
+      );
+      continue;
+    }
     try {
       await runSecondary(secDomain, secondaryData[secDomain] ?? {});
     } catch (error) {

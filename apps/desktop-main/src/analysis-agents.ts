@@ -1471,6 +1471,10 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
           candidatesPerRound: depth.candidatesPerRound,
           keepTopPerRound: depth.keepTopPerRound,
           allowMsaServer: config.allowMsaServer === true,
+          // The router already judged which other disciplines decide this
+          // idea; until now that judgement reached the extra labs and stopped
+          // there, so exploration only ever proposed candidates in one field.
+          secondaryDomains: outcome.labResults.secondaryDomains,
         });
         if (explorer.candidates.length > 0) {
           outcome.labResults.explorer = {
@@ -1494,6 +1498,29 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
               novel: candidate.novel,
               smiles: candidate.smiles,
             })),
+            ...(explorer.secondary?.length
+              ? {
+                  secondary: explorer.secondary.map((entry) => ({
+                    domain: String(entry.domain ?? "general"),
+                    attempted: entry.attempted,
+                    topCandidateId: entry.topCandidateId,
+                    candidates: entry.candidates.map((candidate) => ({
+                      id: candidate.id,
+                      round: candidate.round,
+                      parentId: candidate.parentId,
+                      title: candidate.title,
+                      rationale: candidate.rationale,
+                      domain: String(candidate.domain ?? "general"),
+                      score: candidate.score,
+                      outcomes: candidate.outcomes,
+                      realNumbers: candidate.realNumbers,
+                      failures: candidate.failures,
+                      novel: candidate.novel,
+                      smiles: candidate.smiles,
+                    })),
+                  })),
+                }
+              : {}),
           };
           outcome.labResults.ran.explorer = true;
           outcome.message = `${outcome.message} ${explorer.message}`;
