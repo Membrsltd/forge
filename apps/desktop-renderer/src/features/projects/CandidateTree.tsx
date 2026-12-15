@@ -20,8 +20,9 @@
 // number on thin evidence cannot read as a high number on thorough evidence.
 
 import { SurvivalPanel } from "./SurvivalPanel.js";
+import { RedesignPanel } from "./RedesignPanel.js";
 
-export { SurvivalPanel };
+export { SurvivalPanel, RedesignPanel };
 
 /** How complete the testing was, as a word and a colour. */
 const coverageBadge = (tested: ForgeCandidateCoverage | undefined) => {
@@ -230,6 +231,7 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
     <>
       <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>
       {explorer.variation && <SurvivalPanel variation={explorer.variation} />}
+      {explorer.redesign && <RedesignPanel redesign={explorer.redesign} />}
     </>
   );
 };
@@ -247,12 +249,15 @@ export const BuildRouteView = ({
   route,
   explorer,
   variation,
+  redesign,
 }: {
   route: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
   variation?: ForgeVariationReport;
+  redesign?: ForgeRedesignReport;
 }) => {
   const variationReport = variation ?? explorer?.variation;
+  const redesignReport = redesign ?? explorer?.redesign;
 
   if (route.error) {
     return (
@@ -261,6 +266,7 @@ export const BuildRouteView = ({
           No build route was produced for this run. {route.error}
         </p>
         {variationReport && <SurvivalPanel variation={variationReport} />}
+        {redesignReport && <RedesignPanel redesign={redesignReport} />}
       </>
     );
   }
@@ -316,6 +322,7 @@ export const BuildRouteView = ({
       )}
 
       {variationReport && <SurvivalPanel variation={variationReport} />}
+      {redesignReport && <RedesignPanel redesign={redesignReport} />}
     </>
   );
 };

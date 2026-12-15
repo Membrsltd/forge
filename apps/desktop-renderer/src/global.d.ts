@@ -1244,6 +1244,48 @@ declare global {
     error?: string;
   }
 
+  interface ForgeRedesignChange {
+    key: string;
+    label: string;
+    parameter?: string;
+    from: number | string;
+    to: number | string;
+    unit?: string;
+    basis: string;
+    costNote?: string;
+  }
+
+  interface ForgeRedesignAttempt {
+    change: ForgeRedesignChange;
+    /** Breaks from the baseline variation run that this change eliminated. */
+    fixed: string[];
+    /** Breaks from the baseline variation run that still occur after this change. */
+    remaining: string[];
+    /** Figures that held before this change but broke after it. */
+    newlyBroken: string[];
+    /** Trade-off or cost consequence of making this design change. */
+    costNote: string;
+    verdict: "repaired" | "partly-repaired" | "unrepaired" | "not-run";
+    /** Optional re-run variation report produced for this attempt. */
+    variation?: ForgeVariationReport;
+    note?: string;
+  }
+
+  interface ForgeRedesignReport {
+    candidateId: string;
+    candidateTitle: string;
+    domain?: string;
+    /** Breaks from the variation run that Forge attempted to repair. */
+    originalBreaks: { label: string; underConditions: string[] }[];
+    attempts: ForgeRedesignAttempt[];
+    /** Key of the best attempt (change.key), when an attempt improved on the baseline. */
+    bestAttemptKey?: string;
+    /** Design levers the real lab tools cannot represent (never hidden). */
+    notModelled: ForgeVariationNotModelled[];
+    verdict: "repaired" | "partly-repaired" | "unrepaired";
+    error?: string;
+  }
+
   interface ForgeExplorerReport {
     rounds: number;
     attempted: number;
@@ -1252,6 +1294,7 @@ declare global {
     candidates: ForgeExplorerCandidate[];
     buildRoute?: ForgeBuildRoute;
     variation?: ForgeVariationReport;
+    redesign?: ForgeRedesignReport;
     secondary?: {
       domain: string;
       attempted: number;

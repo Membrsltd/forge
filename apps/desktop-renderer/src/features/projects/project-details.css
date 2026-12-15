@@ -683,6 +683,30 @@
 .details__trellis-step.is-done .details__trellis-step-dot { background: var(--color-good); box-shadow: none; }
 .details__trellis-progress-error { margin-top: 12px; font-size: 0.875rem; color: var(--color-bad); }
 
+/* Repair attempts (RedesignPanel.tsx) */
+.redesign { margin-top: 14px; }
+.redesign__verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
+.redesign__badge--partial { background: var(--color-warn-soft); color: var(--color-warn); }
+.redesign__muted { color: var(--color-ink-lo); }
+.redesign__intro { font-size: 0.875rem; color: var(--color-ink-lo); }
+.redesign__breaks { margin: 0 0 8px; font-size: 0.85em; color: var(--color-ink-lo); }
+.redesign__attempts { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.redesign__attempt {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+.redesign__attempt--best { border-color: var(--color-good-border); border-left: 3px solid var(--color-good); }
+.redesign__attempt-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.redesign__change-values { font-family: var(--font-mono, monospace); font-size: 0.84em; color: var(--color-ink-hi); }
+.redesign__detail { margin: 0; font-size: 0.84rem; color: var(--color-ink); }
+.redesign__cost { margin: 2px 0 0; font-size: 0.82rem; color: var(--color-ink-lo); }
+.redesign__not-modelled { margin-top: 12px; }
+
 /* --------------------------------------------------------- 7. Responsive */
 
 @media (max-width: 1240px) {
