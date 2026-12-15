@@ -3,6 +3,7 @@ import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
 import { runLabAgent, describeLabResults } from "./labs/agent.js";
 import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
+import { planBuildRoute } from "./labs/build-route.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -546,6 +547,19 @@ export const exploreCandidates = async (
           };
           outcome.labResults.ran.explorer = true;
           outcome.message = `${outcome.message} ${explorer.message}`;
+
+          // The prototype stage writes its plan from the idea brief alone, so
+          // until now nothing turned the winning candidate and the figures the
+          // labs measured into a route to actually building it.
+          const winner = explorer.topCandidate ?? explorer.candidates[0];
+          if (winner) {
+            outcome.labResults.explorer.buildRoute = await planBuildRoute({
+              parsedIdea: options.parsedIdea,
+              candidate: winner,
+              client: options.client,
+              signal: options.signal,
+            });
+          }
         }
   } catch (error) {
     const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";

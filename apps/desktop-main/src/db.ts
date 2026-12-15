@@ -683,6 +683,26 @@ export type LabResults = {
      * 80 in one is not an 80 in another. Merging them into one ranking would
      * invite exactly that comparison.
      */
+    /**
+     * The route to building the winning candidate: each step either cites a
+     * measurement from this run or is marked as resting on something that
+     * nothing measured.
+     */
+    buildRoute?: {
+      candidateId: string;
+      candidateTitle: string;
+      prediction: boolean;
+      steps: {
+        order: number;
+        action: string;
+        successCriterion: string;
+        grounding: { key: string; label: string; value: string }[];
+        assumptions: string[];
+      }[];
+      measured: { key: string; label: string; value: string }[];
+      unmeasured: string[];
+      error?: string;
+    };
     secondary?: {
       domain: string;
       attempted: number;

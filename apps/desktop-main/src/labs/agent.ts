@@ -16,6 +16,7 @@
 //   software, general — general research (CrossRef, arXiv) only.
 
 import type { CompoundCheck } from "../compound-check.js";
+import { describeBuildRoute } from "./build-route.js";
 import type { ParsedIdeaInput } from "../db.js";
 import type {
   LabResults,
@@ -933,6 +934,10 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
       if (candidate.novel) marks.push("newly designed, never synthesised");
       if (candidate.smiles) marks.push(candidate.smiles.slice(0, 60));
       lines.push(`  · ${candidate.title} [${marks.join(" · ")}] — ${candidate.outcomes.slice(0, 3).join("; ") || "no measurements returned"}`);
+    }
+    const route = explorer.buildRoute;
+    if (route && (route.steps.length || route.error)) {
+      lines.push(`  ${describeBuildRoute(route as Parameters<typeof describeBuildRoute>[0]).split("\n").join("\n  ")}`);
     }
     const crossovers = ranked.filter((candidate) => candidate.origin === "crossover");
     if (crossovers.length) {
