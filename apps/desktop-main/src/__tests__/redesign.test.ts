@@ -301,11 +301,18 @@ describe("it keeps a change only if it survives more conditions", () => {
     const report = await runRedesign({ candidate: engineeringCandidate, inputs: { beam: BEAM }, baseline, labs: noEffect });
 
     expect(report.kept).toBeUndefined();
-    expect(report.attempts.every((a) => a.verdict === "rejected")).toBe(true);
+    expect(report.attempts.slice(0, 3).every((a) => a.verdict === "rejected")).toBe(true);
     expect(report.attempts[0].note).toContain("still break");
-    // All three engineering levers were tried before giving up.
-    expect(report.attempts).toHaveLength(3);
-    expect(report.attempts.map((a) => a.lever)).toEqual(["deeper-section", "wider-section", "shorter-span"]);
+    // All four engineering levers were tried before giving up (stronger-material
+    // is not-run against the offline mock table, which lists only ABS at 44 MPa).
+    expect(report.attempts).toHaveLength(4);
+    expect(report.attempts.map((a) => a.lever)).toEqual([
+      "deeper-section",
+      "wider-section",
+      "shorter-span",
+      "stronger-material",
+    ]);
+    expect(report.attempts[3].verdict).toBe("not-run");
   });
 
   it("says plainly when no single change was enough", async () => {
@@ -439,9 +446,17 @@ describe("end to end: a real break drives a real redesign", () => {
     const stillBroken = deeper.report!.outcomes.find((o) => o.condition.key === "material-ABS plastic")!;
     expect(stillBroken.measured.safetyFactor as number).toBeCloseTo(0.746, 3);
     expect(stillBroken.verdict).toBe("breaks");
-    // All three levers were tried against real numbers before giving up.
-    expect(report.attempts.map((a) => a.lever)).toEqual(["deeper-section", "wider-section", "shorter-span"]);
-    expect(report.attempts.every((a) => a.verdict === "rejected")).toBe(true);
+    // All four levers were tried before giving up (the three geometric levers
+    // are rejected against real numbers; stronger-material is not-run against
+    // the offline mock table, which lists only ABS at 44 MPa).
+    expect(report.attempts.map((a) => a.lever)).toEqual([
+      "deeper-section",
+      "wider-section",
+      "shorter-span",
+      "stronger-material",
+    ]);
+    expect(report.attempts.slice(0, 3).every((a) => a.verdict === "rejected")).toBe(true);
+    expect(report.attempts[3].verdict).toBe("not-run");
   });
 
   it("re-runs the material substitutions too, not only the conditions it finds by default", async () => {

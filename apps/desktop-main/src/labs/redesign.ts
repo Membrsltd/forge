@@ -1,4 +1,5 @@
 import type { LabResults } from "../db.js";
+import { runMaterialList } from "./lab-runner.js";
 import {
   runVariations,
   realVariationLabs,
@@ -20,8 +21,11 @@ import {
  *
  * One variable at a time. A change that moves four things at once cannot be
  * attributed, and the report would be a guess dressed as a measurement. Each
- * attempt differs from the original in exactly one input field, and the field
- * is named in the result.
+ * attempt differs from the original in exactly one input field (or one named
+ * material choice, substituting that listed material's real datasheet pair of
+ * Young's modulus and yield strength together from the curated materials table
+ * while leaving geometry and load untouched), and the field is named in the
+ * result.
  *
  * The same conditions, re-measured, never extrapolated. A redesigned beam is
  * not the old beam with a correction factor: its baseline is measured again and
@@ -30,13 +34,20 @@ import {
  *
  * Fewer breaks or it is not kept. "Survives more conditions" is counted on the
  * conditions both runs share, and a change that fixes one figure by breaking
- * another is rejected even when the total improves. Where no change helps, this
- * says so rather than presenting the least bad one as a fix.
+ * another — including materially worsening a held baseline figure such as
+ * maximum deflection growing by 10% or more, the same degradation line the
+ * variation engine states — is rejected even when the breaking count drops.
+ * Where no change helps, this says so rather than presenting the least bad one
+ * as a fix.
  *
  * What this cannot do: it will not invent a design variable that the lab does
- * not take as an input, and it will not redesign a molecule, because changing
- * one number in a structure is not a design change a docking run can score. The
- * domains without levers say so by name.
+ * not take as an input, will not invent materials or properties not in the
+ * curated materials table (and says by name when no stronger material is
+ * listed), will not jump past the next-stronger listed material by yield
+ * strength or mix properties from two different materials, and will not
+ * redesign a molecule, because changing one number in a structure is not a
+ * design change a docking run can score. The domains without levers say so by
+ * name.
  */
 
 /** A single-variable change to a candidate's proposal. */
@@ -121,6 +132,209 @@ const tidy = (value: number): number => Number(value.toFixed(6));
  */
 const MAX_DIMENSION_CHANGE_PCT = 15;
 const MAX_PRICE_CHANGE_PCT = 10;
+/** Mirrors variation.ts's 10% degradation line for held baseline figures without a lab pass/fail line. */
+const MAX_HELD_DEGRADATION_PCT = 10;
+
+type MaterialEntry = {
+  key: string;
+  youngsModulusPa: number;
+  yieldStrengthPa: number;
+};
+
+type LeverResolution =
+  | { ok: true; revised: Record<string, unknown>; from: number | string; to: number | string }
+  | { ok: false; from?: number | string; note: string };
+
+type InternalLever = DesignLever & {
+  resolve?: (args: {
+    inputs: Record<string, unknown>;
+    labs: VariationLabs;
+    pythonPath?: string;
+    signal?: AbortSignal;
+  }) => Promise<LeverResolution>;
+};
+
+const materialKeysCache = new Map<string, string[]>();
+const materialCatalogCache = new Map<string, MaterialEntry[]>();
+
+const loadMaterialKeys = async (options: { pythonPath?: string; signal?: AbortSignal }): Promise<string[]> => {
+  const cacheKey = options.pythonPath ?? "";
+  const cached = materialKeysCache.get(cacheKey);
+  if (cached) return cached;
+  const list = await runMaterialList({}, options);
+  const keys = list.materials.map((entry) => entry.key).filter((key) => typeof key === "string" && key.length > 0);
+  if (!options.signal?.aborted) {
+    materialKeysCache.set(cacheKey, keys);
+  }
+  return keys;
+};
+
+const loadMaterialCatalog = async (
+  labs: VariationLabs,
+  options: { pythonPath?: string; signal?: AbortSignal }
+): Promise<MaterialEntry[]> => {
+  const isReal = labs.runMaterialLookup === realVariationLabs.runMaterialLookup;
+  const cacheKey = options.pythonPath ?? "";
+  if (isReal) {
+    const cached = materialCatalogCache.get(cacheKey);
+    if (cached) return cached;
+  }
+
+  const keys = await loadMaterialKeys(options);
+  const byKey = new Map<string, MaterialEntry>();
+  let index = 0;
+  let succeeded = 0;
+  let lookupError: unknown;
+
+  const worker = async () => {
+    while (index < keys.length && !options.signal?.aborted) {
+      const key = keys[index++];
+      try {
+        const record = await labs.runMaterialLookup({ name: key }, options);
+        succeeded++;
+        if (
+          record.source === "curated" &&
+          typeof record.key === "string" &&
+          record.key.length > 0 &&
+          record.yieldStrengthPa != null &&
+          record.yieldStrengthPa > 0 &&
+          record.youngsModulusPa != null &&
+          record.youngsModulusPa > 0 &&
+          !byKey.has(record.key)
+        ) {
+          byKey.set(record.key, {
+            key: record.key,
+            youngsModulusPa: record.youngsModulusPa,
+            yieldStrengthPa: record.yieldStrengthPa,
+          });
+        }
+      } catch (error) {
+        if (lookupError === undefined) lookupError = error;
+      }
+    }
+  };
+
+  const concurrency = Math.min(8, Math.max(1, keys.length));
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+  if (succeeded === 0 && lookupError !== undefined) {
+    throw lookupError;
+  }
+
+  const sorted = [...byKey.values()].sort(
+    (a, b) => a.yieldStrengthPa - b.yieldStrengthPa || b.youngsModulusPa - a.youngsModulusPa || a.key.localeCompare(b.key)
+  );
+  if (isReal && !options.signal?.aborted) {
+    materialCatalogCache.set(cacheKey, sorted);
+  }
+  return sorted;
+};
+
+const approxMatch = (a: number, b: number): boolean => Math.abs(a - b) / Math.max(Math.abs(b), 1) <= 0.001;
+
+const resolveStrongerMaterial = async (args: {
+  inputs: Record<string, unknown>;
+  labs: VariationLabs;
+  pythonPath?: string;
+  signal?: AbortSignal;
+}): Promise<LeverResolution> => {
+  const beam = nested(args.inputs, "beam");
+  if (!beam) {
+    return { ok: false, note: "The candidate's proposal has no usable beam, so a stronger material cannot be applied." };
+  }
+
+  const rawMaterialName =
+    typeof args.inputs.material === "string"
+      ? args.inputs.material.trim()
+      : typeof beam.material === "string"
+        ? beam.material.trim()
+        : "";
+  const beamYield = num(beam.yield_strength_Pa);
+  const beamModulus = num(beam.youngs_modulus_Pa);
+  const options = { pythonPath: args.pythonPath, signal: args.signal };
+
+  let catalog: MaterialEntry[];
+  try {
+    catalog = await loadMaterialCatalog(args.labs, options);
+  } catch (error) {
+    return {
+      ok: false,
+      from: rawMaterialName || undefined,
+      note: `The materials table could not be read: ${error instanceof Error ? error.message : String(error)}.`,
+    };
+  }
+
+  let currentName: string;
+  let currentYield: number;
+
+  if (rawMaterialName) {
+    let found: Awaited<ReturnType<VariationLabs["runMaterialLookup"]>>;
+    try {
+      found = await args.labs.runMaterialLookup({ name: rawMaterialName }, options);
+    } catch (error) {
+      return {
+        ok: false,
+        from: rawMaterialName,
+        note: `The materials table could not be read: ${error instanceof Error ? error.message : String(error)}.`,
+      };
+    }
+
+    if (found.source === "curated" && found.key && found.yieldStrengthPa != null && found.yieldStrengthPa > 0) {
+      currentName = found.key;
+      currentYield = beamYield !== undefined && beamYield > 0 ? beamYield : found.yieldStrengthPa;
+    } else if (beamYield !== undefined && beamYield > 0) {
+      currentName = rawMaterialName;
+      currentYield = beamYield;
+    } else {
+      return {
+        ok: false,
+        from: rawMaterialName,
+        note: `The materials table has no yield strength for ${rawMaterialName}, so no stronger material can be chosen.`,
+      };
+    }
+  } else if (beamYield !== undefined && beamYield > 0) {
+    const yieldMatches = catalog.filter((entry) => approxMatch(entry.yieldStrengthPa, beamYield));
+    const exactPair =
+      beamModulus !== undefined ? yieldMatches.find((entry) => approxMatch(entry.youngsModulusPa, beamModulus)) : undefined;
+    const match = exactPair ?? yieldMatches[0];
+    currentName = match ? match.key : `${tidy(beamYield / 1e6)} MPa material`;
+    currentYield = beamYield;
+  } else {
+    return {
+      ok: false,
+      note: "The candidate's proposal has no usable material or beam.yield_strength_Pa, so a stronger material cannot be chosen.",
+    };
+  }
+
+  const next = catalog.find((entry) => entry.yieldStrengthPa > currentYield && entry.key !== currentName);
+  if (!next) {
+    return {
+      ok: false,
+      from: currentName,
+      note: `No stronger material than ${currentName} (${tidy(currentYield / 1e6)} MPa yield strength) is listed in the materials table.`,
+    };
+  }
+
+  const revisedBeam: Record<string, unknown> = {
+    ...beam,
+    youngs_modulus_Pa: next.youngsModulusPa,
+    yield_strength_Pa: next.yieldStrengthPa,
+  };
+  if ("material" in beam) {
+    revisedBeam.material = next.key;
+  }
+
+  return {
+    ok: true,
+    revised: {
+      ...args.inputs,
+      material: next.key,
+      beam: revisedBeam,
+    },
+    from: currentName,
+    to: next.key,
+  };
+};
 
 const nested = (inputs: Record<string, unknown>, key: string): Record<string, unknown> | undefined => {
   const value = inputs[key];
@@ -151,7 +365,7 @@ const tweak = (
  * changes that a person would actually reach for first, bounded, so that a kept
  * change is one somebody could really make.
  */
-const LEVERS: Record<string, DesignLever[]> = {
+const LEVERS: Record<string, InternalLever[]> = {
   engineering: [
     {
       key: "deeper-section",
@@ -179,6 +393,16 @@ const LEVERS: Record<string, DesignLever[]> = {
         "Bending stress goes as the square of span and deflection as the fourth power, so shortening it, where the mounting allows, is the strongest single change available.",
       targets: ["safety factor", "maximum deflection", "maximum bending stress"],
       apply: (inputs) => tweak(inputs, "beam", "length_m", (l) => l * 0.9),
+    },
+    {
+      key: "stronger-material",
+      label: "stronger material",
+      variable: "material",
+      rationale:
+        "A stronger listed material from the curated materials table raises yield strength without changing section geometry, carrying its own real Young's modulus so stiffness and deflection are re-measured honestly.",
+      targets: ["safety factor", "maximum deflection", "maximum bending stress"],
+      apply: () => undefined,
+      resolve: resolveStrongerMaterial,
     },
   ],
   business: [
@@ -272,6 +496,30 @@ const nominalVerdictFell = (
   return { fell: false };
 };
 
+/** Figures that held before and grew materially worse at the redesigned baseline. */
+const nominalDegradations = (
+  before: VariationReport,
+  after: VariationReport,
+  brokenBefore: Set<string>
+): { label: string; unit: string; before: number; after: number; increasePct: number }[] => {
+  const watched = [
+    { key: "deflectionMm", label: "maximum deflection", unit: "mm" },
+    { key: "stressMPa", label: "maximum bending stress", unit: "MPa" },
+  ];
+  const out: { label: string; unit: string; before: number; after: number; increasePct: number }[] = [];
+  for (const entry of watched) {
+    if (brokenBefore.has(entry.label) || !before.survived.includes(entry.label)) continue;
+    const beforeVal = num(before.baseline[entry.key]);
+    const afterVal = num(after.baseline[entry.key]);
+    if (beforeVal === undefined || afterVal === undefined || beforeVal <= 0 || afterVal <= beforeVal) continue;
+    const increasePct = Number((((afterVal - beforeVal) / beforeVal) * 100).toFixed(1));
+    if (increasePct >= MAX_HELD_DEGRADATION_PCT) {
+      out.push({ label: entry.label, unit: entry.unit, before: beforeVal, after: afterVal, increasePct });
+    }
+  }
+  return out;
+};
+
 /** The figures that broke, as a set of labels. */
 const brokenLabels = (report: VariationReport): Set<string> => new Set(report.broke.map((entry) => entry.label));
 
@@ -360,39 +608,72 @@ export const runRedesign = async (args: {
   }
 
   const report: RedesignReport = { ...base, attempted: true };
+  const labs = args.labs ?? realVariationLabs;
   const limit = Math.max(1, Math.min(applicable.length, args.maxAttempts ?? applicable.length));
 
   for (const lever of applicable.slice(0, limit)) {
     if (args.signal?.aborted) break;
 
-    const revised = lever.apply(args.inputs);
-    if (!revised) {
-      report.attempts.push({
-        lever: lever.key,
-        label: lever.label,
-        variable: lever.variable,
-        from: "—",
-        to: "—",
-        breaksBefore: 0,
-        breaksAfter: 0,
-        fixed: [],
-        regressed: [],
-        verdict: "not-run",
-        note: `The candidate's proposal has no usable ${lever.variable}, so this change could not be made.`,
-      });
-      continue;
-    }
+    let revised: Record<string, unknown> | undefined;
+    let from: number | string = "—";
+    let to: number | string = "—";
 
-    const [group, field] = lever.variable.split(".");
-    const from = num((args.inputs[group] as Record<string, unknown>)?.[field]) ?? "—";
-    const to = num((revised[group] as Record<string, unknown>)?.[field]) ?? "—";
+    if (lever.resolve) {
+      const resolution = await lever.resolve({
+        inputs: args.inputs,
+        labs,
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      if (!resolution.ok) {
+        report.attempts.push({
+          lever: lever.key,
+          label: lever.label,
+          variable: lever.variable,
+          from: resolution.from ?? "—",
+          to: "—",
+          breaksBefore: 0,
+          breaksAfter: 0,
+          fixed: [],
+          regressed: [],
+          verdict: "not-run",
+          note: resolution.note,
+        });
+        continue;
+      }
+      revised = resolution.revised;
+      from = resolution.from;
+      to = resolution.to;
+    } else {
+      revised = lever.apply(args.inputs);
+      if (!revised) {
+        report.attempts.push({
+          lever: lever.key,
+          label: lever.label,
+          variable: lever.variable,
+          from: "—",
+          to: "—",
+          breaksBefore: 0,
+          breaksAfter: 0,
+          fixed: [],
+          regressed: [],
+          verdict: "not-run",
+          note: `The candidate's proposal has no usable ${lever.variable}, so this change could not be made.`,
+        });
+        continue;
+      }
+
+      const [group, field] = lever.variable.split(".");
+      from = num((args.inputs[group] as Record<string, unknown>)?.[field]) ?? "—";
+      to = num((revised[group] as Record<string, unknown>)?.[field]) ?? "—";
+    }
 
     let after: VariationReport;
     try {
       after = await runVariations({
         candidate: args.candidate,
         inputs: revised,
-        labs: args.labs ?? realVariationLabs,
+        labs,
         materialAlternatives: args.materialAlternatives,
         pythonPath: args.pythonPath,
         signal: args.signal,
@@ -437,7 +718,8 @@ export const runRedesign = async (args: {
     const breaksAfter = breaksWithin(after, shared);
     const brokeAfter = brokenLabels(after);
     const fixed = [...broken].filter((label) => !brokeAfter.has(label));
-    const regressed = [...brokeAfter].filter((label) => !broken.has(label));
+    const degradations = nominalDegradations(args.baseline, after, broken);
+    const regressed = [...new Set([...[...brokeAfter].filter((label) => !broken.has(label)), ...degradations.map((d) => d.label)])];
 
     /*
      * Kept only when it breaks under strictly fewer conditions AND breaks
@@ -447,6 +729,9 @@ export const runRedesign = async (args: {
      */
     const nominal = nominalVerdictFell(args.baseline, after);
     const better = isImprovement({ breaksBefore, breaksAfter, regressed, nominalFell: nominal.fell });
+    const degradationDetail = degradations
+      .map((d) => `${d.label} worsened from ${tidy(d.before)} ${d.unit} to ${tidy(d.after)} ${d.unit} (+${d.increasePct}%, over this module's ${MAX_HELD_DEGRADATION_PCT}% degradation line; the beam lab draws no limit of its own)`)
+      .join("; ");
     const attempt: RedesignAttempt = {
       lever: lever.key,
       label: lever.label,
@@ -463,7 +748,9 @@ export const runRedesign = async (args: {
         : nominal.fell
           ? `Rejected: the changed design is worse where it started -- the lab's own verdict fell from "${nominal.from}" to "${nominal.to}" at the nominal operating point, so surviving the sweep means nothing.`
           : regressed.length > 0
-            ? `Rejected: it fixed ${fixed.length === 0 ? "nothing" : fixed.join(", ")} but broke ${regressed.join(", ")}, which held before.`
+            ? degradations.length > 0
+              ? `Rejected: it fixed ${fixed.length === 0 ? "nothing" : fixed.join(", ")} but worsened ${regressed.join(", ")}, which held before (${degradationDetail}).`
+              : `Rejected: it fixed ${fixed.length === 0 ? "nothing" : fixed.join(", ")} but broke ${regressed.join(", ")}, which held before.`
             : breaksAfter === breaksBefore
               ? `Rejected: the same ${breaksBefore} condition${breaksBefore === 1 ? "" : "s"} still break.`
               : `Rejected: it broke under more conditions than the original (${breaksAfter} against ${breaksBefore}).`,
@@ -525,7 +812,7 @@ export const describeRedesign = (report: RedesignReport): string => {
     );
   }
   lines.push(
-    `Each change is bounded (dimensions within ${MAX_DIMENSION_CHANGE_PCT}%, price within ${MAX_PRICE_CHANGE_PCT}%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always "survive" and would mean nothing.`
+    `Each change is bounded (dimensions within ${MAX_DIMENSION_CHANGE_PCT}%, material to the next-stronger entry in the curated table, price within ${MAX_PRICE_CHANGE_PCT}%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always "survive" and would mean nothing.`
   );
   return lines.join("\n");
 };
