@@ -317,6 +317,13 @@ export const runRedesign = async (args: {
   /** The variation run that found the breaks. Re-used, never re-run. */
   baseline: VariationReport;
   labs?: VariationLabs;
+  /**
+   * The material substitutions the baseline run was measured against. Passed
+   * straight through, because "the same conditions" is one of this module's
+   * rules and dropping them would quietly narrow the comparison to whichever
+   * conditions both runs happened to share.
+   */
+  materialAlternatives?: string[];
   /** How many changes to try. Each one is a full re-measurement. */
   maxAttempts?: number;
   pythonPath?: string;
@@ -386,6 +393,7 @@ export const runRedesign = async (args: {
         candidate: args.candidate,
         inputs: revised,
         labs: args.labs ?? realVariationLabs,
+        materialAlternatives: args.materialAlternatives,
         pythonPath: args.pythonPath,
         signal: args.signal,
       });

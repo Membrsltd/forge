@@ -351,6 +351,115 @@ describe("the rule for keeping a change", () => {
   });
 });
 
+/*
+ * End to end, through the real code path, with nothing hand-built.
+ *
+ * Every other test that needs a particular refusal builds the baseline report
+ * or bends a lab to produce it. These two do neither: runVariations is called
+ * for real, its "breaks" verdict comes from the engineering lab's own words,
+ * and that verdict is what triggers the redesign. The labs are the ordinary
+ * fakes that reimplement the real formulae, so every figure below follows from
+ * physics rather than from a fixture.
+ */
+describe("end to end: a real break drives a real redesign", () => {
+  it("keeps the change when re-measuring really does clear the breaks", async () => {
+    const inputs = { beam: BEAM };
+
+    // Step one: the real variation path finds the break.
+    const variation = await runVariations({ candidate: engineeringCandidate, inputs, labs: labs() });
+    expect(variation.error).toBeUndefined();
+    const overload = variation.outcomes.find((o) => o.condition.key === "load-150")!;
+    expect(overload.verdict).toBe("breaks");
+    // The verdict is the lab's own, quoted in the delta's standard.
+    expect(overload.deltas.find((d) => d.label === "safety factor")!.standard).toContain(
+      'the lab calls a safety factor under 2 "marginal"'
+    );
+    expect(variation.broke.map((b) => b.label)).toEqual(["safety factor"]);
+
+    // Step two: that break, and only that, drives the redesign.
+    const report = await runRedesign({ candidate: engineeringCandidate, inputs, baseline: variation, labs: labs() });
+    expect(report.attempted).toBe(true);
+    expect(report.kept).toBeDefined();
+    expect(report.kept!.variable).toBe("beam.height_m");
+    expect(report.kept!.breaksBefore).toBe(2);
+    expect(report.kept!.breaksAfter).toBe(0);
+
+    // Step three: the kept version really is measured, and really holds.
+    const after = report.kept!.report!;
+    expect(after.broke).toEqual([]);
+    expect(after.outcomes.find((o) => o.condition.key === "load-150")!.verdict).not.toBe("breaks");
+  });
+
+  /*
+   * A real refusal, from physics rather than a sabotaged lab.
+   *
+   * At 13 kN/m the beam is comfortably safe and every load and tolerance
+   * condition holds: I = 0.05 * 0.1^3 / 12 = 4.16667e-6, sigma = 6500 * 0.05 /
+   * I = 78.0 MPa, safety factor 250 / 78 = 3.205. The one condition that breaks
+   * it is the supplier substituting ABS, whose yield is 44 MPa: 44 / 78 = 0.564,
+   * which the lab calls "fails".
+   *
+   * Making the section 15% deeper drops the stress to 58.98 MPa, so in steel it
+   * improves to 4.238 -- but in ABS it is still only 44 / 58.98 = 0.746, and
+   * still "fails". A 15% deeper beam does not survive a material five times
+   * weaker, and the module must refuse the change rather than claim progress
+   * because one number moved.
+   */
+  it("refuses the change when the real numbers still break the same condition", async () => {
+    const inputs = { beam: { ...BEAM, load_N_per_m: 13_000 } };
+    const alternatives = ["ABS plastic"];
+
+    const variation = await runVariations({
+      candidate: engineeringCandidate, inputs, labs: labs(), materialAlternatives: alternatives,
+    });
+    expect(variation.baseline.safetyFactor as number).toBeCloseTo(3.2051, 4);
+    expect(variation.baseline.safetyVerdict).toBe("safe");
+
+    const substitution = variation.outcomes.find((o) => o.condition.key === "material-ABS plastic")!;
+    expect(substitution.verdict).toBe("breaks");
+    expect(substitution.measured.safetyFactor as number).toBeCloseTo(0.5641, 4);
+    // Nothing else broke, so the comparison turns on this one condition.
+    expect(variation.outcomes.filter((o) => o.verdict === "breaks")).toHaveLength(1);
+
+    const report = await runRedesign({
+      candidate: engineeringCandidate, inputs, baseline: variation, labs: labs(), materialAlternatives: alternatives,
+    });
+
+    expect(report.attempted).toBe(true);
+    expect(report.kept).toBeUndefined();
+    const deeper = report.attempts.find((a) => a.lever === "deeper-section")!;
+    expect(deeper.verdict).toBe("rejected");
+    expect(deeper.breaksBefore).toBe(1);
+    expect(deeper.breaksAfter).toBe(1);
+    expect(deeper.note).toContain("the same 1 condition still break");
+    // The steel figure really did improve; that is what makes the refusal
+    // meaningful rather than a failure to measure.
+    expect(deeper.report!.baseline.safetyFactor as number).toBeCloseTo(4.2389, 3);
+    // And in ABS it is still failing.
+    const stillBroken = deeper.report!.outcomes.find((o) => o.condition.key === "material-ABS plastic")!;
+    expect(stillBroken.measured.safetyFactor as number).toBeCloseTo(0.746, 3);
+    expect(stillBroken.verdict).toBe("breaks");
+    // All three levers were tried against real numbers before giving up.
+    expect(report.attempts.map((a) => a.lever)).toEqual(["deeper-section", "wider-section", "shorter-span"]);
+    expect(report.attempts.every((a) => a.verdict === "rejected")).toBe(true);
+  });
+
+  it("re-runs the material substitutions too, not only the conditions it finds by default", async () => {
+    // The guard this pins: dropping materialAlternatives on the re-run would
+    // leave no shared material condition, and the comparison would silently
+    // narrow to the load and tolerance cases.
+    const inputs = { beam: { ...BEAM, load_N_per_m: 13_000 } };
+    const variation = await runVariations({
+      candidate: engineeringCandidate, inputs, labs: labs(), materialAlternatives: ["ABS plastic"],
+    });
+    const report = await runRedesign({
+      candidate: engineeringCandidate, inputs, baseline: variation, labs: labs(), materialAlternatives: ["ABS plastic"],
+    });
+    const keys = report.attempts[0].report!.outcomes.map((o) => o.condition.key);
+    expect(keys).toContain("material-ABS plastic");
+  });
+});
+
 describe("the business domain", () => {
   /*
    * arpu 18, margin 72%, churn 0.06, cac 45:
