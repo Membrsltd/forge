@@ -11,6 +11,17 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Fix what breaks (new, unreleased).** When the winning candidate breaks under
+  varied real-world conditions, Forge can adjust one design lever that the
+  inventor actually controls -- such as a beam's section or material, a
+  component's rating, or the price or acquisition channel -- and re-run the
+  same real tools under those varied conditions to test whether the redesign
+  holds. It can only change those controllable design levers; it cannot change
+  external operating conditions or things the lab tools do not model (churn
+  and docking are not modelled). This is new and unreleased; nothing is
+  claimed as reachable until the redesign flow is wired into the user-facing
+  run.
+
 - **Varied conditions: which of the winning candidate's numbers survive, and
   which break.** Every figure Forge measures comes from one operating point --
   the load the proposal named, the nominal supply, the acquisition cost
@@ -18,13 +29,10 @@ years after its release date (see [LICENSE](LICENSE)).
   through the same real tools at other operating points and reports what holds
   and what does not.
 
-  **Not yet part of an analysis run.** The engine is built, tested and has been
-  run against a real stored candidate, but nothing calls it during a normal
-  analysis and its findings do not appear in the app or the report. Wiring it
-  in needs each candidate's own proposal to be kept alongside its results,
-  because the tools take inputs and the record currently stores only outputs.
-  It is listed here as what it is -- working machinery, not a feature anyone
-  can use yet.
+  Since commit `5364a3f`, every analysis keeps each candidate's own proposal
+  alongside its results, re-measures the winning candidate under varied
+  conditions during the real-world simulations stage, and shows in the app
+  which numbers survive, which break, and which conditions are not modelled.
 
   On the first real candidate it was tried on -- a UK direct-to-consumer
   subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn

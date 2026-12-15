@@ -89,6 +89,15 @@ database records of any existing compound.
 When demo mode is on (`useMockAgents`), every stage uses bundled mock output
 and makes no network request.
 
+### Explorer → variation → redesign → build-route
+
+Inside `realworld`, the lab stages follow a four-step loop:
+
+1. **Explorer** (`labs/explorer.ts`): proposes, measures with real lab tools, scores, and refines candidate approaches, keeping each candidate's inputs alongside its results.
+2. **Variation** (`labs/variation.ts`): re-runs the winning candidate under varied real-world operating conditions using the same lab tools and reports which figures survive, which break, and which conditions are not modelled.
+3. **Redesign** (Fix what breaks): when the winning candidate breaks under varied conditions, adjusts one design lever the inventor controls (such as a beam's section or material, a component's rating, or the price or acquisition channel — not unmodelled conditions such as churn or docking) and re-runs the same real tools under those varied conditions to test whether the redesign holds.
+4. **Build-route** (`labs/build-route.ts`): turns the surviving design into a concrete build route for the prototype and reporting stages.
+
 ## AI connections
 
 The analysis provider is chosen in settings (`llmProvider`).
