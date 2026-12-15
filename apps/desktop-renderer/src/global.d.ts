@@ -1,3 +1,7 @@
+// Renderer IPC contract declarations. Paired explorer variation/redesign shapes
+// are verified against main-process types by:
+// apps/desktop-main/src/__tests__/renderer-contract.test.ts
+
 export {};
 
 type CodexStatus = {
@@ -1243,7 +1247,6 @@ declare global {
   interface ForgeVariationReport {
     candidateId: string;
     candidateTitle: string;
-    domain?: string;
     baseline: Record<string, number | string>;
     outcomes: ForgeVariationOutcome[];
     notModelled: ForgeVariationNotModelled[];
@@ -1285,7 +1288,6 @@ declare global {
   interface ForgeRedesignReport {
     candidateId: string;
     candidateTitle: string;
-    domain?: string;
     /** False when nothing broke, so there was nothing to redesign for. */
     attempted: boolean;
     attempts: ForgeRedesignAttempt[];
