@@ -273,6 +273,92 @@ describe("pipeline e2e explicit stage status and failure handling", () => {
     );
   });
 
+  it("fails parse when no parsedIdea is returned and publishes no score or verdict", async () => {
+    overrideAgents(() => ({
+      parse: async () => ({ message: "Parser returned invalid JSON" }) as never,
+    }));
+
+    const { store, recordRun, saveReport, stagesStarted, emitted, parsedIdea } = await runPipeline();
+
+    expect(store.job.stages.parse).toBe("failed");
+    expect(stagesStarted).toEqual(["parse"]);
+    for (const stage of STAGES.slice(STAGES.indexOf("parse") + 1)) {
+      expect(store.job.stages[stage]).toBeUndefined();
+    }
+    expect(parsedIdea()).toBeNull();
+    expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
+    expect(recordRun).toHaveBeenCalledTimes(1);
+    expect(recordRun).toHaveBeenCalledWith("failed");
+    expect(saveReport).not.toHaveBeenCalled();
+    expect(emitted[emitted.length - 1].jobStatus).toBe("failed");
+  });
+
+  it("fails parse when parse throws and publishes no score or verdict", async () => {
+    overrideAgents(() => ({
+      parse: async () => {
+        throw new Error("LLM parser timed out");
+      },
+    }));
+
+    const { store, recordRun, saveReport, stagesStarted, emitted } = await runPipeline();
+
+    expect(store.job.stages.parse).toBe("failed");
+    expect(stagesStarted).toEqual(["parse"]);
+    for (const stage of STAGES.slice(STAGES.indexOf("parse") + 1)) {
+      expect(store.job.stages[stage]).toBeUndefined();
+    }
+    expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
+    expect(recordRun).toHaveBeenCalledTimes(1);
+    expect(recordRun).toHaveBeenCalledWith("failed");
+    expect(saveReport).not.toHaveBeenCalled();
+    expect(emitted[emitted.length - 1].jobStatus).toBe("failed");
+  });
+
+  it("fails evidence when fetch fails with empty hits and publishes no score or verdict", async () => {
+    overrideAgents(() => ({
+      evidence: async () => ({ hits: [], message: "Evidence fetch failed. 502 Bad Gateway" }),
+    }));
+
+    const { store, recordRun, saveReport, stagesStarted, emitted } = await runPipeline();
+
+    expect(store.job.stages.parse).toBe("completed");
+    expect(store.job.stages.evidence).toBe("failed");
+    expect(stagesStarted).toEqual(["parse", "evidence"]);
+    for (const stage of STAGES.slice(STAGES.indexOf("evidence") + 1)) {
+      expect(store.job.stages[stage]).toBeUndefined();
+    }
+    expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
+    expect(recordRun).toHaveBeenCalledTimes(1);
+    expect(recordRun).toHaveBeenCalledWith("failed");
+    expect(saveReport).not.toHaveBeenCalled();
+    expect(emitted[emitted.length - 1].jobStatus).toBe("failed");
+  });
+
+  it("fails evidence when evidence throws and publishes no score or verdict", async () => {
+    overrideAgents(() => ({
+      evidence: async () => {
+        throw new Error("Patent search service unavailable");
+      },
+    }));
+
+    const { store, recordRun, saveReport, stagesStarted, emitted } = await runPipeline();
+
+    expect(store.job.stages.evidence).toBe("failed");
+    expect(stagesStarted).toEqual(["parse", "evidence"]);
+    for (const stage of STAGES.slice(STAGES.indexOf("evidence") + 1)) {
+      expect(store.job.stages[stage]).toBeUndefined();
+    }
+    expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
+    expect(recordRun).toHaveBeenCalledTimes(1);
+    expect(recordRun).toHaveBeenCalledWith("failed");
+    expect(saveReport).not.toHaveBeenCalled();
+    expect(emitted[emitted.length - 1].jobStatus).toBe("failed");
+  });
+
   it("fails scoring when scorecard generation fails and publishes no fallback verdict", async () => {
     overrideAgents(() => ({
       scoring: async () => ({ message: "Scorecard generation failed: 429 rate limited" }),
@@ -286,6 +372,27 @@ describe("pipeline e2e explicit stage status and failure handling", () => {
       expect(store.job.stages[stage]).toBeUndefined();
     }
     expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
+    expect(recordRun).toHaveBeenCalledTimes(1);
+    expect(recordRun).toHaveBeenCalledWith("failed");
+    expect(saveReport).not.toHaveBeenCalled();
+    expect(emitted[emitted.length - 1].jobStatus).toBe("failed");
+  });
+
+  it("fails scoring when scoring returns skipped status and publishes no score or verdict", async () => {
+    overrideAgents(() => ({
+      scoring: async () => ({ status: "skipped", message: "Scorecard skipped" }) as never,
+    }));
+
+    const { store, recordRun, saveReport, stagesStarted, emitted } = await runPipeline();
+
+    expect(store.job.stages.scoring).toBe("failed");
+    expect(stagesStarted).toEqual(["parse", "evidence", "technical", "novelty", "modelling", "realworld", "scoring"]);
+    for (const stage of STAGES.slice(STAGES.indexOf("scoring") + 1)) {
+      expect(store.job.stages[stage]).toBeUndefined();
+    }
+    expect(store.job.status).toBe("failed");
+    expect(store.job.endedAt).not.toBeNull();
     expect(recordRun).toHaveBeenCalledTimes(1);
     expect(recordRun).toHaveBeenCalledWith("failed");
     expect(saveReport).not.toHaveBeenCalled();

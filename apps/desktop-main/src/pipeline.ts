@@ -210,6 +210,8 @@ const stages: AnalysisStage[] = [
   { id: "simulation", label: "Simulation" },
 ];
 
+const REQUIRED_STAGES = ["parse", "evidence", "scoring"] as const;
+
 const stageOf = (id: string): AnalysisStage => {
   const stage = stages.find((item) => item.id === id);
   if (!stage) throw new Error(`Unknown stage ${id}`);
@@ -384,7 +386,11 @@ const runStages = async (
       context.parsedIdea,
       Boolean(execution.forceReparse)
     );
-    const status = explicitStatus(result) ?? (result.parsedIdea ? "completed" : "failed");
+    const explicit = explicitStatus(result);
+    const status: StageStatus =
+      explicit === "failed" || explicit === "skipped" || !result.parsedIdea
+        ? "failed"
+        : "completed";
     return { ...result, status };
   });
 
@@ -396,6 +402,9 @@ const runStages = async (
       return { status: explicit, message: result.message, evidenceHits: result.hits };
     }
     if (!Array.isArray(result.hits)) {
+      return { status: "failed", message: result.message };
+    }
+    if (result.hits.length === 0 && /^evidence fetch failed\b/i.test(result.message)) {
       return { status: "failed", message: result.message };
     }
     if (result.hits.length === 0 && agents.mode !== "demo") {
@@ -454,7 +463,11 @@ const runStages = async (
       context.compoundChecks ?? null,
       context.labResults ?? null
     );
-    const status = explicitStatus(result) ?? (result.agentScorecard ? "completed" : "failed");
+    const explicit = explicitStatus(result);
+    const status: StageStatus =
+      explicit === "failed" || explicit === "skipped" || !result.agentScorecard
+        ? "failed"
+        : "completed";
     const message =
       status === "failed" && agents.mode === "ai" && !result.agentScorecard
         ? `The AI did not return a usable assessment, so no verdict was produced. ${result.message}`
@@ -1073,6 +1086,19 @@ export const runAnalysisPipeline = {
       if (failedStages.length > 0) {
         throw new Error(
           `Analysis cannot publish a verdict because stage(s) failed: ${failedStages.join(", ")}.`
+        );
+      }
+
+      const missingRequired = REQUIRED_STAGES.filter((stageId) => {
+        const status = context.stageStatuses[stageId];
+        return stageId === "evidence"
+          ? status !== "completed" && status !== "skipped"
+          : status !== "completed";
+      });
+      if (missingRequired.length > 0 || !context.parsedIdea || !context.agentScorecard) {
+        const label = missingRequired.length > 0 ? missingRequired.join(", ") : "parse/scoring";
+        throw new Error(
+          `Analysis cannot publish a verdict because required stage(s) did not complete: ${label}.`
         );
       }
 
