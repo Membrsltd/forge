@@ -11,6 +11,25 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Circuits can now break, and be fixed.** Electronics candidates now get
+  honest pass/fail lines and bounded design levers when re-run under varied
+  supply and tolerance conditions.
+
+  What it does: judges the circuit's output voltage against the target band
+  stated in the proposal, checks every resistor's dissipation against its power
+  rating (with a stated **0.25 W default** when no rating is given), and
+  re-runs broken circuits through the MNA solver using **three bounded
+  levers** (E24 resistor value steps, resistor power-rating steps, and bounded
+  supply/component adjustments). A change is kept only if it reduces breaks
+  without regressing held figures or overloading another part, and kept
+  changes and multi-step paths are labelled as **computational predictions, not
+  tested builds**.
+
+  What it does not do: there is no thermal model (ambient temperature rise,
+  self-heating, and PCB copper derating are not modelled), no semiconductor
+  ratings (diode, transistor, or IC limits are not checked), and no part-number
+  substitution.
+
 - **One design change, tried against the real tools.** When the winning
   candidate breaks under the varied conditions above, Forge now changes one
   design variable, puts the changed design back through the same real labs

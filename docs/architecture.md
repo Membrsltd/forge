@@ -94,10 +94,19 @@ and makes no network request.
 Inside `realworld`, the lab stages follow a five-step loop:
 
 1. **Explorer** (`labs/explorer.ts`): proposes, measures with real lab tools, scores, and refines candidate approaches, keeping each candidate's inputs alongside its results.
-2. **Variation** (`labs/variation.ts`): re-runs the winning candidate under varied real-world operating conditions using the same lab tools and reports which figures survive, which break, and which conditions are not modelled.
-3. **Redesign** (`labs/redesign.ts`): when the winning candidate breaks under varied conditions, adjusts one controllable design variable at a time (such as a beam's section, span, or material, or subscription price, acquisition cost, or churn — never external conditions or unmodelled domains such as docking) and re-runs the same real tools under the same conditions, keeping a change only if it strictly lowers breaks without regressing held figures or the nominal verdict.
+2. **Variation** (`labs/variation.ts`): re-runs the winning candidate under varied real-world operating conditions using the same lab tools and reports which figures survive, which break, and which conditions are not modelled. For `circuit` candidates, output voltage is judged against the proposal's target band and each resistor's dissipation against its power rating (0.25 W default) under supply and tolerance variations.
+3. **Redesign** (`labs/redesign.ts`): when the winning candidate breaks under varied conditions, adjusts one controllable design variable at a time (such as a beam's section, span, or material; subscription price, acquisition cost, or churn; or a circuit's E24 resistor value, resistor power rating, or supply/component trim — never external conditions or unmodelled domains such as docking) and re-runs the same real tools under the same conditions, keeping a change only if it strictly lowers breaks without regressing held figures or the nominal verdict.
 4. **Redesign path** (`labs/redesign-path.ts`): when no single change clears every break, chains bounded single-variable changes into a path of up to 3 steps. Each step is re-measured by the same real labs under the same conditions and kept only if it lowers breaks without regressions, recording either survival across every tested condition or what still breaks and why the path stopped. Both the multi-step path and any material lever are computational predictions from the lab tools, not tested builds.
 5. **Build-route** (`labs/build-route.ts`): turns the winning design into a concrete build route for the prototype and reporting stages.
+
+#### Bounded design levers
+
+| Domain | Controllable levers | What is refused / not modelled |
+| --- | --- | --- |
+| `engineering` | Section / depth, span, material | External loads; changes that regress a held figure or leave a breaking case failing |
+| `business` | Subscription price, acquisition cost, monthly churn | Market-response behaviour not present in the unit-economics inputs |
+| `circuit` | E24 resistor value step, resistor power-rating step (e.g. 0.25 W → 0.5 W), bounded supply/component adjustment | Thermal rise / self-heating, semiconductor ratings, and part-number substitution; E24 steps that overload another part |
+| `drug` / other | None | Refused by name (changing one atom is a different compound) |
 
 ## AI connections
 

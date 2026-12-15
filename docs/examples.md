@@ -74,6 +74,27 @@ Total resistor power: 252 W (expected — the DC solver can't model switching,
 so the "switch" draws 50 A; the critical review correctly flagged this as a
 reason to use ngspice transient analysis instead).
 
+### Worked circuit survival and redesign — 12 V divider / LED-driver
+
+**Nominal operating point** (12.0 V supply, `R1` = 220 Ω, `R2` = 150 Ω, 0.25 W
+default rating, proposal target 5.0 V ± 10%): output voltage **4.865 V**, `R1`
+dissipation **0.231 W**, `R2` dissipation **0.158 W** — **passes**.
+
+**Under varied conditions (`supply 10% high`, 13.2 V)**: output voltage rises to
+**5.351 V** (still inside the 4.50–5.50 V target band), `R2` stays at
+**0.191 W**, and `R1` climbs to **0.280 W** — over its 0.25 W rating, so the
+circuit lab's verdict turns to **fails**.
+
+**Redesign attempts** (re-measured by the same MNA solver under the same
+conditions; **computational predictions, not tested builds**):
+
+- Stepping `R1` to a lower E24 value (220 Ω → 160 Ω) is **rejected**: it
+  overloads `R2` past its 0.25 W rating (**0.272 W**) and pushes output voltage
+  out of band.
+- Stepping `R1`'s power rating from **0.25 W → 0.5 W** is **kept**: 0.280 W is
+  within the 0.5 W rating, output voltage holds at 5.351 V, and breaks drop from
+  1 to 0.
+
 ---
 
 ## Business — UK indie coffee-shop SaaS
