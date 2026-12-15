@@ -381,6 +381,7 @@ describe("what the route reads like", () => {
       verdict: "blocked",
       blockingConstraint: "The build route came back with no steps.",
       constraintViolations: [],
+      constraintGaps: [],
       cheapestStepOrder: [],
       totalEstimatedCostUsd: null,
       totalEstimatedTimeDays: null,
@@ -421,6 +422,10 @@ describe("grounding a route without going near a model", () => {
       constraints: parseConstraints([]),
       verdict: "walkable-with-gaps",
       constraintViolations: [],
+      constraintGaps: [
+        "budget is unstated, so step 1's affordability cannot be verified",
+        "timeline is unstated, so step 1's duration cannot be verified",
+      ],
       cheapestStepOrder: [1],
       totalEstimatedCostUsd: null,
       totalEstimatedTimeDays: null,
@@ -563,5 +568,48 @@ describe("checking inventor constraints rather than trusting model claims", () =
     expect(text).toContain('Build route for "Legacy":');
     expect(text).toContain("  1. Build it");
     expect(text).not.toContain("Verdict:");
+  });
+
+  it("surfaces constraint gaps on walkable-with-gaps routes and strips note/status claims and parses comma-formatted costUsd", () => {
+    const route = groundRoute({
+      candidate: { id: "c2", title: "Gapped prototype" },
+      measurements: [],
+      constraints: ["budget under $2,000"],
+      steps: [
+        {
+          action: "Assemble PCB prototype",
+          success: "Powers on cleanly",
+          costUsd: "1,500",
+          timeDays: 5,
+          costNote: "very affordable and within budget",
+          timeNote: "fits the deadline",
+          verdict: "walkable",
+          budgetFit: "good",
+        },
+      ],
+    });
+
+    expect(route.verdict).toBe("walkable-with-gaps");
+    expect(route.constraintGaps).toContain("timeline is unstated, so step 1's duration cannot be verified");
+    expect(route.steps[0].costEstimate).toEqual({ usd: 1500 });
+    expect(route.steps[0].timeEstimate).toEqual({ days: 5 });
+    expect(route.steps[0].assumptions).toEqual(
+      expect.arrayContaining([
+        '"budgetFit" was claimed by the model, but constraint fit is checked in code rather than trusted',
+        '"verdict" was claimed by the model, but constraint fit is checked in code rather than trusted',
+        'costNote claimed "very affordable and within budget" — stripped; affordability is checked in code',
+        'timeNote claimed "fits the deadline" — stripped; timeline fit is checked in code',
+      ])
+    );
+    expect(route.unmeasured).toEqual(
+      expect.arrayContaining([
+        '"verdict" was claimed by the model, but constraint fit is checked in code rather than trusted',
+        'costNote claimed "very affordable and within budget" — stripped; affordability is checked in code',
+      ])
+    );
+
+    const text = describeBuildRoute(route);
+    expect(text).toContain("Verdict: walkable-with-gaps");
+    expect(text).toContain("Constraint gaps: timeline is unstated, so step 1's duration cannot be verified");
   });
 });

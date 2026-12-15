@@ -196,6 +196,17 @@ export const parseMoneyUsd = (text: string): { amount: number; currency: Currenc
 
   const matches: { amount: number; currency: Currency }[] = [];
 
+  // Currency symbol ranges where the trailing bound may omit its symbol (e.g. "$500-1,000", "£200 to 400")
+  const symbolRangeRe =
+    /(US\s*\$|\$|£|€)\s*([\d,]+(?:\.\d+)?)\s*(k|m|million|thousand)?\s*(?:-|–|to)\s*(?:US\s*\$|\$|£|€)?\s*([\d,]+(?:\.\d+)?)\s*(k|m|million|thousand)?\b/gi;
+  for (const m of trimmed.matchAll(symbolRangeRe)) {
+    const sym = m[1].replace(/\s+/g, "").toUpperCase();
+    const amount = applyNumericSuffix(m[4], m[5]);
+    if (!Number.isFinite(amount) || amount < 0) continue;
+    const currency: Currency = sym === "£" ? "GBP" : sym === "€" ? "EUR" : "USD";
+    matches.push({ amount, currency });
+  }
+
   // Currency symbols: US$, $, £, €
   const symbolRe = /(US\s*\$|\$|£|€)\s*([\d,]+(?:\.\d+)?)\s*(k|m|million|thousand)?\b/gi;
   for (const m of trimmed.matchAll(symbolRe)) {
@@ -319,8 +330,8 @@ export const parseDurationDays = (text: string): { days: number; display: string
     }
   }
 
-  // Digit + unit: "90 days", "6 weeks", "48 hours", "3 months"
-  const digitUnitRe = /\b(\d+(?:\.\d+)?)\s*(hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\b/gi;
+  // Digit + unit: "90 days", "6 weeks", "6-week", "48 hours", "3 months"
+  const digitUnitRe = /\b(\d+(?:\.\d+)?)(?:\s*-\s*|\s*)(hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\b/gi;
   for (const m of trimmed.matchAll(digitUnitRe)) {
     const num = Number(m[1]);
     const unit = UNIT_DAYS[m[2].toLowerCase()];
@@ -332,8 +343,8 @@ export const parseDurationDays = (text: string): { days: number; display: string
     }
   }
 
-  // Word number + unit: "two weeks", "a month", "six months"
-  const wordDurationRe = /\b((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)\s+(hours?|days?|weeks?|months?|years?)\b/gi;
+  // Word number + unit: "two weeks", "two-week", "a month", "six months"
+  const wordDurationRe = /\b((?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?)[\s-]+(hours?|days?|weeks?|months?|years?)\b/gi;
   for (const m of trimmed.matchAll(wordDurationRe)) {
     const num = parseWordNumber(m[1]);
     const unit = UNIT_DAYS[m[2].toLowerCase()];
@@ -357,7 +368,7 @@ export const parseDurationDays = (text: string): { days: number; display: string
 };
 
 const PRODUCT_METRIC_RE = /\b(?:times\s+a\s+day|per\s+day|daily|half[\s-]?life|shelf[\s-]?life|battery[\s-]?life|service[\s-]?life|lifespan|lasts?|cook(?:s|ing)?|heat(?:s|ing)?|charge|latency|response\s+time|runtime|uptime|dosing|dose|every\s+\d+\s*(?:hours?|days?|minutes?))\b/i;
-const TIMELINE_CUE_RE = /\b(?:timeline|deadline|schedule|time\s+limit|finish|complete|deliver|launch|build|ship|prototype|mvp|within|in\s+under|at\s+most|max(?:imum)?|no\s+more\s+than|less\s+than|under|sprint|runway|weekend|months?\s+to|weeks?\s+to|days?\s+to)\b|[<≤]=?/i;
+const TIMELINE_CUE_RE = /\b(?:timeline|deadline|schedule|time\s+limit|time\s+budget|time\s*frame|finish|complete|deliver|launch|build|ship|prototype|mvp|ready|hackathon|within|in\s+under|at\s+most|max(?:imum)?|no\s+more\s+than|less\s+than|under|sprint|runway|weekend|months?\s+to|weeks?\s+to|days?\s+to)\b|[<≤]=?/i;
 const STANDALONE_DURATION_RE = /^\s*(?:within|under|in|max(?:imum)?|up\s+to|at\s+most|<|<=)?\s*(?:\d+(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|two\s+to\s+four)\s+(?:hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?|weekend)\s*(?:project|timeline|deadline|sprint)?\s*$/i;
 
 const parseTimelineConstraint = (text: string): { days: number; display: string } | null => {
@@ -456,7 +467,7 @@ const isNegatedAt = (text: string, index: number): boolean => {
   const prefix = text.slice(Math.max(0, index - 40), index);
   // Check the local clause since the last punctuation/conjunction boundary.
   const clause = prefix.split(/[.;!?]|,\s*(?:and|but)\b/i).pop() ?? prefix;
-  return /\b(?:no|not\s+a|not|without|lack\s+of|lacking|cannot\s+access|can't\s+access|no\s+access\s+to|excluding|except|unavailable)\b[^,;]*$/i.test(
+  return /\b(?:no|not\s+a|not|without|lack\s+of|lacking|don't\s+have|doesn't\s+have|cannot\s+access|can't\s+access|cannot\s+use|can't\s+use|unable\s+to|no\s+access\s+to|excluding|except|unavailable)\b[^,;]*$/i.test(
     clause
   );
 };
@@ -485,7 +496,7 @@ const extractEquipment = (
 ): { available: string[]; unavailable: string[]; restricted: boolean } | null => {
   const { positive, negative } = extractPositiveAndNegativeTerms(text, EQUIPMENT_TERMS);
   // Also catch explicit "no lab" / "without lab" / "no workshop" / "no manufacturing facility"
-  if (/\b(?:no|without|cannot\s+access|no\s+access\s+to)\s+(?:a\s+)?(?:lab|laboratory|workshop|facility|equipment)\b/i.test(text)) {
+  if (/\b(?:no|without|don't\s+have|doesn't\s+have|cannot\s+access|can't\s+access|cannot\s+use|can't\s+use|unable\s+to\s+access|no\s+access\s+to)\s+(?:a\s+)?(?:lab|laboratory|workshop|facility|equipment)\b/i.test(text)) {
     if (!negative.includes("wet lab")) negative.push("lab");
   }
   if (positive.length === 0 && negative.length === 0) return null;
@@ -943,18 +954,18 @@ const PROHIBITION_CHECKS: { rule: string; label: string; violationPattern: RegEx
   {
     rule: "OTC only",
     label: "prescription-only pathway",
-    violationPattern: /\b(?:prescription[\s-]only|rx[\s-]only|new\s+drug\s+application|\bnda\b)\b/i,
+    violationPattern: /\b(?:prescription[\s-]only|rx[\s-]only|new\s+drug\s+application|fda\s+nda)\b/i,
   },
 ];
 
 const REGIONAL_REGULATORS: { region: string; pattern: RegExp }[] = [
-  { region: "US", pattern: /\b(?:FDA|FCC|DEA|OSHA|EPA|510\(k\)|IND|NDA|UL)\b/ },
+  { region: "US", pattern: /\b(?:FDA|FCC|DEA|OSHA|EPA|510\(k\)|IND|FDA\s+NDA|new\s+drug\s+application|UL)\b/ },
   { region: "EU", pattern: /\b(?:EMA|CE\s+mark(?:ing)?|REACH|GDPR)\b/i },
   { region: "UK", pattern: /\b(?:MHRA|UKCA)\b/i },
 ];
 
 const REGULATORY_CUE_PATTERN =
-  /\b(?:FDA|EMA|MHRA|CE\s+mark(?:ing)?|FCC|UL|RoHS|REACH|HIPAA|GDPR|OSHA|EPA|DEA|GMP|GLP|ISO\s*13485|510\(k\)|IND|NDA|clinical\s+trials?|human\s+trials?|animal\s+test(?:ing)?|dose\s+(?:rats?|mice)|in\s+vivo|controlled\s+substances?|ITAR)\b/i;
+  /\b(?:FDA|EMA|MHRA|CE\s+mark(?:ing)?|FCC|UL|RoHS|REACH|HIPAA|GDPR|OSHA|EPA|DEA|GMP|GLP|ISO\s*13485|510\(k\)|IND|FDA\s+NDA|new\s+drug\s+application|clinical\s+trials?|human\s+trials?|animal\s+test(?:ing)?|dose\s+(?:rats?|mice)|in\s+vivo|controlled\s+substances?|ITAR)\b/i;
 
 const matchesTextItem = (required: string, candidate: string): boolean => {
   const a = required.trim().toLowerCase();
@@ -1279,14 +1290,9 @@ export const cheapestRespectingOrder = (
   let cumDays = 0;
 
   for (const step of sorted) {
-    const nextUsd = cumUsd + (step.costEstimate.usd ?? 0);
-    const nextDays = cumDays + (step.timeEstimate.days ?? 0);
-    if (nextUsd > maxUsd) {
-      // Sorted by cost ascending, so if cumulative cost already exceeds maxUsd,
-      // unless step cost is 0, no later step will reduce cost.
-      if ((step.costEstimate.usd ?? 0) > 0) continue;
-    }
-    if (nextDays > maxDays) continue;
+    const nextUsd = round2(cumUsd + (step.costEstimate.usd ?? 0));
+    const nextDays = round2(cumDays + (step.timeEstimate.days ?? 0));
+    if (nextUsd > maxUsd || nextDays > maxDays) continue;
 
     chosen.push(step.order);
     cumUsd = nextUsd;
