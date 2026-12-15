@@ -5,6 +5,7 @@ import { runLabAgent, describeLabResults } from "./labs/agent.js";
 import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
 import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
+import { runRedesign, describeRedesign } from "./labs/redesign.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -593,29 +594,79 @@ export const exploreCandidates = async (
            * proposal, which is why the explorer now keeps it.
            */
           if (winner?.inputs && !options.signal?.aborted) {
+            // Built once and shared, so the redesign provably starts from the
+            // same proposal the variation run measured.
+            const variationInputs: Record<string, unknown> = {
+              ...winner.inputs,
+              // The business lab is driven by figures the earlier stage
+              // measured for the idea as a whole, not by the candidate's
+              // proposal, so they are passed through when present.
+              ...(outcome.labResults.unitEconomics
+                ? {
+                    unitEconomics: {
+                      arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
+                      grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
+                      churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
+                      cac: outcome.labResults.unitEconomics.cac,
+                    },
+                  }
+                : {}),
+            };
             const variation = await runVariations({
               candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
-              inputs: {
-                ...winner.inputs,
-                // The business lab is driven by figures the earlier stage
-                // measured for the idea as a whole, not by the candidate's
-                // proposal, so they are passed through when present.
-                ...(outcome.labResults.unitEconomics
-                  ? {
-                      unitEconomics: {
-                        arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
-                        grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
-                        churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
-                        cac: outcome.labResults.unitEconomics.cac,
-                      },
-                    }
-                  : {}),
-              },
+              inputs: variationInputs,
               labs: options.variationLabs,
               pythonPath: options.pythonPath,
               signal: options.signal,
             });
             outcome.labResults.explorer.variation = variation;
+
+            /*
+             * When the winner broke, try to fix it. One design variable at a
+             * time, re-measured by the same real tools under the same
+             * conditions, kept only if it breaks under fewer of them. Until now
+             * the analysis could say a candidate fails at 25% over its stated
+             * load and had nothing to offer about it.
+             */
+            if (variation.broke.length > 0 && !options.signal?.aborted) {
+              const redesign = await runRedesign({
+                candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
+                inputs: variationInputs,
+                baseline: variation,
+                labs: options.variationLabs,
+                pythonPath: options.pythonPath,
+                signal: options.signal,
+              });
+              // Each attempt carries the full re-measurement in memory, which
+              // the message above is built from; storing three of those per
+              // analysis would bloat the report for no reader's benefit, so the
+              // persisted record keeps the findings and drops the raw runs.
+              outcome.labResults.explorer.redesign = {
+                candidateId: redesign.candidateId,
+                candidateTitle: redesign.candidateTitle,
+                attempted: redesign.attempted,
+                attempts: redesign.attempts.map(({ report: _unused, ...rest }) => rest),
+                ...(redesign.kept
+                  ? {
+                      kept: {
+                        lever: redesign.kept.lever,
+                        label: redesign.kept.label,
+                        variable: redesign.kept.variable,
+                        from: redesign.kept.from,
+                        to: redesign.kept.to,
+                        breaksBefore: redesign.kept.breaksBefore,
+                        breaksAfter: redesign.kept.breaksAfter,
+                        fixed: redesign.kept.fixed,
+                      },
+                    }
+                  : {}),
+                ...(redesign.noLever ? { noLever: redesign.noLever } : {}),
+                ...(redesign.error ? { error: redesign.error } : {}),
+              };
+              if (redesign.attempts.length > 0 || redesign.noLever) {
+                outcome.message = `${outcome.message} ${describeRedesign(redesign)}`;
+              }
+            }
             // Only worth saying out loud when something actually moved; a
             // domain this software cannot vary should not add noise to every
             // report that happens to be in it.
