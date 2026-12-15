@@ -107,6 +107,10 @@ export const realLabs: ExplorerLabs = {
   fetchSecEdgar,
 };
 
+export const DEFAULT_EXPLORER_CONCURRENCY = 3;
+export const DEFAULT_EXPLORER_BUDGET_MS = 20 * 60_000;
+export const DEFAULT_DIVERSITY_WEIGHT = 0.5;
+
 export type ExplorerCandidate = {
   id: string;
   round: number;
@@ -114,7 +118,14 @@ export type ExplorerCandidate = {
   title: string;
   rationale: string;
   domain: LabResults["domain"];
+  /**
+   * 0-100 score from the domain's rubric, or 0 as a placeholder when the domain
+   * has no rubric (`unscored: true`). Never treat an unscored candidate's
+   * numeric score as a measurement.
+   */
   score: number;
+  /** True when the candidate's domain has no scoring rubric. */
+  unscored?: boolean;
   outcomes: string[];
   realNumbers: Record<string, unknown>;
   failures?: string[];
@@ -134,6 +145,13 @@ export type ExplorerCandidate = {
    */
   tested: CandidateCoverage;
   /**
+   * The proposal the labs were given, kept so the candidate can be measured
+   * again later. Scores and outcomes are what the tools returned; this is what
+   * they were asked. Without it nothing downstream can re-run a measurement,
+   * because a beam's dimensions cannot be reconstructed from its safety factor.
+   */
+  inputs?: Record<string, unknown>;
+  /**
    * How this candidate came about: proposed fresh in a round, refined from one
    * earlier candidate, or combined from two.
    */
@@ -148,12 +166,23 @@ export type ExplorerCandidate = {
   inherited?: string[];
 };
 
+export type ExplorerTruncation = {
+  reason: "budget" | "cancelled";
+  elapsedMs: number;
+  budgetMs?: number;
+  completedRounds: number;
+  plannedRounds: number;
+  skippedCandidates: number;
+};
+
 export type ExplorerReport = {
   message: string;
   rounds: number;
   attempted: number;
   candidates: ExplorerCandidate[];
   topCandidate?: ExplorerCandidate;
+  /** Present when the run stopped early due to wall-clock budget or cancellation. */
+  truncated?: ExplorerTruncation;
   /**
    * One entry per secondary domain that produced candidates, each ranked only
    * against the others in its own domain. Absent when none ran.
@@ -316,36 +345,95 @@ const scoreEngineering = (realNumbers: Record<string, unknown>, outcomes: string
 export const isInvented = (proposal: { novel?: unknown } | null | undefined): boolean =>
   proposal?.novel === true || proposal?.novel === "true";
 
+/** Thrown internally when `signal` aborts while awaiting an async step. */
+class ExplorerAbortedError extends Error {
+  constructor() {
+    super("Explorer run aborted");
+    this.name = "AbortError";
+  }
+}
+
+/**
+ * Race an async call against an AbortSignal so a hanging lab tool or model
+ * call returns promptly when cancelled instead of holding up the fan-out.
+ */
+const raceAbort = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      promise.catch(() => {});
+      reject(new ExplorerAbortedError());
+    };
+    // Attach promise handlers before checking signal.aborted so an already-
+    // resolved mock that triggers abort synchronously delivers its result.
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      }
+    );
+    if (signal.aborted) {
+      queueMicrotask(onAbort);
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+};
+
 const runLabsForCandidate = async (
   candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
   options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
-): Promise<{ real: Record<string, unknown>; failures: string[] }> => {
+): Promise<{ real: Record<string, unknown>; failures: string[]; aborted?: boolean }> => {
   const real: Record<string, unknown> = {};
   const failures: string[] = [];
+  if (options.signal?.aborted) return { real, failures, aborted: true };
+
+  // Wrap every lab call so an abort signal stops further calls and races
+  // in-flight promises immediately without recording bogus lab failures.
+  const guard =
+    <Args extends unknown[], Result>(fn: (...args: Args) => Promise<Result>) =>
+    (...args: Args): Promise<Result> => {
+      if (options.signal?.aborted) return Promise.reject(new ExplorerAbortedError());
+      return raceAbort(fn(...args), options.signal);
+    };
+
   // Unpacked under the names the body already uses, so which tool each branch
   // reaches for is still readable as a call and the injection adds no noise to
   // the measurements themselves. These deliberately shadow the imports above.
-  const {
-    runCheminfo,
-    runDock,
-    runAlphaFoldDock,
-    runMaterialLookup,
-    runPhysicsCheck,
-    runCircuit,
-    runCircuitDynamic,
-    runMarketSize,
-    runUnitEconomics,
-    runMathSolve,
-    runMathConjecture,
-    runMathDiscover,
-    runBeamBending,
-    runColumnBuckling,
-    runHeatConduction,
-    fetchChemblBioactivity,
-    fetchClinicalTrials,
-    fetchOpenFda,
-    fetchSecEdgar,
-  } = options.labs;
+  const runCheminfo = guard(options.labs.runCheminfo);
+  const runDock = guard(options.labs.runDock);
+  const runAlphaFoldDock = guard(options.labs.runAlphaFoldDock);
+  const runMaterialLookup = guard(options.labs.runMaterialLookup);
+  const runPhysicsCheck = guard(options.labs.runPhysicsCheck);
+  const runCircuit = guard(options.labs.runCircuit);
+  const runCircuitDynamic = guard(options.labs.runCircuitDynamic);
+  const runMarketSize = guard(options.labs.runMarketSize);
+  const runUnitEconomics = guard(options.labs.runUnitEconomics);
+  const runMathSolve = guard(options.labs.runMathSolve);
+  const runMathConjecture = guard(options.labs.runMathConjecture);
+  const runMathDiscover = guard(options.labs.runMathDiscover);
+  const runBeamBending = guard(options.labs.runBeamBending);
+  const runColumnBuckling = guard(options.labs.runColumnBuckling);
+  const runHeatConduction = guard(options.labs.runHeatConduction);
+  const fetchChemblBioactivity = guard(options.labs.fetchChemblBioactivity);
+  const fetchClinicalTrials = guard(options.labs.fetchClinicalTrials);
+  const fetchOpenFda = guard(options.labs.fetchOpenFda);
+  const fetchSecEdgar = guard(options.labs.fetchSecEdgar);
 
   /**
    * Biology is run down the drug path on purpose.
@@ -355,355 +443,386 @@ const runLabsForCandidate = async (
    * candidate does, and earns its score from the same docking and RDKit
    * measurements rather than from the AI's own description of itself.
    */
-  if (candidate.domain === "drug" || candidate.domain === "biology") {
-    const smiles = String(candidate.data?.smiles ?? "").trim();
-    const name = String(candidate.data?.name ?? "").trim();
-    const receptorKey = String(candidate.data?.receptor_key ?? "").trim();
-    if (smiles) {
-      try {
-        const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
-        real.qed = cheminfo.qedDrugLikeness;
-        real.logP = cheminfo.logP;
-        real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
-      } catch (error) {
-        failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-      const ligandSmiles = smiles.split(".").sort((a, b) => b.length - a.length)[0];
-      if (receptorKey && candidate.targets.some((target) => target.key === receptorKey)) {
+  try {
+    if (candidate.domain === "drug" || candidate.domain === "biology") {
+      const smiles = String(candidate.data?.smiles ?? "").trim();
+      const name = String(candidate.data?.name ?? "").trim();
+      const receptorKey = String(candidate.data?.receptor_key ?? "").trim();
+      if (smiles) {
         try {
-          const dock = await runDock(ligandSmiles, receptorKey, { pythonPath: options.pythonPath, signal: options.signal });
-          real.bestAffinityKcalPerMol = dock.bestAffinity;
-          real.receptorLabel = dock.target.label;
-          real.receptorSource = "bundled";
+          const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
+          real.qed = cheminfo.qedDrugLikeness;
+          real.logP = cheminfo.logP;
+          real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
         } catch (error) {
-          failures.push(`dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
         }
-      } else {
-        // AlphaFold fallback: if the AI gave us a UniProt accession or protein name
-        // that isn't one of the 5 bundled receptors, download the AlphaFold-predicted
-        // structure and dock against it. Unlocks ANY protein target.
-        const alphafoldTarget = String(candidate.data?.alphafold_target ?? candidate.data?.uniprot ?? candidate.data?.protein ?? "").trim();
-        if (alphafoldTarget) {
+        const ligandSmiles = smiles.split(".").sort((a, b) => b.length - a.length)[0];
+        if (receptorKey && candidate.targets.some((target) => target.key === receptorKey)) {
           try {
-            const dock = await runAlphaFoldDock({ smiles: ligandSmiles, target: alphafoldTarget }, { pythonPath: options.pythonPath, signal: options.signal });
+            const dock = await runDock(ligandSmiles, receptorKey, { pythonPath: options.pythonPath, signal: options.signal });
             real.bestAffinityKcalPerMol = dock.bestAffinity;
             real.receptorLabel = dock.target.label;
-            real.receptorSource = "alphafold";
-            real.receptorUniprot = dock.target.uniprot;
-            // Kept so the Boltz-2 verification pass can re-score this exact
-            // ligand without re-deriving it from the AI's proposal.
-            real.smiles = ligandSmiles;
+            real.receptorSource = "bundled";
           } catch (error) {
-            failures.push(`alphafold_dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+            if (error instanceof ExplorerAbortedError) throw error;
+            failures.push(`dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
           }
-        }
-      }
-    }
-    // Records are looked up by name, and a name only identifies a molecule
-    // that exists. An invented structure is usually named after its parent
-    // ("celecoxib sulfone analogue"), so a lookup would hand it the parent's
-    // bioactivities, trials and two million adverse-event reports: real
-    // numbers, about a different molecule. Nothing has been measured on a
-    // structure nobody has made, and the record says so by being empty.
-    if (name && !candidate.novel) {
-      try {
-        const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
-        if (chembl) real.chemblActivities = chembl.activityCount;
-      } catch {}
-      try {
-        const fda = await fetchOpenFda(name, { signal: options.signal });
-        if (fda?.adverse?.totalReports !== undefined) real.faersReports = fda.adverse.totalReports;
-      } catch {}
-      try {
-        const disease = String(candidate.data?.disease ?? "").trim();
-        if (disease) {
-          const trials = await fetchClinicalTrials([name, disease], { signal: options.signal, limit: 1 });
-          if (trials?.totalCount !== undefined) real.trials = trials.totalCount;
-        }
-      } catch {}
-    }
-  } else if (candidate.domain === "chemistry") {
-    // Measure the proposed structure for real. An invented molecule is parsed
-    // and characterised by RDKit exactly as an established one is, so novelty
-    // costs it nothing and buys it nothing: only the numbers count.
-    const smiles = String(candidate.data?.smiles ?? "").trim();
-    if (smiles) {
-      try {
-        const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
-        real.qed = cheminfo.qedDrugLikeness;
-        real.logP = cheminfo.logP;
-        real.molecularWeight = (cheminfo as Record<string, unknown>).molecularWeight;
-        real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
-        real.smilesParsed = true;
-      } catch (error) {
-        // An unparseable structure is a real result: it means the proposal was
-        // not a chemically valid molecule, and it should score accordingly.
-        real.smilesParsed = false;
-        failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const material = String(candidate.data?.material ?? "").trim();
-    if (material) {
-      try {
-        const found = await runMaterialLookup({ name: material }, { pythonPath: options.pythonPath, signal: options.signal });
-        const props = found as Record<string, unknown>;
-        if (props) {
-          real.materialName = props.key ?? material;
-          real.materialDensity = props.density_kg_per_m3 ?? props.density;
-          real.materialFound = true;
-        }
-      } catch (error) {
-        real.materialFound = false;
-        failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const name = String(candidate.data?.name ?? "").trim();
-    // As above: no records by name for a structure that does not exist yet.
-    if (name && !candidate.novel) {
-      try {
-        const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
-        if (chembl) real.chemblActivities = chembl.activityCount;
-      } catch {}
-    }
-  } else if (candidate.domain === "physics") {
-    try {
-      const check = await runPhysicsCheck({
-        formula: String(candidate.data.formula ?? ""),
-        substitutions: (candidate.data.substitutions ?? {}) as Record<string, string>,
-        target: candidate.data.target,
-        tolerancePct: 5,
-      }, { pythonPath: options.pythonPath, signal: options.signal });
-      real.dimensionsMatch = check.dimensionsMatch;
-      real.ratioActualOverTarget = check.ratioActualOverTarget;
-      real.siValue = check.siValue;
-      real.withinTolerance = check.withinTolerance;
-    } catch (error) {
-      failures.push(`physics_check: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-    }
-  } else if (candidate.domain === "circuit") {
-    const analysis = candidate.data?.analysis;
-    const analysisType = analysis?.type ?? "op";
-    // AC and transient run on Forge's own NumPy solver, which is always present.
-    // ngspice is only reached for netlists using semiconductor device models the
-    // linear solver cannot represent.
-    if (analysisType === "tran" || analysisType === "ac") {
-      const measureNodes = candidate.data?.measure_nodes ?? [String(candidate.data?.vout_node ?? "out")];
-      const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
-      try {
-        const out = await runCircuitDynamic(
-          { netlist: candidate.data.netlist ?? [], analysis, measure_nodes: measureNodes },
-          { pythonPath: options.pythonPath, signal: options.signal }
-        );
-        real.circuitBackend = out.backend;
-        real.circuitAnalysis = analysisType;
-        real.circuitSummary = out.summary;
-        const nodeSummary = out.summary?.[voutNode];
-        if (nodeSummary) {
-          if (analysisType === "ac") {
-            if (nodeSummary.minus_3dB?.frequency_Hz !== undefined) real.cornerFrequencyHz = nodeSummary.minus_3dB.frequency_Hz;
-            if (nodeSummary.shape) real.filterShape = nodeSummary.shape;
-            if (nodeSummary.max_dB !== undefined) real.peakGainDb = nodeSummary.max_dB;
-          } else {
-            if (nodeSummary.final !== undefined) real.vout = nodeSummary.final;
-            if (nodeSummary.max !== undefined) real.voutMax = nodeSummary.max;
-            if (nodeSummary.peak_to_peak !== undefined) real.rippleVolts = nodeSummary.peak_to_peak;
-            if (nodeSummary.settling_time_s !== undefined) real.settlingTimeS = nodeSummary.settling_time_s;
-          }
-        }
-        if (candidate.data?.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
-      } catch (error) {
-        failures.push(`circuit_${analysisType}: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
-      }
-    } else {
-      try {
-        const circuit = await runCircuit(candidate.data.netlist ?? [], { pythonPath: options.pythonPath, signal: options.signal });
-        real.nodeVoltages = circuit.nodeVoltages;
-        real.totalPowerW = circuit.totalResistorPowerW;
-        real.circuitBackend = "mna-dc";
-        const voutNode = String(candidate.data.vout_node ?? "vout");
-        if (circuit.nodeVoltages[voutNode] !== undefined) real.vout = circuit.nodeVoltages[voutNode];
-        if (candidate.data.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
-      } catch (error) {
-        failures.push(`circuit: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-  } else if (candidate.domain === "business") {
-    // Per-candidate SEC EDGAR lookup: when the AI gave a competitors_search_term,
-    // hit EDGAR for how many public filings mention it and which companies.
-    // This makes "is this market real?" an evidence question per variant.
-    const edgarTerm = String(candidate.data?.competitors_search_term ?? "").trim();
-    if (edgarTerm) {
-      try {
-        const sec = await fetchSecEdgar(edgarTerm, { signal: options.signal, limit: 4 });
-        if (sec?.hits?.length) {
-          real.secFilings = sec.totalMatches;
-          real.secTopCompanies = sec.hits.slice(0, 3).map((hit) => hit.companyName.split("  ")[0]);
-        }
-      } catch (error) {
-        failures.push(`sec_edgar: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const market = candidate.data?.market;
-    if (market?.population) {
-      try {
-        const out = await runMarketSize({
-          population: market.population,
-          addressableShare: market.addressable_share ?? { low: 0.01, likely: 0.05, high: 0.2 },
-          spendPerUserPerYear: market.spend_per_user_per_year ?? { low: 10, likely: 50, high: 200 },
-          samShare: market.sam_share ?? { low: 0.1, likely: 0.2, high: 0.4 },
-          somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
-          currency: String(market.currency ?? "GBP"),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.somMedian = (out.som as any)?.median;
-        real.tamMedian = (out.tam as any)?.median;
-        real.currency = out.currency;
-      } catch (error) {
-        failures.push(`market_size: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const econ = candidate.data?.unit_economics;
-    if (econ?.arpu_per_month) {
-      try {
-        const out = await runUnitEconomics({
-          arpuPerMonth: Number(econ.arpu_per_month),
-          grossMarginPct: Number(econ.gross_margin_pct ?? 70),
-          churnPerMonth: Number(econ.churn_per_month ?? 0.03),
-          cac: Number(econ.cac ?? 100),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.ltvToCac = out.ltv_to_cac;
-        real.paybackMonths = out.payback_months;
-        real.verdict = out.verdict;
-      } catch (error) {
-        failures.push(`unit_economics: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-  } else if (candidate.domain === "math") {
-    const solve = candidate.data?.solve;
-    if (solve?.equation) {
-      try {
-        const out = await runMathSolve({ equation: String(solve.equation), unknown: String(solve.unknown ?? "x") }, { pythonPath: options.pythonPath, signal: options.signal });
-        const solutions = (out.solutions as any[]) ?? [];
-        real.solved = solutions.length > 0;
-        real.solutions = solutions.map((item) => item.numeric ?? item.exact);
-      } catch (error) {
-        failures.push(`math_solve: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    // A claim the idea rests on — "efficiency scales with the square of the
-    // radius", "the error stays under one percent" — is testable rather than
-    // merely assertable, so it gets tested. A counterexample here is worth
-    // more than any amount of prose about plausibility: it is the end of the
-    // claim, with the numbers that end it.
-    const claim = candidate.data?.conjecture ?? candidate.data?.claim;
-    if (typeof claim === "string" && claim.trim()) {
-      try {
-        const out = await runMathConjecture({
-          claim: String(claim),
-          variables: (candidate.data?.conjecture_ranges ?? undefined) as Record<string, [number, number]> | undefined,
-          integerOnly: Boolean(candidate.data?.integer_only),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.claim = out.claim;
-        real.claimVerdict = out.verdict;
-        real.claimConclusion = out.conclusion;
-        if (out.counterexample) real.claimCounterexample = out.counterexample;
-        if (out.proofMethod) real.claimProofMethod = out.proofMethod;
-        if (out.undefinedAt?.length) real.claimUndefinedAt = out.undefinedAt;
-        if (typeof out.pointsTested === "number") real.claimPointsTested = out.pointsTested;
-      } catch (error) {
-        failures.push(`math_conjecture: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    // Measurements the idea rests on can be handed over as data, and the shape
-    // behind them searched for. The verdict matters more than the expression:
-    // "no relation found" and "underdetermined" are the useful answers when
-    // they are the true ones.
-    const observed = candidate.data?.observations;
-    if (observed && Array.isArray(observed.x) && Array.isArray(observed.y)) {
-      try {
-        const out = await runMathDiscover({
-          x: observed.x.map(Number).filter((value: number) => Number.isFinite(value)),
-          y: observed.y.map(Number).filter((value: number) => Number.isFinite(value)),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.relationVerdict = out.verdict;
-        real.relationConclusion = out.conclusion;
-        if (out.verdict === "exact_fit" || out.verdict === "approximate_fit") {
-          real.relation = out.best.expression;
-          real.relationRms = out.best.rmsError;
-          real.relationRSquared = out.best.rSquared;
-        }
-      } catch (error) {
-        failures.push(`math_discover: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const n = candidate.data?.sample_size_per_arm;
-    if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
-  } else if (candidate.domain === "engineering") {
-    // Resolve the named material to real engineering properties before running
-    // the beam / column / heat labs. If the AI gave us "S275 steel" or "CFRP",
-    // we substitute curated density, E, yield strength, k. The explicit *_Pa /
-    // *_W_per_mK overrides win over the resolved material; this is strictly
-    // additive so hardcoded values keep working.
-    const materialName = String(candidate.data?.material ?? "").trim();
-    let material: Awaited<ReturnType<typeof runMaterialLookup>> | null = null;
-    if (materialName) {
-      try {
-        material = await runMaterialLookup({ name: materialName }, { pythonPath: options.pythonPath, signal: options.signal });
-        if (material.key) {
-          real.material = { key: material.key, name: materialName, provenance: material.provenance };
-          if (material.densityKgPerM3) real.materialDensity = material.densityKgPerM3;
         } else {
-          // A lookup that fails reports it by throwing, so that lands in the
-          // catch below. Reaching here means a reply with no key and no error,
-          // which should not happen but is worth recording rather than
-          // treating as a successful lookup.
-          failures.push(`material: no match for "${materialName}"`);
+          // AlphaFold fallback: if the AI gave us a UniProt accession or protein name
+          // that isn't one of the 5 bundled receptors, download the AlphaFold-predicted
+          // structure and dock against it. Unlocks ANY protein target.
+          const alphafoldTarget = String(candidate.data?.alphafold_target ?? candidate.data?.uniprot ?? candidate.data?.protein ?? "").trim();
+          if (alphafoldTarget) {
+            try {
+              const dock = await runAlphaFoldDock({ smiles: ligandSmiles, target: alphafoldTarget }, { pythonPath: options.pythonPath, signal: options.signal });
+              real.bestAffinityKcalPerMol = dock.bestAffinity;
+              real.receptorLabel = dock.target.label;
+              real.receptorSource = "alphafold";
+              real.receptorUniprot = dock.target.uniprot;
+              // Kept so the Boltz-2 verification pass can re-score this exact
+              // ligand without re-deriving it from the AI's proposal.
+              real.smiles = ligandSmiles;
+            } catch (error) {
+              if (error instanceof ExplorerAbortedError) throw error;
+              failures.push(`alphafold_dock: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+            }
+          }
         }
-      } catch (error) {
-        failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
       }
-    }
-    const beam = candidate.data?.beam;
-    if (beam?.length_m) {
+      // Records are looked up by name, and a name only identifies a molecule
+      // that exists. An invented structure is usually named after its parent
+      // ("celecoxib sulfone analogue"), so a lookup would hand it the parent's
+      // bioactivities, trials and two million adverse-event reports: real
+      // numbers, about a different molecule. Nothing has been measured on a
+      // structure nobody has made, and the record says so by being empty.
+      if (name && !candidate.novel) {
+        try {
+          const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
+          if (chembl) real.chemblActivities = chembl.activityCount;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+        }
+        try {
+          const fda = await fetchOpenFda(name, { signal: options.signal });
+          if (fda?.adverse?.totalReports !== undefined) real.faersReports = fda.adverse.totalReports;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+        }
+        try {
+          const disease = String(candidate.data?.disease ?? "").trim();
+          if (disease) {
+            const trials = await fetchClinicalTrials([name, disease], { signal: options.signal, limit: 1 });
+            if (trials?.totalCount !== undefined) real.trials = trials.totalCount;
+          }
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+        }
+      }
+    } else if (candidate.domain === "chemistry") {
+      // Measure the proposed structure for real. An invented molecule is parsed
+      // and characterised by RDKit exactly as an established one is, so novelty
+      // costs it nothing and buys it nothing: only the numbers count.
+      const smiles = String(candidate.data?.smiles ?? "").trim();
+      if (smiles) {
+        try {
+          const cheminfo = await runCheminfo(smiles, { pythonPath: options.pythonPath, signal: options.signal });
+          real.qed = cheminfo.qedDrugLikeness;
+          real.logP = cheminfo.logP;
+          real.molecularWeight = (cheminfo as Record<string, unknown>).molecularWeight;
+          real.lipinskiBreaks = cheminfo.lipinskiBreaks?.length ?? 0;
+          real.smilesParsed = true;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          // An unparseable structure is a real result: it means the proposal was
+          // not a chemically valid molecule, and it should score accordingly.
+          real.smilesParsed = false;
+          failures.push(`cheminfo: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const material = String(candidate.data?.material ?? "").trim();
+      if (material) {
+        try {
+          const found = await runMaterialLookup({ name: material }, { pythonPath: options.pythonPath, signal: options.signal });
+          const props = found as Record<string, unknown>;
+          if (props) {
+            real.materialName = props.key ?? material;
+            real.materialDensity = props.density_kg_per_m3 ?? props.density;
+            real.materialFound = true;
+          }
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          real.materialFound = false;
+          failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const name = String(candidate.data?.name ?? "").trim();
+      // As above: no records by name for a structure that does not exist yet.
+      if (name && !candidate.novel) {
+        try {
+          const chembl = await fetchChemblBioactivity(name, { signal: options.signal });
+          if (chembl) real.chemblActivities = chembl.activityCount;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+        }
+      }
+    } else if (candidate.domain === "physics") {
       try {
-        const out = await runBeamBending({
-          length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
-          load_N_per_m: Number(beam.load_N_per_m),
-          youngsModulusPa: Number(beam.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
-          yieldStrengthPa: Number(beam.yieldStrengthPa ?? material?.yieldStrengthPa ?? 250e6),
+        const check = await runPhysicsCheck({
+          formula: String(candidate.data.formula ?? ""),
+          substitutions: (candidate.data.substitutions ?? {}) as Record<string, string>,
+          target: candidate.data.target,
+          tolerancePct: 5,
         }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.safetyFactor = out.safety_factor;
-        real.deflectionMm = out.max_deflection_mm;
-        real.stressMPa = out.max_bending_stress_MPa;
+        real.dimensionsMatch = check.dimensionsMatch;
+        real.ratioActualOverTarget = check.ratioActualOverTarget;
+        real.siValue = check.siValue;
+        real.withinTolerance = check.withinTolerance;
       } catch (error) {
-        failures.push(`beam: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        if (error instanceof ExplorerAbortedError) throw error;
+        failures.push(`physics_check: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      }
+    } else if (candidate.domain === "circuit") {
+      const analysis = candidate.data?.analysis;
+      const analysisType = analysis?.type ?? "op";
+      // AC and transient run on Forge's own NumPy solver, which is always present.
+      // ngspice is only reached for netlists using semiconductor device models the
+      // linear solver cannot represent.
+      if (analysisType === "tran" || analysisType === "ac") {
+        const measureNodes = candidate.data?.measure_nodes ?? [String(candidate.data?.vout_node ?? "out")];
+        const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
+        try {
+          const out = await runCircuitDynamic(
+            { netlist: candidate.data.netlist ?? [], analysis, measure_nodes: measureNodes },
+            { pythonPath: options.pythonPath, signal: options.signal }
+          );
+          real.circuitBackend = out.backend;
+          real.circuitAnalysis = analysisType;
+          real.circuitSummary = out.summary;
+          const nodeSummary = out.summary?.[voutNode];
+          if (nodeSummary) {
+            if (analysisType === "ac") {
+              if (nodeSummary.minus_3dB?.frequency_Hz !== undefined) real.cornerFrequencyHz = nodeSummary.minus_3dB.frequency_Hz;
+              if (nodeSummary.shape) real.filterShape = nodeSummary.shape;
+              if (nodeSummary.max_dB !== undefined) real.peakGainDb = nodeSummary.max_dB;
+            } else {
+              if (nodeSummary.final !== undefined) real.vout = nodeSummary.final;
+              if (nodeSummary.max !== undefined) real.voutMax = nodeSummary.max;
+              if (nodeSummary.peak_to_peak !== undefined) real.rippleVolts = nodeSummary.peak_to_peak;
+              if (nodeSummary.settling_time_s !== undefined) real.settlingTimeS = nodeSummary.settling_time_s;
+            }
+          }
+          if (candidate.data?.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`circuit_${analysisType}: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`);
+        }
+      } else {
+        try {
+          const circuit = await runCircuit(candidate.data.netlist ?? [], { pythonPath: options.pythonPath, signal: options.signal });
+          real.nodeVoltages = circuit.nodeVoltages;
+          real.totalPowerW = circuit.totalResistorPowerW;
+          real.circuitBackend = "mna-dc";
+          const voutNode = String(candidate.data.vout_node ?? "vout");
+          if (circuit.nodeVoltages[voutNode] !== undefined) real.vout = circuit.nodeVoltages[voutNode];
+          if (candidate.data.target_voltage !== undefined) real.targetVoltage = Number(candidate.data.target_voltage);
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`circuit: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+    } else if (candidate.domain === "business") {
+      // Per-candidate SEC EDGAR lookup: when the AI gave a competitors_search_term,
+      // hit EDGAR for how many public filings mention it and which companies.
+      // This makes "is this market real?" an evidence question per variant.
+      const edgarTerm = String(candidate.data?.competitors_search_term ?? "").trim();
+      if (edgarTerm) {
+        try {
+          const sec = await fetchSecEdgar(edgarTerm, { signal: options.signal, limit: 4 });
+          if (sec?.hits?.length) {
+            real.secFilings = sec.totalMatches;
+            real.secTopCompanies = sec.hits.slice(0, 3).map((hit) => hit.companyName.split("  ")[0]);
+          }
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`sec_edgar: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const market = candidate.data?.market;
+      if (market?.population) {
+        try {
+          const out = await runMarketSize({
+            population: market.population,
+            addressableShare: market.addressable_share ?? { low: 0.01, likely: 0.05, high: 0.2 },
+            spendPerUserPerYear: market.spend_per_user_per_year ?? { low: 10, likely: 50, high: 200 },
+            samShare: market.sam_share ?? { low: 0.1, likely: 0.2, high: 0.4 },
+            somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
+            currency: String(market.currency ?? "GBP"),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.somMedian = (out.som as any)?.median;
+          real.tamMedian = (out.tam as any)?.median;
+          real.currency = out.currency;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`market_size: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const econ = candidate.data?.unit_economics;
+      if (econ?.arpu_per_month) {
+        try {
+          const out = await runUnitEconomics({
+            arpuPerMonth: Number(econ.arpu_per_month),
+            grossMarginPct: Number(econ.gross_margin_pct ?? 70),
+            churnPerMonth: Number(econ.churn_per_month ?? 0.03),
+            cac: Number(econ.cac ?? 100),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.ltvToCac = out.ltv_to_cac;
+          real.paybackMonths = out.payback_months;
+          real.verdict = out.verdict;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`unit_economics: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+    } else if (candidate.domain === "math") {
+      const solve = candidate.data?.solve;
+      if (solve?.equation) {
+        try {
+          const out = await runMathSolve({ equation: String(solve.equation), unknown: String(solve.unknown ?? "x") }, { pythonPath: options.pythonPath, signal: options.signal });
+          const solutions = (out.solutions as any[]) ?? [];
+          real.solved = solutions.length > 0;
+          real.solutions = solutions.map((item) => item.numeric ?? item.exact);
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`math_solve: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      // A claim the idea rests on — "efficiency scales with the square of the
+      // radius", "the error stays under one percent" — is testable rather than
+      // merely assertable, so it gets tested. A counterexample here is worth
+      // more than any amount of prose about plausibility: it is the end of the
+      // claim, with the numbers that end it.
+      const claim = candidate.data?.conjecture ?? candidate.data?.claim;
+      if (typeof claim === "string" && claim.trim()) {
+        try {
+          const out = await runMathConjecture({
+            claim: String(claim),
+            variables: (candidate.data?.conjecture_ranges ?? undefined) as Record<string, [number, number]> | undefined,
+            integerOnly: Boolean(candidate.data?.integer_only),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.claim = out.claim;
+          real.claimVerdict = out.verdict;
+          real.claimConclusion = out.conclusion;
+          if (out.counterexample) real.claimCounterexample = out.counterexample;
+          if (out.proofMethod) real.claimProofMethod = out.proofMethod;
+          if (out.undefinedAt?.length) real.claimUndefinedAt = out.undefinedAt;
+          if (typeof out.pointsTested === "number") real.claimPointsTested = out.pointsTested;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`math_conjecture: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      // Measurements the idea rests on can be handed over as data, and the shape
+      // behind them searched for. The verdict matters more than the expression:
+      // "no relation found" and "underdetermined" are the useful answers when
+      // they are the true ones.
+      const observed = candidate.data?.observations;
+      if (observed && Array.isArray(observed.x) && Array.isArray(observed.y)) {
+        try {
+          const out = await runMathDiscover({
+            x: observed.x.map(Number).filter((value: number) => Number.isFinite(value)),
+            y: observed.y.map(Number).filter((value: number) => Number.isFinite(value)),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.relationVerdict = out.verdict;
+          real.relationConclusion = out.conclusion;
+          if (out.verdict === "exact_fit" || out.verdict === "approximate_fit") {
+            real.relation = out.best.expression;
+            real.relationRms = out.best.rmsError;
+            real.relationRSquared = out.best.rSquared;
+          }
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`math_discover: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const n = candidate.data?.sample_size_per_arm;
+      if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
+    } else if (candidate.domain === "engineering") {
+      // Resolve the named material to real engineering properties before running
+      // the beam / column / heat labs. If the AI gave us "S275 steel" or "CFRP",
+      // we substitute curated density, E, yield strength, k. The explicit *_Pa /
+      // *_W_per_mK overrides win over the resolved material; this is strictly
+      // additive so hardcoded values keep working.
+      const materialName = String(candidate.data?.material ?? "").trim();
+      let material: Awaited<ReturnType<typeof runMaterialLookup>> | null = null;
+      if (materialName) {
+        try {
+          material = await runMaterialLookup({ name: materialName }, { pythonPath: options.pythonPath, signal: options.signal });
+          if (material.key) {
+            real.material = { key: material.key, name: materialName, provenance: material.provenance };
+            if (material.densityKgPerM3) real.materialDensity = material.densityKgPerM3;
+          } else {
+            // A lookup that fails reports it by throwing, so that lands in the
+            // catch below. Reaching here means a reply with no key and no error,
+            // which should not happen but is worth recording rather than
+            // treating as a successful lookup.
+            failures.push(`material: no match for "${materialName}"`);
+          }
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const beam = candidate.data?.beam;
+      if (beam?.length_m) {
+        try {
+          const out = await runBeamBending({
+            length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
+            load_N_per_m: Number(beam.load_N_per_m),
+            youngsModulusPa: Number(beam.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
+            yieldStrengthPa: Number(beam.yieldStrengthPa ?? material?.yieldStrengthPa ?? 250e6),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.safetyFactor = out.safety_factor;
+          real.deflectionMm = out.max_deflection_mm;
+          real.stressMPa = out.max_bending_stress_MPa;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`beam: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const col = candidate.data?.column;
+      if (col?.length_m) {
+        try {
+          const out = await runColumnBuckling({
+            length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
+            youngsModulusPa: Number(col.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
+            end_conditions: String(col.end_conditions ?? "pin-pin"),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.eulerCriticalLoadKN = out.euler_critical_load_kN;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`column: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
+      }
+      const heat = candidate.data?.heat;
+      const heatK = heat?.thermalConductivityWPerMK ?? material?.thermalConductivityWPerMK;
+      if (heat && heatK) {
+        try {
+          const out = await runHeatConduction({
+            thermalConductivityWPerMK: Number(heatK),
+            area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.heatFlowW = out.heat_flow_W;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
       }
     }
-    const col = candidate.data?.column;
-    if (col?.length_m) {
-      try {
-        const out = await runColumnBuckling({
-          length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
-          youngsModulusPa: Number(col.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
-          end_conditions: String(col.end_conditions ?? "pin-pin"),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.eulerCriticalLoadKN = out.euler_critical_load_kN;
-      } catch (error) {
-        failures.push(`column: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
-    const heat = candidate.data?.heat;
-    const heatK = heat?.thermalConductivityWPerMK ?? material?.thermalConductivityWPerMK;
-    if (heat && heatK) {
-      try {
-        const out = await runHeatConduction({
-          thermalConductivityWPerMK: Number(heatK),
-          area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.heatFlowW = out.heat_flow_W;
-      } catch (error) {
-        failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
-      }
-    }
+  } catch (error) {
+    if (error instanceof ExplorerAbortedError) return { real, failures, aborted: true };
+    throw error;
   }
   return { real, failures };
 };
@@ -752,7 +871,11 @@ const scoreChemistry = (realNumbers: Record<string, unknown>, outcomes: string[]
   return clampScore(score);
 };
 
-const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unknown>, outcomes: string[]): number => {
+/**
+ * Score a candidate for a domain that has a rubric, or return `null` when
+ * the domain has no rubric so callers never invent a flat 50 tie.
+ */
+export const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unknown>, outcomes: string[]): number | null => {
   switch (domain) {
     case "drug": return scoreDrug(real, outcomes);
     // Biology candidates carry a molecule and a protein, so they are judged on
@@ -764,21 +887,168 @@ const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unkno
     case "business": return scoreBusiness(real, outcomes);
     case "math": return scoreMath(real, outcomes);
     case "engineering": return scoreEngineering(real, outcomes);
-    default: return 50;
+    default: return null;
   }
 };
 
 /**
- * Rank by score, and break a tie on how completely each was tested.
- *
- * Ties are common and were previously settled by whichever order the model
- * happened to return: a round of twelve chemistry proposals once came back
- * twelve-way tied. Where two candidates scored the same, the one that stood up
- * to more checks is the better answer to give a reader, and it is the one the
- * next round should refine.
+ * Rank scored candidates before unscored ones, then by score (when scored), and
+ * break ties — or rank unscored domains — by how completely each was tested.
  */
-const byScoreThenCoverage = (a: ExplorerCandidate, b: ExplorerCandidate): number =>
-  b.score - a.score || b.tested.completeness - a.tested.completeness || b.tested.measured.length - a.tested.measured.length;
+export const compareCandidates = (a: ExplorerCandidate, b: ExplorerCandidate): number => {
+  const aUnscored = Boolean(a.unscored);
+  const bUnscored = Boolean(b.unscored);
+  if (aUnscored !== bUnscored) return aUnscored ? 1 : -1;
+  if (!aUnscored && b.score !== a.score) return b.score - a.score;
+  return b.tested.completeness - a.tested.completeness || b.tested.measured.length - a.tested.measured.length;
+};
+
+const STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "using", "based", "via", "over", "under", "approach", "candidate",
+]);
+
+const tokenize = (text: string): Set<string> => {
+  const tokens = new Set<string>();
+  for (const part of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (part.length >= 3 && !STOPWORDS.has(part)) tokens.add(part);
+  }
+  return tokens;
+};
+
+const trigrams = (text: string): Set<string> => {
+  const clean = text.trim();
+  const out = new Set<string>();
+  if (clean.length < 3) {
+    if (clean) out.add(clean);
+    return out;
+  }
+  for (let i = 0; i <= clean.length - 3; i += 1) {
+    out.add(clean.slice(i, i + 3));
+  }
+  return out;
+};
+
+const jaccardDistance = (a: Set<string>, b: Set<string>): number => {
+  if (a.size === 0 && b.size === 0) return 0;
+  let intersection = 0;
+  for (const item of a) {
+    if (b.has(item)) intersection += 1;
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : 1 - intersection / union;
+};
+
+const CATEGORICAL_MECHANISM_KEYS = ["receptorLabel", "receptorUniprot", "materialName", "circuitAnalysis", "filterShape"] as const;
+
+const categoricalValue = (candidate: ExplorerCandidate, key: string): string | null => {
+  const raw = candidate.realNumbers[key];
+  return typeof raw === "string" && raw.trim() ? raw.trim().toLowerCase() : null;
+};
+
+const materialKeyOf = (candidate: ExplorerCandidate): string | null => {
+  const mat = candidate.realNumbers.material;
+  if (mat && typeof mat === "object" && "key" in mat) {
+    const key = (mat as { key?: unknown }).key;
+    if (typeof key === "string" && key.trim()) return key.trim().toLowerCase();
+  }
+  return null;
+};
+
+/**
+ * Normalised [0, 1] dissimilarity between two candidates across mechanism text,
+ * chemical structure (when present), and measured lab characteristics.
+ */
+export const candidateDistance = (a: ExplorerCandidate, b: ExplorerCandidate): number => {
+  const parts: number[] = [];
+
+  parts.push(jaccardDistance(tokenize(`${a.title} ${a.rationale}`), tokenize(`${b.title} ${b.rationale}`)));
+
+  if (a.smiles && b.smiles) {
+    parts.push(jaccardDistance(trigrams(a.smiles), trigrams(b.smiles)));
+  }
+
+  for (const key of CATEGORICAL_MECHANISM_KEYS) {
+    const va = categoricalValue(a, key);
+    const vb = categoricalValue(b, key);
+    if (va !== null && vb !== null) parts.push(va === vb ? 0 : 1);
+  }
+  const matA = materialKeyOf(a);
+  const matB = materialKeyOf(b);
+  if (matA !== null && matB !== null) parts.push(matA === matB ? 0 : 1);
+
+  const numericDiffs: number[] = [];
+  for (const [key, rawA] of Object.entries(a.realNumbers)) {
+    const rawB = b.realNumbers[key];
+    if (typeof rawA === "number" && Number.isFinite(rawA) && typeof rawB === "number" && Number.isFinite(rawB)) {
+      numericDiffs.push(Math.abs(rawA - rawB) / (Math.abs(rawA) + Math.abs(rawB) + 1e-9));
+    }
+  }
+  if (numericDiffs.length > 0) {
+    parts.push(numericDiffs.reduce((sum, value) => sum + value, 0) / numericDiffs.length);
+  }
+
+  const mean = parts.reduce((sum, value) => sum + value, 0) / parts.length;
+  return Math.max(0, Math.min(1, mean));
+};
+
+/**
+ * Pick seeds for round 2+: always keep the #1 candidate, then greedily pick
+ * candidates that balance quality with distance from already-selected seeds so
+ * refinement explores distinct strong mechanisms rather than hill-climbing clones.
+ */
+export const selectDiverseSeeds = (
+  ranked: ExplorerCandidate[],
+  keep: number,
+  diversityWeight = DEFAULT_DIVERSITY_WEIGHT
+): ExplorerCandidate[] => {
+  const limit = Math.max(1, Math.trunc(keep));
+  if (ranked.length <= 1 || limit <= 1) return ranked.slice(0, limit);
+  if (ranked.length <= limit) return [...ranked];
+
+  const weight = Number.isFinite(diversityWeight) ? Math.max(0, Math.min(1, diversityWeight)) : DEFAULT_DIVERSITY_WEIGHT;
+  if (weight === 0) return ranked.slice(0, limit);
+
+  const best = ranked[0]!;
+  const useScore = !best.unscored && best.score > 0;
+  const bestCompleteness = Math.max(1, ...ranked.map((candidate) => candidate.tested.completeness));
+  const quality = (candidate: ExplorerCandidate): number => {
+    if (useScore) return candidate.unscored ? 0 : Math.max(0, candidate.score) / best.score;
+    return (candidate.tested.completeness + 1) / (bestCompleteness + 1);
+  };
+
+  const selected: ExplorerCandidate[] = [best];
+  const remaining = ranked.slice(1).map((candidate, index) => ({ candidate, index }));
+
+  while (selected.length < limit && remaining.length > 0) {
+    let bestPickIdx = 0;
+    let bestObjective = -Infinity;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const candidate = remaining[i]!.candidate;
+      let minDist = Infinity;
+      for (const picked of selected) {
+        const dist = candidateDistance(candidate, picked);
+        if (dist < minDist) minDist = dist;
+      }
+      const objective = quality(candidate) * (1 - weight + weight * minDist);
+      if (objective > bestObjective + 1e-9) {
+        bestObjective = objective;
+        bestPickIdx = i;
+      }
+    }
+    selected.push(remaining.splice(bestPickIdx, 1)[0]!.candidate);
+  }
+
+  return selected;
+};
+
+const formatScoreTag = (candidate: ExplorerCandidate): string =>
+  candidate.unscored ? `unscored (coverage ${candidate.tested.completeness}%)` : `${candidate.score}/100`;
+
+const formatDuration = (ms: number): string => {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${(ms / 60_000).toFixed(1)}m`;
+};
 
 const dedupeByTitle = (candidates: ExplorerCandidate[]): ExplorerCandidate[] => {
   const seen = new Set<string>();
@@ -827,6 +1097,28 @@ export type ExplorerInputs = {
    * call and a further set of lab runs, so the caller decides. Four at most.
    */
   crossoverCount?: number;
+  /**
+   * Maximum number of candidate lab evaluations to run concurrently. Defaults
+   * to 3 (clamped to 1..16); set to 1 to reproduce strict serial execution.
+   */
+  concurrency?: number;
+  /**
+   * Overall wall-clock budget in milliseconds, checked between rounds and
+   * candidates. Defaults to 20 minutes; pass Infinity for no wall-clock cap.
+   */
+  budgetMs?: number;
+  /**
+   * How strongly round 2+ seeding favours distinct mechanisms over clones of
+   * the top candidate (0 = pure top-N, 1 = full diversity weighting; default 0.5).
+   */
+  diversityWeight?: number;
+  /**
+   * Optional JSON schema hint for a domain that has no built-in rubric
+   * schema (such as "software" or "general"), enabling unscored exploration.
+   */
+  domainSchema?: string;
+  /** Clock function used to measure elapsed time against `budgetMs` (defaults to `Date.now`). */
+  now?: () => number;
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
@@ -836,11 +1128,95 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   const rounds = Math.max(1, Math.min(inputs.rounds ?? 2, 5));
   const candidatesPerRound = Math.max(2, Math.min(inputs.candidatesPerRound ?? 6, 25));
   const keepTopPerRound = Math.max(1, Math.min(inputs.keepTopPerRound ?? 2, 8));
+  const concurrency = Math.max(
+    1,
+    Math.min(
+      Number.isFinite(inputs.concurrency) ? Math.trunc(inputs.concurrency!) : DEFAULT_EXPLORER_CONCURRENCY,
+      16
+    )
+  );
+  const budgetMs =
+    inputs.budgetMs === undefined
+      ? DEFAULT_EXPLORER_BUDGET_MS
+      : inputs.budgetMs === Infinity
+        ? Infinity
+        : Number.isFinite(inputs.budgetMs)
+          ? Math.max(0, inputs.budgetMs)
+          : DEFAULT_EXPLORER_BUDGET_MS;
+  const diversityWeight =
+    inputs.diversityWeight === undefined
+      ? DEFAULT_DIVERSITY_WEIGHT
+      : Number.isFinite(inputs.diversityWeight)
+        ? Math.max(0, Math.min(1, inputs.diversityWeight))
+        : DEFAULT_DIVERSITY_WEIGHT;
+  const now = inputs.now ?? Date.now;
+  const startedAt = now();
+  const elapsedMs = () => Math.max(0, now() - startedAt);
   const log = inputs.logger ?? (() => {});
 
   if (!inputs.client) return { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] };
   const labs = inputs.labs ?? realLabs;
-  const probe = await labs.probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
+
+  const builtInSchemaKeys = new Set(["drug", "biology", "chemistry", "physics", "circuit", "business", "math", "engineering"]);
+  const hasSchema = (inputs.domain && builtInSchemaKeys.has(inputs.domain)) || Boolean(inputs.domainSchema);
+  if (!hasSchema) {
+    return { message: `Autonomous exploration does not yet have a domain schema for '${inputs.domain}'.`, rounds: 0, attempted: 0, candidates: [] };
+  }
+
+  let budgetExhausted = false;
+  let cancelledEarly = false;
+  let totalSkippedCandidates = 0;
+
+  const checkBudget = (): boolean => {
+    if (budgetExhausted) return true;
+    if (budgetMs !== Infinity && elapsedMs() >= budgetMs) {
+      budgetExhausted = true;
+      return true;
+    }
+    return false;
+  };
+
+  if (inputs.signal?.aborted) {
+    const elapsed = elapsedMs();
+    return {
+      message: `Autonomous exploration did not produce any candidates. Cut short after ${formatDuration(elapsed)} because the run was cancelled.`,
+      rounds: 0,
+      attempted: 0,
+      candidates: [],
+      truncated: {
+        reason: "cancelled",
+        elapsedMs: elapsed,
+        ...(budgetMs !== Infinity ? { budgetMs } : {}),
+        completedRounds: 0,
+        plannedRounds: rounds,
+        skippedCandidates: 0,
+      },
+    };
+  }
+
+  let probe: Awaited<ReturnType<typeof labs.probeLabs>>;
+  try {
+    probe = await raceAbort(labs.probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal }), inputs.signal);
+  } catch (error) {
+    if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
+      const elapsed = elapsedMs();
+      return {
+        message: `Autonomous exploration did not produce any candidates. Cut short after ${formatDuration(elapsed)} because the run was cancelled.`,
+        rounds: 0,
+        attempted: 0,
+        candidates: [],
+        truncated: {
+          reason: "cancelled",
+          elapsedMs: elapsed,
+          ...(budgetMs !== Infinity ? { budgetMs } : {}),
+          completedRounds: 0,
+          plannedRounds: rounds,
+          skippedCandidates: 0,
+        },
+      };
+    }
+    throw error;
+  }
   const targets = labs.listTargets();
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
@@ -861,10 +1237,57 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"conjecture":"optional claim to put to the test, as lhs=rhs or lhs<=rhs — a relation the idea depends on being true","conjecture_ranges":{"x":[low,high]},"integer_only":optional boolean,"observations":{"x":[numbers],"y":[numbers]},"sample_size_per_arm":optional integer}`,
     engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
   };
-  const schema = inputs.domain ? domainSchemas[inputs.domain] ?? null : null;
+  const schema = (inputs.domain ? domainSchemas[inputs.domain] : null) ?? inputs.domainSchema ?? null;
   if (!schema) {
     return { message: `Autonomous exploration does not yet have a domain schema for '${inputs.domain}'.`, rounds: 0, attempted: 0, candidates: [] };
   }
+
+  /**
+   * Measure a batch of proposals with bounded concurrency (`concurrency`),
+   * checking cancellation and wall-clock budget before pulling each item and
+   * flushing logs in deterministic proposal order.
+   */
+  const measureBatch = async (
+    proposals: any[],
+    evaluate: (proposal: any, index: number) => Promise<{ candidate: ExplorerCandidate; logLine: string } | null>
+  ): Promise<ExplorerCandidate[]> => {
+    const results: Array<{ candidate: ExplorerCandidate; logLine: string } | null | undefined> = new Array(proposals.length);
+    let nextIndex = 0;
+    let nextLogIndex = 0;
+
+    const flushLogs = () => {
+      while (nextLogIndex < results.length && results[nextLogIndex] !== undefined) {
+        const entry = results[nextLogIndex];
+        if (entry) log(entry.logLine);
+        nextLogIndex += 1;
+      }
+    };
+
+    const worker = async () => {
+      while (nextIndex < proposals.length) {
+        if (inputs.signal?.aborted) {
+          cancelledEarly = true;
+          break;
+        }
+        if (checkBudget()) break;
+        const idx = nextIndex;
+        nextIndex += 1;
+        results[idx] = await evaluate(proposals[idx], idx);
+        flushLogs();
+      }
+    };
+
+    const workerCount = Math.min(concurrency, proposals.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    flushLogs();
+
+    const measured: ExplorerCandidate[] = [];
+    for (const entry of results) {
+      if (entry) measured.push(entry.candidate);
+    }
+    totalSkippedCandidates += proposals.length - measured.length;
+    return measured;
+  };
 
   /**
    * One domain's exploration, start to finish: ask, measure, score, keep the
@@ -888,28 +1311,48 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     let seeds: ExplorerCandidate[] = [];
 
     for (let round = 0; round < args.rounds; round += 1) {
+      if (inputs.signal?.aborted) {
+        cancelledEarly = true;
+        break;
+      }
+      if (checkBudget()) {
+        log(`Round ${round + 1}${args.logSuffix}: wall-clock budget (${formatDuration(budgetMs)}) exhausted; stopping exploration.`);
+        break;
+      }
       log(`Round ${round + 1}${args.logSuffix}: asking AI for ${candidatesPerRound} diverse candidates.`);
+      const diversityGuidance =
+        seeds.length >= 2 && diversityWeight > 0
+          ? " Explore across all of the distinct seed directions above rather than collapsing onto a single one."
+          : "";
       const basePrompt = round === 0
         ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${args.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
 
 This is an invention tool, so the person may have described only an outcome — "a product to help my hair grow thicker", "find a cure for asthma" — and left the mechanism to you. That mechanism is what you are being asked to invent. Name a specific pathway, target and molecule for each candidate; never answer that the idea is too vague, and never propose "do more research" as a candidate.
 
 You may propose molecules that do not exist yet, and you should when an existing one cannot do the job. A structure you invent is tested exactly as a known one is: the SMILES goes through RDKit for drug-likeness and through docking for binding affinity, so a novel candidate earns its score from the same measurements. Two rules make that possible. Give chemically valid SMILES that a cheminformatics toolkit will parse, because an unparseable string scores nothing. And set "novel" to true for any structure that is not an established compound, so the report can mark it as a computational prediction rather than a known substance. Mixing known compounds with invented ones in the same round is good: it shows whether inventing something new actually beats what already exists.`
-        : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
+        : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: ${seed.unscored ? formatScoreTag(seed) : `scored ${seed.score}/100`}, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).${diversityGuidance}`;
       const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${args.schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
 
       let proposals: any[] = [];
       try {
-        const reply = await inputs.client!.chat(
-          [
-            { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
-            { role: "user", content: prompt },
-          ],
-          { signal: inputs.signal, maxTokens: 9000 }
+        const reply = await raceAbort(
+          inputs.client!.chat(
+            [
+              { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
+              { role: "user", content: prompt },
+            ],
+            { signal: inputs.signal, maxTokens: 9000 }
+          ),
+          inputs.signal
         );
         const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
         proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
       } catch (error) {
+        if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
+          cancelledEarly = true;
+          log(`Round ${round + 1}${args.logSuffix} cancelled.`);
+          break;
+        }
         log(`Round ${round + 1}${args.logSuffix} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
         break;
       }
@@ -917,21 +1360,41 @@ You may propose molecules that do not exist yet, and you should when an existing
         log(`Round ${round + 1}${args.logSuffix} produced no proposals.`);
         break;
       }
+      if (inputs.signal?.aborted) {
+        cancelledEarly = true;
+        totalSkippedCandidates += proposals.length;
+        break;
+      }
+      if (checkBudget()) {
+        totalSkippedCandidates += proposals.length;
+        log(`Round ${round + 1}${args.logSuffix}: wall-clock budget (${formatDuration(budgetMs)}) exhausted before measuring ${proposals.length} proposals.`);
+        break;
+      }
 
-      const roundCandidates: ExplorerCandidate[] = [];
-      for (let i = 0; i < proposals.length; i += 1) {
-        const proposal = proposals[i];
+      const roundCandidates = await measureBatch(proposals, async (proposal, i) => {
         const outcomes: string[] = [];
         let real: Record<string, unknown> = {};
         let failures: string[] = [];
+        let aborted = false;
         try {
           const run = await runLabsForCandidate({ data: proposal, domain: args.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
           real = run.real;
           failures = run.failures;
+          aborted = Boolean(run.aborted);
         } catch (error) {
-          failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+          if (error instanceof ExplorerAbortedError) {
+            aborted = true;
+          } else {
+            failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+          }
         }
-        const score = scoreForDomain(args.domain, real, outcomes);
+        if (aborted) cancelledEarly = true;
+        if (aborted && Object.keys(real).length === 0 && failures.length === 0) {
+          return null;
+        }
+        const rawScore = scoreForDomain(args.domain, real, outcomes);
+        const unscored = rawScore === null;
+        const score = rawScore ?? 0;
         // Counted after the labs have run and before the candidate is built,
         // so the record carries both halves of the answer: how good the
         // numbers were, and how many of them there are.
@@ -948,25 +1411,32 @@ You may propose molecules that do not exist yet, and you should when an existing
           smiles: String(proposal.smiles ?? "").trim() || undefined,
           domain: args.domain,
           score,
+          ...(unscored ? { unscored: true } : {}),
           outcomes,
           realNumbers: real,
           failures: failures.length ? failures : undefined,
           tested,
+          inputs: proposal as Record<string, unknown>,
         };
-        roundCandidates.push(candidate);
-        allCandidates.push(candidate);
-        log(`Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
-        if (inputs.signal?.aborted) break;
-      }
+        const logLine = `Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
+        return { candidate, logLine };
+      });
+      allCandidates.push(...roundCandidates);
 
-      const sorted = dedupeByTitle([...roundCandidates]).sort(byScoreThenCoverage);
-      seeds = sorted.slice(0, keepTopPerRound);
-      if (inputs.signal?.aborted) break;
+      const sorted = dedupeByTitle([...roundCandidates]).sort(compareCandidates);
+      if (sorted.length > 0) {
+        seeds = selectDiverseSeeds(sorted, keepTopPerRound, diversityWeight);
+      }
+      if (inputs.signal?.aborted) {
+        cancelledEarly = true;
+        break;
+      }
+      if (budgetExhausted) break;
       if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
     }
 
     return {
-      candidates: dedupeByTitle([...allCandidates]).sort(byScoreThenCoverage),
+      candidates: dedupeByTitle([...allCandidates]).sort(compareCandidates),
       attempted: allCandidates.length,
       roundsRun: seeds.length ? seeds[0].round : 0,
     };
@@ -997,79 +1467,111 @@ You may propose molecules that do not exist yet, and you should when an existing
    */
   const crossoverCount = Math.max(0, Math.min(Math.trunc(inputs.crossoverCount ?? 0), 4));
   const crossed: ExplorerCandidate[] = [];
-  if (crossoverCount > 0 && primary.candidates.length >= 2 && !inputs.signal?.aborted) {
-    const [first, second] = primary.candidates;
-    log(`Crossover: combining "${first.title.slice(0, 40)}" and "${second.title.slice(0, 40)}".`);
-    const describeParent = (parent: ExplorerCandidate, label: string) =>
-      [
-        `${label}: "${parent.title}" scored ${parent.score}/100.`,
-        `  Why it was proposed: ${parent.rationale || "not stated"}.`,
-        `  What was measured: ${parent.outcomes.join("; ") || "nothing"}.`,
-        parent.smiles ? `  Structure: ${parent.smiles}` : "",
-        parent.tested.missing.length ? `  Not tested on: ${parent.tested.missing.join("; ")}.` : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-    const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
-
-    let proposals: any[] = [];
-    try {
-      const reply = await inputs.client.chat(
+  if (crossoverCount > 0 && primary.candidates.length >= 2) {
+    if (inputs.signal?.aborted) {
+      cancelledEarly = true;
+    } else if (!checkBudget()) {
+      const [first, second] = primary.candidates;
+      log(`Crossover: combining "${first.title.slice(0, 40)}" and "${second.title.slice(0, 40)}".`);
+      const describeParent = (parent: ExplorerCandidate, label: string) =>
         [
-          { role: "system", content: "You combine two tested approaches into a new one as JSON. Never use placeholders; always fill in real values." },
-          { role: "user", content: prompt },
-        ],
-        { signal: inputs.signal, maxTokens: 9000 }
-      );
-      const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
-      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
-    } catch (error) {
-      log(`Crossover proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
-    }
+          parent.unscored
+            ? `${label}: "${parent.title}" is unscored (coverage ${parent.tested.completeness}%).`
+            : `${label}: "${parent.title}" scored ${parent.score}/100.`,
+          `  Why it was proposed: ${parent.rationale || "not stated"}.`,
+          `  What was measured: ${parent.outcomes.join("; ") || "nothing"}.`,
+          parent.smiles ? `  Structure: ${parent.smiles}` : "",
+          parent.tested.missing.length ? `  Not tested on: ${parent.tested.missing.join("; ")}.` : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+      const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
 
-    for (let i = 0; i < proposals.length; i += 1) {
-      if (inputs.signal?.aborted) break;
-      const proposal = proposals[i];
-      const outcomes: string[] = [];
-      let real: Record<string, unknown> = {};
-      let failures: string[] = [];
+      let proposals: any[] = [];
       try {
-        // Measured as a novel structure, so no database lookup can hand it a
-        // parent's bioactivities or adverse-event reports.
-        const run = await runLabsForCandidate(
-          { data: proposal, domain: inputs.domain, targets, novel: true },
-          { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs }
+        const reply = await raceAbort(
+          inputs.client.chat(
+            [
+              { role: "system", content: "You combine two tested approaches into a new one as JSON. Never use placeholders; always fill in real values." },
+              { role: "user", content: prompt },
+            ],
+            { signal: inputs.signal, maxTokens: 9000 }
+          ),
+          inputs.signal
         );
-        real = run.real;
-        failures = run.failures;
+        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
       } catch (error) {
-        failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+        if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
+          cancelledEarly = true;
+          log(`Crossover cancelled.`);
+        } else {
+          log(`Crossover proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
+        }
       }
-      const score = scoreForDomain(inputs.domain, real, outcomes);
-      const candidate: ExplorerCandidate = {
-        id: `x${i + 1}`,
-        // Not a round of its own: it happens once, after the rounds, so it
-        // carries the last round's number and says what it is through `origin`.
-        round: primary.roundsRun,
-        origin: "crossover",
-        parentIds: [first.id, second.id],
-        inherited: [
-          trimToWord(String(proposal.from_a ?? "unstated"), 120),
-          trimToWord(String(proposal.from_b ?? "unstated"), 120),
-        ],
-        title: trimToWord(String(proposal.title ?? `Combination ${i + 1}`), 120),
-        rationale: trimToWord(String(proposal.rationale ?? ""), 240),
-        novel: true,
-        smiles: String(proposal.smiles ?? "").trim() || undefined,
-        domain: inputs.domain,
-        score,
-        outcomes,
-        realNumbers: real,
-        failures: failures.length ? failures : undefined,
-        tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
-      };
-      crossed.push(candidate);
-      log(`Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+
+      if (proposals.length > 0 && !inputs.signal?.aborted && !checkBudget()) {
+        const measuredCrossovers = await measureBatch(proposals, async (proposal, i) => {
+          const outcomes: string[] = [];
+          let real: Record<string, unknown> = {};
+          let failures: string[] = [];
+          let aborted = false;
+          try {
+            // Measured as a novel structure, so no database lookup can hand it a
+            // parent's bioactivities or adverse-event reports.
+            const run = await runLabsForCandidate(
+              { data: proposal, domain: inputs.domain, targets, novel: true },
+              { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs }
+            );
+            real = run.real;
+            failures = run.failures;
+            aborted = Boolean(run.aborted);
+          } catch (error) {
+            if (error instanceof ExplorerAbortedError) {
+              aborted = true;
+            } else {
+              failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+            }
+          }
+          if (aborted) cancelledEarly = true;
+          if (aborted && Object.keys(real).length === 0 && failures.length === 0) {
+            return null;
+          }
+          const rawScore = scoreForDomain(inputs.domain, real, outcomes);
+          const unscored = rawScore === null;
+          const score = rawScore ?? 0;
+          const candidate: ExplorerCandidate = {
+            id: `x${i + 1}`,
+            // Not a round of its own: it happens once, after the rounds, so it
+            // carries the last round's number and says what it is through `origin`.
+            round: primary.roundsRun,
+            origin: "crossover",
+            parentIds: [first.id, second.id],
+            inherited: [
+              trimToWord(String(proposal.from_a ?? "unstated"), 120),
+              trimToWord(String(proposal.from_b ?? "unstated"), 120),
+            ],
+            title: trimToWord(String(proposal.title ?? `Combination ${i + 1}`), 120),
+            rationale: trimToWord(String(proposal.rationale ?? ""), 240),
+            novel: true,
+            smiles: String(proposal.smiles ?? "").trim() || undefined,
+            domain: inputs.domain,
+            score,
+            ...(unscored ? { unscored: true } : {}),
+            outcomes,
+            realNumbers: real,
+            failures: failures.length ? failures : undefined,
+            tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
+            inputs: proposal as Record<string, unknown>,
+          };
+          const logLine = `Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
+          return { candidate, logLine };
+        });
+        crossed.push(...measuredCrossovers);
+      } else if (proposals.length > 0) {
+        totalSkippedCandidates += proposals.length;
+        if (inputs.signal?.aborted) cancelledEarly = true;
+      }
     }
   }
 
@@ -1077,7 +1579,7 @@ You may propose molecules that do not exist yet, and you should when an existing
   // is in the same domain as its parents and scored by the same rubric, so the
   // comparison this makes is one the numbers support.
   const sortedAll = crossed.length
-    ? dedupeByTitle([...primary.candidates, ...crossed]).sort(byScoreThenCoverage)
+    ? dedupeByTitle([...primary.candidates, ...crossed]).sort(compareCandidates)
     : primary.candidates;
   const top = sortedAll[0];
 
@@ -1088,7 +1590,11 @@ You may propose molecules that do not exist yet, and you should when an existing
   // screening actually works: a cheap scoring function ranks the library, then
   // an expensive, more accurate method re-scores the shortlist. Two independent
   // oracles agreeing is far stronger evidence than either alone.
-  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe, labs }, log);
+  const verified = await verifyTopWithBoltz2(
+    sortedAll,
+    { ...inputs, probe, labs, checkBudget, onAbort: () => { cancelledEarly = true; } },
+    log
+  );
 
   /**
    * The secondary domains the router picked, explored with the same engine.
@@ -1105,7 +1611,11 @@ You may propose molecules that do not exist yet, and you should when an existing
     (domain, index, all) => domain && domain !== inputs.domain && all.indexOf(domain) === index
   );
   for (const domain of requested.slice(0, 2)) {
-    if (inputs.signal?.aborted) break;
+    if (inputs.signal?.aborted) {
+      cancelledEarly = true;
+      break;
+    }
+    if (checkBudget()) break;
     const secondarySchema = domain ? domainSchemas[domain] ?? null : null;
     if (!secondarySchema) {
       log(`Secondary domain '${domain}' has no exploration schema; skipping it.`);
@@ -1129,19 +1639,49 @@ You may propose molecules that do not exist yet, and you should when an existing
 
   const secondaryNote = secondary.length
     ? ` It also explored ${secondary
-        .map((entry) => `${entry.domain}, where the best of ${entry.attempted} scored ${entry.candidates[0]!.score}/100`)
+        .map((entry) => {
+          const bestEntry = entry.candidates[0]!;
+          return bestEntry.unscored
+            ? `${entry.domain}, where the best of ${entry.attempted} was unscored (ranked by coverage at ${bestEntry.tested.completeness}%)`
+            : `${entry.domain}, where the best of ${entry.attempted} scored ${bestEntry.score}/100`;
+        })
         .join("; ")}. Those scores come from each domain's own rubric and are not comparable with the figure above.`
     : "";
 
+  const truncated: ExplorerTruncation | undefined =
+    budgetExhausted || cancelledEarly
+      ? {
+          reason: cancelledEarly ? "cancelled" : "budget",
+          elapsedMs: elapsedMs(),
+          ...(budgetMs !== Infinity ? { budgetMs } : {}),
+          completedRounds: primary.roundsRun,
+          plannedRounds: rounds,
+          skippedCandidates: totalSkippedCandidates,
+        }
+      : undefined;
+
+  const truncatedNote = truncated
+    ? truncated.reason === "budget"
+      ? ` Cut short after ${formatDuration(truncated.elapsedMs)} at the ${formatDuration(budgetMs)} wall-clock budget; returning ranked partial results (${primary.roundsRun}/${rounds} rounds${truncated.skippedCandidates ? `, ${truncated.skippedCandidates} unmeasured` : ""}).`
+      : ` Cut short after ${formatDuration(truncated.elapsedMs)} because the run was cancelled; returning partial results.`
+    : "";
+
+  const topSummary = top
+    ? top.unscored
+      ? `Best: "${top.title}" (unscored — no domain rubric; ranked by coverage at ${top.tested.completeness}%).`
+      : `Best: "${top.title}" at ${top.score}/100 with real tools.`
+    : "";
+
   const message = top
-    ? `Autonomous exploration tried ${primary.attempted + crossed.length} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}${secondaryNote}`
-    : `Autonomous exploration did not produce any candidates.${secondaryNote}`;
+    ? `Autonomous exploration tried ${primary.attempted + crossed.length} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. ${topSummary}${verified ? ` ${verified}` : ""}${secondaryNote}${truncatedNote}`
+    : `Autonomous exploration did not produce any candidates.${secondaryNote}${truncatedNote}`;
   return {
     message,
     rounds: primary.roundsRun,
     attempted: primary.attempted + crossed.length,
     candidates: sortedAll,
     topCandidate: top,
+    ...(truncated ? { truncated } : {}),
     ...(secondary.length ? { secondary } : {}),
   };
 };
@@ -1154,7 +1694,12 @@ You may propose molecules that do not exist yet, and you should when an existing
  */
 const verifyTopWithBoltz2 = async (
   sorted: ExplorerCandidate[],
-  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean }; labs: ExplorerLabs },
+  inputs: ExplorerInputs & {
+    probe: { canBoltz2?: boolean };
+    labs: ExplorerLabs;
+    checkBudget?: () => boolean;
+    onAbort?: () => void;
+  },
   log: (message: string) => void
 ): Promise<string | null> => {
   const { runUniprotSequence, runBoltz2 } = inputs.labs;
@@ -1172,18 +1717,34 @@ const verifyTopWithBoltz2 = async (
   // Collected across the shortlist so the comparison can be relative.
   const scored: Array<{ candidate: ExplorerCandidate; logIc50: number | null; probability: number | null }> = [];
   for (const candidate of shortlist) {
+    if (inputs.signal?.aborted) {
+      inputs.onAbort?.();
+      break;
+    }
+    if (inputs.checkBudget?.()) break;
     const uniprot = String(candidate.realNumbers.receptorUniprot);
     const smiles = String(candidate.realNumbers.smiles);
     try {
-      const target = await runUniprotSequence({ target: uniprot }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+      const target = await raceAbort(
+        runUniprotSequence({ target: uniprot }, { pythonPath: inputs.pythonPath, signal: inputs.signal }),
+        inputs.signal
+      );
       if (target.error || !target.sequence) {
         candidate.failures = [...(candidate.failures ?? []), `boltz2: no sequence for ${uniprot}`];
         continue;
       }
+      if (inputs.signal?.aborted) {
+        inputs.onAbort?.();
+        break;
+      }
+      if (inputs.checkBudget?.()) break;
       log(`Verifying "${candidate.title}" with Boltz-2 against ${target.label}.`);
-      const result = await runBoltz2(
-        { sequence: target.sequence, smiles, label: candidate.title, allowMsaServer: true, fast: true },
-        { pythonPath: inputs.pythonPath, signal: inputs.signal }
+      const result = await raceAbort(
+        runBoltz2(
+          { sequence: target.sequence, smiles, label: candidate.title, allowMsaServer: true, fast: true },
+          { pythonPath: inputs.pythonPath, signal: inputs.signal }
+        ),
+        inputs.signal
       );
       if (result.error) {
         candidate.failures = [...(candidate.failures ?? []), `boltz2: ${result.error.slice(0, 120)}`];
@@ -1216,6 +1777,10 @@ const verifyTopWithBoltz2 = async (
       // verdict, so they are reported for the person to weigh and nothing else.
       scored[scored.length - 1]!.probability = result.binder_probability ?? null;
     } catch (error) {
+      if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
+        inputs.onAbort?.();
+        break;
+      }
       candidate.failures = [...(candidate.failures ?? []), `boltz2: ${error instanceof Error ? error.message.slice(0, 100) : "failed"}`];
     }
   }

@@ -4,6 +4,7 @@ import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundChec
 import { runLabAgent, describeLabResults } from "./labs/agent.js";
 import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
 import { planBuildRoute } from "./labs/build-route.js";
+import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -456,6 +457,9 @@ export const exploreCandidates = async (
     pythonPath?: string;
     signal?: AbortSignal;
     labs?: ExplorerLabs;
+    variationLabs?: VariationLabs;
+    /** Clock used to measure the exploration budget. Defaults to Date.now. */
+    now?: () => number;
   }
 ): Promise<void> => {
   if (!outcome.labResults?.domain) return;
@@ -463,10 +467,18 @@ export const exploreCandidates = async (
         const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
           ? "business"
           : outcome.labResults.domain;
+        /*
+         * Each depth now carries a wall-clock budget as well as a round count.
+         * Rounds alone do not bound a run: a deep round is 25 candidates, each
+         * of which may dock, and the explorer would keep going as long as the
+         * model kept proposing. The budget is checked between rounds and
+         * between candidates, and a run that stops early says so rather than
+         * presenting a partial search as a finished one.
+         */
         const depthPresets = {
-          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2 },
-          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3 },
-          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
+          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2, budgetMs: 5 * 60_000 },
+          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3, budgetMs: 15 * 60_000 },
+          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5, budgetMs: 40 * 60_000 },
         } as const;
         const depth = depthPresets[options.depth];
         // Two combinations of the leading pair at any depth, three when the
@@ -490,7 +502,23 @@ export const exploreCandidates = async (
           // there, so exploration only ever proposed candidates in one field.
           secondaryDomains: outcome.labResults.secondaryDomains,
           crossoverCount,
+          budgetMs: depth.budgetMs,
+          now: options.now,
         });
+        /*
+         * A run that ran out of time before a single candidate finished still
+         * has something to report: why there is nothing. Without this the
+         * whole explorer result was dropped, so the reader saw no candidates
+         * and no explanation, which reads as "exploration found nothing"
+         * rather than "exploration did not get to finish".
+         */
+        if (explorer.candidates.length === 0 && explorer.truncated) {
+          outcome.labResults.skipped = [
+            ...(outcome.labResults.skipped ?? []),
+            `Autonomous exploration stopped on its ${explorer.truncated.reason === "budget" ? "time budget" : "cancellation"} after ${Math.round(explorer.truncated.elapsedMs / 1000)}s, before any candidate finished: ${explorer.truncated.skippedCandidates} were abandoned.`,
+          ];
+        }
+
         if (explorer.candidates.length > 0) {
           outcome.labResults.explorer = {
             rounds: explorer.rounds,
@@ -501,6 +529,7 @@ export const exploreCandidates = async (
               id: candidate.id,
               round: candidate.round,
               parentId: candidate.parentId,
+              inputs: candidate.inputs,
               origin: candidate.origin,
               parentIds: candidate.parentIds,
               inherited: candidate.inherited,
@@ -527,6 +556,7 @@ export const exploreCandidates = async (
                       id: candidate.id,
                       round: candidate.round,
                       parentId: candidate.parentId,
+                      inputs: candidate.inputs,
                       origin: candidate.origin,
                       parentIds: candidate.parentIds,
                       inherited: candidate.inherited,
@@ -551,7 +581,49 @@ export const exploreCandidates = async (
           // The prototype stage writes its plan from the idea brief alone, so
           // until now nothing turned the winning candidate and the figures the
           // labs measured into a route to actually building it.
+          if (explorer.truncated) outcome.labResults.explorer.stoppedEarly = explorer.truncated;
+
           const winner = explorer.topCandidate ?? explorer.candidates[0];
+
+          /*
+           * Re-measure the winner at other operating points. Every figure above
+           * comes from the single operating point the proposal named, and a
+           * candidate that scores well at one point is not the same as one that
+           * holds across a realistic spread. This needs the candidate's own
+           * proposal, which is why the explorer now keeps it.
+           */
+          if (winner?.inputs && !options.signal?.aborted) {
+            const variation = await runVariations({
+              candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
+              inputs: {
+                ...winner.inputs,
+                // The business lab is driven by figures the earlier stage
+                // measured for the idea as a whole, not by the candidate's
+                // proposal, so they are passed through when present.
+                ...(outcome.labResults.unitEconomics
+                  ? {
+                      unitEconomics: {
+                        arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
+                        grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
+                        churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
+                        cac: outcome.labResults.unitEconomics.cac,
+                      },
+                    }
+                  : {}),
+              },
+              labs: options.variationLabs,
+              pythonPath: options.pythonPath,
+              signal: options.signal,
+            });
+            outcome.labResults.explorer.variation = variation;
+            // Only worth saying out loud when something actually moved; a
+            // domain this software cannot vary should not add noise to every
+            // report that happens to be in it.
+            if (variation.outcomes.length > 0) {
+              outcome.message = `${outcome.message} ${describeVariation(variation)}`;
+            }
+          }
+
           if (winner) {
             outcome.labResults.explorer.buildRoute = await planBuildRoute({
               parsedIdea: options.parsedIdea,

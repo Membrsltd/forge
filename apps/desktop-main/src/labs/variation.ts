@@ -1,0 +1,832 @@
+// Re-running the winning candidate under varied real-world conditions.
+//
+// Every figure the labs produce is measured at exactly one operating point:
+// the beam carries the load the proposal named, the circuit runs at the
+// nominal supply, the resistors are their nominal values, the material is
+// whatever the materials table returned. Nothing in the pipeline asks the
+// question an engineer asks next, which is what happens when the load is 25%
+// over, the resistors are 5% off, the supplier substitutes a different alloy,
+// or the thing runs hot. A candidate scoring 85 at one operating point and a
+// candidate scoring 85 across a realistic spread are not the same candidate,
+// and until now the report could not tell them apart.
+//
+// So each condition is applied by changing the real tool's real inputs and
+// running it again. The comparison is between two measurements, not between a
+// measurement and an estimate.
+//
+// Two rules decide what this module will and will not do.
+//
+// It only varies what the tool actually models. AutoDock Vina has no
+// temperature term and RDKit has no load term, so "this compound at 80 °C" is
+// not a number this software can produce. Those conditions are reported as not
+// modelled, by name, with the reason. Deriving them from a coefficient nobody
+// measured would be the most convincing kind of fiction: a plausible number in
+// the right units next to figures that are real.
+//
+// It takes its pass/fail line from the tool, not from itself. The engineering
+// lab already decides that a safety factor under 1.3 fails and under 2 is
+// marginal, so a varied run that flips that verdict has broken something by
+// the lab's own standard. Where a tool defines no threshold, the change is
+// reported as a percentage and explicitly marked as having no pass/fail line,
+// rather than being measured against a cutoff invented here.
+
+import {
+  runBeamBending,
+  runColumnBuckling,
+  runHeatConduction,
+  runMaterialLookup,
+  runCircuit,
+  runDock,
+  runUnitEconomics,
+  type CircuitComponent,
+} from "./lab-runner.js";
+import type { LabResults } from "../db.js";
+
+/**
+ * The lab tools this module needs, injectable the same way the explorer's are,
+ * so the whole thing can be driven offline with no Python and no network.
+ */
+export type VariationLabs = {
+  runBeamBending: typeof runBeamBending;
+  runColumnBuckling: typeof runColumnBuckling;
+  runHeatConduction: typeof runHeatConduction;
+  runMaterialLookup: typeof runMaterialLookup;
+  runCircuit: typeof runCircuit;
+  runDock: typeof runDock;
+  runUnitEconomics: typeof runUnitEconomics;
+};
+
+export const realVariationLabs: VariationLabs = {
+  runBeamBending,
+  runColumnBuckling,
+  runHeatConduction,
+  runMaterialLookup,
+  runCircuit,
+  runDock,
+  runUnitEconomics,
+};
+
+/** One operating point to measure at, and where its numbers come from. */
+export type Condition = {
+  key: string;
+  /** How it reads in the report. */
+  label: string;
+  /** The kind of real-world change this is. */
+  kind: "load" | "tolerance" | "temperature" | "material" | "supply" | "repeat";
+  /** Why this is the figure to try, rather than some other figure. */
+  basis: string;
+};
+
+/** One watched figure, before and after. */
+export type Delta = {
+  key: string;
+  label: string;
+  baseline: number;
+  varied: number;
+  changePct: number;
+  /**
+   * Whether this figure broke, by the lab's own standard. Null where the tool
+   * defines no pass/fail line, which is not the same as passing.
+   */
+  broke: boolean | null;
+  /** The standard applied, quoted, or why there is none. */
+  standard: string;
+};
+
+export type VariationOutcome = {
+  condition: Condition;
+  /** What the tool returned at this operating point. */
+  measured: Record<string, number | string>;
+  deltas: Delta[];
+  /**
+   * holds    — nothing the lab calls a failure, and nothing moved much.
+   * degrades — moved materially but did not cross a line the lab draws.
+   * breaks   — crossed a line the lab draws.
+   * not-run  — the tool refused or failed; no figure either way.
+   */
+  verdict: "holds" | "degrades" | "breaks" | "not-run";
+  note?: string;
+};
+
+/** A condition this domain's tools cannot represent at all. */
+export type NotModelled = {
+  key: string;
+  label: string;
+  why: string;
+};
+
+export type VariationReport = {
+  candidateId: string;
+  candidateTitle: string;
+  domain: LabResults["domain"];
+  /** Re-measured here rather than copied from the candidate record. */
+  baseline: Record<string, number | string>;
+  outcomes: VariationOutcome[];
+  notModelled: NotModelled[];
+  /** The figures that came through every condition without breaking. */
+  survived: string[];
+  /** The figures that broke under at least one condition, and which. */
+  broke: { label: string; underConditions: string[] }[];
+  error?: string;
+};
+
+const num = (value: unknown): number | undefined => {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const changePct = (baseline: number, varied: number): number => {
+  if (baseline === 0) return varied === 0 ? 0 : Infinity;
+  return Number((((varied - baseline) / Math.abs(baseline)) * 100).toFixed(1));
+};
+
+/**
+ * The engineering lab's own verdict words. A varied run that moves the beam
+ * from "safe" to "marginal" or "fails" has broken something by the standard
+ * the lab itself applies, which is a far better test than a percentage cutoff
+ * chosen here.
+ */
+const SAFETY_RANK: Record<string, number> = { safe: 2, marginal: 1, fails: 0 };
+
+/**
+ * The business lab's own verdict words, from the same rule it applies itself
+ * (tools/lab-runner/business_calc.py:82): healthy when lifetime value is at
+ * least three times acquisition cost and payback is within 18 months, risky
+ * while it is at least 1.5 times, underwater below that.
+ */
+const ECONOMICS_RANK: Record<string, number> = { healthy: 2, risky: 1, underwater: 0 };
+
+type Watched = {
+  key: string;
+  label: string;
+  /** How to read the figure out of what the tool returned. */
+  read: (reply: Record<string, unknown>) => number | undefined;
+  /** The lab's own pass/fail line, if it has one. */
+  standard: string;
+  broke?: (baseline: number, varied: number, reply: Record<string, unknown>, baseReply: Record<string, unknown>) => boolean;
+};
+
+const BEAM_WATCHED: Watched[] = [
+  {
+    key: "safetyFactor",
+    label: "safety factor",
+    read: (reply) => num(reply.safety_factor),
+    standard: 'the lab calls a safety factor under 2 "marginal" and under 1.3 "fails"',
+    broke: (_baseline, _varied, reply, baseReply) => {
+      const after = SAFETY_RANK[String(reply.safety_verdict)] ?? 2;
+      const before = SAFETY_RANK[String(baseReply.safety_verdict)] ?? 2;
+      return after < before || after === 0;
+    },
+  },
+  {
+    key: "stressMPa",
+    label: "maximum bending stress",
+    read: (reply) => num(reply.max_bending_stress_MPa),
+    standard: "no pass/fail line of its own; it is the safety factor that carries the verdict",
+  },
+  {
+    key: "deflectionMm",
+    label: "maximum deflection",
+    read: (reply) => num(reply.max_deflection_mm),
+    standard: "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told",
+  },
+];
+
+const COLUMN_WATCHED: Watched[] = [
+  {
+    key: "eulerCriticalLoadKN",
+    label: "Euler critical buckling load",
+    read: (reply) => num(reply.euler_critical_load_kN),
+    standard: "no pass/fail line: the lab is not told the actual axial load to compare it with",
+  },
+];
+
+const HEAT_WATCHED: Watched[] = [
+  {
+    key: "heatFlowW",
+    label: "conductive heat flow",
+    read: (reply) => num(reply.heat_flow_W),
+    standard: "no pass/fail line: Fourier's law returns a rate, not a limit",
+  },
+];
+
+/**
+ * Conditions that no tool in this software can represent for a given domain.
+ *
+ * Named explicitly rather than quietly omitted. A reader who asks "what about
+ * temperature?" deserves the answer "nothing here models that", not silence
+ * that looks like the question was considered and found unimportant.
+ */
+const NOT_MODELLED: Record<string, NotModelled[]> = {
+  business: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.",
+    },
+    {
+      key: "load",
+      label: "mechanical load",
+      why: "nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.",
+    },
+  ],
+  drug: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "AutoDock Vina scores a rigid-receptor pose with an empirical function that has no temperature term, and RDKit's descriptors are computed from the graph. Neither can produce a figure at a stated temperature.",
+    },
+    {
+      key: "load",
+      label: "mechanical load",
+      why: "no mechanical load applies to a compound in solution, and no tool here models one.",
+    },
+    {
+      key: "material",
+      label: "material or supply substitution",
+      why: "the substance is the candidate. Substituting it makes a different candidate, which is what exploration already does.",
+    },
+  ],
+  engineering: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured.",
+    },
+  ],
+  circuit: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "the solver takes fixed component values with no temperature coefficients, so a resistor's drift with temperature cannot be applied.",
+    },
+    {
+      key: "material",
+      label: "material or supply substitution",
+      why: "component tolerance below covers a substituted part of the same value; a different part number is a different circuit.",
+    },
+  ],
+};
+
+const scale = (inputs: Record<string, unknown>, key: string, factor: number): Record<string, unknown> => {
+  const value = num(inputs[key]);
+  return value === undefined ? inputs : { ...inputs, [key]: value * factor };
+};
+
+/**
+ * Run one condition and compare every watched figure with the baseline.
+ *
+ * A tool that refuses is reported as not-run rather than skipped: "the lab
+ * would not run this" and "this condition is fine" must never look the same.
+ */
+const measureAt = async (args: {
+  condition: Condition;
+  run: () => Promise<Record<string, unknown>>;
+  watched: Watched[];
+  baseReply: Record<string, unknown>;
+  note?: string;
+}): Promise<VariationOutcome> => {
+  let reply: Record<string, unknown>;
+  try {
+    reply = await args.run();
+  } catch (error) {
+    return {
+      condition: args.condition,
+      measured: {},
+      deltas: [],
+      verdict: "not-run",
+      note: `The lab did not run at this operating point: ${error instanceof Error ? error.message.slice(0, 120) : "unknown error"}.`,
+    };
+  }
+  if (reply.error) {
+    return {
+      condition: args.condition,
+      measured: {},
+      deltas: [],
+      verdict: "not-run",
+      note: `The lab rejected this operating point: ${String(reply.error).slice(0, 120)}.`,
+    };
+  }
+
+  const deltas: Delta[] = [];
+  const measured: Record<string, number | string> = {};
+  for (const watch of args.watched) {
+    const varied = watch.read(reply);
+    const baseline = watch.read(args.baseReply);
+    if (varied === undefined || baseline === undefined) continue;
+    measured[watch.key] = varied;
+    deltas.push({
+      key: watch.key,
+      label: watch.label,
+      baseline,
+      varied,
+      changePct: changePct(baseline, varied),
+      broke: watch.broke ? watch.broke(baseline, varied, reply, args.baseReply) : null,
+      standard: watch.standard,
+    });
+  }
+  if (typeof reply.safety_verdict === "string") measured.safetyVerdict = reply.safety_verdict;
+  if (typeof reply.verdict === "string") measured.verdict = reply.verdict;
+
+  const broke = deltas.some((delta) => delta.broke === true);
+  // "Degrades" needs a line too, and 10% is this module's own, not a lab's, so
+  // it is stated as such in the text rather than presented as a finding.
+  const degrades = deltas.some((delta) => Math.abs(delta.changePct) >= 10);
+  return {
+    condition: args.condition,
+    measured,
+    deltas,
+    verdict: broke ? "breaks" : degrades ? "degrades" : "holds",
+    note: args.note,
+  };
+};
+
+/**
+ * Re-measure the winning candidate across a realistic spread of conditions.
+ *
+ * `inputs` is the proposal the candidate was built from, because that is what
+ * the tools take. The candidate record keeps the tools' outputs, not their
+ * inputs, so a caller that wants this must hold on to the proposal; nothing
+ * here can reconstruct a beam's dimensions from its safety factor.
+ */
+export const runVariations = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
+  /** The proposal the candidate was measured from. */
+  inputs: Record<string, unknown>;
+  labs?: VariationLabs;
+  /** Alternative materials to try, by name, looked up in the real table. */
+  materialAlternatives?: string[];
+  pythonPath?: string;
+  signal?: AbortSignal;
+}): Promise<VariationReport> => {
+  const labs = args.labs ?? realVariationLabs;
+  const domain = args.candidate.domain;
+  const options = { pythonPath: args.pythonPath, signal: args.signal };
+  const base: VariationReport = {
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    domain,
+    baseline: {},
+    outcomes: [],
+    notModelled: NOT_MODELLED[String(domain)] ?? [],
+    survived: [],
+    broke: [],
+  };
+
+  const finish = (report: VariationReport): VariationReport => {
+    const everyLabel = new Map<string, Set<string>>();
+    const brokeUnder = new Map<string, string[]>();
+    for (const outcome of report.outcomes) {
+      for (const delta of outcome.deltas) {
+        if (!everyLabel.has(delta.label)) everyLabel.set(delta.label, new Set());
+        everyLabel.get(delta.label)!.add(outcome.condition.key);
+        if (delta.broke === true) brokeUnder.set(delta.label, [...(brokeUnder.get(delta.label) ?? []), outcome.condition.label]);
+      }
+    }
+    report.broke = [...brokeUnder.entries()].map(([label, underConditions]) => ({ label, underConditions }));
+    report.survived = [...everyLabel.keys()].filter((label) => !brokeUnder.has(label));
+    return report;
+  };
+
+  try {
+    if (domain === "engineering" && args.inputs.beam) {
+      const beam = args.inputs.beam as Record<string, unknown>;
+      const baseReply = (await labs.runBeamBending(beam as Record<string, number>, options)) as Record<string, unknown>;
+      if (baseReply.error) return { ...base, error: `The beam lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      base.baseline = {
+        safetyFactor: num(baseReply.safety_factor) ?? 0,
+        stressMPa: num(baseReply.max_bending_stress_MPa) ?? 0,
+        deflectionMm: num(baseReply.max_deflection_mm) ?? 0,
+        safetyVerdict: String(baseReply.safety_verdict ?? "unknown"),
+      };
+
+      const conditions: { condition: Condition; inputs: Record<string, unknown> }[] = [
+        {
+          condition: {
+            key: "load-125",
+            label: "25% over the stated load",
+            kind: "load",
+            basis: "a routine design margin: the load a structure actually sees is rarely the load it was sized for.",
+          },
+          inputs: scale(beam, "load_N_per_m", 1.25),
+        },
+        {
+          condition: {
+            key: "load-150",
+            label: "50% over the stated load",
+            kind: "load",
+            basis: "an overload case, to find where the lab's own safety verdict turns over.",
+          },
+          inputs: scale(beam, "load_N_per_m", 1.5),
+        },
+        {
+          condition: {
+            key: "tolerance-thin",
+            label: "5% under on section height",
+            kind: "tolerance",
+            basis: "ordinary manufacturing tolerance. Height enters the second moment of area cubed, so it is the dimension that matters most.",
+          },
+          inputs: scale(beam, "height_m", 0.95),
+        },
+        {
+          condition: {
+            key: "tolerance-narrow",
+            label: "5% under on section width",
+            kind: "tolerance",
+            basis: "the same tolerance on the dimension that enters linearly, for comparison.",
+          },
+          inputs: scale(beam, "width_m", 0.95),
+        },
+      ];
+
+      for (const entry of conditions) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: entry.condition,
+            run: async () => (await labs.runBeamBending(entry.inputs as Record<string, number>, options)) as Record<string, unknown>,
+            watched: BEAM_WATCHED,
+            baseReply,
+          })
+        );
+      }
+
+      // A supply substitution, with the substitute's real properties read out
+      // of the materials table rather than assumed.
+      for (const name of args.materialAlternatives ?? []) {
+        if (args.signal?.aborted) break;
+        let material: Awaited<ReturnType<typeof runMaterialLookup>>;
+        try {
+          material = await labs.runMaterialLookup({ name }, options);
+        } catch (error) {
+          base.outcomes.push({
+            condition: { key: `material-${name}`, label: `built from ${name}`, kind: "material", basis: "a substitution the supplier might make." },
+            measured: {},
+            deltas: [],
+            verdict: "not-run",
+            note: `The materials table could not be read: ${error instanceof Error ? error.message.slice(0, 100) : "unknown error"}.`,
+          });
+          continue;
+        }
+        const condition: Condition = {
+          key: `material-${name}`,
+          label: `built from ${material.query}`,
+          kind: "material",
+          basis: `modulus and yield strength read from the ${material.source} materials table, not assumed.`,
+        };
+        if (material.youngsModulusPa == null || material.yieldStrengthPa == null) {
+          base.outcomes.push({
+            condition,
+            measured: {},
+            deltas: [],
+            verdict: "not-run",
+            note: `The table has no ${material.youngsModulusPa == null ? "Young's modulus" : "yield strength"} for ${material.query}, so this substitution cannot be measured. Filling it in with a typical value would be a guess presented as a measurement.`,
+          });
+          continue;
+        }
+        base.outcomes.push(
+          await measureAt({
+            condition,
+            run: async () =>
+              (await labs.runBeamBending(
+                { ...(beam as Record<string, number>), youngs_modulus_Pa: material.youngsModulusPa!, yield_strength_Pa: material.yieldStrengthPa! },
+                options
+              )) as Record<string, unknown>,
+            watched: BEAM_WATCHED,
+            baseReply,
+          })
+        );
+      }
+      return finish(base);
+    }
+
+    if (domain === "engineering" && args.inputs.column) {
+      const column = args.inputs.column as Record<string, unknown>;
+      const baseReply = (await labs.runColumnBuckling(column, options)) as Record<string, unknown>;
+      if (baseReply.error) return { ...base, error: `The column lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      base.baseline = { eulerCriticalLoadKN: num(baseReply.euler_critical_load_kN) ?? 0 };
+      base.outcomes.push(
+        await measureAt({
+          condition: {
+            key: "tolerance-thin",
+            label: "5% under on section height",
+            kind: "tolerance",
+            basis: "ordinary manufacturing tolerance on the dimension that sets the minimum second moment of area.",
+          },
+          run: async () => (await labs.runColumnBuckling(scale(column, "height_m", 0.95), options)) as Record<string, unknown>,
+          watched: COLUMN_WATCHED,
+          baseReply,
+        })
+      );
+      return finish(base);
+    }
+
+    if (domain === "engineering" && args.inputs.conduction) {
+      // Temperature is genuinely an input here -- Fourier's law takes the
+      // temperature difference across the wall -- so unlike every other
+      // domain, this one can really be measured hot.
+      const conduction = args.inputs.conduction as Record<string, unknown>;
+      const baseReply = (await labs.runHeatConduction(conduction as Record<string, number>, options)) as Record<string, unknown>;
+      if (baseReply.error) return { ...base, error: `The heat lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      base.baseline = { heatFlowW: num(baseReply.heat_flow_W) ?? 0 };
+      base.notModelled = [];
+      for (const [key, factor, label] of [
+        ["temperature-hot", 1.5, "50% larger temperature difference across the wall"],
+        ["temperature-cold", 0.5, "half the temperature difference across the wall"],
+      ] as const) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: {
+              key,
+              label,
+              kind: "temperature",
+              basis: "Fourier's law takes the temperature difference directly, so this is a real input to the tool rather than a derating guess.",
+            },
+            run: async () => (await labs.runHeatConduction(scale(conduction, "delta_T_K", factor) as Record<string, number>, options)) as Record<string, unknown>,
+            watched: HEAT_WATCHED,
+            baseReply,
+          })
+        );
+      }
+      return finish(base);
+    }
+
+    if (domain === "business" && args.inputs.unitEconomics) {
+      /*
+       * The physical axes do not all exist for a business model, and pretending
+       * otherwise would be the fiction this module is built to avoid. There is
+       * no temperature and no mechanical load. What a subscription actually
+       * lives or dies by is the cost of acquiring a customer, how long they
+       * stay, and what they pay -- so those are varied, each by changing a real
+       * input to the real unit-economics lab, and the verdict comes from the
+       * rule that lab applies itself.
+       */
+      const economics = args.inputs.unitEconomics as { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number };
+      const baseReply = (await labs.runUnitEconomics(economics, options)) as Record<string, unknown>;
+      if (baseReply.error) return { ...base, error: `The unit-economics lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      base.baseline = {
+        ltv: num(baseReply.ltv) ?? 0,
+        ltvToCac: num(baseReply.ltv_to_cac) ?? 0,
+        paybackMonths: num(baseReply.payback_months) ?? 0,
+        verdict: String(baseReply.verdict ?? "unknown"),
+      };
+
+      const watched: Watched[] = [
+        {
+          key: "ltvToCac",
+          label: "lifetime value over acquisition cost",
+          read: (reply) => num(reply.ltv_to_cac),
+          standard: 'the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that',
+          broke: (_baseline, _varied, reply, baseRef) => {
+            const after = ECONOMICS_RANK[String(reply.verdict)] ?? 2;
+            const before = ECONOMICS_RANK[String(baseRef.verdict)] ?? 2;
+            return after < before || after === 0;
+          },
+        },
+        {
+          key: "ltv",
+          label: "lifetime value",
+          read: (reply) => num(reply.ltv),
+          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+        },
+        {
+          key: "paybackMonths",
+          label: "payback period",
+          read: (reply) => num(reply.payback_months),
+          standard: "the lab requires payback inside 18 months for a healthy verdict",
+        },
+      ];
+
+      const sweeps: { condition: Condition; inputs: typeof economics }[] = [
+        {
+          condition: {
+            key: "cac-150",
+            label: "acquisition cost 50% higher",
+            kind: "supply",
+            basis: "paid acquisition prices move with auction competition, and a 50% rise within a year is unremarkable.",
+          },
+          inputs: { ...economics, cac: economics.cac * 1.5 },
+        },
+        {
+          condition: {
+            key: "cac-200",
+            label: "acquisition cost doubled",
+            kind: "supply",
+            basis: "the case that finds where the lab's own verdict turns over.",
+          },
+          inputs: { ...economics, cac: economics.cac * 2 },
+        },
+        {
+          condition: {
+            key: "churn-150",
+            label: "churn 50% worse",
+            kind: "load",
+            basis: "the real load on a subscription. Expected lifetime is 1/churn, so this shortens it by a third.",
+          },
+          inputs: { ...economics, churnPerMonth: economics.churnPerMonth * 1.5 },
+        },
+        {
+          condition: {
+            key: "churn-200",
+            label: "churn doubled",
+            kind: "load",
+            basis: "the same load, pushed until something gives.",
+          },
+          inputs: { ...economics, churnPerMonth: economics.churnPerMonth * 2 },
+        },
+        {
+          condition: {
+            key: "price-down",
+            label: "10% price cut",
+            kind: "tolerance",
+            basis: "the ordinary spread between list price and what customers actually pay after discounts and promotions.",
+          },
+          inputs: { ...economics, arpuPerMonth: economics.arpuPerMonth * 0.9 },
+        },
+        {
+          condition: {
+            key: "margin-down",
+            label: "gross margin 5 points lower",
+            kind: "material",
+            basis: "the cost-of-goods equivalent of a supply substitution: a worse rate from the manufacturer or fulfilment partner.",
+          },
+          inputs: { ...economics, grossMarginPct: economics.grossMarginPct - 5 },
+        },
+      ];
+
+      for (const sweep of sweeps) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: sweep.condition,
+            run: async () => (await labs.runUnitEconomics(sweep.inputs, options)) as Record<string, unknown>,
+            watched,
+            baseReply,
+          })
+        );
+      }
+      return finish(base);
+    }
+
+    if (domain === "circuit" && Array.isArray(args.inputs.netlist)) {
+      const netlist = args.inputs.netlist as CircuitComponent[];
+      const baseReply = await labs.runCircuit(netlist, options);
+      const nodeOf = (reply: { nodeVoltages: Record<string, number> }) => {
+        const names = Object.keys(reply.nodeVoltages).filter((name) => name !== "0" && name.toLowerCase() !== "gnd");
+        return names.sort()[names.length - 1] ?? names[0];
+      };
+      const watchNode = nodeOf(baseReply);
+      base.baseline = { outputNode: watchNode, outputVolts: baseReply.nodeVoltages[watchNode] ?? 0, totalPowerW: baseReply.totalResistorPowerW };
+
+      const asReply = (reply: Awaited<ReturnType<typeof runCircuit>>): Record<string, unknown> => ({
+        outputVolts: reply.nodeVoltages[watchNode],
+        totalPowerW: reply.totalResistorPowerW,
+      });
+      const watched: Watched[] = [
+        {
+          key: "outputVolts",
+          label: `voltage at node ${watchNode}`,
+          read: (reply) => num(reply.outputVolts),
+          standard: "no pass/fail line: the solver is not told what the circuit is required to deliver",
+        },
+        {
+          key: "totalPowerW",
+          label: "total resistor power",
+          read: (reply) => num(reply.totalPowerW),
+          standard: "no pass/fail line: the solver is not told the parts' power ratings",
+        },
+      ];
+      const baseAs = asReply(baseReply);
+
+      for (const [key, factor, label, basis] of [
+        ["tolerance-high", 1.05, "every resistor 5% high", "the tolerance band of ordinary carbon-film and thick-film parts."],
+        ["tolerance-low", 0.95, "every resistor 5% low", "the other end of the same tolerance band."],
+      ] as const) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: { key, label, kind: "tolerance", basis },
+            run: async () =>
+              asReply(await labs.runCircuit(netlist.map((part) => (part.kind === "R" ? { ...part, value: part.value * factor } : part)), options)),
+            watched,
+            baseReply: baseAs,
+          })
+        );
+      }
+      for (const [key, factor, label] of [
+        ["supply-high", 1.1, "supply 10% high"],
+        ["supply-low", 0.9, "supply 10% low"],
+      ] as const) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: {
+              key,
+              label,
+              kind: "supply",
+              basis: "a mains-derived or battery supply is not held to its nominal value, and ±10% is the usual allowance.",
+            },
+            run: async () =>
+              asReply(await labs.runCircuit(netlist.map((part) => (part.kind === "V" ? { ...part, value: part.value * factor } : part)), options)),
+            watched,
+            baseReply: baseAs,
+          })
+        );
+      }
+      return finish(base);
+    }
+
+    if ((domain === "drug" || domain === "biology") && args.candidate.smiles) {
+      const receptor = String(args.inputs.receptor_key ?? args.inputs.receptorKey ?? "");
+      if (!receptor) return { ...base, error: "No receptor was recorded for this candidate, so there is nothing to re-dock against." };
+      const baseDock = await labs.runDock(args.candidate.smiles, receptor, options);
+      base.baseline = { bestAffinityKcalPerMol: baseDock.bestAffinity, exhaustiveness: baseDock.exhaustiveness };
+      /*
+       * Not a bare repeat. The lab pins Vina's seed at 42
+       * (tools/lab-runner/runner.py:208), so docking the same input twice
+       * returns the same number every time: a condition that cannot fail,
+       * reporting a robustness it never tested. Cutting the search budget is a
+       * real input the tool takes, and it asks the question that matters --
+       * whether the reported affinity is a property of the compound or an
+       * artefact of how hard the search looked for it.
+       */
+      base.outcomes.push(
+        await measureAt({
+          condition: {
+            key: "search-budget",
+            label: "search budget cut to a quarter",
+            kind: "repeat",
+            basis:
+              "Vina's seed is fixed at 42, so re-running the same input measures nothing. Exhaustiveness is a real input: if the affinity moves when the search is cut, the figure is partly an artefact of search effort rather than of the compound.",
+          },
+          run: async () => {
+            const again = await labs.runDock(args.candidate.smiles!, receptor, { ...options, exhaustiveness: 2 });
+            return { bestAffinity: again.bestAffinity };
+          },
+          watched: [
+            {
+              key: "bestAffinityKcalPerMol",
+              label: "best docked binding affinity",
+              read: (reply) => num(reply.bestAffinity),
+              standard:
+                "no pass/fail line; but Vina's own stated error is around 2 kcal/mol, so a repeat moving by more than that means the ranking rests on noise",
+              broke: (baseline, varied) => Math.abs(varied - baseline) > 2,
+            },
+          ],
+          baseReply: { bestAffinity: baseDock.bestAffinity },
+        })
+      );
+      return finish(base);
+    }
+
+    return {
+      ...base,
+      error: `Nothing in this software varies operating conditions for the ${domain ?? "unknown"} domain, and the candidate's own inputs were not recorded in a form these tools take.`,
+    };
+  } catch (error) {
+    return { ...base, error: `Varying the conditions failed: ${error instanceof Error ? error.message.slice(0, 140) : "unknown error"}.` };
+  }
+};
+
+/** The report as text, for the stages that read it and for the record. */
+export const describeVariation = (report: VariationReport): string => {
+  if (report.error) return `Varied conditions: ${report.error}`;
+  const lines: string[] = [
+    `Varied conditions for "${report.candidateTitle}" — the same tools run again at ${report.outcomes.length} other operating point${report.outcomes.length === 1 ? "" : "s"}:`,
+  ];
+  for (const outcome of report.outcomes) {
+    const mark =
+      outcome.verdict === "breaks"
+        ? "BREAKS"
+        : outcome.verdict === "degrades"
+          ? "degrades"
+          : outcome.verdict === "not-run"
+            ? "not run"
+            : "holds";
+    lines.push(`  ${outcome.condition.label} — ${mark}.`);
+    for (const delta of outcome.deltas) {
+      lines.push(
+        `     ${delta.label}: ${delta.baseline} → ${delta.varied} (${delta.changePct > 0 ? "+" : ""}${delta.changePct}%)${delta.broke === true ? " — past the line the lab draws" : delta.broke === null ? " — no pass/fail line here" : ""}.`
+      );
+    }
+    if (outcome.note) lines.push(`     ${outcome.note}`);
+  }
+  if (report.broke.length) {
+    lines.push(
+      `  Did not survive: ${report.broke.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.`
+    );
+  }
+  if (report.survived.length) {
+    lines.push(`  Survived every condition tried: ${report.survived.join("; ")}.`);
+  }
+  if (report.notModelled.length) {
+    lines.push(
+      `  Not modelled by anything here, so untested rather than fine: ${report.notModelled.map((item) => `${item.label} (${item.why})`).join(" ")}`
+    );
+  }
+  lines.push(
+    `  "Degrades" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab.`
+  );
+  return lines.join("\n");
+};

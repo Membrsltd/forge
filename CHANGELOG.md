@@ -11,6 +11,51 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Varied conditions: which of the winning candidate's numbers survive, and
+  which break.** Every figure Forge measures comes from one operating point --
+  the load the proposal named, the nominal supply, the acquisition cost
+  someone assumed. There is now an engine that re-runs the winning candidate
+  through the same real tools at other operating points and reports what holds
+  and what does not.
+
+  **Not yet part of an analysis run.** The engine is built, tested and has been
+  run against a real stored candidate, but nothing calls it during a normal
+  analysis and its findings do not appear in the app or the report. Wiring it
+  in needs each candidate's own proposal to be kept alongside its results,
+  because the tools take inputs and the record currently stores only outputs.
+  It is listed here as what it is -- working machinery, not a feature anyone
+  can use yet.
+
+  On the first real candidate it was tried on -- a UK direct-to-consumer
+  subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn
+  and 45 to acquire a customer -- the verdict was:
+
+  | Number | Verdict | What happened |
+  | --- | --- | --- |
+  | Lifetime value (216) | **survives** | Untouched by acquisition cost; falls with churn (144 at 9%, 108 at 12%) but never past a line the lab draws |
+  | Payback period (3.5 months) | **survives** | Worst case 6.9 months, still inside the lab's 18-month requirement |
+  | Lifetime value over acquisition cost (4.8) | **breaks** | Holds at 50% higher acquisition cost (3.2), breaks when that cost doubles (2.4) or churn doubles (2.4) |
+
+  In both breaking cases the business lab stops calling the economics healthy
+  and calls them risky; that verdict is the lab's own, not Forge's. A 10% price
+  cut (lifetime value 194.40) and a five-point margin squeeze (201.00) were
+  both absorbed. Two figures provably cannot move and are checked for it:
+  acquisition cost never touches lifetime value, and churn never touches
+  payback.
+
+  So the single sentence a reader needs: **this business survives a price cut,
+  a margin squeeze and moderately worse acquisition costs, and fails if
+  acquisition cost doubles or if churn doubles.**
+
+  Two rules keep this honest. Forge only varies what a tool genuinely models,
+  so a compound is not given a figure at 80 degrees -- AutoDock Vina's scoring
+  function has no temperature term, and that is said plainly rather than
+  estimated from a coefficient nobody measured. And the pass/fail line comes
+  from the lab, not from Forge: a beam "breaks" when the engineering lab's own
+  safety verdict turns over, not when a percentage chosen here is exceeded.
+  Where a tool draws no line at all, Forge says so, which is not the same as
+  passing.
+
 - Line-art beside the home screen's heading on a wide window, in a dark and a
   light version. On the website, a slow looping background behind the headline
   (a still image when "reduce motion" is on) and an illustration for each of
