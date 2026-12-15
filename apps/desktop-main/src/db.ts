@@ -703,6 +703,36 @@ export type LabResults = {
       unmeasured: string[];
       error?: string;
     };
+    /**
+     * The winning candidate re-measured at other operating points: which of
+     * its numbers survived and which broke. Absent when nothing in this
+     * software can vary conditions for the domain.
+     */
+    variation?: {
+      candidateId: string;
+      candidateTitle: string;
+      baseline: Record<string, number | string>;
+      outcomes: {
+        condition: { key: string; label: string; kind: string; basis: string };
+        measured: Record<string, number | string>;
+        deltas: { key: string; label: string; baseline: number; varied: number; changePct: number; broke: boolean | null; standard: string }[];
+        verdict: "holds" | "degrades" | "breaks" | "not-run";
+        note?: string;
+      }[];
+      notModelled: { key: string; label: string; why: string }[];
+      survived: string[];
+      broke: { label: string; underConditions: string[] }[];
+      error?: string;
+    };
+    /** Set when exploration stopped before its planned rounds. */
+    stoppedEarly?: {
+      reason: "budget" | "cancelled";
+      elapsedMs: number;
+      budgetMs?: number;
+      completedRounds: number;
+      plannedRounds: number;
+      skippedCandidates: number;
+    };
     secondary?: {
       domain: string;
       attempted: number;
@@ -743,6 +773,12 @@ export type LabResults = {
       outcomes: string[];
       realNumbers: Record<string, unknown>;
       failures?: string[];
+      /**
+       * The proposal the labs were given. Kept so the candidate can be
+       * measured again at other operating points; the tools take inputs, and
+       * the rest of this record is only their outputs.
+       */
+      inputs?: Record<string, unknown>;
       /** How it came about: proposed, refined from one parent, or combined from two. */
       origin?: "proposed" | "refined" | "crossover";
       /** For a crossover, the two candidates it was combined from. */

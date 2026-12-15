@@ -145,6 +145,13 @@ export type ExplorerCandidate = {
    */
   tested: CandidateCoverage;
   /**
+   * The proposal the labs were given, kept so the candidate can be measured
+   * again later. Scores and outcomes are what the tools returned; this is what
+   * they were asked. Without it nothing downstream can re-run a measurement,
+   * because a beam's dimensions cannot be reconstructed from its safety factor.
+   */
+  inputs?: Record<string, unknown>;
+  /**
    * How this candidate came about: proposed fresh in a round, refined from one
    * earlier candidate, or combined from two.
    */
@@ -1409,6 +1416,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           realNumbers: real,
           failures: failures.length ? failures : undefined,
           tested,
+          inputs: proposal as Record<string, unknown>,
         };
         const logLine = `Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
         return { candidate, logLine };
@@ -1554,6 +1562,7 @@ You may propose molecules that do not exist yet, and you should when an existing
             realNumbers: real,
             failures: failures.length ? failures : undefined,
             tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
+            inputs: proposal as Record<string, unknown>,
           };
           const logLine = `Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
           return { candidate, logLine };
