@@ -601,19 +601,26 @@ export const runVariations = async (args: {
       if (!receptor) return { ...base, error: "No receptor was recorded for this candidate, so there is nothing to re-dock against." };
       const baseDock = await labs.runDock(args.candidate.smiles, receptor, options);
       base.baseline = { bestAffinityKcalPerMol: baseDock.bestAffinity, exhaustiveness: baseDock.exhaustiveness };
-      // The only variation docking genuinely supports. Vina's search is
-      // stochastic, so the same input twice is a real measurement of how much
-      // of the reported affinity is the compound and how much is the search.
+      /*
+       * Not a bare repeat. The lab pins Vina's seed at 42
+       * (tools/lab-runner/runner.py:208), so docking the same input twice
+       * returns the same number every time: a condition that cannot fail,
+       * reporting a robustness it never tested. Cutting the search budget is a
+       * real input the tool takes, and it asks the question that matters --
+       * whether the reported affinity is a property of the compound or an
+       * artefact of how hard the search looked for it.
+       */
       base.outcomes.push(
         await measureAt({
           condition: {
-            key: "repeat-dock",
-            label: "docked again, same input",
+            key: "search-budget",
+            label: "search budget cut to a quarter",
             kind: "repeat",
-            basis: "Vina's conformational search is stochastic. Two runs disagreeing shows how much of the figure is the compound and how much is the search.",
+            basis:
+              "Vina's seed is fixed at 42, so re-running the same input measures nothing. Exhaustiveness is a real input: if the affinity moves when the search is cut, the figure is partly an artefact of search effort rather than of the compound.",
           },
           run: async () => {
-            const again = await labs.runDock(args.candidate.smiles!, receptor, options);
+            const again = await labs.runDock(args.candidate.smiles!, receptor, { ...options, exhaustiveness: 2 });
             return { bestAffinity: again.bestAffinity };
           },
           watched: [

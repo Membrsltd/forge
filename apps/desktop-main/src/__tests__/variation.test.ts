@@ -78,11 +78,18 @@ const circuitLab = async (components: { kind: string; name: string; nodes: strin
   };
 };
 
-const MATERIALS: Record<string, { youngsModulusPa: number | null; yieldStrengthPa: number | null }> = {
-  // Real figures, as the curated table carries them.
-  "6061-T6 aluminium": { youngsModulusPa: 68.9e9, yieldStrengthPa: 276e6 },
-  "ABS plastic": { youngsModulusPa: 2.3e9, yieldStrengthPa: 40e6 },
-  "oak timber": { youngsModulusPa: 11e9, yieldStrengthPa: null },
+/*
+ * The real curated table's figures, read back from the real lab runner rather
+ * than remembered: `material_lookup` on each name returns exactly these. An
+ * earlier draft of this file carried 68.9 GPa for aluminium and 40 MPa for
+ * ABS, neither of which the table says, and keyed oak as "oak timber", which
+ * it does not answer to. A fake whose numbers drift from the tool it stands in
+ * for tests nothing.
+ */
+const MATERIALS: Record<string, { youngsModulusPa: number | null; yieldStrengthPa: number | null; densityKgPerM3: number; thermalConductivityWPerMK: number }> = {
+  "6061-T6 aluminium": { youngsModulusPa: 69e9, yieldStrengthPa: 276e6, densityKgPerM3: 2700, thermalConductivityWPerMK: 167 },
+  "ABS plastic": { youngsModulusPa: 2.3e9, yieldStrengthPa: 44e6, densityKgPerM3: 1050, thermalConductivityWPerMK: 0.17 },
+  oak: { youngsModulusPa: 12e9, yieldStrengthPa: null, densityKgPerM3: 750, thermalConductivityWPerMK: 0.16 },
 };
 
 const absent = (name: string) => async (): Promise<never> => {
@@ -98,10 +105,10 @@ const labsFor = (over: Partial<VariationLabs> = {}): VariationLabs =>
       key: name,
       query: name,
       source: "curated" as const,
-      densityKgPerM3: 2700,
+      densityKgPerM3: MATERIALS[name]?.densityKgPerM3 ?? null,
       youngsModulusPa: MATERIALS[name]?.youngsModulusPa ?? null,
       yieldStrengthPa: MATERIALS[name]?.yieldStrengthPa ?? null,
-      thermalConductivityWPerMK: 167,
+      thermalConductivityWPerMK: MATERIALS[name]?.thermalConductivityWPerMK ?? null,
     }),
     runCircuit: circuitLab,
     runDock: absent("Vina"),
@@ -198,25 +205,37 @@ describe("substituting the material", () => {
     });
     const outcome = at(report, "material-6061-T6 aluminium");
     expect(outcome.condition.basis).toContain("curated materials table, not assumed");
-    expect(delta(report, "material-6061-T6 aluminium", "safetyFactor").changePct).toBeCloseTo(10.4, 0);
-    // E falls from 200 GPa to 68.9, so deflection rises by 200/68.9 - 1.
-    expect(delta(report, "material-6061-T6 aluminium", "deflectionMm").changePct).toBeCloseTo(190.3, 0);
+    // Hand-computed. Yield 276 MPa against steel's 250 at an unchanged 24 MPa
+    // of bending stress: 276/24 = 11.5 against 250/24 = 10.4167, so +10.4%.
+    expect(delta(report, "material-6061-T6 aluminium", "safetyFactor").varied).toBeCloseTo(11.5, 6);
+    expect(delta(report, "material-6061-T6 aluminium", "safetyFactor").changePct).toBe(10.4);
+    // Stress does not depend on E at all, so it must not move.
+    expect(delta(report, "material-6061-T6 aluminium", "stressMPa").changePct).toBe(0);
+    // Deflection goes as 1/E: 1.0 mm * 200/69 = 2.8986 mm, so +189.9%.
+    expect(delta(report, "material-6061-T6 aluminium", "deflectionMm").baseline).toBeCloseTo(1.0, 6);
+    expect(delta(report, "material-6061-T6 aluminium", "deflectionMm").varied).toBeCloseTo(2.898551, 5);
+    expect(delta(report, "material-6061-T6 aluminium", "deflectionMm").changePct).toBe(189.9);
     expect(outcome.verdict).toBe("degrades");
   });
 
   it("breaks the beam when the substitute really is too weak", async () => {
     const report = await runVariations({
       candidate: beamCandidate,
-      inputs: { beam: BEAM },
+      // The 17 kN/m beam, where the substitution genuinely fails rather than
+      // merely becoming marginal.
+      inputs: { beam: { ...BEAM, load_N_per_m: 17_000 } },
       labs: labsFor(),
       materialAlternatives: ["ABS plastic"],
     });
-    // ABS yields at 40 MPa against steel's 250, so the same 24 MPa of bending
-    // stress takes the safety factor from 10.4 to 1.67: the lab stops calling
-    // it safe, which is the verdict turning over.
-    expect(at(report, "material-ABS plastic").measured.safetyVerdict).toBe("marginal");
-    expect(delta(report, "material-ABS plastic", "safetyFactor").varied).toBeCloseTo(1.67, 2);
+    // Hand-computed. Bending stress is 102 MPa whatever the material; ABS
+    // yields at 44 MPa, so the safety factor is 44/102 = 0.4314, which is
+    // under the 1.3 the lab calls failure.
+    expect(delta(report, "material-ABS plastic", "safetyFactor").varied).toBeCloseTo(0.431373, 5);
+    expect(delta(report, "material-ABS plastic", "safetyFactor").changePct).toBe(-82.4);
+    expect(at(report, "material-ABS plastic").measured.safetyVerdict).toBe("fails");
     expect(at(report, "material-ABS plastic").verdict).toBe("breaks");
+    // Deflection goes as 1/E: 4.25 mm * 200/2.3 = 369.57 mm.
+    expect(delta(report, "material-ABS plastic", "deflectionMm").varied).toBeCloseTo(369.565217, 4);
   });
 
   /**
@@ -230,12 +249,12 @@ describe("substituting the material", () => {
       candidate: beamCandidate,
       inputs: { beam: BEAM },
       labs: labsFor(),
-      materialAlternatives: ["oak timber"],
+      materialAlternatives: ["oak"],
     });
-    const outcome = at(report, "material-oak timber");
+    const outcome = at(report, "material-oak");
     expect(outcome.verdict).toBe("not-run");
     expect(outcome.deltas).toEqual([]);
-    expect(outcome.note).toContain("no yield strength for oak timber");
+    expect(outcome.note).toContain("no yield strength for oak");
     expect(outcome.note).toContain("would be a guess presented as a measurement");
   });
 
@@ -347,11 +366,36 @@ describe("re-docking the same compound", () => {
       labs: labsFor({ runDock: dockReturning(affinities) }),
     });
 
-  it("holds when the search agrees with itself", async () => {
+  it("holds when cutting the search budget barely moves the figure", async () => {
     const report = await dockRun([-9.2, -9.1]);
     expect(report.baseline.bestAffinityKcalPerMol).toBe(-9.2);
-    expect(at(report, "repeat-dock").verdict).toBe("holds");
-    expect(delta(report, "repeat-dock", "bestAffinityKcalPerMol").broke).toBe(false);
+    expect(at(report, "search-budget").verdict).toBe("holds");
+    expect(delta(report, "search-budget", "bestAffinityKcalPerMol").broke).toBe(false);
+  });
+
+  /*
+   * Why this varies the budget rather than simply docking twice: the lab pins
+   * Vina's seed at 42 (tools/lab-runner/runner.py:208), so the same input
+   * returns the same number every time. A bare repeat is a condition that
+   * cannot fail, which is worse than no condition at all -- it reports a
+   * robustness nothing tested. Running it against the real Vina confirmed
+   * this: two docks of celecoxib both gave exactly -8.58 kcal/mol, while a
+   * quarter of the search budget gave -8.49.
+   */
+  it("cuts the search budget rather than re-running a fixed seed", async () => {
+    const seen: (number | undefined)[] = [];
+    await runVariations({
+      candidate: { id: "x1", title: "Hybrid", domain: "drug", smiles: "CCO" },
+      inputs: { receptor_key: "cox2" },
+      labs: labsFor({
+        runDock: (async (_smiles: string, _target: string, options?: { exhaustiveness?: number }) => {
+          seen.push(options?.exhaustiveness);
+          return { bestAffinity: -9.2, exhaustiveness: options?.exhaustiveness ?? 8, poses: [], seconds: 1, smiles: "CCO", target: { key: "cox2", label: "COX-2" } };
+        }) as unknown as VariationLabs["runDock"],
+      }),
+    });
+    // Baseline at the lab's own default, then the varied run at a quarter.
+    expect(seen).toEqual([undefined, 2]);
   });
 
   /**
@@ -359,12 +403,12 @@ describe("re-docking the same compound", () => {
    * more than that means the reported affinity, and the ranking built on it,
    * is partly the search rather than the compound.
    */
-  it("breaks when a repeat of the same input disagrees by more than Vina's own error", async () => {
+  it("breaks when a cheaper search disagrees by more than Vina's own error", async () => {
     const report = await dockRun([-9.2, -6.1]);
-    expect(at(report, "repeat-dock").verdict).toBe("breaks");
-    expect(delta(report, "repeat-dock", "bestAffinityKcalPerMol").standard).toContain("around 2 kcal/mol");
+    expect(at(report, "search-budget").verdict).toBe("breaks");
+    expect(delta(report, "search-budget", "bestAffinityKcalPerMol").standard).toContain("around 2 kcal/mol");
     expect(report.broke).toEqual([
-      { label: "best docked binding affinity", underConditions: ["docked again, same input"] },
+      { label: "best docked binding affinity", underConditions: ["search budget cut to a quarter"] },
     ]);
   });
 
