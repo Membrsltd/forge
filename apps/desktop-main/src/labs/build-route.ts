@@ -521,11 +521,17 @@ export const planBuildRoute = async (args: {
     outcomes?: string[];
     tested?: CandidateCoverage;
   };
+  constraints?: TypedConstraints | readonly string[];
   client: LLMClient;
   signal?: AbortSignal;
 }): Promise<BuildRoute> => {
   const measurements = availableMeasurements(args.candidate.realNumbers);
-  const constraints = parseConstraints(args.parsedIdea.constraints);
+  // An explicit typed constraint set wins when the caller supplies one; the
+  // parsed free text of the brief remains the fallback.
+  const constraints =
+    args.constraints !== undefined
+      ? resolveTypedConstraints(args.constraints)
+      : parseConstraints(args.parsedIdea.constraints);
   const empty = (error: string): BuildRoute => ({
     candidateId: args.candidate.id,
     candidateTitle: args.candidate.title,
