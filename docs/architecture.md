@@ -10,7 +10,7 @@ external services the user configures.
 flowchart LR
   UI[React renderer] -->|allow-listed contextBridge methods| MAIN[Electron main process]
   MAIN --> DB[(Local SQLite)]
-  MAIN --> LIC[Offline licence check]
+  MAIN -->|JSON over stdio| LABS[Python lab runner: RDKit, Vina, SymPy, circuit solver]
   MAIN -->|JSONL over stdio| CODEX[Codex app-server]
   CODEX -->|managed ChatGPT sign-in| OPENAI[OpenAI]
   MAIN -->|explicit API key| API[OpenAI Platform API]
@@ -32,36 +32,59 @@ enforce ASAR integrity, and remove extra `file://` privileges (see
 | --- | --- |
 | `apps/desktop-main/src/main.ts` | App lifecycle, window, custom protocols |
 | `apps/desktop-main/src/preload.cts` | The allow-listed bridge exposed to the renderer |
-| `apps/desktop-main/src/ipc.ts` | IPC handlers: projects, settings, exports, media, licence |
-| `apps/desktop-main/src/pipeline.ts` | Staged analysis runner with progress, cancellation and logs |
+| `apps/desktop-main/src/ipc.ts` | IPC handlers: projects, settings, exports, media, GPU runtime |
+| `apps/desktop-main/src/pipeline.ts` | Staged analysis runner with progress, cancellation, logs, scorecard and verdict |
 | `apps/desktop-main/src/analysis-agents.ts` | Stage implementations and mock (demo) equivalents |
+| `apps/desktop-main/src/quant-sim.ts` | Monte-Carlo engine for the numerical tests stage, and the reachability diagnosis behind the verdict |
+| `apps/desktop-main/src/labs/agent.ts` | Domain routing and the real-tool runs for the real-world simulations stage |
+| `apps/desktop-main/src/labs/explorer.ts` | Autonomous candidate explorer: proposes, measures, scores and refines |
+| `apps/desktop-main/src/labs/lab-runner.ts` | Wrapper around the Python lab runner, with capability probing |
+| `apps/desktop-main/src/research-browser.ts` | Headed research browser, and the "are you human" wait-or-skip policy |
 | `apps/desktop-main/src/simulation-manager.ts` | Scenario simulation orchestration |
 | `apps/desktop-main/src/cad-engine.ts` | Primitive, text-to-CAD and Trellis model generation |
 | `apps/desktop-main/src/db.ts` | SQLite schema, migrations and queries |
 | `apps/desktop-main/src/env.ts` | Config file handling and secret protection |
 | `apps/desktop-main/src/integrations/` | Provider clients (Codex, OpenAI, Anthropic, patent search, images, external simulation) |
-| `apps/desktop-main/src/licensing/` | Offline licence verification and free-tier rules |
 | `apps/desktop-renderer/src/` | React interface |
 | `apps/web/` | Loopback-only browser adapter for development |
+| `tools/lab-runner/` | The Python labs themselves: cheminformatics, docking, circuits, physics and maths checks, materials, economics |
 | `tools/` | Optional external simulation engine and Trellis adapter |
 | `scripts/package.mjs` | Packaging wrapper around `electron-builder` |
 
 ## Analysis pipeline
 
-One analysis run executes eight stages in order. Each stage records a status
-(`running`, `completed`, `skipped`, `failed` or `cancelled`) and log entries
-that the interface shows as they happen.
+One analysis run executes eleven stages in order, defined in
+`apps/desktop-main/src/pipeline.ts`. Each stage records a status (`running`,
+`completed`, `skipped`, `failed` or `cancelled`) and log entries that the
+interface shows as they happen.
 
 | # | Stage id | Label | Notes |
 | --- | --- | --- | --- |
 | 1 | `parse` | Parsing | Structures the idea brief |
-| 2 | `evidence` | Evidence retrieval | Calls the configured patent search API. **Skipped** when no patent API key and base URL are set |
-| 3 | `technical` | Technical reasoning | Model call |
+| 2 | `evidence` | Evidence retrieval | Patent search API if configured, otherwise online research (web or the research browser). **Skipped** when research is switched off and no patent API key and base URL are set |
+| 3 | `technical` | Technical reasoning | Model call: physics and engineering feasibility, TRL, sub-problems, risks |
 | 4 | `novelty` | Novelty check | Model reasoning over the retrieved evidence, if any |
-| 5 | `scoring` | Scoring | Produces the scorecard behind the verdict |
-| 6 | `prototype` | Prototype plan | Roadmap, BOM and build steps |
-| 7 | `cad` | 3D generation | Primitive, text-to-CAD (OpenSCAD) or Trellis, per settings |
-| 8 | `simulation` | Simulation | AI-assisted by default; external HTTP engine, mock or disabled per settings |
+| 5 | `modelling` | Numerical tests | The model writes a small quantitative model (inputs with ranges, formulas, targets quoted from the idea); the app runs it over 20,000 Monte-Carlo trials in `quant-sim.ts`. Also names compounds for PubChem lookup |
+| 6 | `realworld` | Real-world simulations | Routes the idea to a domain and runs real tools and databases for it (`labs/agent.ts`): RDKit, AutoDock Vina, circuit solver, SymPy unit checks, materials table, closed-form engineering, Monte-Carlo economics, plus public databases. Then runs the autonomous explorer (`labs/explorer.ts`) |
+| 7 | `scoring` | Scoring | Produces the scorecard behind the verdict, given everything measured above |
+| 8 | `review` | Critical review | A sceptical reviewer raises objections and an adjudicator rules on them; standing objections adjust the scorecard |
+| 9 | `prototype` | Prototype plan | Roadmap, BOM and build steps |
+| 10 | `cad` | 3D generation | Primitive, text-to-CAD (OpenSCAD) or Trellis, per settings |
+| 11 | `simulation` | Simulation | AI-assisted by default; external HTTP engine, mock or disabled per settings |
+
+### Autonomous explorer
+
+Inside the `realworld` stage, once a domain has been chosen, the explorer asks
+the model for several concrete candidate approaches, runs the real lab tools
+against each one individually, scores them on the numbers that come back,
+keeps the best and asks for refined variants of those in a further round
+(`apps/desktop-main/src/labs/explorer.ts`). Depth is set in settings: fast
+(2 rounds × 6 candidates), standard (3 × 12) or deep (4 × 25). Where the
+person described a goal rather than a mechanism, these candidates are the
+mechanism the app invented, and the best of them is what the scoring and
+review stages judge. A candidate the model marks as a structure of its own
+invention is reported as a computational prediction and is not given the
+database records of any existing compound.
 
 When demo mode is on (`useMockAgents`), every stage uses bundled mock output
 and makes no network request.
