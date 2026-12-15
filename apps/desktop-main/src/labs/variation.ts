@@ -37,6 +37,7 @@ import {
   runMaterialLookup,
   runCircuit,
   runDock,
+  runUnitEconomics,
   type CircuitComponent,
 } from "./lab-runner.js";
 import type { LabResults } from "../db.js";
@@ -52,6 +53,7 @@ export type VariationLabs = {
   runMaterialLookup: typeof runMaterialLookup;
   runCircuit: typeof runCircuit;
   runDock: typeof runDock;
+  runUnitEconomics: typeof runUnitEconomics;
 };
 
 export const realVariationLabs: VariationLabs = {
@@ -61,6 +63,7 @@ export const realVariationLabs: VariationLabs = {
   runMaterialLookup,
   runCircuit,
   runDock,
+  runUnitEconomics,
 };
 
 /** One operating point to measure at, and where its numbers come from. */
@@ -145,6 +148,14 @@ const changePct = (baseline: number, varied: number): number => {
  */
 const SAFETY_RANK: Record<string, number> = { safe: 2, marginal: 1, fails: 0 };
 
+/**
+ * The business lab's own verdict words, from the same rule it applies itself
+ * (tools/lab-runner/business_calc.py:82): healthy when lifetime value is at
+ * least three times acquisition cost and payback is within 18 months, risky
+ * while it is at least 1.5 times, underwater below that.
+ */
+const ECONOMICS_RANK: Record<string, number> = { healthy: 2, risky: 1, underwater: 0 };
+
 type Watched = {
   key: string;
   label: string;
@@ -207,6 +218,18 @@ const HEAT_WATCHED: Watched[] = [
  * that looks like the question was considered and found unimportant.
  */
 const NOT_MODELLED: Record<string, NotModelled[]> = {
+  business: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.",
+    },
+    {
+      key: "load",
+      label: "mechanical load",
+      why: "nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.",
+    },
+  ],
   drug: [
     {
       key: "temperature",
@@ -303,6 +326,7 @@ const measureAt = async (args: {
     });
   }
   if (typeof reply.safety_verdict === "string") measured.safetyVerdict = reply.safety_verdict;
+  if (typeof reply.verdict === "string") measured.verdict = reply.verdict;
 
   const broke = deltas.some((delta) => delta.broke === true);
   // "Degrades" needs a line too, and 10% is this module's own, not a lab's, so
@@ -521,6 +545,123 @@ export const runVariations = async (args: {
             },
             run: async () => (await labs.runHeatConduction(scale(conduction, "delta_T_K", factor) as Record<string, number>, options)) as Record<string, unknown>,
             watched: HEAT_WATCHED,
+            baseReply,
+          })
+        );
+      }
+      return finish(base);
+    }
+
+    if (domain === "business" && args.inputs.unitEconomics) {
+      /*
+       * The physical axes do not all exist for a business model, and pretending
+       * otherwise would be the fiction this module is built to avoid. There is
+       * no temperature and no mechanical load. What a subscription actually
+       * lives or dies by is the cost of acquiring a customer, how long they
+       * stay, and what they pay -- so those are varied, each by changing a real
+       * input to the real unit-economics lab, and the verdict comes from the
+       * rule that lab applies itself.
+       */
+      const economics = args.inputs.unitEconomics as { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number };
+      const baseReply = (await labs.runUnitEconomics(economics, options)) as Record<string, unknown>;
+      if (baseReply.error) return { ...base, error: `The unit-economics lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      base.baseline = {
+        ltv: num(baseReply.ltv) ?? 0,
+        ltvToCac: num(baseReply.ltv_to_cac) ?? 0,
+        paybackMonths: num(baseReply.payback_months) ?? 0,
+        verdict: String(baseReply.verdict ?? "unknown"),
+      };
+
+      const watched: Watched[] = [
+        {
+          key: "ltvToCac",
+          label: "lifetime value over acquisition cost",
+          read: (reply) => num(reply.ltv_to_cac),
+          standard: 'the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that',
+          broke: (_baseline, _varied, reply, baseRef) => {
+            const after = ECONOMICS_RANK[String(reply.verdict)] ?? 2;
+            const before = ECONOMICS_RANK[String(baseRef.verdict)] ?? 2;
+            return after < before || after === 0;
+          },
+        },
+        {
+          key: "ltv",
+          label: "lifetime value",
+          read: (reply) => num(reply.ltv),
+          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+        },
+        {
+          key: "paybackMonths",
+          label: "payback period",
+          read: (reply) => num(reply.payback_months),
+          standard: "the lab requires payback inside 18 months for a healthy verdict",
+        },
+      ];
+
+      const sweeps: { condition: Condition; inputs: typeof economics }[] = [
+        {
+          condition: {
+            key: "cac-150",
+            label: "acquisition cost 50% higher",
+            kind: "supply",
+            basis: "paid acquisition prices move with auction competition, and a 50% rise within a year is unremarkable.",
+          },
+          inputs: { ...economics, cac: economics.cac * 1.5 },
+        },
+        {
+          condition: {
+            key: "cac-200",
+            label: "acquisition cost doubled",
+            kind: "supply",
+            basis: "the case that finds where the lab's own verdict turns over.",
+          },
+          inputs: { ...economics, cac: economics.cac * 2 },
+        },
+        {
+          condition: {
+            key: "churn-150",
+            label: "churn 50% worse",
+            kind: "load",
+            basis: "the real load on a subscription. Expected lifetime is 1/churn, so this shortens it by a third.",
+          },
+          inputs: { ...economics, churnPerMonth: economics.churnPerMonth * 1.5 },
+        },
+        {
+          condition: {
+            key: "churn-200",
+            label: "churn doubled",
+            kind: "load",
+            basis: "the same load, pushed until something gives.",
+          },
+          inputs: { ...economics, churnPerMonth: economics.churnPerMonth * 2 },
+        },
+        {
+          condition: {
+            key: "price-down",
+            label: "10% price cut",
+            kind: "tolerance",
+            basis: "the ordinary spread between list price and what customers actually pay after discounts and promotions.",
+          },
+          inputs: { ...economics, arpuPerMonth: economics.arpuPerMonth * 0.9 },
+        },
+        {
+          condition: {
+            key: "margin-down",
+            label: "gross margin 5 points lower",
+            kind: "material",
+            basis: "the cost-of-goods equivalent of a supply substitution: a worse rate from the manufacturer or fulfilment partner.",
+          },
+          inputs: { ...economics, grossMarginPct: economics.grossMarginPct - 5 },
+        },
+      ];
+
+      for (const sweep of sweeps) {
+        if (args.signal?.aborted) break;
+        base.outcomes.push(
+          await measureAt({
+            condition: sweep.condition,
+            run: async () => (await labs.runUnitEconomics(sweep.inputs, options)) as Record<string, unknown>,
+            watched,
             baseReply,
           })
         );

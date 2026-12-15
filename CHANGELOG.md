@@ -11,6 +11,30 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Varied conditions: which of the winning candidate's numbers survive, and
+  which break.** Every figure Forge measures used to come from one operating
+  point -- the load the proposal named, the nominal supply, the acquisition
+  cost someone assumed. Forge now re-runs the winning candidate through the
+  same real tools at other operating points and reports what holds and what
+  does not.
+
+  On the first real candidate it was tried on, a UK direct-to-consumer
+  subscription scoring 85/100, **lifetime value and payback survived every
+  condition; the ratio of lifetime value to acquisition cost did not.** It
+  holds at 50% higher acquisition cost (4.8 to 3.2) but breaks when that cost
+  doubles (2.4) or when churn doubles (2.4) -- in both cases the business lab
+  stops calling the economics healthy and calls them risky. A 10% price cut and
+  a five-point margin squeeze were both absorbed.
+
+  Two rules keep this honest. Forge only varies what a tool genuinely models,
+  so a compound is not given a figure at 80 degrees -- AutoDock Vina's scoring
+  function has no temperature term, and that is said plainly rather than
+  estimated from a coefficient nobody measured. And the pass/fail line comes
+  from the lab, not from Forge: a beam "breaks" when the engineering lab's own
+  safety verdict turns over, not when a percentage chosen here is exceeded.
+  Where a tool draws no line at all, Forge says so, which is not the same as
+  passing.
+
 - Line-art beside the home screen's heading on a wide window, in a dark and a
   light version. On the website, a slow looping background behind the headline
   (a still image when "reduce motion" is on) and an illustration for each of

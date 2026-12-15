@@ -92,6 +92,28 @@ const MATERIALS: Record<string, { youngsModulusPa: number | null; yieldStrengthP
   oak: { youngsModulusPa: 12e9, yieldStrengthPa: null, densityKgPerM3: 750, thermalConductivityWPerMK: 0.16 },
 };
 
+/**
+ * The real unit-economics lab's arithmetic and its own verdict rule
+ * (tools/lab-runner/business_calc.py:78-82), so varied inputs really move the
+ * numbers and the verdict turns over where the lab says it does.
+ */
+const economicsLab = (args: { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number }) => {
+  const gm = args.grossMarginPct / 100;
+  if (!(args.arpuPerMonth > 0 && gm > 0 && gm <= 1 && args.churnPerMonth > 0 && args.churnPerMonth <= 1 && args.cac >= 0)) {
+    return { error: "arpu, gross_margin_pct, churn_per_month must be positive with gm<=100 and churn<=1; cac must be >=0" };
+  }
+  const contribution = args.arpuPerMonth * gm;
+  const lifetimeMonths = 1 / args.churnPerMonth;
+  const ltv = contribution * lifetimeMonths;
+  const paybackMonths = args.cac / contribution;
+  return {
+    ltv: Math.round(ltv * 100) / 100,
+    ltv_to_cac: args.cac > 0 ? Math.round((ltv / args.cac) * 100) / 100 : null,
+    payback_months: Math.round(paybackMonths * 10) / 10,
+    verdict: ltv >= 3 * args.cac && paybackMonths <= 18 ? "healthy" : ltv >= 1.5 * args.cac ? "risky" : "underwater",
+  };
+};
+
 const absent = (name: string) => async (): Promise<never> => {
   throw new Error(`${name} is not installed`);
 };
@@ -112,6 +134,7 @@ const labsFor = (over: Partial<VariationLabs> = {}): VariationLabs =>
     }),
     runCircuit: circuitLab,
     runDock: absent("Vina"),
+    runUnitEconomics: async (args: { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number }) => economicsLab(args),
     ...over,
   }) as unknown as VariationLabs;
 
@@ -469,6 +492,103 @@ describe("re-docking the same compound", () => {
   });
 });
 
+/**
+ * The real winning candidate from the database as of this commit: "Topical
+ * Minoxidil 5% Foam DTC Subscription (UK)", 85/100, with the figures the
+ * business lab actually measured for it.
+ */
+describe("varying a subscription business", () => {
+  const ECONOMICS = { arpuPerMonth: 18, grossMarginPct: 72, churnPerMonth: 0.06, cac: 45 };
+  const bizRun = (over: Partial<typeof ECONOMICS> = {}) =>
+    runVariations({
+      candidate: { id: "r0c1", title: "Topical Minoxidil 5% Foam DTC Subscription (UK)", domain: "business" },
+      inputs: { unitEconomics: { ...ECONOMICS, ...over } },
+      labs: labsFor(),
+    });
+
+  it("reproduces the candidate's own measured figures as its baseline", async () => {
+    const report = await bizRun();
+    // Hand-computed: contribution 18 * 0.72 = 12.96/month, lifetime 1/0.06 =
+    // 16.667 months, so LTV = 216.00 and LTV/CAC = 216/45 = 4.8, with payback
+    // 45/12.96 = 3.47 rounding to 3.5.
+    expect(report.baseline).toMatchObject({ ltv: 216, ltvToCac: 4.8, paybackMonths: 3.5, verdict: "healthy" });
+  });
+
+  it("holds a 50% rise in acquisition cost, and breaks when it doubles", async () => {
+    const report = await bizRun();
+    // CAC 67.50: LTV is untouched, so the ratio is 216/67.5 = 3.2, still at or
+    // above the 3x the lab wants. Payback 67.5/12.96 = 5.2.
+    expect(delta(report, "cac-150", "ltvToCac").varied).toBe(3.2);
+    expect(delta(report, "cac-150", "ltv").changePct).toBe(0);
+    expect(delta(report, "cac-150", "paybackMonths").varied).toBe(5.2);
+    expect(at(report, "cac-150").measured.verdict).toBe("healthy");
+    expect(at(report, "cac-150").verdict).toBe("degrades");
+
+    // CAC 90: 216/90 = 2.4, under 3x, so the lab's verdict drops to risky.
+    expect(delta(report, "cac-200", "ltvToCac").varied).toBe(2.4);
+    expect(at(report, "cac-200").measured.verdict).toBe("risky");
+    expect(at(report, "cac-200").verdict).toBe("breaks");
+    expect(delta(report, "cac-200", "ltvToCac").broke).toBe(true);
+  });
+
+  it("shows churn cutting lifetime value while leaving payback alone", async () => {
+    const report = await bizRun();
+    // Lifetime is 1/churn, so churn 0.09 gives 11.111 months and LTV 144.00 --
+    // a third gone. Payback depends on CAC over contribution, neither of which
+    // churn touches, so it cannot move.
+    expect(delta(report, "churn-150", "ltv").varied).toBe(144);
+    expect(delta(report, "churn-150", "ltv").changePct).toBe(-33.3);
+    expect(delta(report, "churn-150", "paybackMonths").changePct).toBe(0);
+    // Churn 0.12: 8.333 months, LTV 108.00, ratio 2.4 -- risky.
+    expect(delta(report, "churn-200", "ltv").varied).toBe(108);
+    expect(at(report, "churn-200").measured.verdict).toBe("risky");
+    expect(at(report, "churn-200").verdict).toBe("breaks");
+  });
+
+  it("measures a price cut and a margin squeeze separately", async () => {
+    const report = await bizRun();
+    // ARPU 16.20: contribution 11.664, LTV 194.40, so exactly -10%.
+    expect(delta(report, "price-down", "ltv").varied).toBe(194.4);
+    expect(delta(report, "price-down", "ltv").changePct).toBe(-10);
+    // Margin 67%: contribution 12.06, LTV 201.00, which is -6.94%.
+    expect(delta(report, "margin-down", "ltv").varied).toBe(201);
+    expect(delta(report, "margin-down", "ltv").changePct).toBe(-6.9);
+    expect(at(report, "margin-down").verdict).toBe("holds");
+  });
+
+  it("reports which figures survived the whole sweep", async () => {
+    const report = await bizRun();
+    expect(report.broke).toEqual([
+      { label: "lifetime value over acquisition cost", underConditions: ["acquisition cost doubled", "churn doubled"] },
+    ]);
+    expect(report.survived).toEqual(["lifetime value", "payback period"]);
+  });
+
+  /**
+   * The honesty rule where the physical axes genuinely do not exist. A
+   * subscription has no operating temperature and nothing mechanical is being
+   * loaded, so both are declared rather than mapped onto a loose analogy.
+   */
+  it("declines temperature and mechanical load instead of inventing analogues", async () => {
+    const report = await bizRun();
+    expect(report.notModelled.map((item) => item.key)).toEqual(["temperature", "load"]);
+    expect(report.notModelled[0].why).toContain("no operating temperature");
+    expect(report.notModelled[1].why).toContain("measured below as churn");
+    // But the condition kinds that do apply are all present.
+    expect([...new Set(report.outcomes.map((outcome) => outcome.condition.kind))].sort()).toEqual([
+      "load",
+      "material",
+      "supply",
+      "tolerance",
+    ]);
+  });
+
+  it("rejects figures the lab itself will not accept", async () => {
+    const report = await bizRun({ churnPerMonth: 0 });
+    expect(report.error).toContain("The unit-economics lab rejected the candidate's own figures");
+  });
+});
+
 describe("when a condition cannot be measured", () => {
   it("reports a lab that refuses the varied inputs rather than skipping it", async () => {
     // A beam 5% thinner than zero height is still zero, so the lab rejects it.
@@ -498,11 +618,11 @@ describe("when a condition cannot be measured", () => {
 
   it("says plainly when the domain has nothing to vary", async () => {
     const report = await runVariations({
-      candidate: { id: "r0c1", title: "A market", domain: "business" },
+      candidate: { id: "r0c1", title: "A market", domain: "math" },
       inputs: {},
       labs: labsFor(),
     });
-    expect(report.error).toContain("Nothing in this software varies operating conditions for the business domain");
+    expect(report.error).toContain("Nothing in this software varies operating conditions for the math domain");
   });
 
   it("stops when the run is cancelled", async () => {
@@ -544,7 +664,7 @@ describe("what the report reads like", () => {
   });
 
   it("reports the reason when nothing could be varied", async () => {
-    const text = describeVariation(await runVariations({ candidate: { id: "a", title: "b", domain: "business" }, inputs: {}, labs: labsFor() }));
+    const text = describeVariation(await runVariations({ candidate: { id: "a", title: "b", domain: "math" }, inputs: {}, labs: labsFor() }));
     expect(text).toContain("Varied conditions: Nothing in this software varies operating conditions");
   });
 });
