@@ -1,0 +1,297 @@
+// The candidate tree and the build route.
+//
+// The explorer has been recording lineage and coverage for a while, and the
+// main process has been writing a build route grounded in the measured
+// numbers, but none of it reached the screen: the project view listed
+// candidates as a flat ranked list, so a refinement looked exactly like a
+// fresh proposal and a crossover of two approaches looked like a third
+// unrelated one. The thing the engine is actually for — this came from those
+// two, and here is what it took from each — was in the record and invisible.
+//
+// Two rules run through everything below.
+//
+// Nothing invented is presented as if it had been built. A crossover is always
+// a prediction, so it carries that label; so does any newly designed
+// structure. The build route says it at the top, before the first step.
+//
+// A gap is shown as loudly as a result. A step resting on nothing measured is
+// marked, the route's unmeasured list is not folded away behind a disclosure,
+// and a candidate's score sits next to how completely it was tested, so a high
+// number on thin evidence cannot read as a high number on thorough evidence.
+
+/** How complete the testing was, as a word and a colour. */
+const coverageBadge = (tested: ForgeCandidateCoverage | undefined) => {
+  if (!tested) return null;
+  const className =
+    tested.depth === "thorough" ? "badge badge--go" : tested.depth === "thin" ? "badge badge--nogo" : "badge";
+  return (
+    <span className={className} title={`${tested.measured.length} of ${tested.measured.length + tested.missing.length} applicable checks produced a number`}>
+      tested {tested.measured.length}/{tested.measured.length + tested.missing.length}
+    </span>
+  );
+};
+
+const scoreBadge = (score: number) => (
+  <span className={score >= 70 ? "badge badge--go" : score >= 40 ? "badge" : "badge badge--nogo"}>{score}/100</span>
+);
+
+/** One candidate, with its lineage stated rather than implied. */
+const CandidateNode = ({
+  candidate,
+  byId,
+  isTop,
+  depth,
+}: {
+  candidate: ForgeExplorerCandidate;
+  byId: Map<string, ForgeExplorerCandidate>;
+  isTop: boolean;
+  depth: number;
+}) => {
+  const parents = (candidate.parentIds ?? []).map((id) => byId.get(id)).filter(Boolean) as ForgeExplorerCandidate[];
+  const refinedFrom = candidate.parentId ? byId.get(candidate.parentId) : undefined;
+  const isCrossover = candidate.origin === "crossover";
+
+  return (
+    <li
+      style={{
+        marginLeft: depth * 18,
+        borderLeft: isTop
+          ? "3px solid var(--color-accent)"
+          : depth > 0
+            ? "1px solid var(--color-border, rgba(128,128,128,0.35))"
+            : undefined,
+        paddingLeft: isTop || depth > 0 ? 12 : undefined,
+      }}
+    >
+      {scoreBadge(candidate.score)} {coverageBadge(candidate.tested)} <strong>{candidate.title}</strong>
+      {isTop && (
+        <>
+          {" "}
+          <span className="badge badge--go">top</span>
+        </>
+      )}
+      {isCrossover && (
+        <>
+          {" "}
+          <span className="badge">combined — predicted, never made</span>
+        </>
+      )}
+      {!isCrossover && candidate.novel && (
+        <>
+          {" "}
+          <span className="badge">newly designed — predicted, never made</span>
+        </>
+      )}
+
+      {/*
+        * The lineage, in words. "Round 3" tells a reader nothing about where a
+        * candidate came from; "combined A and B, taking X from one and Y from
+        * the other" is the claim the engine is actually making.
+        */}
+      {isCrossover && parents.length === 2 ? (
+        <p style={{ margin: "2px 0 0" }}>
+          Combined <strong>{parents[0].title}</strong> ({parents[0].score}/100) with{" "}
+          <strong>{parents[1].title}</strong> ({parents[1].score}/100)
+          {candidate.inherited && candidate.inherited.length === 2 && (
+            <>
+              , taking <em>{candidate.inherited[0]}</em> from the first and <em>{candidate.inherited[1]}</em> from the
+              second
+            </>
+          )}
+          .
+        </p>
+      ) : refinedFrom ? (
+        <p style={{ margin: "2px 0 0" }}>
+          Refined from <strong>{refinedFrom.title}</strong> ({refinedFrom.score}/100) in round {candidate.round}.
+        </p>
+      ) : (
+        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>Proposed in round {candidate.round}.</p>
+      )}
+
+      <p style={{ margin: "2px 0 0" }}>{candidate.rationale}</p>
+
+      {candidate.smiles && (
+        <p
+          style={{
+            margin: "2px 0 0",
+            color: "var(--color-ink-muted)",
+            fontFamily: "var(--font-mono, monospace)",
+            fontSize: "0.82em",
+            wordBreak: "break-all",
+          }}
+        >
+          {candidate.smiles}
+        </p>
+      )}
+
+      {candidate.outcomes.length > 0 && (
+        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+          Measured: {candidate.outcomes.join("; ")}
+        </p>
+      )}
+
+      {/*
+        * What was never measured, next to what was. A candidate can reach a
+        * high score on two numbers while five checks never ran, and the score
+        * alone cannot show that.
+        */}
+      {candidate.tested && candidate.tested.missing.length > 0 && (
+        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+          <strong>Not tested on:</strong> {candidate.tested.missing.join("; ")}.
+        </p>
+      )}
+      {candidate.tested && candidate.tested.notApplicable.length > 0 && (
+        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+          Does not apply to something never made: {candidate.tested.notApplicable.join("; ")}.
+        </p>
+      )}
+      {candidate.failures && candidate.failures.length > 0 && (
+        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+          Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
+        </p>
+      )}
+    </li>
+  );
+};
+
+/**
+ * The candidates as a tree: what was proposed, what was refined from what, and
+ * what was combined from two.
+ *
+ * A crossover is shown under both its parents' block rather than duplicated,
+ * and the order within each generation stays the ranked order the engine
+ * produced, so the list still reads best-first.
+ */
+export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorerReport; limit?: number }) => {
+  const byId = new Map(explorer.candidates.map((candidate) => [candidate.id, candidate]));
+  // Only crown an outright leader: when the best score is shared, the ranking
+  // did not separate them and a "top" badge would be inventing a finding.
+  const best = explorer.candidates[0];
+  const outright = best ? explorer.candidates.filter((c) => c.score === best.score).length === 1 : false;
+
+  /*
+   * Capped, because twelve candidates of dense technical prose made this card
+   * 3623px tall -- nearly four screens inside a grid whose rows are as tall as
+   * their tallest card, so the 298px card beside it left 3325px of blank
+   * space. Each node here carries more lines than the flat list did, so the
+   * cap matters more rather than less.
+   *
+   * Taking the best `limit` by rank and then pulling in their ancestors, so a
+   * candidate is never shown with its parent cut away: a crossover whose
+   * parents had vanished would read as having appeared from nowhere, which is
+   * the opposite of what this view is for. That can show slightly more than
+   * `limit`, so the count is reported rather than assumed.
+   */
+  const shown = new Set(explorer.candidates.slice(0, limit).map((candidate) => candidate.id));
+  for (const id of [...shown]) {
+    let walk: ForgeExplorerCandidate | undefined = byId.get(id);
+    const guard = new Set<string>();
+    while (walk && !guard.has(walk.id)) {
+      guard.add(walk.id);
+      const parents: string[] = walk.origin === "crossover" ? (walk.parentIds ?? []) : walk.parentId ? [walk.parentId] : [];
+      for (const parent of parents) shown.add(parent);
+      walk = parents.map((parent) => byId.get(parent)).find(Boolean);
+    }
+  }
+  const visible = explorer.candidates.filter((candidate) => shown.has(candidate.id));
+
+  const children = new Map<string, ForgeExplorerCandidate[]>();
+  const roots: ForgeExplorerCandidate[] = [];
+  for (const candidate of visible) {
+    // A crossover hangs off its better-scoring parent; a refinement off its
+    // single parent; anything whose parent is not in this list is a root, so
+    // nothing can be dropped from the view by a missing link.
+    const anchor =
+      candidate.origin === "crossover"
+        ? (candidate.parentIds ?? []).find((id) => shown.has(id))
+        : candidate.parentId && shown.has(candidate.parentId)
+          ? candidate.parentId
+          : undefined;
+    if (anchor) children.set(anchor, [...(children.get(anchor) ?? []), candidate]);
+    else roots.push(candidate);
+  }
+
+  const render = (candidate: ForgeExplorerCandidate, depth: number): JSX.Element[] => [
+    <CandidateNode
+      key={candidate.id}
+      candidate={candidate}
+      byId={byId}
+      isTop={outright && candidate.id === explorer.topCandidateId}
+      depth={depth}
+    />,
+    ...(children.get(candidate.id) ?? []).flatMap((child) => render(child, depth + 1)),
+  ];
+
+  return <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>;
+};
+
+/**
+ * The route to building the winning candidate.
+ *
+ * Every step either cites measurements from this run or is marked as resting
+ * on nothing measured. That marking is the reason this view exists: the
+ * grounding was verified in the main process against what the labs actually
+ * returned, so a step showing no grounding genuinely has none, rather than
+ * having had its citation quietly dropped.
+ */
+export const BuildRouteView = ({ route }: { route: ForgeBuildRoute }) => {
+  if (route.error) {
+    return (
+      <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
+        No build route was produced for this run. {route.error}
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
+        How to actually build <strong>{route.candidateTitle}</strong>, with each step tied to the figures the lab tools
+        measured in this run.{" "}
+        {route.prediction && (
+          <strong>
+            Nobody has made or tested this, so every figure below is a computational prediction, not an observation.
+          </strong>
+        )}
+      </p>
+
+      <ol className="overlap-list">
+        {route.steps.map((step) => (
+          <li key={step.order}>
+            <strong>{step.action}</strong>
+            <p style={{ margin: "2px 0 0" }}>
+              <span className="badge">done when</span> {step.successCriterion}
+            </p>
+            {step.grounding.length > 0 ? (
+              <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+                Grounded in: {step.grounding.map((item) => `${item.label} = ${item.value}`).join("; ")}.
+              </p>
+            ) : (
+              /*
+               * Flagged, not omitted. A step with nothing behind it is the
+               * most important thing on this list for a reader deciding how
+               * much of the route to believe.
+               */
+              <p style={{ margin: "2px 0 0" }}>
+                <span className="badge badge--nogo">not measured</span> Nothing in this run measured anything behind
+                this step — it rests on judgement alone.
+              </p>
+            )}
+            {step.assumptions.length > 0 && (
+              <p style={{ margin: "2px 0 0" }}>
+                <span className="badge">assumes</span> {step.assumptions.join("; ")}
+              </p>
+            )}
+          </li>
+        ))}
+      </ol>
+
+      {route.unmeasured.length > 0 && (
+        <p style={{ margin: "10px 0 0" }}>
+          <span className="badge badge--nogo">unmeasured</span> <strong>Where the risk sits:</strong>{" "}
+          {route.unmeasured.join("; ")}. Treat each as work still to do, not as a detail.
+        </p>
+      )}
+    </>
+  );
+};

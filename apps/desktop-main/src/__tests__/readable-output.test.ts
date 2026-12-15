@@ -62,10 +62,12 @@ describe("trimToWord", () => {
  * tools measured, so that presented an arbitrary choice as a result.
  */
 describe("ties in autonomous exploration", () => {
-  const ui = readFileSync(
-    resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", "ProjectResult.tsx"),
-    "utf8",
-  );
+  const renderer = (...file: string[]) =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+  const ui = renderer("ProjectResult.tsx");
+  // The candidate list moved into its own component when it became a lineage
+  // tree; the rule it has to keep lives there now.
+  const tree = renderer("CandidateTree.tsx");
 
   it("says the candidates tied instead of crowning one", () => {
     expect(ui).toMatch(/candidates scored the same/);
@@ -73,8 +75,11 @@ describe("ties in autonomous exploration", () => {
   });
 
   it("only marks a leader when the top score is not shared", () => {
-    expect(ui).toMatch(/const outright =/);
-    expect(ui).toMatch(/const isTop = outright &&/);
+    expect(tree).toMatch(/const outright =/);
+    expect(tree).toMatch(/isTop=\{outright &&/);
+    // The badge itself must be behind that flag, not merely near it.
+    expect(tree).toMatch(/\{isTop && \(/);
+    expect(tree).toMatch(/filter\(\(c\) => c\.score === best\.score\)\.length === 1/);
   });
 
   /**
@@ -87,6 +92,9 @@ describe("ties in autonomous exploration", () => {
     // Eight are listed; the label must not call eight "all" when more were tried.
     expect(ui).toMatch(/See the top 8 of the \$\{labs\.explorer\.candidates\.length\} approaches/);
     expect(ui).toMatch(/See all \$\{labs\.explorer\.candidates\.length\} approaches/);
+    // And the tree really does cap what it draws, so the label is not a lie.
+    expect(tree).toMatch(/limit = 8/);
+    expect(tree).toMatch(/explorer\.candidates\.slice\(0, limit\)/);
     expect(ui).toMatch(/papers?\{labs\.papers\.length === 1 \? "" : "s"\} found/);
     expect(ui).toMatch(/sources?\{sources\.length === 1 \? "" : "s"\} checked/);
   });

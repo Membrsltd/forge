@@ -16,6 +16,7 @@
 //   software, general — general research (CrossRef, arXiv) only.
 
 import type { CompoundCheck } from "../compound-check.js";
+import { describeBuildRoute } from "./build-route.js";
 import type { ParsedIdeaInput } from "../db.js";
 import type {
   LabResults,
@@ -57,6 +58,73 @@ import {
 
 type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
 
+/**
+ * Every tool and database this stage reaches for outside itself.
+ *
+ * Same reason as the explorer's ExplorerLabs: until the tools could be
+ * substituted, running this stage at all needed an API key, RDKit, Vina and a
+ * network, so the part of Forge that decides which laboratory an idea goes to
+ * — and therefore which evidence a verdict rests on — had no test that
+ * executed it. Each member is the real function's own type, so a substitute of
+ * the wrong shape is a compile error.
+ */
+export type LabTools = {
+  listTargets: typeof listTargets;
+  probeLabs: typeof probeLabs;
+  runCheminfo: typeof runCheminfo;
+  runDock: typeof runDock;
+  runCircuit: typeof runCircuit;
+  runPhysicsCheck: typeof runPhysicsCheck;
+  runMaterialLookup: typeof runMaterialLookup;
+  runMathSolve: typeof runMathSolve;
+  runMathCalc: typeof runMathCalc;
+  runStatsPower: typeof runStatsPower;
+  runMarketSize: typeof runMarketSize;
+  runUnitEconomics: typeof runUnitEconomics;
+  runBeamBending: typeof runBeamBending;
+  runColumnBuckling: typeof runColumnBuckling;
+  runHeatConduction: typeof runHeatConduction;
+  fetchChemblBioactivity: typeof fetchChemblBioactivity;
+  fetchClinicalTrials: typeof fetchClinicalTrials;
+  fetchDiseaseTargets: typeof fetchDiseaseTargets;
+  fetchOpenFda: typeof fetchOpenFda;
+  fetchSecEdgar: typeof fetchSecEdgar;
+  fetchGithubRepos: typeof fetchGithubRepos;
+  fetchUniProtTarget: typeof fetchUniProtTarget;
+  fetchWorldBankIndicator: typeof fetchWorldBankIndicator;
+  fetchEuropePmc: typeof fetchEuropePmc;
+  fetchScholarlyPapers: typeof fetchScholarlyPapers;
+};
+
+/** The real tools. What a run uses unless a caller says otherwise. */
+export const realLabTools: LabTools = {
+  listTargets,
+  probeLabs,
+  runCheminfo,
+  runDock,
+  runCircuit,
+  runPhysicsCheck,
+  runMaterialLookup,
+  runMathSolve,
+  runMathCalc,
+  runStatsPower,
+  runMarketSize,
+  runUnitEconomics,
+  runBeamBending,
+  runColumnBuckling,
+  runHeatConduction,
+  fetchChemblBioactivity,
+  fetchClinicalTrials,
+  fetchDiseaseTargets,
+  fetchOpenFda,
+  fetchSecEdgar,
+  fetchGithubRepos,
+  fetchUniProtTarget,
+  fetchWorldBankIndicator,
+  fetchEuropePmc,
+  fetchScholarlyPapers,
+};
+
 const parseJson = <T>(reply: string): T => {
   const match = reply.match(/\{[\s\S]*\}/);
   if (!match) throw new Error("No JSON in reply");
@@ -77,6 +145,11 @@ export type LabAgentInputs = {
   signal?: AbortSignal;
   pythonPath?: string;
   skip?: { disableDocking?: boolean };
+  /**
+   * The tools and databases to use. Defaults to the real ones; a test passes
+   * substitutes so the whole stage runs with no Python and no network.
+   */
+  tools?: LabTools;
 };
 
 export type LabAgentOutcome = {
@@ -85,8 +158,50 @@ export type LabAgentOutcome = {
   labResults?: LabResults;
 };
 
+/** Every laboratory the router may choose from. */
+export const ALLOWED_DOMAINS: NonNullable<LabResults["domain"]>[] = [
+  "drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry",
+];
+
+/**
+ * The secondary domains to keep from whatever the router replied with.
+ *
+ * Pulled out of the parse because it is the one part of routing with edge
+ * cases worth stating: a model that invents a domain name, repeats the primary
+ * as a secondary, lists the same field twice, returns a string where a list
+ * belongs, or offers five when two is the budget. Each of those used to be
+ * absorbed silently in the middle of a 70-line try block. Order is the
+ * router's, because it ranks them, and the primary is never among them: it
+ * already has the whole pipeline.
+ */
+export const pickSecondaryDomains = (
+  primary: LabResults["domain"],
+  raw: unknown
+): NonNullable<LabResults["domain"]>[] => {
+  if (!Array.isArray(raw)) return [];
+  const kept: NonNullable<LabResults["domain"]>[] = [];
+  for (const entry of raw) {
+    const domain = String(entry).trim().toLowerCase() as NonNullable<LabResults["domain"]>;
+    if (!ALLOWED_DOMAINS.includes(domain)) continue;
+    if (domain === primary) continue;
+    if (kept.includes(domain)) continue;
+    kept.push(domain);
+    if (kept.length === 2) break;
+  }
+  return kept;
+};
+
 export const runLabAgent = async (inputs: LabAgentInputs): Promise<LabAgentOutcome> => {
   if (!inputs.client) return { message: "Real-world simulations need an AI connection.", skipped: true };
+  // Unpacked under the names the body already uses, so each domain block still
+  // reads as a direct call to the tool it needs. These shadow the imports.
+  const {
+    listTargets, probeLabs, runCheminfo, runDock, runCircuit, runPhysicsCheck, runMaterialLookup,
+    runMathSolve, runMathCalc, runStatsPower, runMarketSize, runUnitEconomics,
+    runBeamBending, runColumnBuckling, runHeatConduction,
+    fetchChemblBioactivity, fetchClinicalTrials, fetchDiseaseTargets, fetchOpenFda, fetchSecEdgar,
+    fetchGithubRepos, fetchUniProtTarget, fetchWorldBankIndicator, fetchEuropePmc, fetchScholarlyPapers,
+  } = inputs.tools ?? realLabTools;
   const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
   const targets = listTargets();
   const foundCompounds = (inputs.compoundChecks ?? []).filter((item) => item.found && item.smiles).slice(0, 2);
@@ -141,7 +256,7 @@ ${receptorList || "(none bundled)"}
 Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","domain3"], "data": { ...schema for PRIMARY ... }, "secondary_data": { "domain2": { ...schema... }, "domain3": { ...schema... } }}. Omit secondary_* fields if there is no clear secondary. Always fill in CONCRETE values, never placeholders.`;
 
   let domain: LabResults["domain"] = "general";
-  let data: Record<string, any> = {};
+  let primaryData: Record<string, any> = {};
   let secondaryDomains: NonNullable<LabResults["domain"]>[] = [];
   let secondaryData: Record<string, Record<string, any>> = {};
   try {
@@ -153,12 +268,9 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       { signal: inputs.signal, maxTokens: 7000 }
     );
     const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
-    const allowedDomains = ["drug", "circuit", "physics", "biology", "software", "general", "business", "math", "engineering", "chemistry"];
-    if (allowedDomains.includes(String(parsed.domain))) domain = parsed.domain as LabResults["domain"];
-    data = parsed.data ?? {};
-    secondaryDomains = (parsed.secondary_domains ?? [])
-      .filter((d) => allowedDomains.includes(String(d)) && d !== parsed.domain)
-      .slice(0, 2) as NonNullable<LabResults["domain"]>[];
+    if (ALLOWED_DOMAINS.includes(String(parsed.domain) as NonNullable<LabResults["domain"]>)) domain = parsed.domain as LabResults["domain"];
+    primaryData = parsed.data ?? {};
+    secondaryDomains = pickSecondaryDomains(domain, parsed.secondary_domains);
     secondaryData = parsed.secondary_data ?? {};
   } catch {
     // The AI did not return parseable JSON; carry on in "general" mode.
@@ -177,116 +289,203 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     compounds: [],
   };
 
-  // ------------------------------------------------- DRUG DOMAIN
-  if (domain === "drug" || (domain === "general" && foundCompounds.length > 0)) {
-    const disease = String(data.disease ?? "").trim().slice(0, 60);
-    const requested = data.receptor_key == null ? null : String(data.receptor_key).trim();
-    let receptorKey: string | null = null;
-    if (requested && targets.find((target) => target.key === requested)) receptorKey = requested;
-    if (!receptorKey && disease) {
-      const matched = matchReceptors(disease, targets)[0];
-      if (matched) receptorKey = matched.key;
-    }
-    results.disease = disease || undefined;
+  /**
+   * Every laboratory for one domain, with that domain's own inputs.
+   *
+   * Called once for the primary domain and once for each secondary the router
+   * picked, so a single run can measure an idea in every discipline it was
+   * judged to span: a thruster gets its physics checked, its bracket sized and
+   * its unit economics modelled, in one pass, by this code.
+   *
+   * It used to be two bodies of code. The primary path was this, and a
+   * separate runSecondary re-implemented three of the ten domains for the
+   * secondary path. The copies had already drifted — the primary path records
+   * a lab failure in `skipped`, the secondary path swallowed it with a bare
+   * catch — and the other seven domains had no secondary implementation at
+   * all, so an idea the router called part-chemistry got no chemistry.
+   */
+  const runDomainLabs = async (
+    activeDomain: NonNullable<LabResults["domain"]>,
+    data: Record<string, any>
+  ): Promise<void> => {
+    // ------------------------------------------------- DRUG DOMAIN
+    if (activeDomain === "drug" || (activeDomain === "general" && foundCompounds.length > 0)) {
+      const disease = String(data.disease ?? "").trim().slice(0, 60);
+      const requested = data.receptor_key == null ? null : String(data.receptor_key).trim();
+      let receptorKey: string | null = null;
+      if (requested && targets.find((target) => target.key === requested)) receptorKey = requested;
+      if (!receptorKey && disease) {
+        const matched = matchReceptors(disease, targets)[0];
+        if (matched) receptorKey = matched.key;
+      }
+      if (!results.disease) results.disease = disease || undefined;
 
-    for (const found of foundCompounds) {
-      const compound: LabCompound = { name: found.name, smiles: found.smiles, pubchemUrl: found.url };
-      if (probe.canCheminfo && found.smiles) {
+      for (const found of foundCompounds) {
+        const compound: LabCompound = { name: found.name, smiles: found.smiles, pubchemUrl: found.url };
+        if (probe.canCheminfo && found.smiles) {
+          try {
+            compound.cheminfo = await runCheminfo(found.smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+            results.ran.cheminfo = true;
+          } catch (error) {
+            results.skipped!.push(`Cheminformatics for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          }
+        }
         try {
-          compound.cheminfo = await runCheminfo(found.smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.ran.cheminfo = true;
+          const chembl = await fetchChemblBioactivity(found.name, { signal: inputs.signal });
+          if (chembl) {
+            compound.chembl = {
+              chemblId: chembl.chemblId,
+              activityCount: chembl.activityCount,
+              topTargets: chembl.topTargets.map((target) => ({ target: target.target, measurement: target.measurement, value: target.value, units: target.units })),
+              url: chembl.url,
+            };
+            results.ran.bioactivity = true;
+          }
         } catch (error) {
-          results.skipped!.push(`Cheminformatics for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          results.skipped!.push(`ChEMBL for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+        if (probe.canDock && receptorKey && found.smiles && !inputs.skip?.disableDocking) {
+          const dockSmiles = (found.smiles.includes(".") ? found.smiles.split(".").sort((a, b) => b.length - a.length)[0] : found.smiles).trim();
+          try {
+            const dock = await runDock(dockSmiles, receptorKey, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+            compound.docking = [{
+              targetKey: dock.target.key,
+              targetLabel: dock.target.label,
+              targetDescription: dock.target.description,
+              uniprot: dock.target.uniprot,
+              pdb: dock.target.pdb,
+              bestAffinity: dock.bestAffinity,
+              poses: dock.poses.map((pose) => pose.affinityKcalPerMol),
+              referenceName: dock.reference?.name,
+              referenceAffinity: dock.reference?.bestAffinity,
+              exhaustiveness: dock.exhaustiveness,
+              seconds: dock.seconds,
+            }];
+            results.ran.docking = true;
+          } catch (error) {
+            results.skipped!.push(`Docking for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          }
+        }
+        results.compounds.push(compound);
+      }
+      // openFDA
+      results.fda = [];
+      for (const found of foundCompounds) {
+        try {
+          const info = await fetchOpenFda(found.name, { signal: inputs.signal });
+          if (info) {
+            results.fda.push({
+              brandName: info.label?.brandName,
+              genericName: info.label?.genericName,
+              indications: info.label?.indications,
+              warnings: info.label?.warnings,
+              contraindications: info.label?.contraindications,
+              totalAdverseReports: info.adverse?.totalReports,
+              topReactions: info.adverse?.topReactions,
+              url: info.label?.url ?? info.adverse?.queryUrl ?? `https://www.accessdata.fda.gov/scripts/cder/daf/`,
+            });
+            results.ran.fda = true;
+          }
+        } catch (error) {
+          results.skipped!.push(`openFDA for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
+      // ClinicalTrials + OpenTargets + UniProt for the first receptor's UniProt
       try {
-        const chembl = await fetchChemblBioactivity(found.name, { signal: inputs.signal });
-        if (chembl) {
-          compound.chembl = {
-            chemblId: chembl.chemblId,
-            activityCount: chembl.activityCount,
-            topTargets: chembl.topTargets.map((target) => ({ target: target.target, measurement: target.measurement, value: target.value, units: target.units })),
-            url: chembl.url,
-          };
-          results.ran.bioactivity = true;
+        const terms = foundCompounds[0] ? [foundCompounds[0].name] : [];
+        if (disease) terms.push(disease);
+        const trials = await fetchClinicalTrials(terms, { signal: inputs.signal, limit: 6 });
+        if (trials) {
+          results.clinicalTrials = { queryTerms: terms, totalCount: trials.totalCount, queryUrl: trials.queryUrl, trials: trials.trials };
+          results.ran.trials = true;
         }
       } catch (error) {
-        results.skipped!.push(`ChEMBL for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        results.skipped!.push(`ClinicalTrials.gov: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
       }
-      if (probe.canDock && receptorKey && found.smiles && !inputs.skip?.disableDocking) {
-        const dockSmiles = (found.smiles.includes(".") ? found.smiles.split(".").sort((a, b) => b.length - a.length)[0] : found.smiles).trim();
+      if (disease) {
         try {
-          const dock = await runDock(dockSmiles, receptorKey, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          compound.docking = [{
-            targetKey: dock.target.key,
-            targetLabel: dock.target.label,
-            targetDescription: dock.target.description,
-            uniprot: dock.target.uniprot,
-            pdb: dock.target.pdb,
-            bestAffinity: dock.bestAffinity,
-            poses: dock.poses.map((pose) => pose.affinityKcalPerMol),
-            referenceName: dock.reference?.name,
-            referenceAffinity: dock.reference?.bestAffinity,
-            exhaustiveness: dock.exhaustiveness,
-            seconds: dock.seconds,
-          }];
-          results.ran.docking = true;
+          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
+          if (ot) {
+            results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
+            results.ran.targets = true;
+          }
         } catch (error) {
-          results.skipped!.push(`Docking for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          results.skipped!.push(`Open Targets: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      results.compounds.push(compound);
+      if (receptorKey) {
+        const target = targets.find((item) => item.key === receptorKey);
+        if (target?.uniprot) {
+          try {
+            const protein = await fetchUniProtTarget(target.uniprot, { signal: inputs.signal });
+            if (protein) {
+              results.proteins = [{ accession: protein.accession, id: protein.id, name: protein.name, geneSymbol: protein.geneSymbol, organism: protein.organism, length: protein.length, url: protein.url }];
+              results.ran.protein = true;
+            }
+          } catch (error) {
+            results.skipped!.push(`UniProt: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          }
+        }
+      }
     }
-    // openFDA
-    results.fda = [];
-    for (const found of foundCompounds) {
+
+    // ------------------------------------------------- CIRCUIT DOMAIN
+    if (activeDomain === "circuit" && Array.isArray(data.netlist) && probe.canCircuit) {
       try {
-        const info = await fetchOpenFda(found.name, { signal: inputs.signal });
-        if (info) {
-          results.fda.push({
-            brandName: info.label?.brandName,
-            genericName: info.label?.genericName,
-            indications: info.label?.indications,
-            warnings: info.label?.warnings,
-            contraindications: info.label?.contraindications,
-            totalAdverseReports: info.adverse?.totalReports,
-            topReactions: info.adverse?.topReactions,
-            url: info.label?.url ?? info.adverse?.queryUrl ?? `https://www.accessdata.fda.gov/scripts/cder/daf/`,
+        const circuit = await runCircuit(data.netlist, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+        results.circuits = [{
+          title: inputs.parsedIdea.title.slice(0, 80),
+          description: String(data.description ?? "").slice(0, 300),
+          nodeVoltages: circuit.nodeVoltages,
+          elements: circuit.elements,
+          totalResistorPowerW: circuit.totalResistorPowerW,
+        }];
+        results.ran.circuit = true;
+      } catch (error) {
+        results.skipped!.push(`Circuit simulation: ${error instanceof Error ? error.message.slice(0, 160) : "failed"}`);
+      }
+    }
+
+    // ------------------------------------------------- PHYSICS DOMAIN
+    if ((activeDomain === "physics" || activeDomain === "circuit") && Array.isArray(data.checks) && probe.canPhysics) {
+      results.physicsChecks = [];
+      for (const raw of data.checks.slice(0, 3) as Record<string, unknown>[]) {
+        try {
+          const subs = (raw.substitutions ?? {}) as Record<string, string>;
+          const outcome = await runPhysicsCheck({
+            formula: String(raw.formula ?? ""),
+            substitutions: subs,
+            target: raw.target as string | undefined,
+            tolerancePct: raw.tolerance_pct == null ? 5 : Number(raw.tolerance_pct),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.physicsChecks.push({
+            claim: String(raw.claim ?? raw.formula ?? "").slice(0, 200),
+            formula: String(raw.formula ?? ""),
+            substitutions: subs,
+            target: raw.target as string | undefined,
+            siValue: outcome.siValue,
+            dimensions: outcome.dimensions,
+            targetDimensions: outcome.targetDimensions,
+            dimensionsMatch: outcome.dimensionsMatch,
+            ratioActualOverTarget: outcome.ratioActualOverTarget,
+            withinTolerance: outcome.withinTolerance,
+            error: outcome.error,
           });
-          results.ran.fda = true;
+          if (!outcome.error) results.ran.physics = true;
+        } catch (error) {
+          results.skipped!.push(`Physics check: ${error instanceof Error ? error.message.slice(0, 160) : "failed"}`);
         }
-      } catch (error) {
-        results.skipped!.push(`openFDA for ${found.name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
       }
     }
-    // ClinicalTrials + OpenTargets + UniProt for the first receptor's UniProt
-    try {
-      const terms = foundCompounds[0] ? [foundCompounds[0].name] : [];
-      if (disease) terms.push(disease);
-      const trials = await fetchClinicalTrials(terms, { signal: inputs.signal, limit: 6 });
-      if (trials) {
-        results.clinicalTrials = { queryTerms: terms, totalCount: trials.totalCount, queryUrl: trials.queryUrl, trials: trials.trials };
-        results.ran.trials = true;
-      }
-    } catch (error) {
-      results.skipped!.push(`ClinicalTrials.gov: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-    }
-    if (disease) {
-      try {
-        const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
-        if (ot) {
-          results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
-          results.ran.targets = true;
-        }
-      } catch (error) {
-        results.skipped!.push(`Open Targets: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    if (receptorKey) {
-      const target = targets.find((item) => item.key === receptorKey);
-      if (target?.uniprot) {
+
+    // ------------------------------------------------- BIOLOGY DOMAIN
+    if (activeDomain === "biology") {
+      const disease = String(data.disease ?? "").trim().slice(0, 60);
+      if (!results.disease) results.disease = disease || undefined;
+      const query = String(data.protein_query ?? "").trim().slice(0, 80);
+      if (query) {
         try {
-          const protein = await fetchUniProtTarget(target.uniprot, { signal: inputs.signal });
+          const protein = await fetchUniProtTarget(query, { signal: inputs.signal });
           if (protein) {
             results.proteins = [{ accession: protein.accession, id: protein.id, name: protein.name, geneSymbol: protein.geneSymbol, organism: protein.organism, length: protein.length, url: protein.url }];
             results.ran.protein = true;
@@ -295,390 +494,271 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           results.skipped!.push(`UniProt: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-    }
-  }
-
-  // ------------------------------------------------- CIRCUIT DOMAIN
-  if (domain === "circuit" && Array.isArray(data.netlist) && probe.canCircuit) {
-    try {
-      const circuit = await runCircuit(data.netlist, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-      results.circuits = [{
-        title: inputs.parsedIdea.title.slice(0, 80),
-        description: String(data.description ?? "").slice(0, 300),
-        nodeVoltages: circuit.nodeVoltages,
-        elements: circuit.elements,
-        totalResistorPowerW: circuit.totalResistorPowerW,
-      }];
-      results.ran.circuit = true;
-    } catch (error) {
-      results.skipped!.push(`Circuit simulation: ${error instanceof Error ? error.message.slice(0, 160) : "failed"}`);
-    }
-  }
-
-  // ------------------------------------------------- PHYSICS DOMAIN
-  if ((domain === "physics" || domain === "circuit") && Array.isArray(data.checks) && probe.canPhysics) {
-    results.physicsChecks = [];
-    for (const raw of data.checks.slice(0, 3) as Record<string, unknown>[]) {
-      try {
-        const subs = (raw.substitutions ?? {}) as Record<string, string>;
-        const outcome = await runPhysicsCheck({
-          formula: String(raw.formula ?? ""),
-          substitutions: subs,
-          target: raw.target as string | undefined,
-          tolerancePct: raw.tolerance_pct == null ? 5 : Number(raw.tolerance_pct),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.physicsChecks.push({
-          claim: String(raw.claim ?? raw.formula ?? "").slice(0, 200),
-          formula: String(raw.formula ?? ""),
-          substitutions: subs,
-          target: raw.target as string | undefined,
-          siValue: outcome.siValue,
-          dimensions: outcome.dimensions,
-          targetDimensions: outcome.targetDimensions,
-          dimensionsMatch: outcome.dimensionsMatch,
-          ratioActualOverTarget: outcome.ratioActualOverTarget,
-          withinTolerance: outcome.withinTolerance,
-          error: outcome.error,
-        });
-        if (!outcome.error) results.ran.physics = true;
-      } catch (error) {
-        results.skipped!.push(`Physics check: ${error instanceof Error ? error.message.slice(0, 160) : "failed"}`);
-      }
-    }
-  }
-
-  // ------------------------------------------------- BIOLOGY DOMAIN
-  if (domain === "biology") {
-    const disease = String(data.disease ?? "").trim().slice(0, 60);
-    results.disease = disease || undefined;
-    const query = String(data.protein_query ?? "").trim().slice(0, 80);
-    if (query) {
-      try {
-        const protein = await fetchUniProtTarget(query, { signal: inputs.signal });
-        if (protein) {
-          results.proteins = [{ accession: protein.accession, id: protein.id, name: protein.name, geneSymbol: protein.geneSymbol, organism: protein.organism, length: protein.length, url: protein.url }];
-          results.ran.protein = true;
-        }
-      } catch (error) {
-        results.skipped!.push(`UniProt: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    if (disease) {
-      try {
-        const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
-        if (ot) {
-          results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
-          results.ran.targets = true;
-        }
-      } catch (error) {
-        results.skipped!.push(`Open Targets: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-  }
-
-  // ------------------------------------------------- BUSINESS DOMAIN
-  if (domain === "business") {
-    const marketInput = data.market as any;
-    if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness) {
-      try {
-        const market = await runMarketSize({
-          population: marketInput.population,
-          addressableShare: marketInput.addressable_share,
-          spendPerUserPerYear: marketInput.spend_per_user_per_year,
-          samShare: marketInput.sam_share,
-          somShare: marketInput.som_share,
-          currency: String(marketInput.currency ?? "GBP"),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.marketSize = {
-          currency: String(market.currency), trials: Number(market.trials),
-          tam: market.tam as any, sam: market.sam as any, som: market.som as any,
-        };
-        results.ran.market = true;
-      } catch (error) {
-        results.skipped!.push(`Market size: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    const econInput = data.unit_economics as any;
-    if (econInput?.arpu_per_month && econInput?.gross_margin_pct && econInput?.churn_per_month != null && econInput?.cac != null && probe.canBusiness) {
-      try {
-        const econ = await runUnitEconomics({
-          arpuPerMonth: Number(econInput.arpu_per_month),
-          grossMarginPct: Number(econInput.gross_margin_pct),
-          churnPerMonth: Number(econInput.churn_per_month),
-          cac: Number(econInput.cac),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.unitEconomics = {
-          arpuPerMonth: Number(econ.arpu_per_month), grossMarginPct: Number(econ.gross_margin_pct),
-          churnPerMonth: Number(econ.churn_per_month), cac: Number(econ.cac),
-          monthlyContributionMargin: Number(econ.monthly_contribution_margin),
-          expectedLifetimeMonths: Number(econ.expected_lifetime_months),
-          ltv: Number(econ.ltv), ltvToCac: econ.ltv_to_cac == null ? undefined : Number(econ.ltv_to_cac),
-          paybackMonths: Number(econ.payback_months), verdict: String(econ.verdict) as any,
-        };
-        results.ran.unitEconomics = true;
-      } catch (error) {
-        results.skipped!.push(`Unit economics: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    const country = String(data.country_iso3 ?? "GBR").trim().toUpperCase().slice(0, 3);
-    if (/^[A-Z]{3}$/.test(country)) {
-      results.worldBank = [];
-      for (const indicator of ["SP.POP.TOTL", "NY.GDP.PCAP.CD"]) {
-        const hit = await fetchWorldBankIndicator(country, indicator, { signal: inputs.signal });
-        if (hit) { results.worldBank.push(hit); results.ran.worldBank = true; }
-      }
-      if (results.worldBank.length === 0) delete results.worldBank;
-    }
-    const term = String(data.competitors_search_term ?? inputs.parsedIdea.title.split(/\s+/).slice(0, 4).join(" ")).trim();
-    if (term) {
-      const sec = await fetchSecEdgar(term, { signal: inputs.signal, limit: 6 });
-      if (sec) { results.secEdgar = sec; results.ran.secEdgar = true; }
-      const github = await fetchGithubRepos(term, { signal: inputs.signal, limit: 5 });
-      if (github) { results.githubRepos = github; results.ran.github = true; }
-    }
-  }
-
-  // ------------------------------------------------- MATH / STATISTICS DOMAIN
-  if (domain === "math" && probe.canMath) {
-    results.mathResults = [];
-    for (const raw of (Array.isArray(data.solve) ? data.solve : []).slice(0, 3) as any[]) {
-      try {
-        const out = await runMathSolve({ equation: String(raw.equation ?? ""), unknown: String(raw.unknown ?? "x") }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        const solutions = (out.solutions as any[] ?? []).map((item) => item.numeric != null ? Number(item.numeric).toPrecision(5) : String(item.exact));
-        results.mathResults.push({ kind: "solve", description: String(raw.description ?? raw.equation ?? ""), input: `${raw.equation} = 0, for ${raw.unknown ?? "x"}`, output: solutions.join(", "), details: out });
-        results.ran.math = true;
-      } catch (error) {
-        results.skipped!.push(`Math solve: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    for (const raw of (Array.isArray(data.calc) ? data.calc : []).slice(0, 3) as any[]) {
-      try {
-        const out = await runMathCalc({
-          operation: raw.operation as any, expression: String(raw.expression ?? ""),
-          variable: String(raw.variable ?? "x"), point: raw.point as any,
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.mathResults.push({ kind: "calc", description: String(raw.description ?? raw.expression ?? ""), input: `${raw.operation} of ${raw.expression}`, output: String(out.result_exact), details: out });
-        results.ran.math = true;
-      } catch (error) {
-        results.skipped!.push(`Math calc: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    for (const raw of (Array.isArray(data.power) ? data.power : []).slice(0, 2) as any[]) {
-      try {
-        const out = await runStatsPower({
-          kind: raw.kind as any, effectSize: raw.effect_size == null ? undefined : Number(raw.effect_size),
-          p1: raw.p1 == null ? undefined : Number(raw.p1), p2: raw.p2 == null ? undefined : Number(raw.p2),
-          alpha: raw.alpha == null ? undefined : Number(raw.alpha), power: raw.power == null ? undefined : Number(raw.power),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.mathResults.push({ kind: "power", description: String(raw.description ?? "Sample size"), input: raw.kind === "proportion" ? `p1=${raw.p1}, p2=${raw.p2}` : `Cohen's d=${raw.effect_size}`, output: `n = ${out.sample_size_per_arm} per arm (${out.total_sample_size} total)`, details: out });
-        results.ran.math = true;
-      } catch (error) {
-        results.skipped!.push(`Stats power: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-  }
-
-  // ------------------------------------------------- ENGINEERING DOMAIN
-  if (domain === "engineering" && probe.canEngineering) {
-    results.engineeringChecks = [];
-    for (const raw of (Array.isArray(data.beams) ? data.beams : []).slice(0, 2) as any[]) {
-      try {
-        const out = await runBeamBending({
-          length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
-          load_N_per_m: Number(raw.load_N_per_m),
-          youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
-          yield_strength_Pa: Number(raw.yield_strength_Pa ?? 250e6),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.engineeringChecks.push({
-          title: String(raw.title ?? "Beam bending"), kind: "beam",
-          inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m) },
-          outputs: {
-            max_bending_stress_MPa: Number((out.max_bending_stress_MPa as number).toFixed(2)),
-            max_deflection_mm: Number((out.max_deflection_mm as number).toFixed(3)),
-            safety_factor: Number((out.safety_factor as number).toFixed(2)),
-          },
-          verdict: String(out.safety_verdict),
-          formula: "σ = M·c/I; δ = 5wL⁴/(384EI)",
-        });
-        results.ran.engineering = true;
-      } catch (error) {
-        results.skipped!.push(`Beam bending: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    for (const raw of (Array.isArray(data.columns) ? data.columns : []).slice(0, 2) as any[]) {
-      try {
-        const out = await runColumnBuckling({
-          length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
-          youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
-          end_conditions: String(raw.end_conditions ?? "pin-pin"),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.engineeringChecks.push({
-          title: String(raw.title ?? "Column buckling"), kind: "column",
-          inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), end_conditions: String(raw.end_conditions ?? "pin-pin") },
-          outputs: { euler_critical_load_kN: Number((out.euler_critical_load_kN as number).toFixed(1)), effective_length_m: Number(out.effective_length_m) },
-          formula: "Pcr = π²·E·I / (K·L)²",
-        });
-        results.ran.engineering = true;
-      } catch (error) {
-        results.skipped!.push(`Column buckling: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-    for (const raw of (Array.isArray(data.heat) ? data.heat : []).slice(0, 2) as any[]) {
-      try {
-        const out = await runHeatConduction({
-          thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK),
-          area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K),
-        }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.engineeringChecks.push({
-          title: String(raw.title ?? "Conductive heat flow"), kind: "heat_conduction",
-          inputs: { thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) },
-          outputs: { heat_flow_W: Number((out.heat_flow_W as number).toFixed(2)), thermal_resistance_K_per_W: Number((out.thermal_resistance_K_per_W as number).toFixed(3)) },
-          formula: "q = k·A·ΔT / L",
-        });
-        results.ran.engineering = true;
-      } catch (error) {
-        results.skipped!.push(`Heat conduction: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-  }
-
-  // ------------------------------------------------- CHEMISTRY / MATERIALS DOMAIN
-  //
-  // Added because the router's own prompt invites "a new material" but had no
-  // domain to route it to. A real test exposed the gap: an idea for a
-  // colorimetric lead-detection strip — squarely a chemistry problem — was
-  // classified "business", so RDKit and the materials table never ran even
-  // though both were installed and working. The analysis still reached a sound
-  // conclusion by other means, but it reached it without ever looking at the
-  // chemistry.
-  if (domain === "chemistry") {
-    const compounds = (Array.isArray(data.compounds) ? data.compounds : []).slice(0, 4) as any[];
-    for (const raw of compounds) {
-      const smiles = String(raw?.smiles ?? "").trim();
-      const name = String(raw?.name ?? "").trim() || "unnamed compound";
-      if (!smiles) continue;
-      if (!probe.canCheminfo) {
-        results.skipped!.push(`Cheminfo for ${name}: the chemistry toolkit (RDKit) is not installed.`);
-        continue;
-      }
-      try {
-        const info = await runCheminfo(smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-        results.compounds.push({ name, smiles, cheminfo: info } as any);
-        results.ran.cheminfo = true;
-      } catch (error) {
-        results.skipped!.push(`Cheminfo for ${name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
-      }
-    }
-
-    const materialNames = (Array.isArray(data.materials) ? data.materials : []).slice(0, 4) as any[];
-    if (materialNames.length) {
-      results.materials = [];
-      for (const entry of materialNames) {
-        const name = String(entry ?? "").trim();
-        if (!name) continue;
+      if (disease) {
         try {
-          const found = await runMaterialLookup({ name }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          // No error branch here: runOneShot throws when the lab reports one,
-          // so a miss arrives in the catch below, which is where the skipped
-          // note is recorded. A check on found.error would read as a handled
-          // case while never running.
-          // Typed throughout, deliberately. These reads were `(found as any).x`,
-          // so when the lab's field names changed the compiler said nothing and
-          // every property would have silently become null in the report.
-          results.materials.push({
-            query: name,
-            key: String(found.key ?? name),
-            provenance: String(found.provenance ?? "curated"),
-            densityKgPerM3: found.densityKgPerM3 ?? null,
-            youngsModulusPa: found.youngsModulusPa ?? null,
-            yieldStrengthPa: found.yieldStrengthPa ?? null,
-            thermalConductivityWPerMK: found.thermalConductivityWPerMK ?? null,
-            meltingPointK: found.meltingPointK ?? null,
-          });
-          results.ran.materials = true;
+          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
+          if (ot) {
+            results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
+            results.ran.targets = true;
+          }
         } catch (error) {
-          results.skipped!.push(`Material "${name}": ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          results.skipped!.push(`Open Targets: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
     }
-  }
 
-  // ------------------------------------------------- SECONDARY DOMAINS (fan-out)
-  // The AI can tag an idea with up to 2 secondary domains alongside the primary.
-  // We re-run the matching domain block for each secondary with its own `data`.
-  // This is what makes Forge a universal invention simulator: a satellite thruster
-  // (primary physics) also gets engineering mass/thermal checks AND business cost
-  // sizing, because real inventions span multiple disciplines.
-  const runSecondary = async (secDomain: NonNullable<LabResults["domain"]>, secData: Record<string, any>): Promise<void> => {
-    if (secData == null) return;
-    // Business
-    if (secDomain === "business") {
-      const marketInput = secData.market as any;
-      if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness && !results.marketSize) {
+    // ------------------------------------------------- BUSINESS DOMAIN
+    if (activeDomain === "business") {
+      const marketInput = data.market as any;
+      if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness) {
         try {
           const market = await runMarketSize({
-            population: marketInput.population, addressableShare: marketInput.addressable_share,
+            population: marketInput.population,
+            addressableShare: marketInput.addressable_share,
             spendPerUserPerYear: marketInput.spend_per_user_per_year,
-            samShare: marketInput.sam_share, somShare: marketInput.som_share,
+            samShare: marketInput.sam_share,
+            somShare: marketInput.som_share,
             currency: String(marketInput.currency ?? "GBP"),
           }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.marketSize = { currency: String(market.currency), trials: Number(market.trials), tam: market.tam as any, sam: market.sam as any, som: market.som as any };
+          results.marketSize = {
+            currency: String(market.currency), trials: Number(market.trials),
+            tam: market.tam as any, sam: market.sam as any, som: market.som as any,
+          };
           results.ran.market = true;
-        } catch {}
+        } catch (error) {
+          results.skipped!.push(`Market size: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
       }
-      const econ = secData.unit_economics as any;
-      if (econ?.arpu_per_month && econ?.gross_margin_pct && econ?.churn_per_month != null && econ?.cac != null && probe.canBusiness && !results.unitEconomics) {
+      const econInput = data.unit_economics as any;
+      if (econInput?.arpu_per_month && econInput?.gross_margin_pct && econInput?.churn_per_month != null && econInput?.cac != null && probe.canBusiness) {
         try {
-          const out = await runUnitEconomics({ arpuPerMonth: Number(econ.arpu_per_month), grossMarginPct: Number(econ.gross_margin_pct), churnPerMonth: Number(econ.churn_per_month), cac: Number(econ.cac) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          const econ = await runUnitEconomics({
+            arpuPerMonth: Number(econInput.arpu_per_month),
+            grossMarginPct: Number(econInput.gross_margin_pct),
+            churnPerMonth: Number(econInput.churn_per_month),
+            cac: Number(econInput.cac),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
           results.unitEconomics = {
-            arpuPerMonth: Number(out.arpu_per_month), grossMarginPct: Number(out.gross_margin_pct),
-            churnPerMonth: Number(out.churn_per_month), cac: Number(out.cac),
-            monthlyContributionMargin: Number(out.monthly_contribution_margin),
-            expectedLifetimeMonths: Number(out.expected_lifetime_months),
-            ltv: Number(out.ltv), ltvToCac: out.ltv_to_cac == null ? undefined : Number(out.ltv_to_cac),
-            paybackMonths: Number(out.payback_months), verdict: String(out.verdict) as any,
+            arpuPerMonth: Number(econ.arpu_per_month), grossMarginPct: Number(econ.gross_margin_pct),
+            churnPerMonth: Number(econ.churn_per_month), cac: Number(econ.cac),
+            monthlyContributionMargin: Number(econ.monthly_contribution_margin),
+            expectedLifetimeMonths: Number(econ.expected_lifetime_months),
+            ltv: Number(econ.ltv), ltvToCac: econ.ltv_to_cac == null ? undefined : Number(econ.ltv_to_cac),
+            paybackMonths: Number(econ.payback_months), verdict: String(econ.verdict) as any,
           };
           results.ran.unitEconomics = true;
-        } catch {}
+        } catch (error) {
+          results.skipped!.push(`Unit economics: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+      const country = String(data.country_iso3 ?? "GBR").trim().toUpperCase().slice(0, 3);
+      if (/^[A-Z]{3}$/.test(country)) {
+        results.worldBank = [];
+        for (const indicator of ["SP.POP.TOTL", "NY.GDP.PCAP.CD"]) {
+          const hit = await fetchWorldBankIndicator(country, indicator, { signal: inputs.signal });
+          if (hit) { results.worldBank.push(hit); results.ran.worldBank = true; }
+        }
+        if (results.worldBank.length === 0) delete results.worldBank;
+      }
+      const term = String(data.competitors_search_term ?? inputs.parsedIdea.title.split(/\s+/).slice(0, 4).join(" ")).trim();
+      if (term) {
+        const sec = await fetchSecEdgar(term, { signal: inputs.signal, limit: 6 });
+        if (sec) { results.secEdgar = sec; results.ran.secEdgar = true; }
+        const github = await fetchGithubRepos(term, { signal: inputs.signal, limit: 5 });
+        if (github) { results.githubRepos = github; results.ran.github = true; }
       }
     }
-    // Engineering
-    if (secDomain === "engineering" && probe.canEngineering) {
-      results.engineeringChecks = results.engineeringChecks ?? [];
-      for (const raw of (Array.isArray(secData.beams) ? secData.beams : []).slice(0, 2) as any[]) {
+
+    // ------------------------------------------------- MATH / STATISTICS DOMAIN
+    if (activeDomain === "math" && probe.canMath) {
+      results.mathResults = [];
+      for (const raw of (Array.isArray(data.solve) ? data.solve : []).slice(0, 3) as any[]) {
         try {
-          const out = await runBeamBending({ length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m), youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9), yield_strength_Pa: Number(raw.yield_strength_Pa ?? 250e6) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.engineeringChecks.push({ title: String(raw.title ?? "Beam bending"), kind: "beam", inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m) }, outputs: { max_bending_stress_MPa: Number((out.max_bending_stress_MPa as number).toFixed(2)), max_deflection_mm: Number((out.max_deflection_mm as number).toFixed(3)), safety_factor: Number((out.safety_factor as number).toFixed(2)) }, verdict: String(out.safety_verdict), formula: "σ = M·c/I; δ = 5wL⁴/(384EI)" });
-          results.ran.engineering = true;
-        } catch {}
+          const out = await runMathSolve({ equation: String(raw.equation ?? ""), unknown: String(raw.unknown ?? "x") }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          const solutions = (out.solutions as any[] ?? []).map((item) => item.numeric != null ? Number(item.numeric).toPrecision(5) : String(item.exact));
+          results.mathResults.push({ kind: "solve", description: String(raw.description ?? raw.equation ?? ""), input: `${raw.equation} = 0, for ${raw.unknown ?? "x"}`, output: solutions.join(", "), details: out });
+          results.ran.math = true;
+        } catch (error) {
+          results.skipped!.push(`Math solve: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
       }
-      for (const raw of (Array.isArray(secData.heat) ? secData.heat : []).slice(0, 2) as any[]) {
+      for (const raw of (Array.isArray(data.calc) ? data.calc : []).slice(0, 3) as any[]) {
         try {
-          const out = await runHeatConduction({ thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.engineeringChecks.push({ title: String(raw.title ?? "Conductive heat flow"), kind: "heat_conduction", inputs: { thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) }, outputs: { heat_flow_W: Number((out.heat_flow_W as number).toFixed(2)) }, formula: "q = k·A·ΔT / L" });
-          results.ran.engineering = true;
-        } catch {}
+          const out = await runMathCalc({
+            operation: raw.operation as any, expression: String(raw.expression ?? ""),
+            variable: String(raw.variable ?? "x"), point: raw.point as any,
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.mathResults.push({ kind: "calc", description: String(raw.description ?? raw.expression ?? ""), input: `${raw.operation} of ${raw.expression}`, output: String(out.result_exact), details: out });
+          results.ran.math = true;
+        } catch (error) {
+          results.skipped!.push(`Math calc: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+      for (const raw of (Array.isArray(data.power) ? data.power : []).slice(0, 2) as any[]) {
+        try {
+          const out = await runStatsPower({
+            kind: raw.kind as any, effectSize: raw.effect_size == null ? undefined : Number(raw.effect_size),
+            p1: raw.p1 == null ? undefined : Number(raw.p1), p2: raw.p2 == null ? undefined : Number(raw.p2),
+            alpha: raw.alpha == null ? undefined : Number(raw.alpha), power: raw.power == null ? undefined : Number(raw.power),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.mathResults.push({ kind: "power", description: String(raw.description ?? "Sample size"), input: raw.kind === "proportion" ? `p1=${raw.p1}, p2=${raw.p2}` : `Cohen's d=${raw.effect_size}`, output: `n = ${out.sample_size_per_arm} per arm (${out.total_sample_size} total)`, details: out });
+          results.ran.math = true;
+        } catch (error) {
+          results.skipped!.push(`Stats power: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
       }
     }
-    // Physics secondary (useful for engineering-primary ideas that also want a dimensional check)
-    if (secDomain === "physics" && Array.isArray(secData.checks) && probe.canPhysics) {
-      results.physicsChecks = results.physicsChecks ?? [];
-      for (const raw of secData.checks.slice(0, 2) as Record<string, unknown>[]) {
+
+    // ------------------------------------------------- ENGINEERING DOMAIN
+    if (activeDomain === "engineering" && probe.canEngineering) {
+      results.engineeringChecks = [];
+      for (const raw of (Array.isArray(data.beams) ? data.beams : []).slice(0, 2) as any[]) {
         try {
-          const outcome = await runPhysicsCheck({ formula: String(raw.formula ?? ""), substitutions: (raw.substitutions ?? {}) as Record<string, string>, target: raw.target as string | undefined, tolerancePct: raw.tolerance_pct == null ? 5 : Number(raw.tolerance_pct) }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.physicsChecks.push({ claim: String(raw.claim ?? "").slice(0, 200), formula: String(raw.formula ?? ""), substitutions: (raw.substitutions ?? {}) as Record<string, string>, target: raw.target as string | undefined, siValue: outcome.siValue, dimensions: outcome.dimensions, targetDimensions: outcome.targetDimensions, dimensionsMatch: outcome.dimensionsMatch, ratioActualOverTarget: outcome.ratioActualOverTarget, withinTolerance: outcome.withinTolerance, error: outcome.error });
-          if (!outcome.error) results.ran.physics = true;
-        } catch {}
+          const out = await runBeamBending({
+            length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
+            load_N_per_m: Number(raw.load_N_per_m),
+            youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
+            yield_strength_Pa: Number(raw.yield_strength_Pa ?? 250e6),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.engineeringChecks.push({
+            title: String(raw.title ?? "Beam bending"), kind: "beam",
+            inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), load_N_per_m: Number(raw.load_N_per_m) },
+            outputs: {
+              max_bending_stress_MPa: Number((out.max_bending_stress_MPa as number).toFixed(2)),
+              max_deflection_mm: Number((out.max_deflection_mm as number).toFixed(3)),
+              safety_factor: Number((out.safety_factor as number).toFixed(2)),
+            },
+            verdict: String(out.safety_verdict),
+            formula: "σ = M·c/I; δ = 5wL⁴/(384EI)",
+          });
+          results.ran.engineering = true;
+        } catch (error) {
+          results.skipped!.push(`Beam bending: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+      for (const raw of (Array.isArray(data.columns) ? data.columns : []).slice(0, 2) as any[]) {
+        try {
+          const out = await runColumnBuckling({
+            length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
+            youngs_modulus_Pa: Number(raw.youngs_modulus_Pa ?? 200e9),
+            end_conditions: String(raw.end_conditions ?? "pin-pin"),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.engineeringChecks.push({
+            title: String(raw.title ?? "Column buckling"), kind: "column",
+            inputs: { length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m), end_conditions: String(raw.end_conditions ?? "pin-pin") },
+            outputs: { euler_critical_load_kN: Number((out.euler_critical_load_kN as number).toFixed(1)), effective_length_m: Number(out.effective_length_m) },
+            formula: "Pcr = π²·E·I / (K·L)²",
+          });
+          results.ran.engineering = true;
+        } catch (error) {
+          results.skipped!.push(`Column buckling: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+      for (const raw of (Array.isArray(data.heat) ? data.heat : []).slice(0, 2) as any[]) {
+        try {
+          const out = await runHeatConduction({
+            thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK),
+            area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K),
+          }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.engineeringChecks.push({
+            title: String(raw.title ?? "Conductive heat flow"), kind: "heat_conduction",
+            inputs: { thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK), area_m2: Number(raw.area_m2), thickness_m: Number(raw.thickness_m), delta_T_K: Number(raw.delta_T_K) },
+            outputs: { heat_flow_W: Number((out.heat_flow_W as number).toFixed(2)), thermal_resistance_K_per_W: Number((out.thermal_resistance_K_per_W as number).toFixed(3)) },
+            formula: "q = k·A·ΔT / L",
+          });
+          results.ran.engineering = true;
+        } catch (error) {
+          results.skipped!.push(`Heat conduction: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+    }
+
+    // ------------------------------------------------- CHEMISTRY / MATERIALS DOMAIN
+    //
+    // Added because the router's own prompt invites "a new material" but had no
+    // domain to route it to. A real test exposed the gap: an idea for a
+    // colorimetric lead-detection strip — squarely a chemistry problem — was
+    // classified "business", so RDKit and the materials table never ran even
+    // though both were installed and working. The analysis still reached a sound
+    // conclusion by other means, but it reached it without ever looking at the
+    // chemistry.
+    if (activeDomain === "chemistry") {
+      const compounds = (Array.isArray(data.compounds) ? data.compounds : []).slice(0, 4) as any[];
+      for (const raw of compounds) {
+        const smiles = String(raw?.smiles ?? "").trim();
+        const name = String(raw?.name ?? "").trim() || "unnamed compound";
+        if (!smiles) continue;
+        if (!probe.canCheminfo) {
+          results.skipped!.push(`Cheminfo for ${name}: the chemistry toolkit (RDKit) is not installed.`);
+          continue;
+        }
+        try {
+          const info = await runCheminfo(smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+          results.compounds.push({ name, smiles, cheminfo: info } as any);
+          results.ran.cheminfo = true;
+        } catch (error) {
+          results.skipped!.push(`Cheminfo for ${name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+        }
+      }
+
+      const materialNames = (Array.isArray(data.materials) ? data.materials : []).slice(0, 4) as any[];
+      if (materialNames.length) {
+        results.materials = [];
+        for (const entry of materialNames) {
+          const name = String(entry ?? "").trim();
+          if (!name) continue;
+          try {
+            const found = await runMaterialLookup({ name }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
+            // No error branch here: runOneShot throws when the lab reports one,
+            // so a miss arrives in the catch below, which is where the skipped
+            // note is recorded. A check on found.error would read as a handled
+            // case while never running.
+            // Typed throughout, deliberately. These reads were `(found as any).x`,
+            // so when the lab's field names changed the compiler said nothing and
+            // every property would have silently become null in the report.
+            results.materials.push({
+              query: name,
+              key: String(found.key ?? name),
+              provenance: String(found.provenance ?? "curated"),
+              densityKgPerM3: found.densityKgPerM3 ?? null,
+              youngsModulusPa: found.youngsModulusPa ?? null,
+              yieldStrengthPa: found.yieldStrengthPa ?? null,
+              thermalConductivityWPerMK: found.thermalConductivityWPerMK ?? null,
+              meltingPointK: found.meltingPointK ?? null,
+            });
+            results.ran.materials = true;
+          } catch (error) {
+            results.skipped!.push(`Material "${name}": ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+          }
+        }
       }
     }
   };
-  for (const secDomain of secondaryDomains) {
+
+  // The primary domain first, so where two disciplines write the same field
+  // the primary's answer is the one that stands.
+  const activeDomains: NonNullable<LabResults["domain"]>[] = [
+    ...(domain ? [domain] : []),
+    ...secondaryDomains,
+  ];
+  for (const activeDomain of activeDomains) {
+    if (inputs.signal?.aborted) break;
+    const isPrimary = activeDomain === domain;
     try {
-      await runSecondary(secDomain, secondaryData[secDomain] ?? {});
+      await runDomainLabs(activeDomain, isPrimary ? primaryData : secondaryData[activeDomain] ?? {});
     } catch (error) {
-      results.skipped!.push(`Secondary ${secDomain}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
+      // One discipline failing must not take the others down with it.
+      results.skipped!.push(
+        `${isPrimary ? "Primary" : "Secondary"} ${activeDomain}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`
+      );
     }
   }
+
+  // The disciplines the router judged this idea to span, recorded whether or
+  // not each one had anything to measure, because a reader of the report is
+  // entitled to know what it was judged against and the exploration stage
+  // takes its own lead from the same list.
+  if (secondaryDomains.length > 0) results.secondaryDomains = [...secondaryDomains];
 
   // ------------------------------------------------- EUROPE PMC (biology / drug / software fallback for deeper research)
   if (domain !== "business" && domain !== "math" && domain !== "engineering") {
@@ -814,22 +894,63 @@ export const describeLabResults = (labResults: LabResults | null | undefined): s
    */
   const explorer = labResults.explorer;
   if (explorer && explorer.candidates?.length) {
-    const ranked = [...explorer.candidates].sort((a, b) => b.score - a.score);
+    // Equal scores are separated by how completely each candidate was tested,
+    // matching the explorer's own ranking: on a tie, the one that stood up to
+    // more checks is the better answer to put in front of a reader.
+    const ranked = [...explorer.candidates].sort(
+      (a, b) => b.score - a.score || (b.tested?.completeness ?? 0) - (a.tested?.completeness ?? 0)
+    );
     const best = ranked[0];
     const tied = ranked.filter((c) => c.score === best.score).length;
+    // A tie on score is only uninformative if the evidence behind the tied
+    // candidates is equally thin. Where one of them stood up to more checks,
+    // the ranking does separate them and saying otherwise throws that away.
+    const coverageAlsoTied = ranked
+      .filter((c) => c.score === best.score)
+      .every((c) => (c.tested?.completeness ?? 0) === (best.tested?.completeness ?? 0));
     lines.push(
       `- Autonomous exploration invented and tested ${explorer.attempted} candidate approaches over ${explorer.rounds} round(s).`
     );
     lines.push(
-      tied > 1 && tied === ranked.length
-        ? `  All ${tied} scored ${best.score}/100, so the tools did not separate them: treat the ranking as uninformative.`
+      tied > 1 && tied === ranked.length && coverageAlsoTied
+        ? `  All ${tied} scored ${best.score}/100 on equally complete testing, so the tools did not separate them: treat the ranking as uninformative.`
         : `  Best: "${best.title}" at ${best.score}/100${best.novel ? " (a newly designed structure, predicted only)" : ""}.`
     );
     for (const candidate of ranked.slice(0, 5)) {
       const marks = [`${candidate.score}/100`];
+      // How much evidence the score rests on, next to the score itself. A 55
+      // from one measurement and a 55 from five are not the same claim, and a
+      // reader cannot tell them apart from the number alone.
+      if (candidate.tested) {
+        const total = candidate.tested.measured.length + candidate.tested.missing.length;
+        marks.push(total ? `tested on ${candidate.tested.measured.length}/${total} checks` : "nothing testable proposed");
+      }
+      if (candidate.origin === "crossover") {
+        const parents = (candidate.parentIds ?? [])
+          .map((id) => explorer.candidates.find((other) => other.id === id)?.title)
+          .filter(Boolean);
+        marks.push(parents.length === 2 ? `combined from "${parents[0]}" and "${parents[1]}"` : "combined from two earlier candidates");
+      }
       if (candidate.novel) marks.push("newly designed, never synthesised");
       if (candidate.smiles) marks.push(candidate.smiles.slice(0, 60));
       lines.push(`  · ${candidate.title} [${marks.join(" · ")}] — ${candidate.outcomes.slice(0, 3).join("; ") || "no measurements returned"}`);
+    }
+    const route = explorer.buildRoute;
+    if (route && (route.steps.length || route.error)) {
+      lines.push(`  ${describeBuildRoute(route as Parameters<typeof describeBuildRoute>[0]).split("\n").join("\n  ")}`);
+    }
+    const crossovers = ranked.filter((candidate) => candidate.origin === "crossover");
+    if (crossovers.length) {
+      lines.push(
+        `  ${crossovers.length} of these ${crossovers.length === 1 ? "is a combination" : "are combinations"} of the two best-scoring approaches, taking a named feature from each: ${crossovers
+          .map((candidate) => `"${candidate.title}" (${(candidate.inherited ?? []).join(" + ") || "features unstated"})`)
+          .join("; ")}. A combination has never been built or tested by anyone — every figure for it is a computational prediction, and it must be reported as one.`
+      );
+    }
+    if (best.tested?.missing.length) {
+      lines.push(
+        `  The leading candidate was not tested on: ${best.tested.missing.join("; ")}. Weigh its score against how much was actually measured, and say so if the evidence behind it is thin.`
+      );
     }
     lines.push(
       `  These are candidate mechanisms this tool generated, each measured by the real tools above. When the person described a goal rather than a design, judge the BEST candidate here on its measurements — that is the answer to what they asked. Do not mark the idea down for failing to name a mechanism the person asked this tool to invent. Do say plainly that a newly designed structure is a computational prediction that nobody has made or tested.`

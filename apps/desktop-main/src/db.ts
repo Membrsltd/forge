@@ -585,10 +585,36 @@ export type LabEngineeringCheck = {
   formula?: string;
 };
 
+/** The laboratory an idea is routed to. Decides which real tools can run. */
+export type LabDomain =
+  | "drug"
+  | "circuit"
+  | "physics"
+  | "biology"
+  | "software"
+  | "business"
+  | "math"
+  | "engineering"
+  | "chemistry"
+  | "general";
+
 export type LabResults = {
   disease?: string;
   /** The domain the AI assigned the idea to; drives which labs fire. */
-  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "business" | "math" | "engineering" | "chemistry" | "general";
+  domain?: LabDomain;
+  /**
+   * The domains the router picked to run alongside the primary one, in its
+   * order of preference and never including the primary.
+   *
+   * A real invention spans disciplines: a satellite thruster is decided by
+   * physics, but also by the mass budget an engineer computes and the cost a
+   * business model has to carry. The router has always chosen these, and
+   * always thrown the choice away once the extra labs had run, so a report
+   * could carry engineering numbers with nothing to say where they came from,
+   * and the exploration stage — which only ever saw the primary domain — could
+   * not propose a candidate in any of them.
+   */
+  secondaryDomains?: LabDomain[];
   /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
   ran: {
     bioactivity: boolean;
@@ -650,6 +676,62 @@ export type LabResults = {
     attempted: number;
     message: string;
     topCandidateId?: string;
+    /**
+     * Exploration of the secondary domains, kept apart from the primary list
+     * on purpose. Each domain scores its candidates on its own rubric — a
+     * safety factor for engineering, an LTV/CAC ratio for business — so an
+     * 80 in one is not an 80 in another. Merging them into one ranking would
+     * invite exactly that comparison.
+     */
+    /**
+     * The route to building the winning candidate: each step either cites a
+     * measurement from this run or is marked as resting on something that
+     * nothing measured.
+     */
+    buildRoute?: {
+      candidateId: string;
+      candidateTitle: string;
+      prediction: boolean;
+      steps: {
+        order: number;
+        action: string;
+        successCriterion: string;
+        grounding: { key: string; label: string; value: string }[];
+        assumptions: string[];
+      }[];
+      measured: { key: string; label: string; value: string }[];
+      unmeasured: string[];
+      error?: string;
+    };
+    secondary?: {
+      domain: string;
+      attempted: number;
+      topCandidateId?: string;
+      candidates: {
+        id: string;
+        round: number;
+        parentId?: string;
+        title: string;
+        rationale: string;
+        domain: string;
+        score: number;
+        outcomes: string[];
+        realNumbers: Record<string, unknown>;
+        failures?: string[];
+        origin?: "proposed" | "refined" | "crossover";
+        parentIds?: string[];
+        inherited?: string[];
+        novel?: boolean;
+        smiles?: string;
+        tested?: {
+          measured: string[];
+          missing: string[];
+          notApplicable: string[];
+          completeness: number;
+          depth: "thorough" | "partial" | "thin";
+        };
+      }[];
+    }[];
     candidates: {
       id: string;
       round: number;
@@ -661,9 +743,28 @@ export type LabResults = {
       outcomes: string[];
       realNumbers: Record<string, unknown>;
       failures?: string[];
+      /** How it came about: proposed, refined from one parent, or combined from two. */
+      origin?: "proposed" | "refined" | "crossover";
+      /** For a crossover, the two candidates it was combined from. */
+      parentIds?: string[];
+      /** For a crossover, what it took from each parent, in the same order. */
+      inherited?: string[];
       /** The structure was invented here, so its numbers are predictions. */
       novel?: boolean;
       smiles?: string;
+      /**
+       * How completely the candidate was tested: which checks that apply to a
+       * candidate of its kind produced a number, which did not, and which
+       * could not apply at all. Separate from `score`, which says how good the
+       * numbers were rather than how many there are.
+       */
+      tested?: {
+        measured: string[];
+        missing: string[];
+        notApplicable: string[];
+        completeness: number;
+        depth: "thorough" | "partial" | "thin";
+      };
     }[];
   };
 };

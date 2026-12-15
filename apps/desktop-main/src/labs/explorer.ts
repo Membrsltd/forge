@@ -8,6 +8,7 @@
 // — rather than relying on a single AI narrative.
 
 import type { ParsedIdeaInput, LabResults } from "../db.js";
+import { measureCoverage, type CandidateCoverage } from "./candidate-coverage.js";
 import { fetchChemblBioactivity, fetchClinicalTrials } from "./biomed.js";
 import { fetchOpenFda, fetchSecEdgar } from "./external-data.js";
 import {
@@ -35,6 +36,77 @@ import {
 
 type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
 
+/**
+ * Everything the explorer reaches for outside itself: the Python labs and the
+ * public databases. Collected here so a caller can hand over substitutes.
+ *
+ * The explorer is the one part of Forge that cannot be checked by reading it.
+ * Its behaviour is a loop over proposals, measurements, scores and a second
+ * round seeded from the first, and whether that loop does what it should
+ * depends on how those pieces fit together rather than on any one of them.
+ * Until this existed the only way to find out was to run a real analysis with
+ * an API key, RDKit, Vina and a network, which is why nothing tested it. With
+ * the tools injectable the whole engine runs offline in milliseconds against
+ * fakes, so the scoring, the ranking, the de-duplication, the round-two
+ * seeding and the novelty guard can all be pinned.
+ *
+ * Every member is the real function's own type, so a substitute that returns
+ * the wrong shape is a compile error rather than a test that passes while the
+ * product is broken.
+ */
+export type ExplorerLabs = {
+  listTargets: typeof listTargets;
+  probeLabs: typeof probeLabs;
+  runCheminfo: typeof runCheminfo;
+  runDock: typeof runDock;
+  runAlphaFoldDock: typeof runAlphaFoldDock;
+  runMaterialLookup: typeof runMaterialLookup;
+  runPhysicsCheck: typeof runPhysicsCheck;
+  runCircuit: typeof runCircuit;
+  runCircuitDynamic: typeof runCircuitDynamic;
+  runMarketSize: typeof runMarketSize;
+  runUnitEconomics: typeof runUnitEconomics;
+  runMathSolve: typeof runMathSolve;
+  runMathConjecture: typeof runMathConjecture;
+  runMathDiscover: typeof runMathDiscover;
+  runBeamBending: typeof runBeamBending;
+  runColumnBuckling: typeof runColumnBuckling;
+  runHeatConduction: typeof runHeatConduction;
+  runBoltz2: typeof runBoltz2;
+  runUniprotSequence: typeof runUniprotSequence;
+  fetchChemblBioactivity: typeof fetchChemblBioactivity;
+  fetchClinicalTrials: typeof fetchClinicalTrials;
+  fetchOpenFda: typeof fetchOpenFda;
+  fetchSecEdgar: typeof fetchSecEdgar;
+};
+
+/** The real tools. What a run uses unless a caller says otherwise. */
+export const realLabs: ExplorerLabs = {
+  listTargets,
+  probeLabs,
+  runCheminfo,
+  runDock,
+  runAlphaFoldDock,
+  runMaterialLookup,
+  runPhysicsCheck,
+  runCircuit,
+  runCircuitDynamic,
+  runMarketSize,
+  runUnitEconomics,
+  runMathSolve,
+  runMathConjecture,
+  runMathDiscover,
+  runBeamBending,
+  runColumnBuckling,
+  runHeatConduction,
+  runBoltz2,
+  runUniprotSequence,
+  fetchChemblBioactivity,
+  fetchClinicalTrials,
+  fetchOpenFda,
+  fetchSecEdgar,
+};
+
 export type ExplorerCandidate = {
   id: string;
   round: number;
@@ -55,6 +127,25 @@ export type ExplorerCandidate = {
   novel?: boolean;
   /** The structure itself, so a reader can check or synthesise what was proposed. */
   smiles?: string;
+  /**
+   * How completely this candidate was tested, which is a different question
+   * from how well it scored. Two candidates on the same score are not making
+   * the same claim if one rests on a single measurement and the other on five.
+   */
+  tested: CandidateCoverage;
+  /**
+   * How this candidate came about: proposed fresh in a round, refined from one
+   * earlier candidate, or combined from two.
+   */
+  origin: "proposed" | "refined" | "crossover";
+  /**
+   * For a crossover, the two candidates it was combined from. `parentId` holds
+   * the single parent of a refinement; a crossover has no single parent, so it
+   * records both here and leaves that field empty.
+   */
+  parentIds?: string[];
+  /** For a crossover, what it took from each parent, in the same order. */
+  inherited?: string[];
 };
 
 export type ExplorerReport = {
@@ -63,6 +154,16 @@ export type ExplorerReport = {
   attempted: number;
   candidates: ExplorerCandidate[];
   topCandidate?: ExplorerCandidate;
+  /**
+   * One entry per secondary domain that produced candidates, each ranked only
+   * against the others in its own domain. Absent when none ran.
+   */
+  secondary?: {
+    domain: NonNullable<LabResults["domain"]>;
+    attempted: number;
+    topCandidateId?: string;
+    candidates: ExplorerCandidate[];
+  }[];
 };
 
 const parseJsonLoose = <T>(reply: string): T => {
@@ -217,10 +318,34 @@ export const isInvented = (proposal: { novel?: unknown } | null | undefined): bo
 
 const runLabsForCandidate = async (
   candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
-  options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean } }
+  options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
 ): Promise<{ real: Record<string, unknown>; failures: string[] }> => {
   const real: Record<string, unknown> = {};
   const failures: string[] = [];
+  // Unpacked under the names the body already uses, so which tool each branch
+  // reaches for is still readable as a call and the injection adds no noise to
+  // the measurements themselves. These deliberately shadow the imports above.
+  const {
+    runCheminfo,
+    runDock,
+    runAlphaFoldDock,
+    runMaterialLookup,
+    runPhysicsCheck,
+    runCircuit,
+    runCircuitDynamic,
+    runMarketSize,
+    runUnitEconomics,
+    runMathSolve,
+    runMathConjecture,
+    runMathDiscover,
+    runBeamBending,
+    runColumnBuckling,
+    runHeatConduction,
+    fetchChemblBioactivity,
+    fetchClinicalTrials,
+    fetchOpenFda,
+    fetchSecEdgar,
+  } = options.labs;
 
   /**
    * Biology is run down the drug path on purpose.
@@ -643,6 +768,18 @@ const scoreForDomain = (domain: LabResults["domain"], real: Record<string, unkno
   }
 };
 
+/**
+ * Rank by score, and break a tie on how completely each was tested.
+ *
+ * Ties are common and were previously settled by whichever order the model
+ * happened to return: a round of twelve chemistry proposals once came back
+ * twelve-way tied. Where two candidates scored the same, the one that stood up
+ * to more checks is the better answer to give a reader, and it is the one the
+ * next round should refine.
+ */
+const byScoreThenCoverage = (a: ExplorerCandidate, b: ExplorerCandidate): number =>
+  b.score - a.score || b.tested.completeness - a.tested.completeness || b.tested.measured.length - a.tested.measured.length;
+
 const dedupeByTitle = (candidates: ExplorerCandidate[]): ExplorerCandidate[] => {
   const seen = new Set<string>();
   return candidates.filter((candidate) => {
@@ -669,6 +806,27 @@ export type ExplorerInputs = {
   /** How many top candidates get the expensive Boltz-2 re-score. */
   verifyTopN?: number;
   logger?: (message: string) => void;
+  /**
+   * The tools to measure candidates with. Defaults to the real ones; a test
+   * passes fakes so the engine can be driven with no Python and no network.
+   */
+  labs?: ExplorerLabs;
+  /**
+   * The other disciplines the router judged the idea to span, at most two and
+   * never including the primary. Each is explored with the same engine and
+   * reported on its own, because a real invention is rarely decided by one
+   * field alone: a thruster that works physically still has to be built and
+   * paid for.
+   */
+  secondaryDomains?: NonNullable<LabResults["domain"]>[];
+  /** Rounds to spend on each secondary domain. One by default, three at most. */
+  secondaryRounds?: number;
+  /**
+   * How many combined candidates to ask for once the rounds are done, built
+   * from the two highest-ranked. None by default: it costs a further model
+   * call and a further set of lab runs, so the caller decides. Four at most.
+   */
+  crossoverCount?: number;
 };
 
 export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<ExplorerReport> => {
@@ -681,8 +839,9 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   const log = inputs.logger ?? (() => {});
 
   if (!inputs.client) return { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] };
-  const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
-  const targets = listTargets();
+  const labs = inputs.labs ?? realLabs;
+  const probe = await labs.probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
+  const targets = labs.listTargets();
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
   const domainSchemas: Record<string, string> = {
@@ -707,48 +866,180 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     return { message: `Autonomous exploration does not yet have a domain schema for '${inputs.domain}'.`, rounds: 0, attempted: 0, candidates: [] };
   }
 
-  const allCandidates: ExplorerCandidate[] = [];
-  let seeds: ExplorerCandidate[] = [];
+  /**
+   * One domain's exploration, start to finish: ask, measure, score, keep the
+   * best, ask again for refinements of those.
+   *
+   * Extracted so a secondary domain gets the identical engine rather than a
+   * second copy of it. The fan-out in labs/agent.ts took the other road and
+   * re-implemented three of its domain blocks; those copies have already
+   * drifted, down to the primary path recording a lab failure and the
+   * secondary path swallowing it.
+   */
+  const exploreDomain = async (args: {
+    domain: LabResults["domain"];
+    schema: string;
+    rounds: number;
+    idPrefix: string;
+    /** Appended to each log line, so a secondary pass is distinguishable. */
+    logSuffix: string;
+  }): Promise<{ candidates: ExplorerCandidate[]; attempted: number; roundsRun: number }> => {
+    const allCandidates: ExplorerCandidate[] = [];
+    let seeds: ExplorerCandidate[] = [];
 
-  for (let round = 0; round < rounds; round += 1) {
-    log(`Round ${round + 1}: asking AI for ${candidatesPerRound} diverse candidates.`);
-    const basePrompt = round === 0
-      ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${inputs.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
+    for (let round = 0; round < args.rounds; round += 1) {
+      log(`Round ${round + 1}${args.logSuffix}: asking AI for ${candidatesPerRound} diverse candidates.`);
+      const basePrompt = round === 0
+        ? `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 500)}\n\nPropose ${candidatesPerRound} genuinely different candidate approaches for this ${args.domain} idea. Make them diverse in mechanism, scale, geography, or technology — not minor variations. For each, return the schema below filled in with CONCRETE values (real receptors from the allowlist, real numbers, real formulas), not placeholders.
 
 This is an invention tool, so the person may have described only an outcome — "a product to help my hair grow thicker", "find a cure for asthma" — and left the mechanism to you. That mechanism is what you are being asked to invent. Name a specific pathway, target and molecule for each candidate; never answer that the idea is too vague, and never propose "do more research" as a candidate.
 
 You may propose molecules that do not exist yet, and you should when an existing one cannot do the job. A structure you invent is tested exactly as a known one is: the SMILES goes through RDKit for drug-likeness and through docking for binding affinity, so a novel candidate earns its score from the same measurements. Two rules make that possible. Give chemically valid SMILES that a cheminformatics toolkit will parse, because an unparseable string scores nothing. And set "novel" to true for any structure that is not an established compound, so the report can mark it as a computational prediction rather than a known substance. Mixing known compounds with invented ones in the same round is good: it shows whether inventing something new actually beats what already exists.`
-      : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
-    const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
+        : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: scored ${seed.score}/100, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).`;
+      const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${args.schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
+
+      let proposals: any[] = [];
+      try {
+        const reply = await inputs.client!.chat(
+          [
+            { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
+            { role: "user", content: prompt },
+          ],
+          { signal: inputs.signal, maxTokens: 9000 }
+        );
+        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
+      } catch (error) {
+        log(`Round ${round + 1}${args.logSuffix} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
+        break;
+      }
+      if (proposals.length === 0) {
+        log(`Round ${round + 1}${args.logSuffix} produced no proposals.`);
+        break;
+      }
+
+      const roundCandidates: ExplorerCandidate[] = [];
+      for (let i = 0; i < proposals.length; i += 1) {
+        const proposal = proposals[i];
+        const outcomes: string[] = [];
+        let real: Record<string, unknown> = {};
+        let failures: string[] = [];
+        try {
+          const run = await runLabsForCandidate({ data: proposal, domain: args.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
+          real = run.real;
+          failures = run.failures;
+        } catch (error) {
+          failures = [`error: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`];
+        }
+        const score = scoreForDomain(args.domain, real, outcomes);
+        // Counted after the labs have run and before the candidate is built,
+        // so the record carries both halves of the answer: how good the
+        // numbers were, and how many of them there are.
+        const tested = measureCoverage({ domain: args.domain, realNumbers: real, novel: isInvented(proposal) });
+        const parentId = seeds.find((seed) => proposal.parent_title === seed.title)?.id;
+        const candidate: ExplorerCandidate = {
+          id: `${args.idPrefix}${idOf(round, i)}`,
+          round: round + 1,
+          parentId,
+          origin: round === 0 ? "proposed" : "refined",
+          title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
+          rationale: trimToWord(String(proposal.rationale ?? ""), 240),
+          novel: isInvented(proposal),
+          smiles: String(proposal.smiles ?? "").trim() || undefined,
+          domain: args.domain,
+          score,
+          outcomes,
+          realNumbers: real,
+          failures: failures.length ? failures : undefined,
+          tested,
+        };
+        roundCandidates.push(candidate);
+        allCandidates.push(candidate);
+        log(`Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
+        if (inputs.signal?.aborted) break;
+      }
+
+      const sorted = dedupeByTitle([...roundCandidates]).sort(byScoreThenCoverage);
+      seeds = sorted.slice(0, keepTopPerRound);
+      if (inputs.signal?.aborted) break;
+      if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
+    }
+
+    return {
+      candidates: dedupeByTitle([...allCandidates]).sort(byScoreThenCoverage),
+      attempted: allCandidates.length,
+      roundsRun: seeds.length ? seeds[0].round : 0,
+    };
+  };
+
+  const primary = await exploreDomain({ domain: inputs.domain, schema, rounds, idPrefix: "", logSuffix: "" });
+
+  /**
+   * Combine the two leading candidates into something neither of them is.
+   *
+   * Refinement changes one thing about one candidate, so a round of it
+   * explores a neighbourhood. It cannot reach an approach whose good
+   * properties are split across two different candidates — the compound with
+   * the better binding and the one with the better drug-likeness, the layout
+   * with the margin and the one with the reach. Those stay apart however many
+   * rounds run, because every round starts again from a single parent.
+   *
+   * So the parents are given to the model together, with what each was
+   * measured at, and it is asked for an approach that takes a named feature
+   * from each. The result is then measured by the same tools as everything
+   * else: a crossover earns its score, it is not credited with its parents'.
+   *
+   * Every crossover is marked novel whatever the model says about it. Two
+   * established compounds do not combine into a third established compound,
+   * and two shipped business models do not combine into a shipped one. The
+   * thing has not been made, so the report presents it as a computational
+   * prediction and no record is looked up under any name it was given.
+   */
+  const crossoverCount = Math.max(0, Math.min(Math.trunc(inputs.crossoverCount ?? 0), 4));
+  const crossed: ExplorerCandidate[] = [];
+  if (crossoverCount > 0 && primary.candidates.length >= 2 && !inputs.signal?.aborted) {
+    const [first, second] = primary.candidates;
+    log(`Crossover: combining "${first.title.slice(0, 40)}" and "${second.title.slice(0, 40)}".`);
+    const describeParent = (parent: ExplorerCandidate, label: string) =>
+      [
+        `${label}: "${parent.title}" scored ${parent.score}/100.`,
+        `  Why it was proposed: ${parent.rationale || "not stated"}.`,
+        `  What was measured: ${parent.outcomes.join("; ") || "nothing"}.`,
+        parent.smiles ? `  Structure: ${parent.smiles}` : "",
+        parent.tested.missing.length ? `  Not tested on: ${parent.tested.missing.join("; ")}.` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
 
     let proposals: any[] = [];
     try {
       const reply = await inputs.client.chat(
         [
-          { role: "system", content: "You propose diverse, concrete candidate approaches as JSON. Never use placeholders; always fill in real values." },
+          { role: "system", content: "You combine two tested approaches into a new one as JSON. Never use placeholders; always fill in real values." },
           { role: "user", content: prompt },
         ],
         { signal: inputs.signal, maxTokens: 9000 }
       );
       const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
-      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
+      proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
     } catch (error) {
-      log(`Round ${round + 1} proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
-      break;
-    }
-    if (proposals.length === 0) {
-      log(`Round ${round + 1} produced no proposals.`);
-      break;
+      log(`Crossover proposal failed: ${error instanceof Error ? error.message.slice(0, 100) : "unknown"}`);
     }
 
-    const roundCandidates: ExplorerCandidate[] = [];
     for (let i = 0; i < proposals.length; i += 1) {
+      if (inputs.signal?.aborted) break;
       const proposal = proposals[i];
       const outcomes: string[] = [];
       let real: Record<string, unknown> = {};
       let failures: string[] = [];
       try {
-        const run = await runLabsForCandidate({ data: proposal, domain: inputs.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice } });
+        // Measured as a novel structure, so no database lookup can hand it a
+        // parent's bioactivities or adverse-event reports.
+        const run = await runLabsForCandidate(
+          { data: proposal, domain: inputs.domain, targets, novel: true },
+          { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs }
+        );
         real = run.real;
         failures = run.failures;
       } catch (error) {
@@ -756,32 +1047,38 @@ You may propose molecules that do not exist yet, and you should when an existing
       }
       const score = scoreForDomain(inputs.domain, real, outcomes);
       const candidate: ExplorerCandidate = {
-        id: idOf(round, i),
-        round: round + 1,
-        parentId: seeds.find((seed) => proposal.parent_title === seed.title)?.id,
-        title: trimToWord(String(proposal.title ?? `Candidate ${i + 1}`), 120),
+        id: `x${i + 1}`,
+        // Not a round of its own: it happens once, after the rounds, so it
+        // carries the last round's number and says what it is through `origin`.
+        round: primary.roundsRun,
+        origin: "crossover",
+        parentIds: [first.id, second.id],
+        inherited: [
+          trimToWord(String(proposal.from_a ?? "unstated"), 120),
+          trimToWord(String(proposal.from_b ?? "unstated"), 120),
+        ],
+        title: trimToWord(String(proposal.title ?? `Combination ${i + 1}`), 120),
         rationale: trimToWord(String(proposal.rationale ?? ""), 240),
-        novel: isInvented(proposal),
+        novel: true,
         smiles: String(proposal.smiles ?? "").trim() || undefined,
         domain: inputs.domain,
         score,
         outcomes,
         realNumbers: real,
         failures: failures.length ? failures : undefined,
+        tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
       };
-      roundCandidates.push(candidate);
-      allCandidates.push(candidate);
-      log(`Round ${round + 1} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
-      if (inputs.signal?.aborted) break;
+      crossed.push(candidate);
+      log(`Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${score}/100 ${outcomes[0] ? `(${outcomes[0]})` : ""}`);
     }
-
-    const sorted = dedupeByTitle([...roundCandidates]).sort((a, b) => b.score - a.score);
-    seeds = sorted.slice(0, keepTopPerRound);
-    if (inputs.signal?.aborted) break;
-    if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
   }
 
-  const sortedAll = dedupeByTitle([...allCandidates]).sort((a, b) => b.score - a.score);
+  // Merged into the primary ranking, unlike the secondary domains: a crossover
+  // is in the same domain as its parents and scored by the same rubric, so the
+  // comparison this makes is one the numbers support.
+  const sortedAll = crossed.length
+    ? dedupeByTitle([...primary.candidates, ...crossed]).sort(byScoreThenCoverage)
+    : primary.candidates;
   const top = sortedAll[0];
 
   // Deep-learning verification of the winners only.
@@ -791,12 +1088,62 @@ You may propose molecules that do not exist yet, and you should when an existing
   // screening actually works: a cheap scoring function ranks the library, then
   // an expensive, more accurate method re-scores the shortlist. Two independent
   // oracles agreeing is far stronger evidence than either alone.
-  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe }, log);
+  const verified = await verifyTopWithBoltz2(sortedAll, { ...inputs, probe, labs }, log);
+
+  /**
+   * The secondary domains the router picked, explored with the same engine.
+   *
+   * Kept to a single round each and reported separately from the primary. The
+   * separation is not tidiness: a safety factor and an LTV/CAC ratio are
+   * scored by different rubrics with different bases, so putting a 78 from
+   * engineering next to a 78 from business in one ranked list would state a
+   * comparison that the numbers do not support.
+   */
+  const secondary: NonNullable<ExplorerReport["secondary"]> = [];
+  const secondaryRounds = Math.max(1, Math.min(inputs.secondaryRounds ?? 1, 3));
+  const requested = (inputs.secondaryDomains ?? []).filter(
+    (domain, index, all) => domain && domain !== inputs.domain && all.indexOf(domain) === index
+  );
+  for (const domain of requested.slice(0, 2)) {
+    if (inputs.signal?.aborted) break;
+    const secondarySchema = domain ? domainSchemas[domain] ?? null : null;
+    if (!secondarySchema) {
+      log(`Secondary domain '${domain}' has no exploration schema; skipping it.`);
+      continue;
+    }
+    const outcome = await exploreDomain({
+      domain,
+      schema: secondarySchema,
+      rounds: secondaryRounds,
+      idPrefix: `${domain}-`,
+      logSuffix: ` (${domain})`,
+    });
+    if (outcome.candidates.length === 0) continue;
+    secondary.push({
+      domain,
+      attempted: outcome.attempted,
+      topCandidateId: outcome.candidates[0]?.id,
+      candidates: outcome.candidates,
+    });
+  }
+
+  const secondaryNote = secondary.length
+    ? ` It also explored ${secondary
+        .map((entry) => `${entry.domain}, where the best of ${entry.attempted} scored ${entry.candidates[0]!.score}/100`)
+        .join("; ")}. Those scores come from each domain's own rubric and are not comparable with the figure above.`
+    : "";
 
   const message = top
-    ? `Autonomous exploration tried ${allCandidates.length} approaches across ${seeds.length ? seeds[0].round : 0} round${seeds.length ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}`
-    : `Autonomous exploration did not produce any candidates.`;
-  return { message, rounds: seeds.length ? seeds[0].round : 0, attempted: allCandidates.length, candidates: sortedAll, topCandidate: top };
+    ? `Autonomous exploration tried ${primary.attempted + crossed.length} approaches across ${primary.roundsRun} round${primary.roundsRun ? "" : "s"}. Best: "${top.title}" at ${top.score}/100 with real tools.${verified ? ` ${verified}` : ""}${secondaryNote}`
+    : `Autonomous exploration did not produce any candidates.${secondaryNote}`;
+  return {
+    message,
+    rounds: primary.roundsRun,
+    attempted: primary.attempted + crossed.length,
+    candidates: sortedAll,
+    topCandidate: top,
+    ...(secondary.length ? { secondary } : {}),
+  };
 };
 
 /**
@@ -807,9 +1154,10 @@ You may propose molecules that do not exist yet, and you should when an existing
  */
 const verifyTopWithBoltz2 = async (
   sorted: ExplorerCandidate[],
-  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean } },
+  inputs: ExplorerInputs & { probe: { canBoltz2?: boolean }; labs: ExplorerLabs },
   log: (message: string) => void
 ): Promise<string | null> => {
+  const { runUniprotSequence, runBoltz2 } = inputs.labs;
   if (inputs.domain !== "drug" || !inputs.probe.canBoltz2) return null;
   // The alignment step sends the protein sequence to a public server, so it
   // only happens with explicit consent. Without it the Vina numbers stand on
