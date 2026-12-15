@@ -1247,6 +1247,7 @@ declare global {
   interface ForgeVariationReport {
     candidateId: string;
     candidateTitle: string;
+    domain?: string;
     baseline: Record<string, number | string>;
     outcomes: ForgeVariationOutcome[];
     notModelled: ForgeVariationNotModelled[];
@@ -1288,6 +1289,7 @@ declare global {
   interface ForgeRedesignReport {
     candidateId: string;
     candidateTitle: string;
+    domain?: string;
     /** False when nothing broke, so there was nothing to redesign for. */
     attempted: boolean;
     attempts: ForgeRedesignAttempt[];
