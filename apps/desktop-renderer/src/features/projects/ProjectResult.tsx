@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { CandidateTree, BuildRouteView } from "./CandidateTree.js";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import type { Project } from "../../App";
@@ -247,6 +248,9 @@ export const ProjectResult = ({
       }
     | undefined;
   const labs = (payload as any).labResults as any;
+  // The payload as a whole is still untyped, but the explorer's part of it is
+  // declared in global.d.ts, so these fields are checked at build time.
+  const explorer = labs?.explorer as ForgeExplorerReport | undefined;
   const compounds = (payload as any).compoundChecks as
     | {
         name: string;
@@ -969,53 +973,28 @@ export const ProjectResult = ({
                   */}
                 <details className="tests__model">
                   <summary>
-                    {/* Eight are listed. Say so when more were tried, rather than calling eight "all". */}
+                    {/* Never call a subset "all": more were tried than are listed here. */}
                     {labs.explorer.candidates.length > 8
-                      ? `See the top 8 of the ${labs.explorer.candidates.length} approaches it tried and how each was tested`
-                      : `See all ${labs.explorer.candidates.length} approaches it tried and how each was tested`}
+                      ? `See the top 8 of the ${labs.explorer.candidates.length} approaches, how each came about, and how completely each was tested`
+                      : `See all ${labs.explorer.candidates.length} approaches, how each came about, and how completely each was tested`}
                   </summary>
-                <ul className="overlap-list">
-                  {(() => {
-                    const best = labs.explorer.candidates[0];
-                    const outright =
-                      labs.explorer.candidates.filter((c: any) => c.score === best.score).length === 1;
-                    return labs.explorer.candidates.slice(0, 8).map((candidate: any) => {
-                      // Only mark a leader when it actually leads.
-                      const isTop = outright && candidate.id === labs.explorer.topCandidateId;
-                      return (
-                    <li key={candidate.id} style={{ borderLeft: isTop ? "3px solid var(--color-accent)" : undefined, paddingLeft: isTop ? 12 : undefined }}>
-                      <span className={candidate.score >= 70 ? "badge badge--go" : candidate.score >= 40 ? "badge" : "badge badge--nogo"}>{candidate.score}/100</span>
-                      <strong>{candidate.title}</strong>
-                      {isTop && <> <span className="badge badge--go">top</span></>}
-                      {/*
-                        * An invented structure is measured for real — RDKit
-                        * parsed it, docking scored it — but nobody has ever
-                        * made the substance. Saying so is the difference
-                        * between a prediction and a claim.
-                        */}
-                      {candidate.novel && <> <span className="badge">newly designed — predicted, never made</span></>}
-                      <p style={{ margin: "2px 0 0" }}>Round {candidate.round} · {candidate.rationale}</p>
-                      {candidate.smiles && (
-                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontFamily: "var(--font-mono, monospace)", fontSize: "0.82em", wordBreak: "break-all" }}>
-                          {candidate.smiles}
-                        </p>
-                      )}
-                      {candidate.outcomes && candidate.outcomes.length > 0 && (
-                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-                          Real-tool outcomes: {candidate.outcomes.join("; ")}
-                        </p>
-                      )}
-                      {candidate.failures && candidate.failures.length > 0 && (
-                        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
-                          Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
-                        </p>
-                      )}
-                    </li>
-                      );
-                    });
-                  })()}
-                </ul>
+                  {/*
+                    * A tree, not a flat list. Ranked alone, a refinement looked
+                    * exactly like a fresh proposal and a crossover of two
+                    * approaches looked like a third unrelated one, so the
+                    * thing the engine is for -- this came from those two, and
+                    * here is what it took from each -- was recorded and never
+                    * shown.
+                    */}
+                  <CandidateTree explorer={labs.explorer as ForgeExplorerReport} />
                 </details>
+              </div>
+            )}
+
+            {explorer?.buildRoute && (
+              <div style={{ marginTop: 14 }}>
+                <h3 className="review__sub">Build route for the winning candidate</h3>
+                <BuildRouteView route={explorer.buildRoute} />
               </div>
             )}
 

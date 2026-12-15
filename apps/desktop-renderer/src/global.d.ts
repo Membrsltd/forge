@@ -1130,3 +1130,89 @@ declare global {
     };
   }
 }
+
+declare global {
+
+  /**
+   * The shapes the autonomous explorer sends across IPC.
+   *
+   * These mirror `LabResults["explorer"]` in apps/desktop-main/src/db.ts. The
+   * renderer reads the analysis payload as `any`, so until now every field of a
+   * candidate was untyped here and a renamed field would have failed silently at
+   * runtime rather than at build time. Declaring the parts this view depends on
+   * means the compiler checks them.
+   */
+  interface ForgeMeasurement {
+    key: string;
+    label: string;
+    value: string;
+  }
+
+  interface ForgeCandidateCoverage {
+    measured: { label: string; detail?: string }[];
+    missing: string[];
+    notApplicable: string[];
+    completeness: number;
+    depth: "thorough" | "partial" | "thin";
+  }
+
+  interface ForgeExplorerCandidate {
+    id: string;
+    round: number;
+    /** The single parent of a refinement. */
+    parentId?: string;
+    /** How it came about. Absent on records saved before this was tracked. */
+    origin?: "proposed" | "refined" | "crossover";
+    /** Both parents of a crossover. A crossover has no single parent. */
+    parentIds?: string[];
+    /** What a crossover took from each parent, in the same order. */
+    inherited?: string[];
+    title: string;
+    rationale: string;
+    domain: string;
+    score: number;
+    outcomes: string[];
+    realNumbers?: Record<string, unknown>;
+    failures?: string[];
+    novel?: boolean;
+    smiles?: string;
+    tested?: ForgeCandidateCoverage;
+  }
+
+  interface ForgeBuildRouteStep {
+    order: number;
+    action: string;
+    successCriterion: string;
+    /** Measurements from the run that this step rests on. Verified, not claimed. */
+    grounding: ForgeMeasurement[];
+    /** What the step takes on trust because nothing in the run measured it. */
+    assumptions: string[];
+  }
+
+  interface ForgeBuildRoute {
+    candidateId: string;
+    candidateTitle: string;
+    /** Nobody has made this, so every figure in the route is predicted. */
+    prediction: boolean;
+    steps: ForgeBuildRouteStep[];
+    measured: ForgeMeasurement[];
+    unmeasured: string[];
+    error?: string;
+  }
+
+  interface ForgeExplorerReport {
+    rounds: number;
+    attempted: number;
+    message: string;
+    topCandidateId?: string;
+    candidates: ForgeExplorerCandidate[];
+    buildRoute?: ForgeBuildRoute;
+    secondary?: {
+      domain: string;
+      attempted: number;
+      topCandidateId?: string;
+      candidates: ForgeExplorerCandidate[];
+    }[];
+  }
+
+}
