@@ -23,6 +23,27 @@
 
 import type { LabResults, ParsedIdeaInput } from "../db.js";
 import type { CandidateCoverage } from "./candidate-coverage.js";
+import {
+  describeConstraints,
+  evaluateRouteConstraints,
+  parseConstraints,
+  parseDurationDays,
+  parseMoneyUsd,
+  type ConstraintViolation,
+  type CostEstimate,
+  type RouteVerdict,
+  type StepConstraintInput,
+  type TimeEstimate,
+  type TypedConstraints,
+} from "./constraints.js";
+
+export type {
+  ConstraintViolation,
+  CostEstimate,
+  RouteVerdict,
+  TimeEstimate,
+  TypedConstraints,
+} from "./constraints.js";
 
 type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
 
@@ -46,6 +67,12 @@ export type BuildStep = {
   grounding: Measurement[];
   /** What the step takes on trust because nothing in this run measured it. */
   assumptions: string[];
+  /** Estimated cost in USD (null when unestimated or stripped). */
+  costEstimate: CostEstimate;
+  /** Estimated duration in days (null when unestimated or stripped). */
+  timeEstimate: TimeEstimate;
+  /** Constraint violations detected in code for this step. */
+  violations: ConstraintViolation[];
 };
 
 export type BuildRoute = {
@@ -62,9 +89,23 @@ export type BuildRoute = {
   /**
    * What the route as a whole rests on that nothing measured: the checks the
    * candidate was never tested on, plus any assumption a step declared, plus
-   * any citation the model made up and had removed.
+   * any citation or constraint claim the model made up and had removed.
    */
   unmeasured: string[];
+  /** Typed constraints parsed from `parsedIdea.constraints` (unstated stays unstated). */
+  constraints: TypedConstraints;
+  /** Code-computed walkability verdict against `constraints`. */
+  verdict: RouteVerdict;
+  /** Blocking constraint summary when `verdict === "blocked"`. */
+  blockingConstraint?: string;
+  /** All deduplicated constraint violations across steps and route totals. */
+  constraintViolations: ConstraintViolation[];
+  /** Cheapest 1-based step orders that respect the stated constraints. */
+  cheapestStepOrder: number[];
+  /** Sum of numeric step cost estimates in USD, or null when none were given. */
+  totalEstimatedCostUsd: number | null;
+  /** Sum of numeric step time estimates in days, or null when none were given. */
+  totalEstimatedTimeDays: number | null;
   /** Absent when no route could be produced, with the reason. */
   error?: string;
 };
@@ -186,23 +227,159 @@ export const availableMeasurements = (realNumbers: Record<string, unknown>): Mea
   return out.sort((a, b) => a.key.localeCompare(b.key));
 };
 
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+const SELF_ASSESSMENT_KEYS = [
+  "affordable",
+  "withinBudget",
+  "withinTime",
+  "withinConstraints",
+  "respectsConstraints",
+  "constraintsSatisfied",
+  "feasible",
+  "walkable",
+  "compliant",
+] as const;
+
+export type RawBuildStep = {
+  action?: unknown;
+  success?: unknown;
+  grounding?: unknown;
+  assumptions?: unknown;
+  costUsd?: unknown;
+  cost?: unknown;
+  costNote?: unknown;
+  timeDays?: unknown;
+  time?: unknown;
+  timeNote?: unknown;
+  requiredEquipment?: unknown;
+  equipment?: unknown;
+  requiredSkills?: unknown;
+  skills?: unknown;
+  regulatory?: unknown;
+  jurisdiction?: unknown;
+  violations?: unknown;
+  [key: string]: unknown;
+};
+
+const toStringList = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : [])
+    .map((item) => String(item ?? "").trim().slice(0, 120))
+    .filter(Boolean);
+
+const parseStepCost = (raw: RawBuildStep, assumptions: string[]): CostEstimate => {
+  const note = typeof raw.costNote === "string" && raw.costNote.trim() ? raw.costNote.trim().slice(0, 120) : undefined;
+  const candidate = raw.costUsd !== undefined && raw.costUsd !== null && raw.costUsd !== "" ? raw.costUsd : raw.cost;
+  if (candidate === undefined || candidate === null || candidate === "") {
+    return note ? { usd: null, note } : { usd: null };
+  }
+
+  if (typeof candidate === "number") {
+    if (Number.isFinite(candidate) && candidate >= 0) {
+      const usd = round2(candidate);
+      return note ? { usd, note } : { usd };
+    }
+    assumptions.push(
+      `cost was claimed as "${String(candidate)}" without a valid non-negative number — stripped; affordability is checked in code`
+    );
+    return note ? { usd: null, note } : { usd: null };
+  }
+
+  const text = String(candidate).trim();
+  if (!text) return note ? { usd: null, note } : { usd: null };
+
+  // Plain numeric string in `costUsd` is USD directly.
+  if (raw.costUsd !== undefined && raw.costUsd !== null && raw.costUsd !== "" && /^\s*\d+(?:\.\d+)?\s*$/.test(text)) {
+    const num = Number(text);
+    if (Number.isFinite(num) && num >= 0) {
+      const usd = round2(num);
+      return note ? { usd, note } : { usd };
+    }
+  }
+
+  const parsed = parseMoneyUsd(text);
+  if (parsed) {
+    const resolvedNote = note ?? (parsed.currency !== "USD" ? text.slice(0, 120) : undefined);
+    return resolvedNote ? { usd: parsed.usd, note: resolvedNote } : { usd: parsed.usd };
+  }
+
+  assumptions.push(
+    `cost was claimed as "${text.slice(0, 80)}" without a numeric estimate — stripped; affordability is checked in code`
+  );
+  return note ? { usd: null, note } : { usd: null };
+};
+
+const parseStepTime = (raw: RawBuildStep, assumptions: string[]): TimeEstimate => {
+  const note = typeof raw.timeNote === "string" && raw.timeNote.trim() ? raw.timeNote.trim().slice(0, 120) : undefined;
+  const candidate = raw.timeDays !== undefined && raw.timeDays !== null && raw.timeDays !== "" ? raw.timeDays : raw.time;
+  if (candidate === undefined || candidate === null || candidate === "") {
+    return note ? { days: null, note } : { days: null };
+  }
+
+  if (typeof candidate === "number") {
+    if (Number.isFinite(candidate) && candidate >= 0) {
+      const days = round2(candidate);
+      return note ? { days, note } : { days };
+    }
+    assumptions.push(
+      `time was claimed as "${String(candidate)}" without a valid non-negative number — stripped; timeline fit is checked in code`
+    );
+    return note ? { days: null, note } : { days: null };
+  }
+
+  const text = String(candidate).trim();
+  if (!text) return note ? { days: null, note } : { days: null };
+
+  if (raw.timeDays !== undefined && raw.timeDays !== null && raw.timeDays !== "" && /^\s*\d+(?:\.\d+)?\s*$/.test(text)) {
+    const num = Number(text);
+    if (Number.isFinite(num) && num >= 0) {
+      const days = round2(num);
+      return note ? { days, note } : { days };
+    }
+  }
+
+  const parsed = parseDurationDays(text);
+  if (parsed) {
+    const resolvedNote = note ?? text.slice(0, 120);
+    return { days: parsed.days, note: resolvedNote };
+  }
+
+  assumptions.push(
+    `time was claimed as "${text.slice(0, 80)}" without a numeric estimate — stripped; timeline fit is checked in code`
+  );
+  return note ? { days: null, note } : { days: null };
+};
+
+const resolveTypedConstraints = (input?: TypedConstraints | readonly string[]): TypedConstraints => {
+  if (!input) return parseConstraints([]);
+  if (Array.isArray(input)) return parseConstraints(input);
+  return input as TypedConstraints;
+};
+
 /**
- * Check a model's proposed route against what was really measured.
+ * Check a model's proposed route against what was really measured and against
+ * the inventor's typed constraints.
  *
  * Every citation is resolved against the measurement list. One that resolves
  * stays on the step as grounding. One that does not is removed and recorded as
- * an assumption, named so a reader can see what was claimed: a step that cites
- * a figure nobody produced is not grounded, and leaving the citation in place
- * would make the route look better evidenced than it is.
+ * an assumption, named so a reader can see what was claimed.
+ *
+ * Cost, time, and constraint fit follow the same rule: the model may propose
+ * numeric cost/time estimates and resource requirements, may not claim
+ * affordability or compliance directly, and every step is checked in code
+ * against the typed constraints.
  */
 export const groundRoute = (args: {
   candidate: { id: string; title: string; novel?: boolean; tested?: CandidateCoverage };
   measurements: Measurement[];
-  steps: { action?: unknown; success?: unknown; grounding?: unknown; assumptions?: unknown }[];
+  constraints?: TypedConstraints | readonly string[];
+  steps: RawBuildStep[];
 }): BuildRoute => {
   const byKey = new Map(args.measurements.map((measurement) => [measurement.key, measurement]));
+  const constraints = resolveTypedConstraints(args.constraints);
   const unmeasured: string[] = [];
-  const steps: BuildStep[] = [];
+  const stepInputs: StepConstraintInput[] = [];
+  const baseSteps: Omit<BuildStep, "violations">[] = [];
 
   args.steps.slice(0, 12).forEach((raw) => {
     const action = String(raw.action ?? "").trim().slice(0, 400);
@@ -224,14 +401,40 @@ export const groundRoute = (args: {
       }
     }
 
-    steps.push({
+    for (const key of SELF_ASSESSMENT_KEYS) {
+      if (raw[key] !== undefined && raw[key] !== null && raw[key] !== "") {
+        assumptions.push(`"${key}" was claimed by the model, but constraint fit is checked in code rather than trusted`);
+      }
+    }
+
+    const costEstimate = parseStepCost(raw, assumptions);
+    const timeEstimate = parseStepTime(raw, assumptions);
+    const order = baseSteps.length + 1;
+
+    const requiredEquipment = toStringList(raw.requiredEquipment ?? raw.equipment);
+    const requiredSkills = toStringList(raw.requiredSkills ?? raw.skills);
+    const regulatory = toStringList(raw.regulatory ?? raw.jurisdiction);
+
+    stepInputs.push({
+      order,
+      action,
+      costEstimate,
+      timeEstimate,
+      requiredEquipment,
+      requiredSkills,
+      regulatory,
+    });
+
+    baseSteps.push({
       // Numbered by position in the finished route, not in what came back: a
       // skipped step must not leave a hole, or the route starts at 2.
-      order: steps.length + 1,
+      order,
       action,
       successCriterion: String(raw.success ?? "").trim().slice(0, 300) || "No success criterion was given for this step.",
       grounding,
       assumptions,
+      costEstimate,
+      timeEstimate,
     });
     unmeasured.push(...assumptions);
   });
@@ -242,6 +445,12 @@ export const groundRoute = (args: {
     unmeasured.push(`never measured for this candidate: ${missing}`);
   }
 
+  const evaluation = evaluateRouteConstraints(stepInputs, constraints);
+  const steps: BuildStep[] = baseSteps.map((step, idx) => ({
+    ...step,
+    violations: evaluation.stepViolations[idx] ?? [],
+  }));
+
   return {
     candidateId: args.candidate.id,
     candidateTitle: args.candidate.title,
@@ -249,6 +458,13 @@ export const groundRoute = (args: {
     steps,
     measured: args.measurements,
     unmeasured: [...new Set(unmeasured)],
+    constraints,
+    verdict: evaluation.verdict,
+    ...(evaluation.blockingConstraint ? { blockingConstraint: evaluation.blockingConstraint } : {}),
+    constraintViolations: evaluation.constraintViolations,
+    cheapestStepOrder: evaluation.cheapestStepOrder,
+    totalEstimatedCostUsd: evaluation.totalEstimatedCostUsd,
+    totalEstimatedTimeDays: evaluation.totalEstimatedTimeDays,
   };
 };
 
@@ -284,6 +500,7 @@ export const planBuildRoute = async (args: {
   signal?: AbortSignal;
 }): Promise<BuildRoute> => {
   const measurements = availableMeasurements(args.candidate.realNumbers);
+  const constraints = parseConstraints(args.parsedIdea.constraints);
   const empty = (error: string): BuildRoute => ({
     candidateId: args.candidate.id,
     candidateTitle: args.candidate.title,
@@ -291,6 +508,13 @@ export const planBuildRoute = async (args: {
     steps: [],
     measured: measurements,
     unmeasured: (args.candidate.tested?.missing ?? []).map((missing) => `never measured for this candidate: ${missing}`),
+    constraints,
+    verdict: "blocked",
+    blockingConstraint: error,
+    constraintViolations: [],
+    cheapestStepOrder: [],
+    totalEstimatedCostUsd: null,
+    totalEstimatedTimeDays: null,
     error,
   });
 
@@ -304,7 +528,7 @@ export const planBuildRoute = async (args: {
     ? `\n\nThis has never been made or tested by anyone. Every figure above is a computational prediction. Step one must therefore be to produce the thing itself and confirm it is what was predicted; do not write a route that assumes it already exists.`
     : "";
 
-  const prompt = `Idea: "${args.parsedIdea.title}"\n${args.parsedIdea.summary.slice(0, 400)}\nConstraints: ${args.parsedIdea.constraints.join("; ") || "none stated"}
+  const prompt = `Idea: "${args.parsedIdea.title}"\n${args.parsedIdea.summary.slice(0, 400)}\nTyped constraints (do not guess or invent any marked unstated):\n${describeConstraints(constraints)}
 
 The approach to build is "${args.candidate.title}"${args.candidate.smiles ? ` (structure: ${args.candidate.smiles})` : ""}. ${args.candidate.rationale ?? ""}
 
@@ -316,23 +540,28 @@ Write an ordered route to actually building and testing this, 4 to 8 steps. For 
 - "success": how they know the step worked, as a number or an observable outcome wherever possible.
 - "grounding": the keys from the list above that this step rests on, as an array of exact key strings. Use only keys from the list. If a step rests on no measurement from this run, return an empty array — do not cite a key that is not listed, and do not invent one.
 - "assumptions": an array of plain statements of what this step takes on trust because nothing in this run measured it. Say these plainly; a step with no assumptions should return an empty array, but most real steps have at least one.
+- "costUsd": numeric estimated cost in USD (or null if unknown). Do not write words like "affordable" or "cheap" or claim a step is within budget — code verifies affordability against the stated constraints.
+- "timeDays": numeric estimated duration in days (or null if unknown).
+- "requiredEquipment": array of equipment or facilities needed (e.g. ["wet lab", "HPLC"] or ["3D printer"]).
+- "requiredSkills": array of skills needed (e.g. ["organic synthesis"] or ["soldering"]).
+- "regulatory": array of regulatory filings, approvals, or test rules involved (e.g. ["FDA 510(k)"] or ["animal testing"]).
 
-Return ONLY JSON: {"steps": [{"action": "...", "success": "...", "grounding": ["key"], "assumptions": ["..."]}]}`;
+Return ONLY JSON: {"steps": [{"action": "...", "success": "...", "grounding": ["key"], "assumptions": ["..."], "costUsd": 100, "timeDays": 3, "requiredEquipment": [], "requiredSkills": [], "regulatory": []}]}`;
 
-  let parsed: { steps?: any[] };
+  let parsed: { steps?: RawBuildStep[] };
   try {
     const reply = await args.client.chat(
       [
         {
           role: "system",
           content:
-            "You write practical build routes grounded in measurements you are given. You never cite a measurement that was not provided, and you state assumptions plainly. Return only JSON.",
+            "You write practical build routes grounded in measurements you are given. You never cite a measurement that was not provided, you state assumptions plainly, and you give numeric cost/time estimates without claiming affordability or constraint compliance. Return only JSON.",
         },
         { role: "user", content: prompt },
       ],
       { signal: args.signal, maxTokens: 4000 }
     );
-    parsed = parseJsonLoose<{ steps?: any[] }>(String(reply));
+    parsed = parseJsonLoose<{ steps?: RawBuildStep[] }>(String(reply));
   } catch (error) {
     return empty(`The build route could not be produced: ${error instanceof Error ? error.message.slice(0, 120) : "unknown error"}.`);
   }
@@ -340,7 +569,7 @@ Return ONLY JSON: {"steps": [{"action": "...", "success": "...", "grounding": ["
     return empty("The build route came back with no steps.");
   }
 
-  const route = groundRoute({ candidate: args.candidate, measurements, steps: parsed.steps });
+  const route = groundRoute({ candidate: args.candidate, measurements, constraints, steps: parsed.steps });
   return route.steps.length ? route : empty("The build route came back with no usable steps.");
 };
 
@@ -350,15 +579,44 @@ export const describeBuildRoute = (route: BuildRoute): string => {
   const lines: string[] = [
     `Build route for "${route.candidateTitle}"${route.prediction ? " — a computational prediction: nobody has made or tested this, so every figure below is predicted, not observed" : ""}:`,
   ];
+  if (route.verdict) {
+    const verdictDetail =
+      route.verdict === "blocked" && route.blockingConstraint ? ` — ${route.blockingConstraint}` : "";
+    lines.push(`  Verdict: ${route.verdict}${verdictDetail}`);
+  }
+  const totals: string[] = [];
+  if (route.totalEstimatedCostUsd !== null && route.totalEstimatedCostUsd !== undefined) {
+    totals.push(`$${route.totalEstimatedCostUsd.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
+  }
+  if (route.totalEstimatedTimeDays !== null && route.totalEstimatedTimeDays !== undefined) {
+    totals.push(`${route.totalEstimatedTimeDays} days`);
+  }
+  if (totals.length) {
+    lines.push(`  Estimated totals: ${totals.join(", ")}`);
+  }
+  if (Array.isArray(route.cheapestStepOrder) && route.cheapestStepOrder.length) {
+    lines.push(`  Cheapest respecting step order: ${route.cheapestStepOrder.join(" -> ")}`);
+  }
   for (const step of route.steps) {
     lines.push(`  ${step.order}. ${step.action}`);
     lines.push(`     Done when: ${step.successCriterion}`);
+    const estimates: string[] = [];
+    if (step.costEstimate?.usd !== null && step.costEstimate?.usd !== undefined) {
+      estimates.push(`~$${step.costEstimate.usd}`);
+    }
+    if (step.timeEstimate?.days !== null && step.timeEstimate?.days !== undefined) {
+      estimates.push(`~${step.timeEstimate.days} days`);
+    }
+    if (estimates.length) lines.push(`     Estimated: ${estimates.join(", ")}`);
     lines.push(
       step.grounding.length
         ? `     Grounded in: ${step.grounding.map((item) => `${item.label} = ${item.value}`).join("; ")}`
         : `     Grounded in: nothing measured in this run — this step rests on judgement alone.`
     );
     if (step.assumptions.length) lines.push(`     Assumes: ${step.assumptions.join("; ")}`);
+    if (step.violations?.length) {
+      lines.push(`     Constraint violations: ${step.violations.map((v) => v.reason).join("; ")}`);
+    }
   }
   if (route.unmeasured.length) {
     lines.push(
