@@ -51,7 +51,9 @@ describe("chemistry domain routing", () => {
 
   it("routes the chemistry domain to labs that actually exist", () => {
     const source = agent();
-    expect(source).toMatch(/if \(domain === "chemistry"\)/);
+    // One block per domain, now reached for the primary domain and for any
+    // secondary the router picked; multi-domain.test.ts proves it behaviourally.
+    expect(source).toMatch(/if \(activeDomain === "chemistry"\)/);
     // Both tools are verified working; the bug was never that they were
     // broken, only that nothing called them for this kind of idea.
     expect(source).toMatch(/runMaterialLookup/);

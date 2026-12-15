@@ -2,7 +2,7 @@ import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLever
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
 import { runLabAgent, describeLabResults } from "./labs/agent.js";
-import { runAutonomousExplorer } from "./labs/explorer.js";
+import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
 import type { LabResults } from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
@@ -432,6 +432,111 @@ const buildMockPrototypePlan = (parsedIdea: ParsedIdeaInput): string[] => {
     `Estimate bill-of-materials cost and identify supply chain risks.`,
     `Prepare a short demo video and summary for stakeholder review.`,
   ];
+};
+
+/**
+ * Run the autonomous explorer for a finished lab outcome and fold the result
+ * back into it.
+ *
+ * Lifted out of the realworld stage so the seam between the router, the labs
+ * and the exploration stage can actually be executed by a test. It was four
+ * untested things in one: choosing the schema for a domain that has none,
+ * translating the settings depth into a round budget, handing the router's
+ * secondary domains on, and mapping candidates into the record that reaches
+ * the database and the report.
+ */
+export const exploreCandidates = async (
+  outcome: { message: string; labResults?: LabResults },
+  options: {
+    parsedIdea: ParsedIdeaInput;
+    client: { chat: (messages: any, options?: any) => Promise<string> };
+    depth: "fast" | "standard" | "deep";
+    allowMsaServer?: boolean;
+    pythonPath?: string;
+    signal?: AbortSignal;
+    labs?: ExplorerLabs;
+  }
+): Promise<void> => {
+  if (!outcome.labResults?.domain) return;
+  try {
+        const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
+          ? "business"
+          : outcome.labResults.domain;
+        const depthPresets = {
+          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2 },
+          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3 },
+          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
+        } as const;
+        const depth = depthPresets[options.depth];
+        const explorer = await runAutonomousExplorer({
+          parsedIdea: options.parsedIdea,
+          client: options.client,
+          domain: explorerDomain,
+          signal: options.signal,
+          pythonPath: options.pythonPath,
+          rounds: depth.rounds,
+          candidatesPerRound: depth.candidatesPerRound,
+          keepTopPerRound: depth.keepTopPerRound,
+          allowMsaServer: options.allowMsaServer === true,
+          labs: options.labs,
+          // The router already judged which other disciplines decide this
+          // idea; until now that judgement reached the extra labs and stopped
+          // there, so exploration only ever proposed candidates in one field.
+          secondaryDomains: outcome.labResults.secondaryDomains,
+        });
+        if (explorer.candidates.length > 0) {
+          outcome.labResults.explorer = {
+            rounds: explorer.rounds,
+            attempted: explorer.attempted,
+            message: explorer.message,
+            topCandidateId: explorer.topCandidate?.id,
+            candidates: explorer.candidates.map((candidate) => ({
+              id: candidate.id,
+              round: candidate.round,
+              parentId: candidate.parentId,
+              title: candidate.title,
+              rationale: candidate.rationale,
+              domain: String(candidate.domain ?? "general"),
+              score: candidate.score,
+              outcomes: candidate.outcomes,
+              realNumbers: candidate.realNumbers,
+              failures: candidate.failures,
+              // Carried so the report can mark an invented structure as a
+              // prediction rather than letting it read as a known substance.
+              novel: candidate.novel,
+              smiles: candidate.smiles,
+            })),
+            ...(explorer.secondary?.length
+              ? {
+                  secondary: explorer.secondary.map((entry) => ({
+                    domain: String(entry.domain ?? "general"),
+                    attempted: entry.attempted,
+                    topCandidateId: entry.topCandidateId,
+                    candidates: entry.candidates.map((candidate) => ({
+                      id: candidate.id,
+                      round: candidate.round,
+                      parentId: candidate.parentId,
+                      title: candidate.title,
+                      rationale: candidate.rationale,
+                      domain: String(candidate.domain ?? "general"),
+                      score: candidate.score,
+                      outcomes: candidate.outcomes,
+                      realNumbers: candidate.realNumbers,
+                      failures: candidate.failures,
+                      novel: candidate.novel,
+                      smiles: candidate.smiles,
+                    })),
+                  })),
+                }
+              : {}),
+          };
+          outcome.labResults.ran.explorer = true;
+          outcome.message = `${outcome.message} ${explorer.message}`;
+        }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";
+    outcome.labResults.skipped = [...(outcome.labResults.skipped ?? []), `Autonomous exploration: ${reason}`];
+  }
 };
 
 export const createAnalysisAgents = (options?: {
@@ -1447,89 +1552,16 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
 
     // Autonomous exploration: once the realworld labs picked a domain, try
     // many diverse concrete candidates, run the real lab tools against each,
-    // score them on actual numbers, pick winners, and iterate once.
-    // For software/general ideas we fall back to the business schema so the
-    // explorer can still score Monte-Carlo market size and unit economics.
-    if (outcome.labResults?.domain) {
-      try {
-        const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
-          ? "business"
-          : outcome.labResults.domain;
-        const depthPresets = {
-          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2 },
-          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3 },
-          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
-        } as const;
-        const depth = depthPresets[config.explorerDepth ?? "fast"];
-        const explorer = await runAutonomousExplorer({
-          parsedIdea,
-          client,
-          domain: explorerDomain,
-          signal,
-          pythonPath: config.pythonPath,
-          rounds: depth.rounds,
-          candidatesPerRound: depth.candidatesPerRound,
-          keepTopPerRound: depth.keepTopPerRound,
-          allowMsaServer: config.allowMsaServer === true,
-          // The router already judged which other disciplines decide this
-          // idea; until now that judgement reached the extra labs and stopped
-          // there, so exploration only ever proposed candidates in one field.
-          secondaryDomains: outcome.labResults.secondaryDomains,
-        });
-        if (explorer.candidates.length > 0) {
-          outcome.labResults.explorer = {
-            rounds: explorer.rounds,
-            attempted: explorer.attempted,
-            message: explorer.message,
-            topCandidateId: explorer.topCandidate?.id,
-            candidates: explorer.candidates.map((candidate) => ({
-              id: candidate.id,
-              round: candidate.round,
-              parentId: candidate.parentId,
-              title: candidate.title,
-              rationale: candidate.rationale,
-              domain: String(candidate.domain ?? "general"),
-              score: candidate.score,
-              outcomes: candidate.outcomes,
-              realNumbers: candidate.realNumbers,
-              failures: candidate.failures,
-              // Carried so the report can mark an invented structure as a
-              // prediction rather than letting it read as a known substance.
-              novel: candidate.novel,
-              smiles: candidate.smiles,
-            })),
-            ...(explorer.secondary?.length
-              ? {
-                  secondary: explorer.secondary.map((entry) => ({
-                    domain: String(entry.domain ?? "general"),
-                    attempted: entry.attempted,
-                    topCandidateId: entry.topCandidateId,
-                    candidates: entry.candidates.map((candidate) => ({
-                      id: candidate.id,
-                      round: candidate.round,
-                      parentId: candidate.parentId,
-                      title: candidate.title,
-                      rationale: candidate.rationale,
-                      domain: String(candidate.domain ?? "general"),
-                      score: candidate.score,
-                      outcomes: candidate.outcomes,
-                      realNumbers: candidate.realNumbers,
-                      failures: candidate.failures,
-                      novel: candidate.novel,
-                      smiles: candidate.smiles,
-                    })),
-                  })),
-                }
-              : {}),
-          };
-          outcome.labResults.ran.explorer = true;
-          outcome.message = `${outcome.message} ${explorer.message}`;
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";
-        outcome.labResults.skipped = [...(outcome.labResults.skipped ?? []), `Autonomous exploration: ${reason}`];
-      }
-    }
+    // score them on actual numbers, pick winners, and iterate once — in the
+    // primary domain and in every secondary the router named.
+    await exploreCandidates(outcome, {
+      parsedIdea,
+      client,
+      depth: config.explorerDepth ?? "fast",
+      allowMsaServer: config.allowMsaServer === true,
+      pythonPath: config.pythonPath,
+      signal,
+    });
 
     return outcome;
   };
