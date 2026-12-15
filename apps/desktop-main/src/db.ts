@@ -759,6 +759,33 @@ export type LabResults = {
       noLever?: { domain: string; why: string };
       error?: string;
     };
+    /**
+     * A chain of design changes, tried when no single change kept anything.
+     * Each step is one more variable on top of the last kept state.
+     */
+    redesignPath?: {
+      candidateId: string;
+      candidateTitle: string;
+      attempted: boolean;
+      steps: {
+        order: number;
+        lever: string;
+        label: string;
+        variable: string;
+        from: number | string;
+        to: number | string;
+        breaksBefore: number;
+        breaksAfter: number;
+        fixed: string[];
+      }[];
+      breaksAtStart: number;
+      breaksAtEnd: number;
+      saved: boolean;
+      stillBreaking: { label: string; underConditions: string[] }[];
+      stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
+      noLever?: { domain: string; why: string };
+      error?: string;
+    };
     /** Set when exploration stopped before its planned rounds. */
     stoppedEarly?: {
       reason: "budget" | "cancelled";
