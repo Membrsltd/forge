@@ -14,6 +14,8 @@ import type { CompoundCheck } from "./compound-check.js";
 import type { LabResults } from "./db.js";
 import { createAnalysisAgents } from "./analysis-agents.js";
 import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
+import { loadConfig } from "./env.js";
+import { effectiveResearchMode } from "./research.js";
 
 export type AnalysisStage = {
   id: string;
@@ -28,10 +30,11 @@ export type AnalysisStatusPayload = {
   log?: JobLogEntry;
 };
 
-type StageResult = {
+export type StageStatus = "completed" | "skipped" | "failed";
+
+export type StageResult = {
+  status: StageStatus;
   message: string;
-  /** The step had nothing to do for this idea; it is shown as skipped, not failed. */
-  skipped?: boolean;
   numericalTests?: NumericalTests;
   compoundChecks?: CompoundCheck[];
   labResults?: LabResults;
@@ -44,6 +47,22 @@ type StageResult = {
   noveltyAnalysis?: NoveltyAnalysis;
   agentScorecard?: AgentScorecard;
   agentPrototypePlan?: string[];
+};
+
+type RawAgentOutcome = {
+  status?: StageStatus;
+  skipped?: boolean;
+  message: string;
+};
+
+const explicitStatus = (raw: RawAgentOutcome): StageStatus | null => {
+  if (raw.status === "completed" || raw.status === "skipped" || raw.status === "failed") {
+    return raw.status;
+  }
+  if (raw.skipped === true) {
+    return "skipped";
+  }
+  return null;
 };
 
 type StageContext = {
@@ -62,6 +81,7 @@ type StageContext = {
   criticalReview?: CriticalReview | null;
   labResults?: LabResults | null;
   analysisMode?: "ai" | "demo" | "offline";
+  stageStatuses: Record<string, StageStatus | "cancelled">;
 };
 
 const asStringList = (value: unknown, limit = 8) =>
@@ -190,6 +210,8 @@ const stages: AnalysisStage[] = [
   { id: "simulation", label: "Simulation" },
 ];
 
+const REQUIRED_STAGES = ["parse", "evidence", "scoring"] as const;
+
 const stageOf = (id: string): AnalysisStage => {
   const stage = stages.find((item) => item.id === id);
   if (!stage) throw new Error(`Unknown stage ${id}`);
@@ -214,6 +236,10 @@ const runStage = async (
     const result = await handler();
     if (execution.isCancelled?.()) {
       throw new CancelledError();
+    }
+    if (result.status === "failed") {
+      context.stageStatuses[stage.id] = "failed";
+      throw new Error(result.message || `${stage.label} failed.`);
     }
     if (result.parsedIdea) {
       context.parsedIdea = execution.persistParsedIdea(result.parsedIdea);
@@ -252,7 +278,8 @@ const runStage = async (
     if (result.labResults) {
       context.labResults = result.labResults;
     }
-    if (result.skipped) {
+    if (result.status === "skipped") {
+      context.stageStatuses[stage.id] = "skipped";
       execution.updateJobStage(stage.id, "skipped");
       const skippedLog = createLog(stage.id, "skipped", result.message);
       const skippedJob = execution.appendJobLog(skippedLog);
@@ -260,20 +287,7 @@ const runStage = async (
       return;
     }
 
-    // Agent helpers return a message so the UI can explain what happened. A
-    // failed provider response must still fail the stage; otherwise the
-    // pipeline would publish fallback scores as if they were real analysis.
-    if (/patent api not configured|skipping evidence/i.test(result.message)) {
-      execution.updateJobStage(stage.id, "skipped");
-      const skippedLog = createLog(stage.id, "skipped", "Evidence search is not configured, so no evidence was collected.");
-      const skippedJob = execution.appendJobLog(skippedLog);
-      emit(execution, skippedJob, skippedLog);
-      return;
-    }
-    if (/\b(?:analysis|assessment|scorecard|prototype plan) (?:failed|skipped)\b|simulation fallback used/i.test(result.message)) {
-      throw new Error(result.message);
-    }
-
+    context.stageStatuses[stage.id] = "completed";
     execution.updateJobStage(stage.id, "completed");
     const doneLog = createLog(stage.id, "completed", result.message);
     const doneJob = execution.appendJobLog(doneLog);
@@ -282,6 +296,7 @@ const runStage = async (
     const aborted = isAbortError(error);
     if (error instanceof CancelledError || execution.isCancelled?.() || aborted) {
       if (!execution.isCancelled?.() && !execution.abortSignal?.aborted && aborted) {
+        context.stageStatuses[stage.id] = "failed";
         const failLog = createLog(
           stage.id,
           "failed",
@@ -292,6 +307,7 @@ const runStage = async (
         emit(execution, failedJob, failLog);
         throw error;
       }
+      context.stageStatuses[stage.id] = "cancelled";
       execution.updateJobStage(stage.id, "cancelled");
       const cancelLog = createLog(
         stage.id,
@@ -302,6 +318,7 @@ const runStage = async (
       emit(execution, cancelJob, cancelLog);
       throw new CancelledError();
     }
+    context.stageStatuses[stage.id] = "failed";
     const message = userSafeError(error instanceof Error ? error.message : "Unknown error");
     execution.updateJobStage(stage.id, "failed");
     const failLog = createLog(
@@ -364,37 +381,75 @@ const runStages = async (
 
   ensureNotCancelled();
   await runStage(execution, stageOf("parse"), context, async () => {
-    return agents.parse(
+    const result = await agents.parse(
       context.draft as DraftRecord,
       context.parsedIdea,
       Boolean(execution.forceReparse)
     );
+    const explicit = explicitStatus(result);
+    const status: StageStatus =
+      explicit === "failed" || explicit === "skipped" || !result.parsedIdea
+        ? "failed"
+        : "completed";
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("evidence"), context, async () => {
     const result = await agents.evidence(context.parsedIdea);
-    return { message: result.message, evidenceHits: result.hits };
+    const explicit = explicitStatus(result);
+    if (explicit) {
+      return { status: explicit, message: result.message, evidenceHits: result.hits };
+    }
+    if (!Array.isArray(result.hits)) {
+      return { status: "failed", message: result.message };
+    }
+    if (result.hits.length === 0 && /^evidence fetch failed\b/i.test(result.message)) {
+      return { status: "failed", message: result.message };
+    }
+    if (result.hits.length === 0 && agents.mode !== "demo") {
+      const config = loadConfig();
+      const unconfigured =
+        (!config.patentApiKey || !config.patentBaseUrl) &&
+        effectiveResearchMode(config) === "off";
+      if (unconfigured) {
+        return {
+          status: "skipped",
+          message: "Evidence search is not configured, so no evidence was collected.",
+          evidenceHits: result.hits,
+        };
+      }
+    }
+    return { status: "completed", message: result.message, evidenceHits: result.hits };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("technical"), context, async () => {
-    return agents.technical(context.parsedIdea, context.evidenceHits);
+    const result = await agents.technical(context.parsedIdea, context.evidenceHits);
+    const status = explicitStatus(result) ?? (result.technicalAnalysis ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("novelty"), context, async () => {
-    return agents.novelty(context.parsedIdea, context.evidenceHits);
+    const result = await agents.novelty(context.parsedIdea, context.evidenceHits);
+    const status = explicitStatus(result) ?? (result.noveltyAnalysis ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("modelling"), context, async () => {
-    return agents.modelling(context.parsedIdea, context.evidenceHits, context.technicalAnalysis);
+    const result = await agents.modelling(context.parsedIdea, context.evidenceHits, context.technicalAnalysis);
+    const hasOutput = Boolean(result.numericalTests || (result.compoundChecks && result.compoundChecks.length > 0));
+    const status = explicitStatus(result) ?? (hasOutput ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("realworld"), context, async () => {
-    return agents.realworld(context.parsedIdea, (context.compoundChecks ?? null));
+    const result = await agents.realworld(context.parsedIdea, context.compoundChecks ?? null);
+    const status = explicitStatus(result) ?? (result.labResults ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
@@ -408,20 +463,21 @@ const runStages = async (
       context.compoundChecks ?? null,
       context.labResults ?? null
     );
-    // In a real analysis the score must come from the AI. If it could not
-    // produce one, stop here instead of presenting a formula-based number as
-    // an AI verdict. A failed run is not counted against the free allowance.
-    if (agents.mode === "ai" && !(result as { agentScorecard?: unknown }).agentScorecard) {
-      throw new Error(
-        `The AI did not return a usable assessment, so no verdict was produced. ${result.message}`
-      );
-    }
-    return result;
+    const explicit = explicitStatus(result);
+    const status: StageStatus =
+      explicit === "failed" || explicit === "skipped" || !result.agentScorecard
+        ? "failed"
+        : "completed";
+    const message =
+      status === "failed" && agents.mode === "ai" && !result.agentScorecard
+        ? `The AI did not return a usable assessment, so no verdict was produced. ${result.message}`
+        : result.message;
+    return { ...result, status, message };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("review"), context, async () => {
-    return agents.review(
+    const result = await agents.review(
       context.parsedIdea,
       context.evidenceHits,
       context.technicalAnalysis,
@@ -431,22 +487,47 @@ const runStages = async (
       context.compoundChecks ?? null,
       context.labResults ?? null
     );
+    const status = explicitStatus(result) ?? (result.criticalReview ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("prototype"), context, async () => {
-    return agents.prototype(context.parsedIdea, context.technicalAnalysis);
+    const result = await agents.prototype(context.parsedIdea, context.technicalAnalysis);
+    const hasPlan = Array.isArray(result.agentPrototypePlan) && result.agentPrototypePlan.length > 0;
+    const status = explicitStatus(result) ?? (hasPlan ? "completed" : "failed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("cad"), context, async () => {
-    return agents.cad(context.parsedIdea);
+    const result = await agents.cad(context.parsedIdea);
+    const status =
+      explicitStatus(result) ??
+      (!result.cadSummary
+        ? "failed"
+        : result.cadSummary.engine === "disabled"
+          ? "skipped"
+          : "completed");
+    return { ...result, status };
   });
 
   ensureNotCancelled();
   await runStage(execution, stageOf("simulation"), context, async () => {
     const simulationResult = await agents.simulation(context.parsedIdea);
-    if (execution.generateReportImage) {
+    const sim = simulationResult.simulation;
+    const isFallbackFailure =
+      sim?.engine === "disabled" &&
+      Array.isArray(sim.validationPlan) &&
+      sim.validationPlan.length > 0;
+    const status =
+      explicitStatus(simulationResult) ??
+      (!sim || !sim.engine || isFallbackFailure
+        ? "failed"
+        : sim.engine === "disabled"
+          ? "skipped"
+          : "completed");
+    if (status === "completed" && execution.generateReportImage) {
       const prompts = buildImagePrompts(context.parsedIdea);
       for (const item of prompts) {
         try {
@@ -456,7 +537,7 @@ const runStages = async (
         }
       }
     }
-    return simulationResult;
+    return { ...simulationResult, status };
   });
 };
 
@@ -985,6 +1066,7 @@ export const runAnalysisPipeline = {
       noveltyAnalysis: null,
       agentScorecard: null,
       agentPrototypePlan: null,
+      stageStatuses: {},
     };
 
     const startLog = createLog("pipeline", "running", "Analysis started");
@@ -997,6 +1079,28 @@ export const runAnalysisPipeline = {
       }
 
       await runStages(execution, context);
+
+      const failedStages = Object.entries(context.stageStatuses)
+        .filter(([, status]) => status === "failed")
+        .map(([stageId]) => stageId);
+      if (failedStages.length > 0) {
+        throw new Error(
+          `Analysis cannot publish a verdict because stage(s) failed: ${failedStages.join(", ")}.`
+        );
+      }
+
+      const missingRequired = REQUIRED_STAGES.filter((stageId) => {
+        const status = context.stageStatuses[stageId];
+        return stageId === "evidence"
+          ? status !== "completed" && status !== "skipped"
+          : status !== "completed";
+      });
+      if (missingRequired.length > 0 || !context.parsedIdea || !context.agentScorecard) {
+        const label = missingRequired.length > 0 ? missingRequired.join(", ") : "parse/scoring";
+        throw new Error(
+          `Analysis cannot publish a verdict because required stage(s) did not complete: ${label}.`
+        );
+      }
 
       const report = buildReportPayload(context);
       execution.saveReport(report);
