@@ -302,18 +302,38 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
  * Renders the single-lever redesign attempts and optional multi-step path to
  * survival under SurvivalPanel.
  */
+/**
+ * What the repairs were trying to fix, named.
+ *
+ * The attempts below report break counts ("1 -> 0"), which says how many
+ * figures moved but never which ones, so a reader could not tell whether the
+ * repair addressed the figure they cared about. These come from the variation
+ * run's own `broke` list, so the names and the conditions are the measured
+ * ones rather than a restatement.
+ */
+const BreaksToFix = ({ breaks }: { breaks: { label: string; underConditions: string[] }[] }) => (
+  <p className="redesign__breaks">
+    <strong>Breaks to fix:</strong>{" "}
+    {breaks.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.
+  </p>
+);
+
 export const RedesignPanel = ({
   redesign,
   redesignPath,
+  breaks,
 }: {
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  /** The figures the variation run found broken, from `variation.broke`. */
+  breaks?: { label: string; underConditions: string[] }[];
 }) => {
   if (!redesign && !redesignPath) return null;
 
   return (
     <div className="redesign">
       <h3 className="review__sub">Design repairs</h3>
+      {breaks && breaks.length > 0 && <BreaksToFix breaks={breaks} />}
       {redesign && <SingleLeverSection redesign={redesign} />}
       {redesignPath && <RedesignPathSection redesignPath={redesignPath} />}
     </div>

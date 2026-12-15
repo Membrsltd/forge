@@ -99,3 +99,47 @@ describe("ties in autonomous exploration", () => {
     expect(ui).toMatch(/sources?\{sources\.length === 1 \? "" : "s"\} checked/);
   });
 });
+
+/*
+ * A repair reports how many figures it fixed, not which.
+ *
+ * RedesignPanel showed each attempt's break counts ("1 -> 0"), which tells a
+ * reader how many figures moved but never which ones, so they could not tell
+ * whether the repair touched the figure they cared about. The names and the
+ * conditions are already measured and stored on the variation run's `broke`
+ * list; the panel simply was not given them.
+ *
+ * Ported from lily/swarm-1707492ce-1, whose panel framed this well but read it
+ * from an `originalBreaks` field the main process does not emit. The idea was
+ * sound, the field was not: this reads the real one.
+ */
+describe("a repair says which figures it was fixing", () => {
+  const renderer = (...file: string[]) =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+  const panel = renderer("RedesignPanel.tsx");
+  const tree = renderer("CandidateTree.tsx");
+
+  it("names the broken figures and the conditions that broke them", () => {
+    expect(panel).toMatch(/Breaks to fix:/);
+    expect(panel).toMatch(/under \$\{item\.underConditions\.join\(", "\)\}/);
+    expect(panel).toMatch(/\$\{item\.label\}/);
+  });
+
+  it("reads them from the variation run rather than a field of its own", () => {
+    // The shape the main process really stores: see LabResults.explorer
+    // .variation.broke in db.ts.
+    expect(panel).toMatch(/breaks\?: \{ label: string; underConditions: string\[\] \}\[\]/);
+    expect(panel).not.toMatch(/originalBreaks/);
+  });
+
+  it("is wired at every place the panel is mounted", () => {
+    const mounts = tree.match(/<RedesignPanel/g) ?? [];
+    expect(mounts.length).toBeGreaterThan(0);
+    // Every mount passes the breaks, or the section silently never appears.
+    expect(tree.match(/breaks=\{[^}]*\.broke\}/g) ?? []).toHaveLength(mounts.length);
+  });
+
+  it("stays out of the way when nothing broke", () => {
+    expect(panel).toMatch(/breaks && breaks\.length > 0 && <BreaksToFix/);
+  });
+});

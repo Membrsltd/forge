@@ -232,7 +232,7 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
       <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>
       {explorer.variation && <SurvivalPanel variation={explorer.variation} />}
       {(explorer.redesign || explorer.redesignPath) && (
-        <RedesignPanel redesign={explorer.redesign} redesignPath={explorer.redesignPath} />
+        <RedesignPanel redesign={explorer.redesign} redesignPath={explorer.redesignPath} breaks={explorer.variation?.broke} />
       )}
     </>
   );
@@ -272,7 +272,7 @@ export const BuildRouteView = ({
         </p>
         {variationReport && <SurvivalPanel variation={variationReport} />}
         {(redesignReport || redesignPathReport) && (
-          <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} />
+          <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} breaks={variationReport?.broke} />
         )}
       </>
     );
@@ -330,7 +330,7 @@ export const BuildRouteView = ({
 
       {variationReport && <SurvivalPanel variation={variationReport} />}
       {(redesignReport || redesignPathReport) && (
-        <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} />
+        <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} breaks={variationReport?.broke} />
       )}
     </>
   );
