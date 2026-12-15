@@ -23,6 +23,8 @@ describe("parseMoneyUsd", () => {
 
   it("takes the upper bound of a range and handles zero budget", () => {
     expect(parseMoneyUsd("$500-$1,000")).toEqual({ amount: 1000, currency: "USD", usd: 1000 });
+    expect(parseMoneyUsd("$500-1,000")).toEqual({ amount: 1000, currency: "USD", usd: 1000 });
+    expect(parseMoneyUsd("£200 to 400")).toEqual({ amount: 400, currency: "GBP", usd: 508 });
     expect(parseMoneyUsd("zero budget")).toEqual({ amount: 0, currency: "USD", usd: 0 });
   });
 
@@ -41,6 +43,8 @@ describe("parseDurationDays", () => {
     expect(parseDurationDays("within 3 months")).toEqual({ days: 90, display: "3 months" });
     expect(parseDurationDays("two weeks")).toEqual({ days: 14, display: "2 weeks" });
     expect(parseDurationDays("1-2 months")).toEqual({ days: 60, display: "2 months" });
+    expect(parseDurationDays("6-week timeline")).toEqual({ days: 42, display: "6 weeks" });
+    expect(parseDurationDays("two-week sprint")).toEqual({ days: 14, display: "2 weeks" });
     expect(parseDurationDays("weekend project")).toEqual({ days: 2, display: "2 days" });
   });
 });
@@ -105,6 +109,15 @@ describe("parseConstraints", () => {
         "home garage only with 3D printer and soldering iron",
         "no wet lab, no cleanroom, without fume hood",
       ],
+    });
+  });
+
+  it("parses hyphenated timelines and contraction negations for equipment", () => {
+    const parsed = parseConstraints(["6-week timeline", "I don't have a wet lab"]);
+    expect(parsed.time).toMatchObject({ status: "stated", maxDays: 42 });
+    expect(parsed.equipment).toMatchObject({
+      status: "stated",
+      unavailable: expect.arrayContaining(["wet lab"]),
     });
   });
 
@@ -183,6 +196,20 @@ describe("checkStepConstraints and evaluateRouteConstraints", () => {
     expect(kinds).toContain("jurisdiction");
     expect(wetLabAndAnimal.violations.some((v) => v.reason.includes("animal testing"))).toBe(true);
     expect(wetLabAndAnimal.violations.some((v) => v.reason.includes("US regulator"))).toBe(true);
+  });
+
+  it("does not mistake a business NDA for an FDA New Drug Application", () => {
+    const constraints = parseConstraints(["EU only", "OTC only"]);
+    const result = checkStepConstraints(
+      {
+        order: 1,
+        action: "Sign an NDA with an EU supplier",
+        costEstimate: { usd: 0 },
+        timeEstimate: { days: 1 },
+      },
+      constraints
+    );
+    expect(result.violations.filter((v) => v.kind === "jurisdiction")).toEqual([]);
   });
 
   it("produces 'walkable' when stated constraints are satisfied with no gaps", () => {

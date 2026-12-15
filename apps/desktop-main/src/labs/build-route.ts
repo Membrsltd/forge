@@ -100,6 +100,8 @@ export type BuildRoute = {
   blockingConstraint?: string;
   /** All deduplicated constraint violations across steps and route totals. */
   constraintViolations: ConstraintViolation[];
+  /** Gaps that prevented full verification (unstated constraints or missing estimates). */
+  constraintGaps: string[];
   /** Cheapest 1-based step orders that respect the stated constraints. */
   cheapestStepOrder: number[];
   /** Sum of numeric step cost estimates in USD, or null when none were given. */
@@ -239,7 +241,14 @@ const SELF_ASSESSMENT_KEYS = [
   "feasible",
   "walkable",
   "compliant",
+  "budgetFit",
+  "timeFit",
+  "verdict",
+  "blocked",
 ] as const;
+
+const NOTE_COMPLIANCE_CLAIM_RE =
+  /\b(?:affordable|inexpensive|cheap|within\s+(?:the\s+)?(?:stated\s+)?budget|under\s+budget|fits?\s+(?:the\s+)?budget|within\s+(?:the\s+)?(?:stated\s+)?(?:timeline|time\s+limit|deadline|schedule)|on\s+schedule|fits?\s+(?:the\s+)?deadline|respects?\s+(?:all\s+)?constraints?|walkable|compliant)\b/i;
 
 export type RawBuildStep = {
   action?: unknown;
@@ -268,7 +277,12 @@ const toStringList = (value: unknown): string[] =>
     .filter(Boolean);
 
 const parseStepCost = (raw: RawBuildStep, assumptions: string[]): CostEstimate => {
-  const note = typeof raw.costNote === "string" && raw.costNote.trim() ? raw.costNote.trim().slice(0, 120) : undefined;
+  const rawNote = typeof raw.costNote === "string" && raw.costNote.trim() ? raw.costNote.trim().slice(0, 120) : undefined;
+  let note = rawNote;
+  if (rawNote && NOTE_COMPLIANCE_CLAIM_RE.test(rawNote)) {
+    assumptions.push(`costNote claimed "${rawNote.slice(0, 80)}" — stripped; affordability is checked in code`);
+    note = undefined;
+  }
   const candidate = raw.costUsd !== undefined && raw.costUsd !== null && raw.costUsd !== "" ? raw.costUsd : raw.cost;
   if (candidate === undefined || candidate === null || candidate === "") {
     return note ? { usd: null, note } : { usd: null };
@@ -288,9 +302,14 @@ const parseStepCost = (raw: RawBuildStep, assumptions: string[]): CostEstimate =
   const text = String(candidate).trim();
   if (!text) return note ? { usd: null, note } : { usd: null };
 
-  // Plain numeric string in `costUsd` is USD directly.
-  if (raw.costUsd !== undefined && raw.costUsd !== null && raw.costUsd !== "" && /^\s*\d+(?:\.\d+)?\s*$/.test(text)) {
-    const num = Number(text);
+  // Plain or comma-formatted numeric string in `costUsd` is USD directly.
+  if (
+    raw.costUsd !== undefined &&
+    raw.costUsd !== null &&
+    raw.costUsd !== "" &&
+    /^\s*(?:\d+(?:\.\d+)?|\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s*$/.test(text)
+  ) {
+    const num = Number(text.replace(/,/g, ""));
     if (Number.isFinite(num) && num >= 0) {
       const usd = round2(num);
       return note ? { usd, note } : { usd };
@@ -310,7 +329,12 @@ const parseStepCost = (raw: RawBuildStep, assumptions: string[]): CostEstimate =
 };
 
 const parseStepTime = (raw: RawBuildStep, assumptions: string[]): TimeEstimate => {
-  const note = typeof raw.timeNote === "string" && raw.timeNote.trim() ? raw.timeNote.trim().slice(0, 120) : undefined;
+  const rawNote = typeof raw.timeNote === "string" && raw.timeNote.trim() ? raw.timeNote.trim().slice(0, 120) : undefined;
+  let note = rawNote;
+  if (rawNote && NOTE_COMPLIANCE_CLAIM_RE.test(rawNote)) {
+    assumptions.push(`timeNote claimed "${rawNote.slice(0, 80)}" — stripped; timeline fit is checked in code`);
+    note = undefined;
+  }
   const candidate = raw.timeDays !== undefined && raw.timeDays !== null && raw.timeDays !== "" ? raw.timeDays : raw.time;
   if (candidate === undefined || candidate === null || candidate === "") {
     return note ? { days: null, note } : { days: null };
@@ -462,6 +486,7 @@ export const groundRoute = (args: {
     verdict: evaluation.verdict,
     ...(evaluation.blockingConstraint ? { blockingConstraint: evaluation.blockingConstraint } : {}),
     constraintViolations: evaluation.constraintViolations,
+    constraintGaps: evaluation.gaps,
     cheapestStepOrder: evaluation.cheapestStepOrder,
     totalEstimatedCostUsd: evaluation.totalEstimatedCostUsd,
     totalEstimatedTimeDays: evaluation.totalEstimatedTimeDays,
@@ -512,6 +537,7 @@ export const planBuildRoute = async (args: {
     verdict: "blocked",
     blockingConstraint: error,
     constraintViolations: [],
+    constraintGaps: [],
     cheapestStepOrder: [],
     totalEstimatedCostUsd: null,
     totalEstimatedTimeDays: null,
@@ -583,6 +609,9 @@ export const describeBuildRoute = (route: BuildRoute): string => {
     const verdictDetail =
       route.verdict === "blocked" && route.blockingConstraint ? ` — ${route.blockingConstraint}` : "";
     lines.push(`  Verdict: ${route.verdict}${verdictDetail}`);
+  }
+  if (Array.isArray(route.constraintGaps) && route.constraintGaps.length) {
+    lines.push(`  Constraint gaps: ${route.constraintGaps.join("; ")}`);
   }
   const totals: string[] = [];
   if (route.totalEstimatedCostUsd !== null && route.totalEstimatedCostUsd !== undefined) {
