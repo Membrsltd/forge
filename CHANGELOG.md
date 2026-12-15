@@ -18,13 +18,26 @@ years after its release date (see [LICENSE](LICENSE)).
   same real tools at other operating points and reports what holds and what
   does not.
 
-  On the first real candidate it was tried on, a UK direct-to-consumer
-  subscription scoring 85/100, **lifetime value and payback survived every
-  condition; the ratio of lifetime value to acquisition cost did not.** It
-  holds at 50% higher acquisition cost (4.8 to 3.2) but breaks when that cost
-  doubles (2.4) or when churn doubles (2.4) -- in both cases the business lab
-  stops calling the economics healthy and calls them risky. A 10% price cut and
-  a five-point margin squeeze were both absorbed.
+  On the first real candidate it was tried on -- a UK direct-to-consumer
+  subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn
+  and 45 to acquire a customer -- the verdict was:
+
+  | Number | Verdict | What happened |
+  | --- | --- | --- |
+  | Lifetime value (216) | **survives** | Untouched by acquisition cost; falls with churn (144 at 9%, 108 at 12%) but never past a line the lab draws |
+  | Payback period (3.5 months) | **survives** | Worst case 6.9 months, still inside the lab's 18-month requirement |
+  | Lifetime value over acquisition cost (4.8) | **breaks** | Holds at 50% higher acquisition cost (3.2), breaks when that cost doubles (2.4) or churn doubles (2.4) |
+
+  In both breaking cases the business lab stops calling the economics healthy
+  and calls them risky; that verdict is the lab's own, not Forge's. A 10% price
+  cut (lifetime value 194.40) and a five-point margin squeeze (201.00) were
+  both absorbed. Two figures provably cannot move and are checked for it:
+  acquisition cost never touches lifetime value, and churn never touches
+  payback.
+
+  So the single sentence a reader needs: **this business survives a price cut,
+  a margin squeeze and moderately worse acquisition costs, and fails if
+  acquisition cost doubles or if churn doubles.**
 
   Two rules keep this honest. Forge only varies what a tool genuinely models,
   so a compound is not given a figure at 80 degrees -- AutoDock Vina's scoring
