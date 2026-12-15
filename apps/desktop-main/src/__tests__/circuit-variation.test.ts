@@ -102,6 +102,15 @@ describe("a circuit that breaks under a varied condition", () => {
     expect(report.baseline).toMatchObject({ outputNode: "OUT", worstResistorName: "R2" });
     expect(report.baseline?.outputVolts as number).toBeCloseTo(10.909091, 6);
     expect(report.baseline?.worstResistorPowerW as number).toBeCloseTo(0.119008, 6);
+
+    /*
+     * The nominal design passes both of its own lines, which is what stops the
+     * break below from being tautological: a design already over its rating
+     * would "fail" every condition for no reason the condition caused.
+     */
+    expect(report.baseline?.worstResistorPowerW as number).toBeLessThan(REQUIREMENTS.resistorPowerRatingW);
+    expect(report.baseline?.outputVolts as number).toBeGreaterThan(REQUIREMENTS.outputVoltsMin);
+    expect(report.baseline?.outputVolts as number).toBeLessThan(REQUIREMENTS.outputVoltsMax);
   });
 
   it("fails the design's own power rating when the supply runs 10% high", async () => {
