@@ -1244,6 +1244,66 @@ declare global {
     error?: string;
   }
 
+  interface ForgeRedesignAttempt {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    regressed: string[];
+    verdict: "kept" | "rejected" | "not-run";
+    note?: string;
+  }
+
+  interface ForgeRedesignKept {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+  }
+
+  interface ForgeRedesignNoLever {
+    domain: string;
+    why: string;
+  }
+
+  interface ForgeRedesignReport {
+    candidateId: string;
+    candidateTitle: string;
+    domain?: string;
+    /** False when nothing broke, so there was nothing to redesign for. */
+    attempted: boolean;
+    attempts: ForgeRedesignAttempt[];
+    kept?: ForgeRedesignKept;
+    noLever?: ForgeRedesignNoLever;
+    error?: string;
+  }
+
+  interface ForgeRedesignPathStep {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+  }
+
+  interface ForgeRedesignPath {
+    steps: ForgeRedesignPathStep[];
+    survivesAll: boolean;
+    remaining: string[];
+    stoppedBecause: string;
+  }
+
   interface ForgeExplorerReport {
     rounds: number;
     attempted: number;
@@ -1252,6 +1312,16 @@ declare global {
     candidates: ForgeExplorerCandidate[];
     buildRoute?: ForgeBuildRoute;
     variation?: ForgeVariationReport;
+    redesign?: ForgeRedesignReport;
+    redesignPath?: ForgeRedesignPath;
+    stoppedEarly?: {
+      reason: "budget" | "cancelled";
+      elapsedMs: number;
+      budgetMs?: number;
+      completedRounds: number;
+      plannedRounds: number;
+      skippedCandidates: number;
+    };
     secondary?: {
       domain: string;
       attempted: number;

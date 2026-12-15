@@ -25,13 +25,29 @@ years after its release date (see [LICENSE](LICENSE)).
   without limit would always "survive" and would mean nothing.
 
   What it does not do: it will not invent a design variable the lab does not
-  take as an input, it will not combine two changes, and it will not redesign
-  a molecule, because changing one atom is a different compound and nothing
-  here can judge that from a docking score. Engineering and business are the
-  only domains with levers; the rest refuse by name and say why. A kept change
-  is a computational prediction from the same tools, not a tested build, and
-  the figures it did not fix are still open. Nothing in the app displays any of
-  this yet -- it reaches the analysis message and the stored report only.
+  take as an input, and it will not redesign a molecule, because changing one
+  atom is a different compound and nothing here can judge that from a docking
+  score. Engineering and business are the only domains with levers; the rest
+  refuse by name and say why.
+
+  **Multi-step path to survival and material lever.** When no single design
+  change saves the winning candidate, Forge can chain up to three bounded
+  single-variable changes into an ordered path (including a beam material
+  swap where modelled). Each step in the path is re-measured by the same real
+  labs under the same conditions and kept only if it lowers the number of
+  breaks without regressing any figure that held before. Both the multi-step
+  path and the material lever are **computational predictions** from the lab
+  tools, **not tested builds**, and any figures left unfixed remain open.
+
+  **What the app now shows.** In the project result view, `RedesignPanel`
+  renders under the candidate tree and build route alongside `SurvivalPanel`,
+  showing single-lever attempts (kept, rejected, or not run), the ordered
+  multi-step path with each step's variable, from/to values, break counts, and
+  fixed figures, plus either survival across every tested condition or the
+  remaining breaks and stop reason. Never-run or failed panels are shown
+  plainly as not run rather than as passes. Varied-condition survival,
+  single-lever attempts, and multi-step paths are also included in the run's
+  Markdown, JSON, and PDF exports.
 
   A worked refusal, from the real labs: a steel beam safe at a safety factor of
   3.21 breaks only when the supplier substitutes ABS plastic (0.56, which the
@@ -46,13 +62,10 @@ years after its release date (see [LICENSE](LICENSE)).
   through the same real tools at other operating points and reports what holds
   and what does not.
 
-  **Not yet part of an analysis run.** The engine is built, tested and has been
-  run against a real stored candidate, but nothing calls it during a normal
-  analysis and its findings do not appear in the app or the report. Wiring it
-  in needs each candidate's own proposal to be kept alongside its results,
-  because the tools take inputs and the record currently stores only outputs.
-  It is listed here as what it is -- working machinery, not a feature anyone
-  can use yet.
+  Every analysis keeps each candidate's own proposal alongside its results,
+  re-measures the winning candidate under varied conditions during the
+  real-world simulations stage, and shows in the app and exports which
+  numbers survive, which break, and which conditions are not modelled.
 
   On the first real candidate it was tried on -- a UK direct-to-consumer
   subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn
