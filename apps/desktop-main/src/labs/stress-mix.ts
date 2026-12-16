@@ -83,7 +83,16 @@ export type StressMixAxisRange = {
 /** Every axis at its worst at once. */
 export type StressMixCorner = {
   factors: Record<string, number>;
+  /** The lab's own word, or "not-run" when it was never reached. */
   verdict: string;
+  /**
+   * Whether the corner came out no worse than the design did as proposed.
+   *
+   * Only meaningful when `verdict` is a real one: a corner the lab refused
+   * carries `false` because the contract types this as a plain boolean, and
+   * `verdict === "not-run"` (or `error`) is what distinguishes "did not hold"
+   * from "was never measured".
+   */
   held: boolean;
   note?: string;
   error?: string;
@@ -466,8 +475,16 @@ export const runStressMix = async (args: {
         wilsonHigh: wilson.high,
         label: SHARE_LABEL,
       };
-      if (ran < trials) notReached.push(`${key}: ${trials - ran} of ${trials} combinations`);
     }
+
+    /*
+     * Outside the block above, because a run that managed no trials at all is
+     * exactly the one that most needs saying so. The budget expiring between
+     * the corner and the first trial used to leave stoppedBecause "budget" with
+     * no sample and nothing in notReached -- the module's headline claim gone
+     * from both the record and the prose, with no explanation.
+     */
+    if (ran < trials) notReached.push(`${key}: ${trials - ran} of ${trials} combinations`);
 
     entry.labCalls = labCalls;
     report.subsystems.push(entry);
@@ -499,12 +516,17 @@ export const describeStressMix = (report: StressMixReport): string => {
        * passing. A proposal the lab already calls "fails" would otherwise be
        * reported as holding at its worst corner.
        */
+      const notRun = entry.corner.verdict === "not-run" || entry.corner.error !== undefined;
       const sameAsProposed = entry.corner.held && entry.corner.verdict === entry.nominalVerdict;
-      const standing = entry.corner.held
-        ? sameAsProposed
-          ? `no worse than as proposed ("${entry.nominalVerdict}")`
-          : "holds"
-        : "FAILS";
+      const standing = notRun
+        ? // The lab was never reached, so there is no verdict to report. Calling
+          // this a failure would attribute one to a design nothing measured.
+          "not measured"
+        : entry.corner.held
+          ? sameAsProposed
+            ? `no worse than as proposed ("${entry.nominalVerdict}")`
+            : "holds"
+          : "FAILS";
       lines.push(`    worst case: ${standing}. ${entry.corner.note ?? ""}`.trimEnd());
     }
     if (entry.sample) {

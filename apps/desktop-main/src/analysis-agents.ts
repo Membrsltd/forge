@@ -666,9 +666,28 @@ const runSurvivalChain = async (args: {
    * rest of the chain.
    */
   let stressMix: StoredStressMixReport | undefined;
-  // Runs whenever the margins were measured at all, so a domain with nothing
-  // to sweep still records why rather than leaving the field simply absent.
-  if (!args.signal?.aborted && !budgetExhausted && margin !== undefined) {
+  /*
+   * A stage that does not run still says why.
+   *
+   * When the margin sweep used up the budget there is no time to combine
+   * anything, and the field used to be simply absent from the record -- a
+   * reader could not tell a design nobody stressed from one that was stressed
+   * and held. The secondary entries carry skippedForTime for this; the primary
+   * explorer entry has no such field, so the honest answer goes in the report
+   * itself, as the budget outcome the module already models.
+   */
+  if (margin !== undefined && (budgetExhausted || args.signal?.aborted)) {
+    stressMix = {
+      candidateId: args.candidate.id,
+      candidateTitle: args.candidate.title,
+      attempted: false,
+      subsystems: [],
+      stoppedBecause: args.signal?.aborted ? "cancelled" : "budget",
+      notReached: [
+        `every subsystem: the ${args.signal?.aborted ? "run was cancelled" : "shared budget ran out"} while measuring the margins`,
+      ],
+    };
+  } else if (!args.signal?.aborted && margin !== undefined) {
     const remaining = args.remainingBudgetMs?.();
     if (remaining === undefined || remaining > 0) {
       const mixReport = await runStressMix({

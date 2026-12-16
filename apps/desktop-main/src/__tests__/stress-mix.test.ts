@@ -203,10 +203,178 @@ describe("the sampled combinations", () => {
 
     const business = report.subsystems.find((entry) => entry.subsystem === "unitEconomics");
     expect(business?.axes.map((axis) => axis.axis).sort()).toEqual(["cac", "churn"]);
+    // Every axis at ITS OWN worst, checked by value: a corner that moved only
+    // the first axis and left the rest at nominal would match the key set.
+    for (const axis of business!.axes) {
+      expect(business!.corner!.factors[axis.axis]).toBeCloseTo(axis.worstFactor, 6);
+      expect(business!.corner!.factors[axis.axis]).toBeGreaterThan(1);
+    }
     expect(Object.keys(business!.corner!.factors).sort()).toEqual(["cac", "churn"]);
     // Both axes at their worst at once leaves the ratio well under 3.
     expect(business?.corner?.held).toBe(false);
     expect(business?.corner?.verdict).toBe("risky");
+  });
+});
+
+describe("the ranges and the counts are the measured ones", () => {
+  it("clamps a worst factor that falls outside the axis's stated range", async () => {
+    /*
+     * margin's own sweep is bounded by construction, so the clamp cannot be
+     * reached through it. Handing runStressMix a margin whose flip sits outside
+     * the range is how a caller reaches it -- and the only way to tell a real
+     * clamp from a no-op.
+     */
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: labs() });
+    const beyond = {
+      ...measured,
+      margins: measured.margins.map((entry) =>
+        entry.axis === "beam-load" ? { ...entry, flipFactor: 9, searchedTo: undefined } : entry
+      ),
+    };
+
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs(),
+      margin: beyond,
+      trials: 3,
+    });
+
+    const axis = report.subsystems[0]!.axes[0]!;
+    expect(axis.maxFactor).toBe(4);
+    expect(axis.worstFactor).toBe(4);
+    expect(report.subsystems[0]?.corner?.factors["beam-load"]).toBe(4);
+
+    // And below the range, not only above it.
+    const under = {
+      ...measured,
+      margins: measured.margins.map((entry) =>
+        entry.axis === "beam-load" ? { ...entry, flipFactor: 0.001, searchedTo: undefined } : entry
+      ),
+    };
+    const low = await runStressMix({ candidate, inputs: { beam: BEAM }, labs: labs(), margin: under, trials: 3 });
+    expect(low.subsystems[0]?.axes[0]?.worstFactor).toBe(1);
+  });
+
+  it("counts a refused trial as not-run and keeps it out of the share", async () => {
+    /*
+     * The share and the interval are about the trials the lab actually judged.
+     * A lab that refuses part of the range -- a missing tool, a solver that
+     * will not converge -- must not be counted as either holding or breaking.
+     */
+    const base = { unitEconomics: { arpuPerMonth: 50, grossMarginPct: 80, churnPerMonth: 0.05, cac: 200 } };
+    const measured = await runMargin({
+      candidate: { id: "cand-notrun", title: "Subscription", domain: "business" },
+      inputs: base,
+      labs: labs(),
+    });
+
+    const report = await runStressMix({
+      candidate: { id: "cand-notrun", title: "Subscription", domain: "business" },
+      inputs: base,
+      labs: labs({
+        runUnitEconomics: (async (inputs: { cac: number; arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number }) => {
+          if (inputs.cac > 240) throw new Error("the unit economics model is not installed");
+          return economicsLab(inputs);
+        }) as VariationLabs["runUnitEconomics"],
+      }),
+      margin: measured,
+      trials: 30,
+    });
+
+    const sample = report.subsystems[0]!.sample!;
+    expect(sample.notRun).toBeGreaterThan(0);
+    expect(sample.held + sample.broke + sample.notRun!).toBe(sample.trials);
+    expect(sample.held + sample.broke).toBeLessThan(sample.trials);
+
+    // The denominator is the judged trials, not every trial attempted.
+    const judged = sample.held + sample.broke;
+    expect(sample.share).toBeCloseTo(sample.held / judged, 6);
+    expect(sample.share).not.toBeCloseTo(sample.held / sample.trials, 6);
+
+    // Wilson uses that same denominator, computed here independently.
+    const z = 1.96;
+    const p = sample.held / judged;
+    const denominator = 1 + (z * z) / judged;
+    const centre = (p + (z * z) / (2 * judged)) / denominator;
+    const half = (z / denominator) * Math.sqrt((p * (1 - p)) / judged + (z * z) / (4 * judged * judged));
+    expect(sample.wilsonLow).toBeCloseTo(Math.max(0, centre - half), 5);
+    expect(sample.wilsonHigh).toBeCloseTo(Math.min(1, centre + half), 5);
+  });
+
+  it("does not call a corner the lab refused a failure", async () => {
+    const base = { unitEconomics: { arpuPerMonth: 50, grossMarginPct: 80, churnPerMonth: 0.05, cac: 200 } };
+    const subject = { id: "cand-refused", title: "Subscription", domain: "business" as const };
+    const measured = await runMargin({ candidate: subject, inputs: base, labs: labs() });
+
+    const report = await runStressMix({
+      candidate: subject,
+      inputs: base,
+      labs: labs({
+        runUnitEconomics: (async (inputs: { cac: number }) => {
+          // Refuses exactly the corner, which sits above every sampled point.
+          if (inputs.cac > 260) throw new Error("the unit economics model is not installed");
+          return economicsLab(inputs as never);
+        }) as VariationLabs["runUnitEconomics"],
+      }),
+      margin: measured,
+      trials: 6,
+    });
+
+    const corner = report.subsystems[0]!.corner!;
+    expect(corner.verdict).toBe("not-run");
+    expect(corner.error).toContain("not installed");
+
+    const text = describeStressMix(report);
+    expect(text).toContain("worst case: not measured");
+    // The lab was never reached, so no failure may be attributed to the design.
+    expect(text).not.toContain("worst case: FAILS");
+  });
+
+  it("truncates the sample on the budget and says how much it missed", async () => {
+    /*
+     * The budget biting mid-sample, with a clock slow enough to let some
+     * trials through. Without the checks inside the sampling loop this runs to
+     * all 50 trials and reports a share nobody had time to measure.
+     */
+    let clock = 0;
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: labs() });
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs(),
+      margin: measured,
+      trials: 50,
+      budgetMs: 500,
+      now: () => (clock += 100),
+    });
+
+    expect(report.stoppedBecause).toBe("budget");
+    const sample = report.subsystems[0]?.sample;
+    expect(sample!.trials).toBeLessThan(50);
+    expect(sample!.trials).toBeGreaterThan(0);
+    expect(report.notReached!.join(" ")).toContain("of 50 combinations");
+  });
+
+  it("says what it missed even when the budget left no trials at all", async () => {
+    // The budget gone before the first trial: the sample is the module's
+    // headline claim, so its absence has to be stated, not left blank.
+    let clock = 0;
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: labs() });
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs(),
+      margin: measured,
+      trials: 20,
+      budgetMs: 300,
+      now: () => (clock += 150),
+    });
+
+    expect(report.stoppedBecause).toBe("budget");
+    expect(report.notReached).toBeDefined();
+    expect(report.notReached!.join(" ")).toContain("of 20 combinations");
+    expect(describeStressMix(report)).toContain("Not reached");
   });
 });
 
@@ -452,7 +620,7 @@ describe("the analysis path", () => {
     },
   });
 
-  it("stresses the primary winner inside the shared exploration budget", async () => {
+  it("spends the shared exploration budget on the primary winner, and records the stage it cost", async () => {
     /*
      * The clock is injected at exploreCandidates, which is the only budget the
      * run has. Before this was wired, the primary winner's margin and stress
@@ -496,7 +664,17 @@ describe("the analysis path", () => {
      * both stages ignored the racing clock and ran to "complete" on real time.
      */
     expect(outcome.labResults.explorer?.margin?.stoppedBecause).toBe("budget");
-    expect(stressMix).toBeUndefined();
+
+    /*
+     * And the stress mix, which the budget left no time for, says so rather
+     * than being absent: a reader cannot otherwise tell a design nobody
+     * combined anything for from one that was combined and held.
+     */
+    expect(stressMix).toBeDefined();
+    expect(stressMix?.attempted).toBe(false);
+    expect(stressMix?.stoppedBecause).toBe("budget");
+    expect(stressMix?.notReached?.join(" ")).toContain("shared budget ran out");
+    expect(stressMix?.subsystems).toEqual([]);
     // The injected clock is the one being consulted.
     expect(clock).toBeGreaterThan(0);
   });
