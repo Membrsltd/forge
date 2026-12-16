@@ -53,10 +53,11 @@ foothold; Python lab scripts; packaging and signing; the `site/` folder.
 
 | Surface | Where | webPreferences / controls | Notes |
 | --- | --- | --- | --- |
-| Main window | `main.ts:142` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
-| PDF window | `ipc.ts:819` (`renderPdf`) | `sandbox`, `contextIsolation`, `nodeIntegration: false`, `webSecurity`. No preload. | Hidden. `data:` URL with a strict CSP (`default-src 'none'`). Window-open is denied and navigation is prevented. The HTML is built from report data run through `escapeHtml`. |
-| Research browser: bar | `research-browser.ts:150` | `sandbox`, `contextIsolation`, `nodeIntegration: false` | `data:` page. Main only listens for `#skip-N` fragment changes. `executeJavaScript` is called with `JSON.stringify` values. |
-| Research browser: page | `research-browser.ts:151` | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). `html()`/`show()` call `loadURL` directly, and `loadURL` does not fire `will-navigate`, so the address guard only covers navigations the page starts itself. |
+| Main window | main.ts:142 | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
+| PDF window | ipc.ts:819 (`renderPdf`) | `sandbox`, `contextIsolation`, `nodeIntegration: false`, `webSecurity`. No preload. | Hidden. `data:` URL with a strict CSP (`default-src 'none'`). Window-open is denied and navigation is prevented. The HTML is built from report data run through `escapeHtml`. |
+| Research browser: window | research-browser.ts:139 | `new BaseWindow({ show: false, … })`. A container with no web contents of its own, so it has no webPreferences. | The menu is removed. Hosts the bar and page views below. Shown inactive (never focused) when the browser is headed. |
+| Research browser: bar | research-browser.ts:150 | `sandbox`, `contextIsolation`, `nodeIntegration: false` | `data:` page. Main only listens for `#skip-N` fragment changes. `executeJavaScript` is called with `JSON.stringify` values. |
+| Research browser: page | research-browser.ts:151 | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). `html()`/`show()` call `loadURL` directly, and `loadURL` does not fire `will-navigate`, so the address guard only covers navigations the page starts itself. |
 | Research browser: headless Chrome, used by the web adapter when Electron is absent | `research-browser.ts:308` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`. That function takes `env.FORGE_BROWSER` first, then checks known names (`google-chrome`, `chromium`, …) in every `PATH` directory on Linux, or fixed install paths on macOS and Windows. Anyone who controls the environment or `PATH` chooses the binary. CDP runs over a pipe, not a TCP port. |
 
 ### Custom protocols
@@ -102,16 +103,16 @@ SQLite only (parameterised). Line numbers are for `ipc.ts` unless noted.
 | 14 | `research:test` | 1935 | `query` | Web research run | NET |
 | 15 | `research:open` | 1957 | none | Shows the research browser | none |
 | 16 | `research:browser` | 1960 | none | Browser kind | none |
-| 17 | `labs:probe` | 1962 | none | Probes lab runtimes (python) | EXEC (fixed) |
-| 18 | `gpu:detect` | 1973 | none | Runs `gpu_detect.py` | EXEC (fixed) |
-| 19 | `gpu:install` | 1987 | `options.packs[]` | `uv` installs packs | EXEC, NET |
+| 17 | `labs:probe` | 1962 | none | Probes lab runtimes by running Python chosen by `guessPython(config.pythonPath)`. `pythonPath` is renderer-settable (SR-01). | EXEC (renderer-chosen `pythonPath`) |
+| 18 | `gpu:detect` | 1973 | none | Runs `gpu_detect.py` with `config.pythonPath`, used as given (SR-01) | EXEC (renderer-chosen `pythonPath`) |
+| 19 | `gpu:install` | 1987 | `options.packs[]` | Probes with `config.pythonPath` (`probePythonPath`, SR-01), then downloads `uv` and installs the packs | EXEC (renderer-chosen `pythonPath`), NET |
 | 20 | `gpu:cancel` | 2020 | none | Abort | none |
 | 21 | `gpu:weights-status` | 2025 | none | Stat weights | FS-R |
 | 22 | `gpu:download-weights` | 2035 | none | Download weights | NET, FS-W |
 | 23 | `gpu:remove` | 2063 | none | Deletes the managed runtime | FS-W (rm) |
 | 24 | `app:check-update` | 2070 | none | GitHub releases GET | NET |
 | 25 | `config:get` | 2074 | none | Returns config with `redactConfigSecrets` | SECRET |
-| 26 | `config:save` | 2080 | `config: AppConfig` | `normalizeConfig(mergeConfigSecrets)` → `saveConfig`. Includes **`nanoBananaBin`** (an executable path) and base URLs | SECRET, EXEC (indirect) |
+| 26 | `config:save` | 2080 | `config: AppConfig` | `normalizeConfig(mergeConfigSecrets)` → `saveConfig`. Includes the executable paths **`nanoBananaBin`** and **`pythonPath`** (kept as given, ipc.ts:1869), plus base URLs | SECRET, EXEC (indirect) |
 | 27 | `codex:status` | 2115 | none | Status | none |
 | 28 | `setup:detect` | 2118 | none | Detects CLIs | EXEC (fixed) |
 | 29 | `claude:status` | 2126 | none | Status | none |
@@ -172,16 +173,21 @@ No handler checks `event.senderFrame` or the sender's URL.
 
 | Call site | Command | Who controls it |
 | --- | --- | --- |
-| `ipc.ts:673`, `3632`, `3864` | `spawnSync("openscad", …)` | Fixed name, found on `PATH`. The arguments are app paths that include `jobId`. The SCAD source can be LLM-generated (`generateScadWithAI`). |
-| `research-browser.ts:308` | `spawn(<installed Chrome>, fixed flags)` | Installed Chrome: `FORGE_BROWSER` first, then every `PATH` directory on Linux (fixed install paths on macOS and Windows) |
-| `integrations/nanoBananaImage.ts:26` | `spawn(config.nanoBananaBin ?? "nano-banana", [prompt, …, "--api-key", key])` | **`nanoBananaBin` can be set by the renderer through `config:save`.** `prompt` can be set through `media:generate-image`. |
-| `integrations/claude-signin.ts:32`, `:81` | `spawnSync(which/where, [cmd])`, `spawn("meridian")` | Fixed |
-| `integrations/codex.ts:123`, `:133` | `spawn(executable, ["app-server", …])`, `execFile` | The executable is found by detection |
-| `labs/lab-runner.ts:251` | `spawn(python, [runner])` | The managed runtime's python |
-| `labs/gpu-runtime.ts:169…498` | `uv`, `tar`, `powershell Expand-Archive '<archivePath>'` | App-controlled paths (the PowerShell string is interpolated) |
-| `main.ts:72` | `shell.openExternal` | Only http(s), from window-open, navigation and the menu |
-| `ipc.ts:2174` | `shell.openExternal(login.authUrl)` | The URL comes from the codex subprocess; scheme unchecked |
-| `ipc.ts:4067` | `shell.showItemInFolder` | Limited to export roots |
+| ipc.ts:673, ipc.ts:3632, ipc.ts:3864 | `spawnSync("openscad", …)`: version probe, preview render, STL export | The name is fixed and found on `PATH`, with no shell. The arguments are app paths that include `jobId`. The SCAD source can be LLM-generated (`generateScadWithAI`). |
+| research-browser.ts:308 | `spawn(<installed Chrome>, fixed flags)` | `findInstalledBrowser()`: `FORGE_BROWSER` first; then known names in every `PATH` directory on Linux; fixed install paths on macOS, and under `PROGRAMFILES`, `PROGRAMFILES(X86)` and `LOCALAPPDATA` on Windows |
+| integrations/nanoBananaImage.ts:26 | `spawn(bin, [prompt, …, "--api-key", key])` | `bin` is `config.nanoBananaBin`, else the `NANO_BANANA_BIN` env var, else `nano-banana` from `PATH` (nanoBananaImage.ts:17, nanoBananaImage.ts:77). **`nanoBananaBin` can be set by the renderer through `config:save`**, and `prompt` through `media:generate-image` (SR-01). |
+| integrations/claude-signin.ts:32 | `spawnSync(which/where, [command])` | Fixed finder; `command` is an app constant |
+| integrations/claude-signin.ts:81 | `spawn("meridian", [])` | `meridian` from `PATH`. It runs with `shell: true` on Windows (claude-signin.ts:84). |
+| integrations/codex.ts:123, integrations/codex.ts:133 | `spawn(executable, ["app-server", …])`, `execFile(executable, …)` | `executable` is the `CODEX_BIN` env var, else `codex` from `PATH` (codex.ts:232; the only constructor call passes no options). Both run with `shell: true` on Windows (codex.ts:126, codex.ts:136). |
+| labs/lab-runner.ts:251 | `spawn(python, [runner])` | `guessPython()` (lab-runner.ts:182): **`config.pythonPath` (renderer-settable, SR-01)** if it exists; else the `FORGE_PYTHON` env var; else conda/Homebrew/system paths under `HOME` (or `USERPROFILE`/`LOCALAPPDATA` guesses on Windows); else `python3` (`python` on Windows) from `PATH`. The managed runtime is used only when a lab sets `preferManagedRuntime` and no `pythonPath` is set. The runner script directory can be overridden by the `FORGE_LAB_ROOT` env var. Reached from `labs:probe` and the analysis labs (analysis-agents.ts:2180). |
+| labs/gpu-runtime.ts:169 | the `exec` wrapper: `spawn(command, args)`, no shell | Used by the rows below |
+| labs/gpu-runtime.ts:211 | `exec(python, [gpu_detect.py])` | `python` is **`config.pythonPath` used as given, with no existence check** (renderer-settable, SR-01), else `python3`/`python` from `PATH`. Reached from `gpu:detect` and from `gpu:install` (`probePythonPath`). |
+| labs/gpu-runtime.ts:298, labs/gpu-runtime.ts:300, labs/gpu-runtime.ts:305 | `powershell Expand-Archive` (the archive and destination paths are interpolated into the command string) or `tar -xzf`, then `chmod 0755` on the extracted `uv` binary | The `uv` archive is downloaded with `redirect: "follow"` and has no hash check before it is extracted and made executable |
+| labs/gpu-runtime.ts:345, labs/gpu-runtime.ts:357, labs/gpu-runtime.ts:387, labs/gpu-runtime.ts:411, labs/gpu-runtime.ts:448 | `uv python install`, `uv venv`, `uv pip install` (torch and packs) | The `uv` binary downloaded above. Each pack maps to one of two fixed specs. The `extra_packages` installed at gpu-runtime.ts:411 come from the JSON printed by `gpu_detect.py`. That script runs under the renderer-chosen `pythonPath` (gpu-runtime.ts:331), so that program also chooses what gets pip-installed. |
+| labs/gpu-runtime.ts:498 | `exec(python, ["-c", <torch matmul check>])` | The managed venv's python, created by the steps above |
+| main.ts:72 | `shell.openExternal` | Only http(s), from window-open, navigation and the menu |
+| ipc.ts:2174 | `shell.openExternal(login.authUrl)` | The URL comes from the codex subprocess; scheme unchecked |
+| ipc.ts:4067 | `shell.showItemInFolder` | Limited to export roots |
 
 ### File writes and copies
 
@@ -204,7 +210,7 @@ so it does **not** keep a renderer-supplied ID inside the root.
 | ipc.ts:3626 | `exports/` | `preview-${jobId}.scad` (`cad:generate-preview`; OpenSCAD then renders `media/preview-${jobId}-….png`) | **None** |
 | ipc.ts:3748 | `exports/trellis/` | `trellis-${jobId}-….<ext>` mesh (`cad:generate-trellis`, base64 from the server) | **None** |
 | ipc.ts:3768 | `media/` | `trellis-${jobId}-….<ext>` preview | **None** |
-| ipc.ts:3810 | `media/` | `simulation-infographic-${jobId}-….svg` | **None** |
+| ipc.ts:3810 | `media/` | `simulation-infographic-${jobId}-….svg` | Falls back to the latest report by project, like BOM. It throws only when there is no simulation data (ipc.ts:3793). |
 | ipc.ts:3857, ipc.ts:3878 | `exports/` | `prototype-${jobId}.scad` / `.stl` (`cad:export-stl`) | **None** |
 | ipc.ts:4044 | `Documents/Forge` | Sanitised title | Job lookup |
 | ipc.ts:4079 | `exports/executive` | `executive-${jobId}.pdf` | The PDF builder throws on an unknown job |
@@ -225,6 +231,7 @@ so it does **not** keep a renderer-supplied ID inside the root.
 | labs/gpu-runtime.ts:291 | `createWriteStream` for the downloaded `uv` archive (`redirect: "follow"`) | managed runtime directory |
 | labs/gpu-runtime.ts:298, labs/gpu-runtime.ts:300 | Extract the archive (PowerShell `Expand-Archive` with paths interpolated into the command string, or `tar -xzf`) | runtime `bin/` |
 | labs/gpu-runtime.ts:302 | `rm` the archive | runtime directory |
+| labs/gpu-runtime.ts:305 | `chmod 0755` on the extracted `uv` binary (not on Windows) | runtime `bin/uv` |
 | labs/gpu-runtime.ts:568 | `writeFile` the runtime state JSON | `<userData>/…` state file |
 | labs/gpu-runtime.ts:576 | `rm -r` the whole managed runtime (`gpu:remove`) | runtime directory |
 | integrations/codex.ts:320, integrations/codex.ts:414 | `mkdtemp` `forge-codex-*`, then `rm -r` it | OS temp |
@@ -234,8 +241,8 @@ so it does **not** keep a renderer-supplied ID inside the root.
 
 | Store | Protection | Exposure to the renderer |
 | --- | --- | --- |
-| `config.json` (`SECRET_FIELDS`: anthropic, openai, omniroute, search, gemini, patent, simulation, trellis key and HF token) | `safeStorage` (`enc:` prefix) when available; file mode 0600, directory 0700 | `config:get` and `config:save` return `SECRET_PLACEHOLDER`. The placeholder round-trips through `mergeConfigSecrets`. A key is dropped when its address changes (`staleKeyForChangedAddress`). |
-| `simulation_providers.api_key` (SQLite) | `protectLocalSecret` | `redactSimulationProvider` |
+| `config.json` (`SECRET_FIELDS`: anthropic, openai, omniroute, search, gemini, patent, simulation, trellis key and HF token) | `safeStorage` (values prefixed `safe:v1:`, env.ts:84) when available; file mode 0600, directory 0700 | `config:get` and `config:save` return `SECRET_PLACEHOLDER`. The placeholder round-trips through `mergeConfigSecrets`. A key is dropped when its address changes (`staleKeyForChangedAddress`). |
+| `simulation_providers.api_key` (SQLite) | `protectLocalSecret` (same `safe:v1:` format) | `redactSimulationProvider` |
 | Web adapter | `safeStorage` shim: `isEncryptionAvailable() → false`, so **keys are stored in plaintext** | `/api/download?path=<userData>/config.json` is served to any authenticated session |
 | Process arguments | The Gemini key is passed as `--api-key <key>` on the nano-banana command line | Visible in the process list to other local users |
 
@@ -281,7 +288,7 @@ item of this review. No code has been changed in this item.
 
 | ID | Severity | Area | Title | Status |
 | --- | --- | --- | --- | --- |
-| SR-01 | Critical | IPC / command execution | Renderer can choose the spawned executable: `config:save` accepts `nanoBananaBin`, and `media:generate-image` spawns it with a renderer-chosen first argument (`prompt`). Combined with SR-03 (attacker bytes written via `media:save-video`), this is a plausible sandbox-escape-to-RCE chain. | Open (fix in a later item) |
+| SR-01 | Critical | IPC / command execution | The renderer can choose which program the main process runs, through two config fields that `config:save` keeps as given. (1) `nanoBananaBin`: `media:generate-image` runs it with a renderer-chosen first argument (`prompt`). (2) `pythonPath`: `labs:probe`, `gpu:detect` (used as given, no existence check), `gpu:install` (`probePythonPath`) and the analysis labs (analysis-agents.ts:2180, via `analysis:start`) run it with a bundled script as the argument. `media:save-video` writes renderer bytes to a path it returns, so pointing `nanoBananaBin` at `/bin/sh` with that path as the prompt runs attacker content. Reproduced by the review subagent: the real `detectGpu`/`probeLabs` ran a stand-in `pythonPath` binary, and `/bin/sh <written .webm>` ran the written content. The end-to-end `nanoBananaBin` call through the handler is not yet reproduced; its `security-*.test.ts` will do that. | Open (fix in a later item) |
 | SR-02 | High | IPC / file write | `report:export-bundle` writes a zip, or creates a folder with `report.json`, `report.pdf` and copied media, at any renderer-supplied `destination`. Nothing ties it to the path the user picked in `dialog:pick-export-destination`. `projectId` also goes into the bundle file name unsanitised. | Open (fix in a later item) |
 | SR-03 | High | IPC / path traversal | `jobId` (and `projectId`) are put into output file names without sanitising, and `path.join` resolves `..`. This lets a caller write outside `media/` and `exports/`. Worst case: `media:save-video` writes renderer-controlled bytes with no size limit and no job lookup. Also affected: `media:generate-image`, `simulation:export-bom`, `cad:export-stl` (`.scad`/`.stl`), `cad:generate-preview` (`exports/preview-${jobId}.scad`, written before OpenSCAD is checked), `cad:generate-trellis` (`exports/trellis/trellis-${jobId}-…` and `media/trellis-${jobId}-…`), `cad:generate-blueprint`, `simulation:generate-infographic`. | Open (fix in a later item) |
 | SR-04 | Medium | Web adapter / secrets | The web build stores API keys in plaintext (the `safeStorage` shim cannot encrypt), and `/api/download` serves `userData/config.json` and `forge.db`. Any script with a session, such as renderer XSS, can read every key. | Open (fix in a later item) |
