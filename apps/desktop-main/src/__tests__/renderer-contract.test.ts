@@ -70,6 +70,18 @@ const createContractProgram = (overrides?: Record<string, string>): ContractCont
 };
 
 const findDeclaredType = (ctx: ContractContext, filePath: string, name: string): ts.Type => {
+  const matched = tryFindDeclaredType(ctx, filePath, name);
+  if (!matched) {
+    throw new Error(`Declared type "${name}" not found in ${filePath}`);
+  }
+  return matched;
+};
+
+const tryFindDeclaredType = (
+  ctx: ContractContext,
+  filePath: string,
+  name: string
+): ts.Type | undefined => {
   const sourceFile = ctx.program.getSourceFile(filePath);
   if (!sourceFile) {
     throw new Error(`Source file not found in program: ${filePath}`);
@@ -88,10 +100,7 @@ const findDeclaredType = (ctx: ContractContext, filePath: string, name: string):
   };
 
   visit(sourceFile);
-  if (!matched) {
-    throw new Error(`Declared type "${name}" not found in ${filePath}`);
-  }
-  return ctx.checker.getTypeAtLocation(matched);
+  return matched ? ctx.checker.getTypeAtLocation(matched) : undefined;
 };
 
 const stripNullish = (type: ts.Type): ts.Type => {
@@ -1427,18 +1436,20 @@ describe("renderer-main TypeScript contract guard", () => {
         return;
       }
 
-      const dbStoredStressMix = findDeclaredType(ctx, DB_TS, "StoredStressMixReport");
       const rendererStressMix = findDeclaredType(ctx, GLOBAL_DTS, "ForgeStressMixReport");
-      expect(
-        checkStrictContract(
-          checker,
-          rendererStressMix,
-          dbStoredStressMix,
-          "ForgeStressMixReport",
-          "global.d.ts:ForgeStressMixReport",
-          "db.ts:StoredStressMixReport"
-        )
-      ).toEqual([]);
+      const dbStoredStressMix = tryFindDeclaredType(ctx, DB_TS, "StoredStressMixReport");
+      if (dbStoredStressMix) {
+        expect(
+          checkStrictContract(
+            checker,
+            rendererStressMix,
+            dbStoredStressMix,
+            "ForgeStressMixReport",
+            "global.d.ts:ForgeStressMixReport",
+            "db.ts:StoredStressMixReport"
+          )
+        ).toEqual([]);
+      }
 
       const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
       const rExplorerStressMix = explorerType.getProperty("stressMix")!;
@@ -1456,21 +1467,20 @@ describe("renderer-main TypeScript contract guard", () => {
 
       const dbSecondaryEntry = findDeclaredType(ctx, DB_TS, "SecondarySurvivalEntry");
       const dbSecStressMix = dbSecondaryEntry.getProperty("stressMix");
-      if (dbSecStressMix) {
-        const secondaryType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
-        const rSecStressMix = secondaryType.getProperty("stressMix")!;
-        expect((dbSecStressMix.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
-        expect(
-          checkStrictContract(
-            checker,
-            checker.getTypeOfSymbol(rSecStressMix),
-            checker.getTypeOfSymbol(dbSecStressMix),
-            "ForgeSecondarySurvival.stressMix",
-            "global.d.ts:ForgeSecondarySurvival.stressMix",
-            'db.ts:SecondarySurvivalEntry["stressMix"]'
-          )
-        ).toEqual([]);
-      }
+      expect(dbSecStressMix).toBeDefined();
+      const secondaryType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
+      const rSecStressMix = secondaryType.getProperty("stressMix")!;
+      expect((dbSecStressMix!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rSecStressMix),
+          checker.getTypeOfSymbol(dbSecStressMix!),
+          "ForgeSecondarySurvival.stressMix",
+          "global.d.ts:ForgeSecondarySurvival.stressMix",
+          'db.ts:SecondarySurvivalEntry["stressMix"]'
+        )
+      ).toEqual([]);
     });
 
     it("passes strict comparison against a synthetic post-merge db.ts declaring StoredStressMixReport and stressMix", () => {

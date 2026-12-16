@@ -19,10 +19,48 @@ import {
   formatMarginNumber,
   formatMarginStopReason,
   formatSharePct,
+  groupMarginsBySubsystem,
+  isStoppedEarly,
 } from "./marginFormat";
 import { formatSubsystemLabel } from "./redesignFormat";
 
 export const SAMPLE_SHARE_LABEL = "share of sampled combinations within these ranges";
+
+const StoppedEarlyNotice = ({
+  stoppedBecause,
+  notReached,
+}: {
+  stoppedBecause: ForgeMarginReport["stoppedBecause"] | ForgeStressMixReport["stoppedBecause"];
+  notReached?: string[];
+}) => {
+  const hasNotReached = Boolean(notReached && notReached.length > 0);
+  const early = isStoppedEarly(stoppedBecause);
+  if (!early && !hasNotReached) return null;
+
+  return (
+    <p className="margin__detail margin__muted" style={{ marginTop: 8 }}>
+      {stoppedBecause === "budget" && (
+        <span className="badge badge--nogo badge--overlap-high" style={{ marginRight: 6 }}>
+          time budget
+        </span>
+      )}
+      {stoppedBecause === "cancelled" && (
+        <span className="badge badge--nogo badge--overlap-high" style={{ marginRight: 6 }}>
+          cancelled
+        </span>
+      )}
+      {hasNotReached && (
+        <span className="badge badge--nogo badge--overlap-high" style={{ marginRight: 6 }}>
+          not reached
+        </span>
+      )}
+      <strong>Stopped ({formatMarginStopReason(stoppedBecause)}):</strong>{" "}
+      {hasNotReached
+        ? `not reached: ${notReached!.join(", ")}. Unmeasured checks are not a pass.`
+        : "stopped before every check finished; unmeasured checks are not a pass."}
+    </p>
+  );
+};
 
 const axisBadge = (item: ForgeMarginAxisResult): { label: string; className: string } => {
   if (item.noLine) {
@@ -46,94 +84,124 @@ const axisBadge = (item: ForgeMarginAxisResult): { label: string; className: str
 const MarginAxesSection = ({ margin }: { margin: ForgeMarginReport }) => {
   if (margin.error) {
     return (
-      <div className="margin__verdict">
-        <span className="badge badge--nogo badge--overlap-high">not run</span>
-        <span className="margin__intro">
-          No margin sweep was produced for <strong>{margin.candidateTitle}</strong>. {margin.error}
-        </span>
-      </div>
+      <>
+        <div className="margin__verdict">
+          <span className="badge badge--nogo badge--overlap-high">not run</span>
+          <span className="margin__intro">
+            No margin sweep was produced for <strong>{margin.candidateTitle}</strong>. {margin.error}
+          </span>
+        </div>
+        <StoppedEarlyNotice stoppedBecause={margin.stoppedBecause} notReached={margin.notReached} />
+      </>
     );
   }
 
-  if (margin.noAxes) {
+  if (margin.noAxes || margin.stoppedBecause === "no-axes") {
     return (
       <div className="margin__verdict">
         <span className="badge">no sweepable axis</span>
         <span className="margin__intro">
-          <strong>No operating axis to sweep in {margin.noAxes.domain}:</strong> {margin.noAxes.why}
+          {margin.noAxes ? (
+            <>
+              <strong>No operating axis to sweep in {margin.noAxes.domain}:</strong> {margin.noAxes.why}
+            </>
+          ) : (
+            <strong>No sweepable operating axis for {margin.candidateTitle}.</strong>
+          )}
         </span>
       </div>
     );
   }
 
   if (!margin.attempted) {
+    const badgeLabel =
+      margin.stoppedBecause === "budget"
+        ? "time budget"
+        : margin.stoppedBecause === "cancelled"
+          ? "cancelled"
+          : "not run";
     return (
-      <div className="margin__verdict">
-        <span className="badge badge--nogo badge--overlap-high">not run</span>
-        <span className="margin__intro">
-          No margin sweep ran for <strong>{margin.candidateTitle}</strong>.
-        </span>
-      </div>
+      <>
+        <div className="margin__verdict">
+          <span className="badge badge--nogo badge--overlap-high">{badgeLabel}</span>
+          <span className="margin__intro">
+            No margin sweep ran for <strong>{margin.candidateTitle}</strong>
+            {isStoppedEarly(margin.stoppedBecause)
+              ? ` (${formatMarginStopReason(margin.stoppedBecause)}). Unmeasured checks are not a pass.`
+              : "."}
+          </span>
+        </div>
+        {margin.notReached && margin.notReached.length > 0 && (
+          <StoppedEarlyNotice stoppedBecause={margin.stoppedBecause} notReached={margin.notReached} />
+        )}
+      </>
     );
   }
 
+  const marginGroups = groupMarginsBySubsystem(margin.margins);
+
   return (
     <>
-      {margin.margins.length > 0 && (
-        <ul className="margin__list">
-          {margin.margins.map((item) => {
-            const badge = axisBadge(item);
-            return (
-              <li key={`${item.subsystem}-${item.axis}`} className="margin__item">
-                <div className="margin__header">
-                  <span className={badge.className}>{badge.label}</span>
-                  <span className="badge">{formatSubsystemLabel(item.subsystem)}</span>
-                  <strong>{item.label}</strong>
-                </div>
+      {marginGroups.length === 0 ? (
+        <p className="margin__detail margin__muted">No margin axes were measured.</p>
+      ) : (
+        marginGroups.map((group) => (
+          <section key={group.subsystem} className="margin__subsystem">
+            <div className="margin__subsystem-header">
+              <strong>{group.label}</strong>
+              <span className="badge">
+                {group.items.length} {group.items.length === 1 ? "axis" : "axes"}
+              </span>
+            </div>
+            <ul className="margin__list">
+              {group.items.map((item) => {
+                const badge = axisBadge(item);
+                return (
+                  <li key={`${item.subsystem}-${item.axis}`} className="margin__item">
+                    <div className="margin__header">
+                      <span className={badge.className}>{badge.label}</span>
+                      <strong>{item.label}</strong>
+                    </div>
 
-                <p className="margin__detail">{formatAxisHeadline(item)}</p>
+                    <p className="margin__detail">{formatAxisHeadline(item)}</p>
 
-                {!item.noLine && !item.error && item.flipFactor !== undefined && (
-                  <p className="margin__detail">
-                    <strong>Verdict flip:</strong> {item.nominalVerdict} → {item.flipVerdict ?? "flipped"}
-                    {item.headroomPct !== undefined && (
-                      <> ({formatMarginNumber(item.headroomPct)}% headroom)</>
+                    {!item.noLine && !item.error && item.flipFactor !== undefined && (
+                      <p className="margin__detail">
+                        <strong>Verdict flip:</strong> {item.nominalVerdict} → {item.flipVerdict ?? "flipped"}
+                        {item.headroomPct !== undefined && (
+                          <> ({formatMarginNumber(item.headroomPct)}% headroom)</>
+                        )}
+                        {item.nominalValue !== undefined && item.flipValue !== undefined && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <span className="redesign__change-values">
+                              {formatMarginNumber(item.nominalValue)} → {formatMarginNumber(item.flipValue)}
+                            </span>
+                          </>
+                        )}
+                      </p>
                     )}
-                    {item.nominalValue !== undefined && item.flipValue !== undefined && (
-                      <>
-                        {" "}
-                        ·{" "}
-                        <span className="redesign__change-values">
-                          {formatMarginNumber(item.nominalValue)} → {formatMarginNumber(item.flipValue)}
-                        </span>
-                      </>
+
+                    {item.noLine && (
+                      <p className="margin__detail margin__muted">
+                        No line drawn is not a pass.
+                      </p>
                     )}
-                  </p>
-                )}
 
-                {item.noLine && (
-                  <p className="margin__detail margin__muted">
-                    No line drawn is not a pass.
-                  </p>
-                )}
-
-                <p className="margin__detail margin__muted">
-                  <strong>Variable:</strong> <code>{item.variable}</code> ({item.direction}) · {item.labCalls} lab{" "}
-                  {item.labCalls === 1 ? "call" : "calls"}. {item.basis}
-                </p>
-              </li>
-            );
-          })}
-        </ul>
+                    <p className="margin__detail margin__muted">
+                      <strong>Variable:</strong> <code>{item.variable}</code> ({item.direction}) · {item.labCalls} lab{" "}
+                      {item.labCalls === 1 ? "call" : "calls"}. {item.basis}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))
       )}
 
-      {margin.notReached && margin.notReached.length > 0 && (
-        <p className="margin__detail margin__muted" style={{ marginTop: 8 }}>
-          <span className="badge badge--nogo badge--overlap-high">not reached</span>{" "}
-          <strong>Stopped ({formatMarginStopReason(margin.stoppedBecause)}):</strong>{" "}
-          {margin.notReached.join(", ")}.
-        </p>
-      )}
+      <StoppedEarlyNotice stoppedBecause={margin.stoppedBecause} notReached={margin.notReached} />
 
       {margin.combined.length > 0 && (
         <div className="margin__subblock">
@@ -185,18 +253,25 @@ const StressMixSection = ({ stressMix }: { stressMix: ForgeStressMixReport }) =>
             No combined stress mix was produced for <strong>{stressMix.candidateTitle}</strong>. {stressMix.error}
           </span>
         </div>
+        <StoppedEarlyNotice stoppedBecause={stressMix.stoppedBecause} notReached={stressMix.notReached} />
       </div>
     );
   }
 
-  if (stressMix.noAxes) {
+  if (stressMix.noAxes || stressMix.stoppedBecause === "no-axes") {
     return (
       <div className="margin__subblock">
         <h4 className="review__sub">Combined stress mix</h4>
         <div className="margin__verdict">
           <span className="badge">no sweepable axis</span>
           <span className="margin__intro">
-            <strong>No combined stressor ranges in {stressMix.noAxes.domain}:</strong> {stressMix.noAxes.why}
+            {stressMix.noAxes ? (
+              <>
+                <strong>No combined stressor ranges in {stressMix.noAxes.domain}:</strong> {stressMix.noAxes.why}
+              </>
+            ) : (
+              <strong>No combined stressor ranges for {stressMix.candidateTitle}.</strong>
+            )}
           </span>
         </div>
       </div>
@@ -204,15 +279,27 @@ const StressMixSection = ({ stressMix }: { stressMix: ForgeStressMixReport }) =>
   }
 
   if (!stressMix.attempted) {
+    const badgeLabel =
+      stressMix.stoppedBecause === "budget"
+        ? "time budget"
+        : stressMix.stoppedBecause === "cancelled"
+          ? "cancelled"
+          : "not run";
     return (
       <div className="margin__subblock">
         <h4 className="review__sub">Combined stress mix</h4>
         <div className="margin__verdict">
-          <span className="badge badge--nogo badge--overlap-high">not run</span>
+          <span className="badge badge--nogo badge--overlap-high">{badgeLabel}</span>
           <span className="margin__intro">
-            No combined stress mix ran for <strong>{stressMix.candidateTitle}</strong>.
+            No combined stress mix ran for <strong>{stressMix.candidateTitle}</strong>
+            {isStoppedEarly(stressMix.stoppedBecause)
+              ? ` (${formatMarginStopReason(stressMix.stoppedBecause)}). Unmeasured checks are not a pass.`
+              : "."}
           </span>
         </div>
+        {stressMix.notReached && stressMix.notReached.length > 0 && (
+          <StoppedEarlyNotice stoppedBecause={stressMix.stoppedBecause} notReached={stressMix.notReached} />
+        )}
       </div>
     );
   }
@@ -220,99 +307,111 @@ const StressMixSection = ({ stressMix }: { stressMix: ForgeStressMixReport }) =>
   return (
     <div className="margin__subblock">
       <h4 className="review__sub">Combined stress mix (worst-case corner &amp; seeded sample)</h4>
-      {stressMix.subsystems.map((sub) => {
-        const subLabel = sub.label || formatSubsystemLabel(sub.subsystem);
-        return (
-          <section key={sub.subsystem} className="margin__subsystem">
-            <div className="margin__subsystem-header">
-              <strong>{subLabel}</strong>
-              <span className="badge">nominal: {sub.nominalVerdict}</span>
-            </div>
+      {stressMix.subsystems.length === 0 ? (
+        <p className="margin__detail margin__muted">No combined stress-mix subsystems were measured.</p>
+      ) : (
+        stressMix.subsystems.map((sub) => {
+          const subLabel = sub.label || formatSubsystemLabel(sub.subsystem);
+          return (
+            <section key={sub.subsystem} className="margin__subsystem">
+              <div className="margin__subsystem-header">
+                <strong>{subLabel}</strong>
+                <span className="badge">nominal: {sub.nominalVerdict}</span>
+              </div>
 
-            {sub.noLine ? (
-              <p className="margin__detail margin__muted">
-                <span className="badge">no line drawn</span> {sub.noLine} No line drawn is not a pass.
-              </p>
-            ) : sub.error ? (
-              <p className="margin__detail margin__muted">
-                <span className="badge badge--nogo badge--overlap-high">not run</span> {sub.error}
-              </p>
-            ) : (
-              <>
-                {sub.axes.length > 0 && (
-                  <p className="margin__detail margin__muted">
-                    <strong>Stressor ranges:</strong>{" "}
-                    {sub.axes
-                      .map(
-                        (axis) =>
-                          `${axis.label} (${formatFactor(axis.minFactor)}×–${formatFactor(axis.maxFactor)}×, worst ${formatFactor(axis.worstFactor)}×)`
-                      )
-                      .join("; ")}
-                    .
-                  </p>
-                )}
-
-                {sub.corner && (
-                  <div className="margin__box">
-                    <div className="margin__header">
-                      <span
-                        className={
-                          sub.corner.error
-                            ? "badge badge--nogo badge--overlap-high"
-                            : sub.corner.held
-                              ? "badge badge--go"
-                              : "badge badge--nogo badge--overlap-high"
-                        }
-                      >
-                        {sub.corner.error ? "corner not run" : sub.corner.held ? "corner holds" : "corner breaks"}
-                      </span>
-                      <strong>Worst-case corner verdict: {sub.corner.verdict}</strong>
-                    </div>
-                    <p className="margin__detail">
-                      <strong>Simultaneous worst factors:</strong>{" "}
-                      <span className="redesign__change-values">{formatCornerFactors(sub.corner.factors)}</span>
-                    </p>
-                    {(sub.corner.note || sub.corner.error) && (
-                      <p className="margin__detail margin__muted">
-                        {sub.corner.note}
-                        {sub.corner.error ? ` (${sub.corner.error})` : ""}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {sub.sample && (
-                  <div className="margin__box">
-                    <div className="margin__header">
-                      <span className="badge">{formatSharePct(sub.sample.share)} held</span>
-                      <strong>{sub.sample.label || SAMPLE_SHARE_LABEL}</strong>
-                    </div>
-                    <p className="margin__detail">
-                      <strong>Sample count:</strong> {sub.sample.held} of {sub.sample.trials} held (
-                      {sub.sample.broke} broke
-                      {sub.sample.notRun ? `, ${sub.sample.notRun} not run` : ""}) ·{" "}
-                      <strong>95% Wilson interval:</strong> {formatSharePct(sub.sample.wilsonLow)}–
-                      {formatSharePct(sub.sample.wilsonHigh)} · <code>seed {sub.sample.seed}</code>
-                    </p>
+              {sub.noLine ? (
+                <p className="margin__detail margin__muted">
+                  <span className="badge">no line drawn</span> {sub.noLine} No line drawn is not a pass.
+                </p>
+              ) : sub.error ? (
+                <p className="margin__detail margin__muted">
+                  <span className="badge badge--nogo badge--overlap-high">not run</span> {sub.error}
+                </p>
+              ) : (
+                <>
+                  {sub.axes.length > 0 && (
                     <p className="margin__detail margin__muted">
-                      This reports the {SAMPLE_SHARE_LABEL} across {sub.sample.trials} reproducible draws, not a
-                      real-world probability of field failure.
+                      <strong>Stressor ranges:</strong>{" "}
+                      {sub.axes
+                        .map(
+                          (axis) =>
+                            `${axis.label} (${formatFactor(axis.minFactor)}×–${formatFactor(axis.maxFactor)}×, worst ${formatFactor(axis.worstFactor)}×)`
+                        )
+                        .join("; ")}
+                      .
                     </p>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-        );
-      })}
+                  )}
 
-      {stressMix.notReached && stressMix.notReached.length > 0 && (
-        <p className="margin__detail margin__muted" style={{ marginTop: 8 }}>
-          <span className="badge badge--nogo badge--overlap-high">not reached</span>{" "}
-          <strong>Stopped ({formatMarginStopReason(stressMix.stoppedBecause)}):</strong>{" "}
-          {stressMix.notReached.join(", ")}.
-        </p>
+                  {sub.corner && (
+                    <div className="margin__box">
+                      <div className="margin__header">
+                        <span
+                          className={
+                            sub.corner.error
+                              ? "badge badge--nogo badge--overlap-high"
+                              : sub.corner.held
+                                ? "badge badge--go"
+                                : "badge badge--nogo badge--overlap-high"
+                          }
+                        >
+                          {sub.corner.error ? "corner not run" : sub.corner.held ? "corner holds" : "corner breaks"}
+                        </span>
+                        <strong>Worst-case corner verdict: {sub.corner.verdict}</strong>
+                      </div>
+                      <p className="margin__detail">
+                        <strong>Simultaneous worst factors:</strong>{" "}
+                        <span className="redesign__change-values">{formatCornerFactors(sub.corner.factors)}</span>
+                      </p>
+                      {(sub.corner.note || sub.corner.error) && (
+                        <p className="margin__detail margin__muted">
+                          {sub.corner.note}
+                          {sub.corner.error ? ` (${sub.corner.error})` : ""}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {sub.sample && (
+                    <div className="margin__box">
+                      {sub.sample.trials === 0 ? (
+                        <>
+                          <div className="margin__header">
+                            <span className="badge badge--nogo badge--overlap-high">not run</span>
+                            <strong>{sub.sample.label || SAMPLE_SHARE_LABEL}</strong>
+                          </div>
+                          <p className="margin__detail margin__muted">
+                            No sampled trials completed (not a pass) · <code>seed {sub.sample.seed}</code>
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="margin__header">
+                            <span className="badge">{formatSharePct(sub.sample.share)} held</span>
+                            <strong>{sub.sample.label || SAMPLE_SHARE_LABEL}</strong>
+                          </div>
+                          <p className="margin__detail">
+                            <strong>Sample count:</strong> {sub.sample.held} of {sub.sample.trials} held (
+                            {sub.sample.broke} broke
+                            {sub.sample.notRun ? `, ${sub.sample.notRun} not run` : ""}) ·{" "}
+                            <strong>95% Wilson interval:</strong> {formatSharePct(sub.sample.wilsonLow)}–
+                            {formatSharePct(sub.sample.wilsonHigh)} · <code>seed {sub.sample.seed}</code>
+                          </p>
+                          <p className="margin__detail margin__muted">
+                            This reports the {SAMPLE_SHARE_LABEL} across {sub.sample.trials} reproducible draws, not a
+                            real-world probability of field failure.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          );
+        })
       )}
+
+      <StoppedEarlyNotice stoppedBecause={stressMix.stoppedBecause} notReached={stressMix.notReached} />
     </div>
   );
 };

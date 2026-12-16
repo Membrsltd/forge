@@ -149,6 +149,7 @@ describe("margins and stress mix read honestly", () => {
     readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
   const marginPanel = renderer("MarginPanel.tsx");
   const marginFormat = renderer("marginFormat.ts");
+  const jobExport = renderer("JobExport.tsx");
 
   it("uses the exact sample share label, Wilson interval, and bounded-range wording", () => {
     expect(marginPanel).toContain("share of sampled combinations within these ranges");
@@ -156,5 +157,22 @@ describe("margins and stress mix read honestly", () => {
     expect(marginPanel).toMatch(/not a\s*\n?\s*real-world probability/);
     expect(marginFormat).toMatch(/breaks at \$\{formatFactor\(item\.flipFactor\)\}× the stated \$\{item\.label\}/);
     expect(marginFormat).toMatch(/end of range searched, not a claim of no limit/);
+  });
+
+  it("shows honest states for budget, noAxes, noLine, notReached, and subsystem grouping", () => {
+    for (const src of [marginPanel, marginFormat, jobExport]) {
+      expect(src).toMatch(/stoppedBecause/);
+      expect(src).toMatch(/isStoppedEarly/);
+      expect(src).toMatch(/noAxes/);
+      expect(src).toMatch(/no-axes/);
+      expect(src).toMatch(/noLine/);
+      expect(src).toMatch(/notReached/);
+      expect(src).toMatch(/no line drawn is not a pass/i);
+      expect(src).toMatch(/stopped before every check finished/);
+    }
+
+    expect(marginFormat).toMatch(/export const groupMarginsBySubsystem/);
+    expect(marginPanel).toMatch(/groupMarginsBySubsystem\(margin\.margins\)/);
+    expect(marginPanel).toMatch(/<StoppedEarlyNotice/);
   });
 });

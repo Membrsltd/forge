@@ -7,6 +7,7 @@ import {
   formatMarginNumber,
   formatMarginStopReason,
   formatSharePct,
+  isStoppedEarly,
 } from "./marginFormat";
 import {
   formatSecondaryDisciplineStatus,
@@ -325,10 +326,18 @@ export const formatMarginMarkdown = (
     lines.push("### Breaking points by axis");
     if (margin.error) {
       lines.push(`Status: not measured (${margin.error})`);
-    } else if (margin.noAxes) {
-      lines.push(`Status: not run (no sweepable axis in ${margin.noAxes.domain}: ${margin.noAxes.why})`);
+    } else if (margin.noAxes || margin.stoppedBecause === "no-axes") {
+      lines.push(
+        margin.noAxes
+          ? `Status: not run (no sweepable axis in ${margin.noAxes.domain}: ${margin.noAxes.why})`
+          : "Status: not run (no sweepable operating axis)."
+      );
     } else if (!margin.attempted) {
-      lines.push("Status: not run.");
+      lines.push(
+        isStoppedEarly(margin.stoppedBecause)
+          ? `Status: not run (${formatMarginStopReason(margin.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "Status: not run."
+      );
     } else if (margin.margins.length === 0) {
       lines.push("- None");
     } else {
@@ -355,6 +364,10 @@ export const formatMarginMarkdown = (
     if (margin.notReached && margin.notReached.length > 0) {
       lines.push(
         `- Not reached (${formatMarginStopReason(margin.stoppedBecause)}): ${margin.notReached.join(", ")}.`
+      );
+    } else if (isStoppedEarly(margin.stoppedBecause)) {
+      lines.push(
+        `- Stopped early (${formatMarginStopReason(margin.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
       );
     }
     lines.push("");
@@ -383,10 +396,18 @@ export const formatMarginMarkdown = (
     lines.push("### Combined stress mix");
     if (stressMix.error) {
       lines.push(`Status: not measured (${stressMix.error})`);
-    } else if (stressMix.noAxes) {
-      lines.push(`Status: not run (no sweepable axis in ${stressMix.noAxes.domain}: ${stressMix.noAxes.why})`);
+    } else if (stressMix.noAxes || stressMix.stoppedBecause === "no-axes") {
+      lines.push(
+        stressMix.noAxes
+          ? `Status: not run (no sweepable axis in ${stressMix.noAxes.domain}: ${stressMix.noAxes.why})`
+          : "Status: not run (no sweepable operating axis)."
+      );
     } else if (!stressMix.attempted) {
-      lines.push("Status: not run.");
+      lines.push(
+        isStoppedEarly(stressMix.stoppedBecause)
+          ? `Status: not run (${formatMarginStopReason(stressMix.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "Status: not run."
+      );
     } else if (stressMix.subsystems.length === 0) {
       lines.push("- None");
     } else {
@@ -394,7 +415,7 @@ export const formatMarginMarkdown = (
         const subLabel = sub.label || formatSubsystemLabel(sub.subsystem);
         lines.push(`#### ${subLabel}`);
         if (sub.noLine) {
-          lines.push(`- No pass/fail line: ${sub.noLine}`);
+          lines.push(`- No pass/fail line: ${sub.noLine} (no line drawn is not a pass)`);
           continue;
         }
         if (sub.error) {
@@ -422,10 +443,14 @@ export const formatMarginMarkdown = (
         }
         if (sub.sample) {
           const sampleLabel = sub.sample.label || SAMPLE_SHARE_EXACT_LABEL;
-          const notRunText = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
-          lines.push(
-            `- ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunText}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
-          );
+          if (sub.sample.trials === 0) {
+            lines.push(`- ${sampleLabel}: not run (0 sampled trials completed; not a pass)`);
+          } else {
+            const notRunText = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
+            lines.push(
+              `- ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunText}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
+            );
+          }
         }
       }
     }
@@ -433,6 +458,10 @@ export const formatMarginMarkdown = (
     if (stressMix.notReached && stressMix.notReached.length > 0) {
       lines.push(
         `- Not reached (${formatMarginStopReason(stressMix.stoppedBecause)}): ${stressMix.notReached.join(", ")}.`
+      );
+    } else if (isStoppedEarly(stressMix.stoppedBecause)) {
+      lines.push(
+        `- Stopped early (${formatMarginStopReason(stressMix.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
       );
     }
     lines.push("");

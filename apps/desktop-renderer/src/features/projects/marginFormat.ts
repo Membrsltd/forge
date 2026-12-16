@@ -21,6 +21,31 @@ export const formatSharePct = (share: number): string => {
   return `${Number((share * 100).toFixed(1))}%`;
 };
 
+export type SubsystemMarginGroup = {
+  subsystem: string;
+  label: string;
+  items: ForgeMarginAxisResult[];
+};
+
+export const groupMarginsBySubsystem = (margins: ForgeMarginAxisResult[]): SubsystemMarginGroup[] => {
+  const groups = new Map<string, ForgeMarginAxisResult[]>();
+  for (const item of margins) {
+    const key = item.subsystem || "general";
+    const existing = groups.get(key) ?? [];
+    existing.push(item);
+    groups.set(key, existing);
+  }
+  return [...groups.entries()].map(([subsystem, items]) => ({
+    subsystem,
+    label: formatSubsystemLabel(subsystem),
+    items,
+  }));
+};
+
+export const isStoppedEarly = (
+  reason: ForgeMarginReport["stoppedBecause"] | ForgeStressMixReport["stoppedBecause"]
+): boolean => reason === "budget" || reason === "cancelled";
+
 export const formatMarginStopReason = (
   reason: ForgeMarginReport["stoppedBecause"] | ForgeStressMixReport["stoppedBecause"]
 ): string => {
@@ -38,7 +63,7 @@ export const formatMarginStopReason = (
 
 export const formatAxisHeadline = (item: ForgeMarginAxisResult): string => {
   if (item.noLine) {
-    return `no pass/fail line — ${item.noLine}`;
+    return `no pass/fail line — ${item.noLine} (no line drawn is not a pass)`;
   }
   if (item.error) {
     const partial =
@@ -77,10 +102,18 @@ export const formatMarginTextLines = (
     lines.push("Breaking points by axis:");
     if (margin.error) {
       lines.push(`  - Status: not measured (${margin.error})`);
-    } else if (margin.noAxes) {
-      lines.push(`  - Status: not run (no sweepable axis in ${margin.noAxes.domain}: ${margin.noAxes.why})`);
+    } else if (margin.noAxes || margin.stoppedBecause === "no-axes") {
+      lines.push(
+        margin.noAxes
+          ? `  - Status: not run (no sweepable axis in ${margin.noAxes.domain}: ${margin.noAxes.why})`
+          : "  - Status: not run (no sweepable operating axis)."
+      );
     } else if (!margin.attempted) {
-      lines.push("  - Status: not run.");
+      lines.push(
+        isStoppedEarly(margin.stoppedBecause)
+          ? `  - Status: not run (${formatMarginStopReason(margin.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "  - Status: not run."
+      );
     } else if (margin.margins.length === 0) {
       lines.push("  - None recorded.");
     } else {
@@ -108,6 +141,10 @@ export const formatMarginTextLines = (
       lines.push(
         `  - Not reached (${formatMarginStopReason(margin.stoppedBecause)}): ${margin.notReached.join(", ")}.`
       );
+    } else if (isStoppedEarly(margin.stoppedBecause)) {
+      lines.push(
+        `  - Stopped early (${formatMarginStopReason(margin.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
+      );
     }
 
     if (margin.combined.length > 0) {
@@ -132,17 +169,25 @@ export const formatMarginTextLines = (
     lines.push("Combined stress mix:");
     if (stressMix.error) {
       lines.push(`  - Status: not measured (${stressMix.error})`);
-    } else if (stressMix.noAxes) {
-      lines.push(`  - Status: not run (no sweepable axis in ${stressMix.noAxes.domain}: ${stressMix.noAxes.why})`);
+    } else if (stressMix.noAxes || stressMix.stoppedBecause === "no-axes") {
+      lines.push(
+        stressMix.noAxes
+          ? `  - Status: not run (no sweepable axis in ${stressMix.noAxes.domain}: ${stressMix.noAxes.why})`
+          : "  - Status: not run (no sweepable operating axis)."
+      );
     } else if (!stressMix.attempted) {
-      lines.push("  - Status: not run.");
+      lines.push(
+        isStoppedEarly(stressMix.stoppedBecause)
+          ? `  - Status: not run (${formatMarginStopReason(stressMix.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "  - Status: not run."
+      );
     } else if (stressMix.subsystems.length === 0) {
       lines.push("  - None recorded.");
     } else {
       for (const sub of stressMix.subsystems) {
         const subLabel = sub.label || formatSubsystemLabel(sub.subsystem);
         if (sub.noLine) {
-          lines.push(`  - ${subLabel}: no pass/fail line — ${sub.noLine}`);
+          lines.push(`  - ${subLabel}: no pass/fail line — ${sub.noLine} (no line drawn is not a pass)`);
           continue;
         }
         if (sub.error) {
@@ -168,10 +213,14 @@ export const formatMarginTextLines = (
         }
         if (sub.sample) {
           const sampleLabel = sub.sample.label || SAMPLE_SHARE_EXACT_LABEL;
-          const notRunNote = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
-          lines.push(
-            `  - ${subLabel} ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunNote}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
-          );
+          if (sub.sample.trials === 0) {
+            lines.push(`  - ${subLabel} ${sampleLabel}: not run (0 sampled trials completed; not a pass)`);
+          } else {
+            const notRunNote = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
+            lines.push(
+              `  - ${subLabel} ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunNote}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
+            );
+          }
         }
       }
     }
@@ -179,6 +228,10 @@ export const formatMarginTextLines = (
     if (stressMix.notReached && stressMix.notReached.length > 0) {
       lines.push(
         `  - Not reached (${formatMarginStopReason(stressMix.stoppedBecause)}): ${stressMix.notReached.join(", ")}.`
+      );
+    } else if (isStoppedEarly(stressMix.stoppedBecause)) {
+      lines.push(
+        `  - Stopped early (${formatMarginStopReason(stressMix.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
       );
     }
   }
