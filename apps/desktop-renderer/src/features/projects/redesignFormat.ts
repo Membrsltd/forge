@@ -167,7 +167,7 @@ export const groupVariationBySubsystem = (variation: ForgeVariationReport): Subs
     if (key && !keys.includes(key)) keys.push(key);
   };
 
-  for (const sub of variation.subsystems ?? []) pushKey(sub);
+  for (const sub of variation.subsystems ?? []) pushKey(sub.key);
   for (const outcome of variation.outcomes) pushKey(outcome.subsystem);
   for (const item of variation.broke) pushKey(item.subsystem);
 

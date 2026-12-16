@@ -29,6 +29,26 @@ years after its release date (see [LICENSE](LICENSE)).
     `outcome.subsystem`, `broke[].subsystem`, `subsystems[]`, `untested[]`, and
     `explorer.secondarySurvival[]`, and added a two-subsystem (structure plus
     circuit) whole-device demo candidate to `demoProject.ts`.
+- **Circuits can now break, and be fixed.** Circuit candidates get honest
+  pass/fail lines and bounded design levers when re-run under varied supply and
+  tolerance conditions.
+
+  What it does: judges the circuit's output voltage against the window the
+  proposal itself states (`target_voltage` with `output_tolerance_pct`, or an
+  explicit `circuitRequirements` block), checks the hottest single resistor's
+  dissipation against the rating the proposal states, and re-runs a broken
+  circuit through the solver using three bounded levers -- shunt resistor value
+  up or down 20%, series resistor value up 20%, roughly one E12 step each,
+  identified from the netlist's own topology. A change is kept only if it
+  lowers breaks without regressing a figure that held, and kept changes are
+  labelled computational predictions, not tested builds.
+
+  What it does not do: **it does not assume a default rating.** A proposal that
+  states no output window and no resistor rating gets no pass/fail line at all,
+  and every circuit figure says so rather than being quietly judged against a
+  number nobody chose. There is no thermal model (ambient rise, self-heating
+  and copper derating are not modelled), no semiconductor ratings, and no
+  part-number substitution.
 
 - **One design change, tried against the real tools.** When the winning
   candidate breaks under the varied conditions above, Forge now changes one

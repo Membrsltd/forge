@@ -1260,7 +1260,13 @@ declare global {
     notModelled: ForgeVariationNotModelled[];
     survived: string[];
     broke: { label: string; underConditions: string[]; subsystem?: string }[];
-    subsystems?: string[];
+    /**
+     * Mirrors db.ts: each subsystem measured, with how much it measured and
+     * why it did not. The contract guard does not compare this field, so the
+     * string[] it carried went unnoticed against the records runVariations
+     * actually emits.
+     */
+    subsystems?: { key: string; label: string; measured: number; error?: string }[];
     untested?: ForgeVariationUntested[];
     error?: string;
   }

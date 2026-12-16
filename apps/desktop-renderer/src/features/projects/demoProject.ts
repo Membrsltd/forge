@@ -253,7 +253,7 @@ export const demoWholeDeviceVariationReport: ForgeVariationReport = {
     deflectionMm: 4.8,
     safetyVerdict: "marginal",
   },
-  subsystems: ["beam"],
+  subsystems: [{ key: "beam", label: "beam bending", measured: 2 }],
   outcomes: [
     {
       subsystem: "beam",
@@ -450,6 +450,173 @@ export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
       },
     },
   ],
+};
+
+export const demoCircuitVariationReport: ForgeVariationReport = {
+  candidateId: "demo-circuit-1",
+  candidateTitle: "12 V LED-driver & 5 V sense divider (computational prediction, not a tested build)",
+  domain: "circuit",
+  baseline: {
+    vout: 4.865,
+    r1PowerW: 0.231,
+    r2PowerW: 0.158,
+    verdict: "passes",
+  },
+  outcomes: [
+    {
+      condition: {
+        key: "supply-110",
+        label: "supply 10% high",
+        kind: "supply",
+        basis: "tests whether output voltage stays in the 4.50–5.50 V target band and both 0.25 W resistors stay within rating at 13.2 V.",
+      },
+      measured: {
+        vout: 5.351,
+        r1PowerW: 0.28,
+        r2PowerW: 0.191,
+        verdict: "fails",
+      },
+      deltas: [
+        {
+          key: "vout",
+          label: "output voltage",
+          baseline: 4.865,
+          varied: 5.351,
+          changePct: 10,
+          broke: false,
+          standard: "proposal target band is 5.0 V ± 10% (4.50 V to 5.50 V)",
+        },
+        {
+          key: "r1PowerW",
+          label: "R1 power dissipation",
+          baseline: 0.231,
+          varied: 0.28,
+          changePct: 21.2,
+          broke: true,
+          standard: "R1 dissipation must stay at or below its 0.25 W power rating",
+        },
+        {
+          key: "r2PowerW",
+          label: "R2 power dissipation",
+          baseline: 0.158,
+          varied: 0.191,
+          changePct: 20.9,
+          broke: false,
+          standard: "R2 dissipation must stay at or below its 0.25 W power rating",
+        },
+      ],
+      verdict: "breaks",
+      note: "Computational prediction from the MNA solver, not a tested build.",
+    },
+  ],
+  notModelled: [
+    {
+      key: "thermal-rise",
+      label: "Resistor self-heating and ambient temperature derating",
+      why: "The DC MNA solver has no thermal model; power ratings are checked against static dissipation only.",
+    },
+  ],
+  survived: ["output voltage", "R2 power dissipation"],
+  broke: [
+    {
+      label: "R1 power dissipation",
+      underConditions: ["supply 10% high"],
+    },
+  ],
+};
+
+export const demoCircuitRedesignReport: ForgeRedesignReport = {
+  candidateId: "demo-circuit-1",
+  candidateTitle: "12 V LED-driver & 5 V sense divider (computational prediction, not a tested build)",
+  domain: "circuit",
+  attempted: true,
+  attempts: [
+    {
+      lever: "e24-resistor-step",
+      label: "Step R1 to lower E24 value (220 Ω → 160 Ω)",
+      variable: "circuit.resistors.R1.ohms",
+      from: 220,
+      to: 160,
+      breaksBefore: 1,
+      breaksAfter: 2,
+      fixed: [],
+      regressed: ["R2 power dissipation", "output voltage"],
+      verdict: "rejected",
+      note: "Rejected: computational prediction shows stepping R1 to 160 Ω overloads R2 past its 0.25 W rating (0.272 W) and pushes output voltage out of band.",
+    },
+    {
+      lever: "power-rating-step",
+      label: "Step R1 power rating (0.25 W → 0.5 W)",
+      variable: "circuit.resistors.R1.powerRatingW",
+      from: 0.25,
+      to: 0.5,
+      breaksBefore: 1,
+      breaksAfter: 0,
+      fixed: ["R1 power dissipation"],
+      regressed: [],
+      verdict: "kept",
+      note: "Kept as a computational prediction, not a tested build: 0.5 W rating absorbs 0.280 W under supply 10% high while output voltage holds at 5.351 V.",
+    },
+  ],
+  kept: {
+    lever: "power-rating-step",
+    label: "Step R1 power rating (0.25 W → 0.5 W)",
+    variable: "circuit.resistors.R1.powerRatingW",
+    from: 0.25,
+    to: 0.5,
+    breaksBefore: 1,
+    breaksAfter: 0,
+    fixed: ["R1 power dissipation"],
+    regressed: [],
+  },
+};
+
+export const demoCircuitRedesignPath: ForgeRedesignPath = {
+  candidateId: "demo-circuit-1",
+  candidateTitle: "12 V LED-driver & 5 V sense divider (computational prediction, not a tested build)",
+  attempted: true,
+  steps: [
+    {
+      order: 1,
+      lever: "power-rating-step",
+      label: "Step R1 power rating (0.25 W → 0.5 W)",
+      variable: "circuit.resistors.R1.powerRatingW",
+      from: 0.25,
+      to: 0.5,
+      breaksBefore: 1,
+      breaksAfter: 0,
+      fixed: ["R1 power dissipation"],
+    },
+  ],
+  breaksAtStart: 1,
+  breaksAtEnd: 0,
+  saved: true,
+  stillBreaking: [],
+  stoppedBecause: "survived-all",
+};
+
+export const demoCircuitExplorerReport: ForgeExplorerReport = {
+  rounds: 1,
+  attempted: 1,
+  message:
+    "Demo circuit sample (computational predictions, not tested builds) showing resistor power-rating failure under supply 10% high, an E24 rejection, and a kept 0.5 W power-rating step.",
+  topCandidateId: "demo-circuit-1",
+  candidates: [
+    {
+      id: "demo-circuit-1",
+      round: 1,
+      origin: "proposed",
+      title: "12 V LED-driver & 5 V sense divider",
+      rationale:
+        "Series-shunt divider (R1 220 Ω, R2 150 Ω, 0.25 W default) targeting 5.0 V ± 10%. Figures are computational predictions from the MNA solver, not tested builds.",
+      domain: "circuit",
+      score: 76,
+      outcomes: ["Vout 4.865 V (nominal)", "R1 0.231 W / 0.25 W", "R2 0.158 W / 0.25 W"],
+    },
+  ],
+  variation: demoCircuitVariationReport,
+  redesign: demoCircuitRedesignReport,
+  redesignPath: demoCircuitRedesignPath,
 };
 
 export const createDemoProject = async (): Promise<DemoProject> => {

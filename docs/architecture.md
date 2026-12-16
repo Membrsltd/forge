@@ -99,6 +99,15 @@ Inside `realworld`, the lab stages follow a five-step loop across every measurab
 4. **Redesign path** (`labs/redesign-path.ts`): when no single change clears every break, chains bounded single-variable changes into a path of up to 3 steps — a path may cross subsystems (for example, repairing a structure step and then a circuit step) while keeping each step attributed to its subsystem. Each step is re-measured by the same real labs under the same conditions and kept only if it lowers breaks without regressions, recording either survival across every tested condition or what still breaks and why the path stopped. Both the multi-step path and any material lever are computational predictions from the lab tools, not tested builds.
 5. **Build-route** (`labs/build-route.ts`): turns the winning design into a concrete build route for the prototype and reporting stages.
 
+#### Bounded design levers
+
+| Domain | Controllable levers | What is refused / not modelled |
+| --- | --- | --- |
+| `engineering` | Section / depth, span, material | External loads; changes that regress a held figure or leave a breaking case failing |
+| `business` | Subscription price, acquisition cost, monthly churn | Market-response behaviour not present in the unit-economics inputs |
+| `circuit` | Shunt resistor value up or down 20%, series resistor value up 20% (roughly one E12 step) | Anything the design does not state a requirement for: with no stated output window or resistor rating there is no pass/fail line, so nothing is called broken and no lever is tried | Thermal rise / self-heating, semiconductor ratings, and part-number substitution; E24 steps that overload another part |
+| `drug` / other | None | Refused by name (changing one atom is a different compound) |
+
 Across the IPC boundary, `apps/desktop-main/src/__tests__/renderer-contract.test.ts` guards the hand-written renderer declarations in `apps/desktop-renderer/src/global.d.ts` against `labs/variation.ts`, `labs/redesign.ts`, `labs/redesign-path.ts`, and `db.ts` (`LabResults["explorer"]`), including `outcome.subsystem`, `broke[].subsystem`, `subsystems[]`, `untested[]`, and `explorer.secondarySurvival[]`, so renderer and main types cannot drift silently.
 
 ## AI connections
