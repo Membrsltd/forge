@@ -1359,12 +1359,20 @@ declare global {
     redesign?: ForgeRedesignReport;
     redesignPath?: ForgeRedesignPath;
     /**
-     * True when the shared exploration budget ran out before this discipline
-     * was stressed. Declared as `skipped?: string` on lily/swarm-00050106a-3,
-     * which nothing emits: analysis-agents.ts sets this boolean, and the panel
-     * was sniffing /time|budget|cancel/ over the absent string to recover it.
+     * True when this discipline was never stressed. `skippedBecause` says
+     * which of the two causes it was; without it the panel reported the budget
+     * for a run the user had cancelled.
+     *
+     * Declared as `skipped?: string` on lily/swarm-00050106a-3, which nothing
+     * emits: analysis-agents.ts sets this boolean, and the panel was sniffing
+     * /time|budget|cancel/ over the absent string to recover it.
      */
     skippedForTime?: boolean;
+    /** Which cause left it unmeasured: the wall clock, or a cancelled run. */
+    skippedBecause?: "budget" | "cancelled";
+    /** Set when the repair stage itself was skipped, with the cause. */
+    repairSkippedForTime?: "redesign" | "redesignPath";
+    repairSkippedBecause?: "budget" | "cancelled";
   }
 
   interface ForgeExplorerReport {

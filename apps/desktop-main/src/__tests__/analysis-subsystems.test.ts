@@ -752,6 +752,12 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
       },
     ]);
     expect(outcome.message).toContain("Secondary survival not measured, the run was cancelled: business");
+    /*
+     * And NOT the budget sentence. Asserting only that the right sentence is
+     * present let a change that emits both pass -- the message would then say
+     * the run was cancelled and that the clock ran out, about one discipline.
+     */
+    expect(outcome.message).not.toContain("Secondary survival skipped for time");
   });
 });
 

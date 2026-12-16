@@ -953,6 +953,34 @@ export const exploreCandidates = async (
            * holds across a realistic spread. This needs the candidate's own
            * proposal, which is why the explorer now keeps it.
            */
+          /*
+           * The gate's other arms say why they did nothing.
+           *
+           * This is the structural sibling of the secondary loop's skip gate,
+           * which records the discipline and names it. Here the whole primary
+           * chain -- variation, repair, margins, stress mix -- was simply
+           * absent from the record with nothing anywhere saying so, which a
+           * reader cannot tell from a winner that was measured and held.
+           */
+          if (winner && options.signal?.aborted) {
+            outcome.labResults.explorer.primarySkipped = {
+              candidateId: winner.id,
+              candidateTitle: winner.title,
+              because: "cancelled",
+            };
+            outcome.message =
+              `${outcome.message} "${winner.title}" was never stressed: the run was cancelled` +
+              ` before the varied conditions, the repair, the margins or the combinations could be measured.`;
+          } else if (winner && !winner.inputs) {
+            outcome.labResults.explorer.primarySkipped = {
+              candidateId: winner.id,
+              candidateTitle: winner.title,
+              because: "no-inputs",
+            };
+            outcome.message =
+              `${outcome.message} "${winner.title}" was never stressed: it carries no proposal inputs to vary.`;
+          }
+
           if (winner?.inputs && !options.signal?.aborted) {
             // Built once and shared, so the redesign provably starts from the
             // same proposal the variation run measured.
@@ -1123,6 +1151,9 @@ export const exploreCandidates = async (
                 ...(secondaryResult.repairSkippedForTime
                   ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
                   : {}),
+                ...(secondaryResult.repairSkippedBecause
+                  ? { repairSkippedBecause: secondaryResult.repairSkippedBecause }
+                  : {}),
               });
 
               for (const message of secondaryResult.messages) {
@@ -1146,8 +1177,16 @@ export const exploreCandidates = async (
                 outcome.message = `${outcome.message} Secondary survival not measured, the run was cancelled: ${skippedByCancel.join(", ")}.`;
               }
               const repairSkipped = secondarySurvival.filter((item) => item.repairSkippedForTime);
-              if (repairSkipped.length > 0) {
-                outcome.message = `${outcome.message} Secondary repair skipped for time: ${repairSkipped
+              // Split by cause, as the survival sentence above already is.
+              const repairByBudget = repairSkipped.filter((item) => item.repairSkippedBecause !== "cancelled");
+              if (repairByBudget.length > 0) {
+                outcome.message = `${outcome.message} Secondary repair skipped for time: ${repairByBudget
+                  .map((item) => `${item.domain} (${item.repairSkippedForTime})`)
+                  .join(", ")}.`;
+              }
+              const repairByCancel = repairSkipped.filter((item) => item.repairSkippedBecause === "cancelled");
+              if (repairByCancel.length > 0) {
+                outcome.message = `${outcome.message} Secondary repair not attempted, the run was cancelled: ${repairByCancel
                   .map((item) => `${item.domain} (${item.repairSkippedForTime})`)
                   .join(", ")}.`;
               }

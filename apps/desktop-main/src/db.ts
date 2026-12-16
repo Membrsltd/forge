@@ -803,19 +803,24 @@ export type SecondarySurvivalEntry = {
   margin?: StoredMarginReport;
   stressMix?: StoredStressMixReport;
   /**
-   * True when the shared exploration wall-clock budget ran out before this
-   * secondary discipline could be stressed. Absent when it ran; skipped must
-   * never read as survived.
+   * True when this secondary discipline was never stressed. Absent when it
+   * ran; skipped must never read as survived.
+   *
+   * The name says "for time" but either cause can set it, so `skippedBecause`
+   * carries which one. Reading this field alone reported the wall clock for a
+   * run the user had cancelled.
    */
   skippedForTime?: boolean;
   /** Which of the two causes left this discipline unmeasured. */
   skippedBecause?: "budget" | "cancelled";
   /**
-   * Set when variation ran and found breaks, but the shared exploration
-   * wall-clock budget ran out before the named repair stage could be
-   * attempted.
+   * Set when variation ran and found breaks, but the run stopped before the
+   * named repair stage could be attempted. `repairSkippedBecause` carries
+   * which cause stopped it.
    */
   repairSkippedForTime?: "redesign" | "redesignPath";
+  /** Which cause stopped it: the wall clock, or a cancelled run. */
+  repairSkippedBecause?: "budget" | "cancelled";
 };
 
 export type LabResults = {
@@ -944,6 +949,16 @@ export type LabResults = {
     margin?: StoredMarginReport;
     /** The corner where every axis is at its worst, and a seeded sample. */
     stressMix?: StoredStressMixReport;
+    /**
+     * Set when the winning candidate was never stressed at all, with the
+     * reason. Without it the whole primary chain was simply absent from the
+     * record, which reads exactly like a winner that was measured and held.
+     */
+    primarySkipped?: {
+      candidateId: string;
+      candidateTitle: string;
+      because: "cancelled" | "no-inputs";
+    };
     /**
      * Stress and repair results for each secondary domain's winning candidate,
      * run inside the shared exploration wall-clock budget.

@@ -344,6 +344,54 @@ describe("the ranges and the counts are the measured ones", () => {
     expect(describeStressMix(report)).not.toContain("worst case: not measured");
   });
 
+  it("blames the mismatched margin, not the design, when no axis survives the drop", async () => {
+    /*
+     * The guard that drops axes these inputs cannot move, taken to the point
+     * where it empties the list. The record used to answer with the domain
+     * catch-all -- "no lab here takes an operating parameter for this domain"
+     * -- which is false for circuit, since it has two; with a nominalVerdict
+     * copied from a margin measured on another design, which nobody measured
+     * on this one; and with prose that carried no reason at all.
+     */
+    const report = await runStressMix({
+      candidate: { id: "mismatched", title: "Margin from another proposal", domain: "business" },
+      inputs: { unitEconomics: { arpu: 12, grossMarginPct: 80, churnPerMonth: 0.03 } },
+      labs: labs(),
+      trials: 3,
+      margin: {
+        candidateId: "mismatched",
+        candidateTitle: "Margin from another proposal",
+        attempted: true,
+        margins: [
+          { axis: "cac", label: "cost of acquiring a customer", variable: "unitEconomics.cac",
+            subsystem: "unitEconomics", direction: "up", basis: "probe", flipFactor: 2,
+            nominalVerdict: "healthy", labCalls: 1 },
+        ],
+        combined: [],
+        stoppedBecause: "complete",
+        labCalls: 1,
+      } as unknown as Parameters<typeof runStressMix>[0]["margin"],
+    });
+
+    const entry = report.subsystems[0];
+    expect(entry).toBeDefined();
+    expect(entry?.axes).toEqual([]);
+    {
+      // The real reason, naming the axis the margin claimed.
+      expect(entry.error ?? entry.noLine).toContain("cost of acquiring a customer");
+      expect(entry.noLine).toBeUndefined();
+      // And no verdict for a design this run never read.
+      expect(entry.nominalVerdict).toBe("unknown");
+      expect(entry.nominalVerdict).not.toBe("healthy");
+      // The prose carries the reason rather than a bare "not run".
+      const text = describeStressMix(report);
+      expect(text).toContain("cost of acquiring a customer");
+      expect(text).not.toBe("Several things at once: not run (complete).");
+      // Some reason, always: the field cannot simply be dropped.
+      expect(entry?.noLine ?? entry?.error).toBeDefined();
+    }
+  });
+
   it("does not call a corner the lab refused a failure", async () => {
     const base = { unitEconomics: { arpuPerMonth: 50, grossMarginPct: 80, churnPerMonth: 0.05, cac: 200 } };
     const subject = { id: "cand-refused", title: "Subscription", domain: "business" as const };
@@ -1120,9 +1168,14 @@ describe("the analysis path", () => {
       /*
        * No guard for the chained repair here: on this candidate the
        * single-lever repair is always kept, so runRedesignPath is never
-       * reached and a guard for it would never fire. The chained stage is
-       * covered by "names the chained repair" below, on a candidate whose
-       * repair is rejected.
+       * reached and a guard for it would never fire.
+       *
+       * It is NOT covered elsewhere. An earlier version of this comment
+       * pointed at a test called "names the chained repair", which does not
+       * exist in this repo -- so the comment was doing the job of the missing
+       * coverage. Reaching it needs a candidate whose single-lever repair is
+       * rejected; analysis-subsystems.test.ts covers the secondary path's
+       * version of that gate, the primary's is unexercised.
        */
 
       const stressMix = explorer?.stressMix;
@@ -1271,6 +1324,57 @@ describe("the analysis path", () => {
     if (explorer?.stressMix !== undefined && explorer.stressMix.attempted === false) {
       expect(explorer.stressMix.stoppedBecause).toBe("cancelled");
     }
+  });
+
+  it("says the winner was never stressed when the run is cancelled before the chain starts", async () => {
+    /*
+     * The gate at the top of the primary survival pass. Aborting from inside
+     * the lab, as the enumerations above do, is always already inside the
+     * chain; aborting from the LLM client stops it before the chain begins.
+     *
+     * That arm used to record nothing at all: variation, redesign,
+     * redesignPath, margin and stressMix all absent, with no sentence -- the
+     * structural sibling of the secondary loop's skip gate, which records the
+     * discipline and names it.
+     */
+    const controller = new AbortController();
+    const outcome = outcomeFor();
+    const client = scriptedClient();
+    let chats = 0;
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: {
+        chat: async (messages: unknown) => {
+          const text = await client.chat(messages as never);
+          // After the candidates exist, so the explorer still has a winner.
+          chats += 1;
+          if (chats >= 2) controller.abort();
+          return text;
+        },
+      },
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => solveDivider(netlist)) as unknown as VariationLabs["runCircuit"],
+      }),
+      signal: controller.signal,
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    expect(controller.signal.aborted).toBe(true);
+    const explorer = outcome.labResults.explorer;
+    /*
+     * Unconditional: this abort point reliably leaves a winner with no chain,
+     * so a guard here would only hide the case if the fixture drifted.
+     */
+    expect(explorer?.candidates?.length).toBeGreaterThan(0);
+    expect(explorer?.variation).toBeUndefined();
+    expect(explorer?.stressMix).toBeUndefined();
+    expect(explorer?.primarySkipped).toEqual({
+      candidateId: "r0c1",
+      candidateTitle: "100R / 1k divider",
+      because: "cancelled",
+    });
+    expect(outcome.message).toContain('"100R / 1k divider" was never stressed: the run was cancelled');
   });
 
   it("says cancelled when a cancellation is what stopped it, and budget when the clock was first", async () => {

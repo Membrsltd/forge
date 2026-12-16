@@ -328,12 +328,20 @@ export const formatSecondaryDisciplineStatus = (
     const candidateTitle = survival?.candidateTitle ?? topSec?.title;
 
     if (survival?.skippedForTime) {
+      /*
+       * Which cause, not just that it was skipped. This branch reported the
+       * budget for every skip, so a discipline left unmeasured by a cancelled
+       * run was shown to the user as one the clock had run out on.
+       */
+      const cancelled = survival.skippedBecause === "cancelled";
       return {
         domain,
         candidateId,
         candidateTitle,
-        status: "skipped-for-time",
-        detail: "the exploration budget ran out before this discipline was stressed",
+        status: cancelled ? "never-stressed" : "skipped-for-time",
+        detail: cancelled
+          ? "the run was cancelled before this discipline was stressed"
+          : "the exploration budget ran out before this discipline was stressed",
         survival,
       };
     }

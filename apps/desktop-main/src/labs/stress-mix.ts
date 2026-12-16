@@ -330,6 +330,8 @@ export const runStressMix = async (args: {
 
     // Only the axes runMargin actually measured room for can bound a corner.
     const ranges: StressMixAxisRange[] = [];
+    /** Axes the handed-over margin named that these inputs cannot move. */
+    const droppedAsInapplicable: string[] = [];
     const byAxis = new Map<string, MarginAxis>();
     for (const axis of mine) {
       const measured = margin.margins.find((entry) => entry.axis === axis.key);
@@ -343,11 +345,17 @@ export const runStressMix = async (args: {
        * sweep, so an axis that reached the margin necessarily applies here.
        * The `margin` parameter does not guarantee that: a caller can hand over
        * a margin measured on a different proposal, and then the corner moves
-       * every axis at once and cannot be assembled at all. Dropping the axis
-       * here keeps the corner measurable instead of leaving it to a branch
-       * that reports a corner nobody could measure.
+       * every axis at once and cannot be assembled at all.
+       *
+       * Dropping the axis keeps the corner measurable over the axes that do
+       * apply. The branch it replaces was not dishonest -- it recorded verdict
+       * "not-run", held false and the lab's own reason -- so this is about
+       * measuring what can be measured, not about correcting a false claim.
        */
-      if (axis.apply(args.inputs, worstFactor) === undefined) continue;
+      if (axis.apply(args.inputs, worstFactor) === undefined) {
+        droppedAsInapplicable.push(axis.label);
+        continue;
+      }
       ranges.push({
         axis: axis.key,
         label: axis.label,
@@ -362,21 +370,38 @@ export const runStressMix = async (args: {
 
     const noLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
     if (ranges.length === 0) {
+      /*
+       * Why there is nothing to combine, from what actually happened. A
+       * subsystem whose sweep crashed has an operating parameter; the lab
+       * failed. Reporting that as "this domain has nothing to sweep" would
+       * blame the design for a missing tool.
+       *
+       * The inapplicable-axis case is the same mistake one step along: the
+       * domain does take operating parameters, and the real reason is that the
+       * margin handed in was measured on another proposal. Saying "nothing to
+       * sweep" there blames this design for the caller's mismatch.
+       */
+      const inapplicable =
+        droppedAsInapplicable.length > 0
+          ? `The margin handed in names ${droppedAsInapplicable.join(" and ")}, which ${
+              droppedAsInapplicable.length === 1 ? "is" : "are"
+            } not in this proposal, so there is no range to combine within.`
+          : undefined;
       report.subsystems.push({
         subsystem: key,
         label,
-        nominalVerdict: margin.margins.find((entry) => entry.subsystem === key)?.nominalVerdict ?? "unknown",
+        /*
+         * And no verdict: the nominal read happens below this branch, so a
+         * verdict copied from the margin here is one nobody measured on this
+         * design -- the margin may have been measured on a different one.
+         */
+        nominalVerdict: "unknown",
         axes: [],
         labCalls: 0,
-        /*
-         * Why there is nothing to combine, from what actually happened. A
-         * subsystem whose sweep crashed has an operating parameter; the lab
-         * failed. Reporting that as "this domain has nothing to sweep" would
-         * blame the design for a missing tool.
-         */
         ...(noLineReason ? { noLine: noLineReason } : {}),
         ...(!noLineReason && margin.error ? { error: margin.error } : {}),
-        ...(!noLineReason && !margin.error ? { noLine: NO_AXES.general } : {}),
+        ...(!noLineReason && !margin.error && inapplicable ? { error: inapplicable } : {}),
+        ...(!noLineReason && !margin.error && !inapplicable ? { noLine: NO_AXES.general } : {}),
       });
       continue;
     }
@@ -565,7 +590,19 @@ export const describeStressMix = (report: StressMixReport): string => {
   if (!report.attempted) {
     const missed =
       report.notReached && report.notReached.length > 0 ? ` Not reached: ${report.notReached.join("; ")}.` : "";
-    return `Several things at once: not run (${report.stoppedBecause}).${missed}`;
+    /*
+     * The subsystems' own reasons, which this used to throw away.
+     *
+     * A run that reached no subsystem has none; a run where every subsystem
+     * had nothing to combine has one each, and dropping them printed
+     * "not run (complete)" -- a sentence that is both self-contradictory and
+     * carries no reason at all.
+     */
+    const reasons = report.subsystems
+      .map((entry) => (entry.noLine ?? entry.error ? `${entry.label}: ${entry.noLine ?? entry.error}` : undefined))
+      .filter((line): line is string => line !== undefined);
+    const why = reasons.length > 0 ? ` ${reasons.join(" ")}` : "";
+    return `Several things at once: not run (${report.stoppedBecause}).${why}${missed}`;
   }
 
   const lines: string[] = [`Everything going wrong at once for "${report.candidateTitle}":`];

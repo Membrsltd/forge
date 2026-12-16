@@ -10,9 +10,9 @@ import ts from "typescript";
  * global.d.ts carries no ForgeStressMixReport to compare against -- so nothing
  * checked these types at all.
  *
- * tsc catches a renamed field, because analysis-agents.ts assigns the runtime
- * report straight into the stored one. It does not catch a dropped OPTIONAL
- * field: removing `notRun?` from the stored sample still compiles, still
+ * tsc catches a renamed REQUIRED field, because analysis-agents.ts assigns the
+ * runtime report straight into the stored one. It catches neither a renamed
+ * optional one nor a dropped optional one: removing `notRun?` from the stored sample still compiles, still
  * passes every other test, and silently stops persisting a count the module
  * measures. That is the drift this pins.
  */
@@ -134,17 +134,15 @@ describe("the stored stress-mix types match what the module emits", () => {
     }
   });
 
-  it("carries stressMix next to margin on both entries the renderer contract names", () => {
+  it("carries stressMix next to margin on the secondary-survival entry", () => {
     /*
      * Removing it from the explorer entry is caught by tsc; removing it from
      * SecondarySurvivalEntry is caught by neither tsc nor the suite, because
      * the spread `...(x ? { stressMix: x } : {})` evades excess-property
      * checking. So it is checked structurally here.
      */
-    for (const name of ["SecondarySurvivalEntry"]) {
-      const members = membersOf(declaredType(DB_TS, name));
-      expect(members["margin?"]).toBe("StoredMarginReport");
-      expect(members["stressMix?"]).toBe("StoredStressMixReport");
-    }
+    const members = membersOf(declaredType(DB_TS, "SecondarySurvivalEntry"));
+    expect(members["margin?"]).toBe("StoredMarginReport");
+    expect(members["stressMix?"]).toBe("StoredStressMixReport");
   });
 });
