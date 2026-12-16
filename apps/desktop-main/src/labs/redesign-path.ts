@@ -1,6 +1,13 @@
 import type { LabResults } from "../db.js";
-import { realVariationLabs, type VariationLabs, type VariationReport } from "./variation.js";
-import { runRedesign, leverKeysFor, type RedesignAttempt, type NoLever } from "./redesign.js";
+import { realVariationLabs, type VariationLabs } from "./variation.js";
+import {
+  runRedesign,
+  leverKeysFor,
+  type BrokenFigure,
+  type RedesignBaseline,
+  type RedesignAttempt,
+  type NoLever,
+} from "./redesign.js";
 
 /**
  * A chain of design changes, when no single change is enough.
@@ -46,6 +53,8 @@ export type PathStep = {
   order: number;
   lever: string;
   label: string;
+  /** The part of the candidate this step moved, when known. */
+  subsystem?: string;
   variable: string;
   from: number | string;
   to: number | string;
@@ -55,7 +64,7 @@ export type PathStep = {
   /** Figures that were breaking before this step and no longer are. */
   fixed: string[];
   /** The re-measurement this step was judged on. */
-  report?: VariationReport;
+  report?: RedesignBaseline;
 };
 
 export type RedesignPathReport = {
@@ -74,7 +83,7 @@ export type RedesignPathReport = {
   /** True when the chain reached a design that breaks under no condition. */
   saved: boolean;
   /** Figures still breaking when the chain stopped, and under what. */
-  stillBreaking: { label: string; underConditions: string[] }[];
+  stillBreaking: BrokenFigure[];
   /** Why it stopped: it ran out of road, of depth, of time, or it succeeded. */
   stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
   /** The changes tried at the step that stalled, so a reader can see what failed. */
@@ -83,15 +92,53 @@ export type RedesignPathReport = {
   error?: string;
 };
 
-const breaksIn = (report: VariationReport): number =>
+const breaksIn = (report: RedesignBaseline): number =>
   report.outcomes.filter((outcome) => outcome.verdict === "breaks").length;
+
+const availableLeverKeysFor = (
+  domain: LabResults["domain"],
+  baseline: RedesignBaseline
+): string[] => {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const addKeys = (subsystem?: string) => {
+    for (const key of leverKeysFor(domain, subsystem)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        keys.push(key);
+      }
+    }
+  };
+
+  if (baseline.broke.length > 0) {
+    for (const entry of baseline.broke) {
+      addKeys(entry.subsystem);
+    }
+    return keys;
+  }
+
+  const outcomeSubsystems = new Set<string>();
+  for (const outcome of baseline.outcomes) {
+    if (typeof outcome.subsystem === "string" && outcome.subsystem.trim().length > 0) {
+      outcomeSubsystems.add(outcome.subsystem.trim());
+    }
+  }
+  if (outcomeSubsystems.size > 0) {
+    for (const sub of outcomeSubsystems) {
+      addKeys(sub);
+    }
+    return keys;
+  }
+
+  return leverKeysFor(domain);
+};
 
 export const runRedesignPath = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
   /** The proposal the candidate was measured from. */
   inputs: Record<string, unknown>;
   /** The variation run that found the breaks. */
-  baseline: VariationReport;
+  baseline: RedesignBaseline;
   labs?: VariationLabs;
   materialAlternatives?: string[];
   /** How many changes may be chained. */
@@ -123,10 +170,12 @@ export const runRedesignPath = async (args: {
     stoppedBecause: "stalled",
   };
 
-  // No levers at all: say which domain and why, the same refusal runRedesign
-  // gives, rather than reporting a failed search that never happened.
-  const leverKeys = leverKeysFor(String(domain));
-  if (leverKeys.length === 0) {
+  // No levers at all for any broken part (or for the domain when unattributed):
+  // say which part or domain and why, the same refusal runRedesign gives,
+  // before checking broke.length === 0 so a break-less baseline on a
+  // lever-less domain reports the same refusal as before.
+  const initialLeverKeys = availableLeverKeysFor(domain, args.baseline);
+  if (initialLeverKeys.length === 0) {
     const probe = await runRedesign({ candidate: args.candidate, inputs: args.inputs, baseline: args.baseline, labs });
     return { ...base, noLever: probe.noLever, stoppedBecause: "stalled" };
   }
@@ -137,6 +186,7 @@ export const runRedesignPath = async (args: {
   let inputs = args.inputs;
   let current = args.baseline;
   const used: string[] = [];
+  const usedSet = new Set<string>();
 
   for (let depth = 0; depth < maxDepth; depth += 1) {
     if (args.signal?.aborted) {
@@ -153,9 +203,27 @@ export const runRedesignPath = async (args: {
       report.stoppedBecause = "budget";
       break;
     }
-    // Every lever already spent: there is nothing left that would not breach
-    // its own bound.
-    if (used.length >= leverKeys.length) {
+
+    const currentLeverKeys = availableLeverKeysFor(domain, current);
+    if (currentLeverKeys.length === 0) {
+      const probe = await runRedesign({
+        candidate: args.candidate,
+        inputs,
+        baseline: current,
+        labs,
+        excludeLevers: used,
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      report.noLever = probe.noLever;
+      report.stoppedBecause = "stalled";
+      break;
+    }
+
+    // Every lever for the remaining broken parts is already spent: there is
+    // nothing left that would not breach its own bound.
+    const remaining = currentLeverKeys.filter((key) => !usedSet.has(key));
+    if (remaining.length === 0) {
       report.stoppedBecause = "stalled";
       break;
     }
@@ -177,18 +245,21 @@ export const runRedesignPath = async (args: {
       // reader can see what was attempted.
       report.stoppedBecause = "stalled";
       report.stalledAttempts = step.attempts;
+      if (step.noLever) report.noLever = step.noLever;
       break;
     }
 
     const kept = step.kept;
     const after = kept.report!;
     used.push(kept.lever);
+    usedSet.add(kept.lever);
     inputs = step.revisedInputs!;
     current = after;
     report.steps.push({
       order: report.steps.length + 1,
       lever: kept.lever,
       label: kept.label,
+      ...(kept.subsystem ? { subsystem: kept.subsystem } : {}),
       variable: kept.variable,
       from: kept.from,
       to: kept.to,
@@ -216,7 +287,7 @@ export const runRedesignPath = async (args: {
 
 /** The chain, in plain words, for the analysis message. */
 export const describeRedesignPath = (report: RedesignPathReport): string => {
-  if (report.noLever) {
+  if (report.noLever && report.steps.length === 0) {
     return `No chain of changes was attempted for "${report.candidateTitle}": ${report.noLever.why}`;
   }
   if (!report.attempted) {
@@ -229,7 +300,7 @@ export const describeRedesignPath = (report: RedesignPathReport): string => {
   );
   for (const step of report.steps) {
     lines.push(
-      `  Step ${step.order}: ${step.label} (${step.variable} ${step.from} → ${step.to}) — breaking conditions ${step.breaksBefore} → ${step.breaksAfter}${
+      `  Step ${step.order}: ${step.label} (${step.variable} ${step.from} → ${step.to})${step.subsystem ? ` [${step.subsystem}]` : ""} — breaking conditions ${step.breaksBefore} → ${step.breaksAfter}${
         step.fixed.length > 0 ? `, fixing ${step.fixed.join(", ")}` : ""
       }.`
     );
@@ -251,7 +322,9 @@ export const describeRedesignPath = (report: RedesignPathReport): string => {
           ? "the chain reached its depth limit"
           : report.stoppedBecause === "cancelled"
             ? "the run was cancelled"
-            : "no further single change improved on the state it reached";
+            : report.noLever
+              ? `no further controllable lever exists (${report.noLever.why})`
+              : "no further single change improved on the state it reached";
     lines.push(
       `It was not saved: ${why}. Breaking conditions went from ${report.breaksAtStart} to ${report.breaksAtEnd}${
         report.stillBreaking.length > 0 ? `, and ${report.stillBreaking.map((entry) => entry.label).join(", ")} ${report.stillBreaking.length === 1 ? "is" : "are"} still breaking` : ""
