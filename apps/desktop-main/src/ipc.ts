@@ -94,6 +94,7 @@ import {
   showResearchBrowser,
 } from "./research-browser.js";
 import { buildPrimitiveStl } from "./exports/stl.js";
+import { buildBlueprintSpec, buildBlueprintSvg } from "./exports/blueprint.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
@@ -293,95 +294,6 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
       depth: clamp(values[2]),
       unit: "mm",
     };
-  };
-
-  const clampBlueprintNumber = (value: number, min: number, max: number) =>
-    Math.max(min, Math.min(max, Math.round(value)));
-
-  const buildBlueprintSpec = (input: {
-    title: string;
-    dimensions: { width: number; height: number; depth: number; unit: string };
-    primitive: string;
-    callouts?: string[];
-    notes?: string[];
-  }) => {
-    const escapeXml = (value: unknown) =>
-      String(value ?? "").replace(/[&<>"']/g, (character) => {
-        if (character === "&") return "&amp;";
-        if (character === "<") return "&lt;";
-        if (character === ">") return "&gt;";
-        if (character === '"') return "&quot;";
-        return "&apos;";
-      });
-    const safeTitle = escapeXml(input.title);
-    const width = clampBlueprintNumber(input.dimensions.width, 20, 800);
-    const height = clampBlueprintNumber(input.dimensions.height, 20, 800);
-    const depth = clampBlueprintNumber(input.dimensions.depth, 20, 800);
-    const unit = "mm";
-    const primitive = ["box", "cylinder", "sphere", "plate"].includes(input.primitive)
-      ? input.primitive
-      : "box";
-    const callouts = (input.callouts ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 6)
-      .map(escapeXml);
-    const notes = (input.notes ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 4)
-      .map(escapeXml);
-    return { title: safeTitle, width, height, depth, unit, primitive, callouts, notes };
-  };
-
-  const buildBlueprintSvg = (spec: ReturnType<typeof buildBlueprintSpec>) => {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f1b2a"/>
-      <stop offset="100%" stop-color="#0c2a32"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#bg)"/>
-  <text x="60" y="80" font-family="Segoe UI, sans-serif" font-size="28" fill="#e8f1f6">
-    ${spec.title || "Prototype Blueprint"}
-  </text>
-  <text x="60" y="120" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
-    Dimensions: ${spec.width} x ${spec.height} x ${spec.depth} ${spec.unit}
-  </text>
-  <text x="60" y="148" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
-    Primitive: ${spec.primitive}
-  </text>
-  <g stroke="#4ac1cf" stroke-width="2" fill="none">
-    <rect x="80" y="180" width="360" height="220" rx="8"/>
-    <rect x="520" y="180" width="360" height="180" rx="8"/>
-    <rect x="80" y="460" width="360" height="180" rx="8"/>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
-    <text x="90" y="420">Top view (W x D)</text>
-    <text x="530" y="380">Side view (W x H)</text>
-    <text x="90" y="660">Front view (D x H)</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#9fb5c1">
-    <text x="90" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="90" y="235">D: ${spec.depth} ${spec.unit}</text>
-    <text x="530" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="530" y="235">H: ${spec.height} ${spec.unit}</text>
-    <text x="90" y="490">D: ${spec.depth} ${spec.unit}</text>
-    <text x="90" y="515">H: ${spec.height} ${spec.unit}</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">
-    <text x="900" y="220">Callouts</text>
-    ${(spec.callouts.length ? spec.callouts : ["No callouts provided"])
-      .map((item, index) => `<text x="900" y="${250 + index * 20}">${item}</text>`)
-      .join("")}
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="12" fill="#9fb5c1">
-    <text x="900" y="380">Notes</text>
-    ${(spec.notes.length ? spec.notes : ["No notes provided"])
-      .map((item, index) => `<text x="900" y="${405 + index * 18}">${item}</text>`)
-      .join("")}
-  </g>
-</svg>`;
   };
 
   const wrapText = (text: string, maxLen: number) => {
@@ -3446,7 +3358,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       callouts: ["Top view", "Side view", "Front view"],
       notes: ["Verify tolerances before printing."],
     });
-    const svg = buildBlueprintSvg(spec ?? fallbackSpec);
+    const svg = buildBlueprintSvg({ ...(spec ?? fallbackSpec), title: listProjects(db).find((p) => p.id === projectId)?.name || (spec ?? fallbackSpec).title });
     const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
     const filePath = path.join(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
