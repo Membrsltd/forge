@@ -324,6 +324,12 @@ describe("the ranges and the counts are the measured ones", () => {
     const corner = report.subsystems[0]!.corner!;
     expect(corner.verdict).toBe("not-run");
     expect(corner.error).toContain("not installed");
+    /*
+     * The record's own value, which the prose cannot vouch for: it decides on
+     * the verdict before it reads held, so a corner claiming it held while the
+     * lab was never reached would print correctly and persist wrongly.
+     */
+    expect(corner.held).toBe(false);
 
     const text = describeStressMix(report);
     expect(text).toContain("worst case: not measured");
@@ -426,7 +432,14 @@ describe("a share needs something to be a share of", () => {
     const entry = report.subsystems[0]!;
     expect(entry.sample).toBeUndefined();
     expect(entry.error).toContain("refused all 8 sampled combination");
-    expect(report.notReached!.join(" ")).toContain("all 8 sampled combinations were refused");
+    /*
+     * The refusal belongs to the subsystem, not to notReached: a lab declining
+     * to answer is not a reason the run stopped, and putting it there printed
+     * "Not reached (complete)" and, alongside a real truncation, credited the
+     * lab's refusal to the clock.
+     */
+    expect(report.notReached).toBeUndefined();
+    expect(report.stoppedBecause).toBe("complete");
 
     const text = describeStressMix(report);
     expect(text).not.toContain("0 of 0");
@@ -572,6 +585,34 @@ describe("one entry per subsystem", () => {
     expect(report.subsystems).toEqual([]);
     expect(report.noAxes?.why).toContain("no operating parameter to sweep");
     expect(describeStressMix(report)).toContain("not run");
+  });
+
+  it("never returns a blank subsystem: no ranges means a stated reason", async () => {
+    /*
+     * A heat path has no stated limit, so it has no measurable range. The
+     * entry must carry the lab's reason; without it the record degrades to
+     * { subsystem, label, nominalVerdict: "unknown", axes: [], labCalls: 0 }
+     * and the prose to a bare "heat path ()" -- an empty claim with nothing
+     * saying why.
+     */
+    const report = await runStressMix({
+      candidate,
+      inputs: {
+        beam: BEAM,
+        conduction: { area_m2: 1, delta_T_K: 20, thickness_m: 0.1, conductivity_W_per_mK: 0.04 },
+      },
+      labs: labs(),
+      trials: 4,
+    });
+
+    const heat = report.subsystems.find((entry) => entry.subsystem === "conduction");
+    expect(heat).toBeDefined();
+    expect(heat?.axes).toEqual([]);
+    // Either a reason it has no line, or a reason the lab could not measure it.
+    expect(heat?.noLine ?? heat?.error).toBeDefined();
+    expect(heat?.noLine).toContain("no limit to judge it against");
+    expect(describeStressMix(report)).toContain("heat path: nothing to combine");
+    expect(describeStressMix(report)).not.toContain("heat path ()");
   });
 
   it("reports no line rather than inventing a threshold", async () => {

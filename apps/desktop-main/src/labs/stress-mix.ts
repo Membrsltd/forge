@@ -318,12 +318,12 @@ export const runStressMix = async (args: {
      * the design for the clock.
      */
     if (args.signal?.aborted) {
-      report.stoppedBecause = "cancelled";
+      if (report.stoppedBecause === "complete") report.stoppedBecause = "cancelled";
       notReached.push(key);
       continue;
     }
     if (overBudget()) {
-      report.stoppedBecause = "budget";
+      if (report.stoppedBecause === "complete") report.stoppedBecause = "budget";
       notReached.push(key);
       continue;
     }
@@ -511,7 +511,6 @@ export const runStressMix = async (args: {
     const judged = held + broke;
     if (ran > 0 && judged === 0) {
       entry.error = `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.`;
-      notReached.push(`${key}: all ${ran} sampled combinations were refused by the lab`);
     }
 
     if (ran > 0 && judged > 0) {
@@ -551,7 +550,11 @@ export const runStressMix = async (args: {
 export const describeStressMix = (report: StressMixReport): string => {
   if (report.error) return `Several things at once: ${report.error}`;
   if (report.noAxes) return `Several things at once: not run — ${report.noAxes.why}`;
-  if (!report.attempted) return "Several things at once: not run.";
+  if (!report.attempted) {
+    const missed =
+      report.notReached && report.notReached.length > 0 ? ` Not reached: ${report.notReached.join("; ")}.` : "";
+    return `Several things at once: not run (${report.stoppedBecause}).${missed}`;
+  }
 
   const lines: string[] = [`Everything going wrong at once for "${report.candidateTitle}":`];
   for (const entry of report.subsystems) {

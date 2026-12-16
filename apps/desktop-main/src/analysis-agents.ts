@@ -676,7 +676,7 @@ const runSurvivalChain = async (args: {
    * explorer entry has no such field, so the honest answer goes in the report
    * itself, as the budget outcome the module already models.
    */
-  if (margin !== undefined && (budgetExhausted || args.signal?.aborted)) {
+  if (budgetExhausted || args.signal?.aborted) {
     stressMix = {
       candidateId: args.candidate.id,
       candidateTitle: args.candidate.title,
@@ -684,7 +684,7 @@ const runSurvivalChain = async (args: {
       subsystems: [],
       stoppedBecause: args.signal?.aborted ? "cancelled" : "budget",
       notReached: [
-        `every subsystem: the ${args.signal?.aborted ? "run was cancelled" : "shared budget ran out"} while measuring the margins`,
+        `every subsystem: the ${args.signal?.aborted ? "run was cancelled" : "shared budget ran out"} before the combinations could be measured`,
       ],
     };
   } else if (!args.signal?.aborted && margin !== undefined) {
@@ -928,6 +928,17 @@ export const exploreCandidates = async (
             }
             if (primarySurvival.stressMix) {
               outcome.labResults.explorer.stressMix = primarySurvival.stressMix;
+            }
+            if (primarySurvival.repairSkippedForTime) {
+              /*
+               * Said for the primary winner too. runSurvivalChain reports which
+               * repair stage the clock cost, and only the secondary entries
+               * were reading it -- so a primary winner that broke and was never
+               * repaired read as one that needed no repair.
+               */
+              outcome.message =
+                `${outcome.message} The ${primarySurvival.repairSkippedForTime === "redesign" ? "repair" : "repair chain"}` +
+                ` for "${winner.title}" was skipped: the exploration budget ran out before it could run.`;
             }
             for (const message of primarySurvival.messages) {
               outcome.message = `${outcome.message} ${message}`;
