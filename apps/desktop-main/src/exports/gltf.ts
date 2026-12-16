@@ -12,6 +12,8 @@
  *   outward winding, so glTF x = width, y = height, z = depth.
  * - The model is centred on x/z and stands on y = 0.
  * - Flat shading: vertices are shared only where both position and normal match.
+ * - The node and mesh are named from the design title (the project name), or
+ *   from the primitive ("box", "cylinder", ...) when no non-blank title is given.
  * - The binary buffer is padded to 4 bytes and buffer.byteLength is that padded
  *   length, so it equals the GLB BIN chunk length exactly.
  */
@@ -72,12 +74,33 @@ const align4 = (n: number) => (n + 3) & ~3;
 /** Float32 value, with -0 folded to 0 so JSON min/max round-trip exactly. */
 const f32 = (v: number) => Math.fround(v) || 0;
 
+/** Per-component min/max of interleaved values (the exact stored values, -0 folded to 0). */
+const bounds = (values: readonly number[], components: number) => {
+  const min: number[] = [];
+  const max: number[] = [];
+  for (let k = 0; k < components; k += 1) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = k; i < values.length; i += components) {
+      lo = Math.min(lo, values[i]);
+      hi = Math.max(hi, values[i]);
+    }
+    min.push(lo || 0);
+    max.push(hi || 0);
+  }
+  return { min, max };
+};
+
 /** Z-up mm -> Y-up (x, z, -y), unscaled. */
 const toYUp = ([x, y, z]: Vec3): Vec3 => [x, z, -y];
 
+/** Node and mesh name: the design title if one is given, otherwise the primitive. */
+const designName = (title: string | undefined, primitive: Primitive) =>
+  title && title.trim() ? title : primitive;
+
 type Packed = { primitive: Primitive; doc: GltfDocument; bin: Uint8Array };
 
-const pack = (cad: CadSummary): Packed => {
+const pack = (cad: CadSummary, title?: string): Packed => {
   const mesh = meshFromCadSummary(cad);
 
   // Positions in metres, Y-up; normals rotated the same way.
@@ -121,16 +144,9 @@ const pack = (cad: CadSummary): Packed => {
   }
 
   const vertexCount = positions.length / 3;
-  const min = [0, 1, 2].map((k) => {
-    let m = Infinity;
-    for (let i = k; i < positions.length; i += 3) m = Math.min(m, positions[i]);
-    return m || 0;
-  });
-  const max = [0, 1, 2].map((k) => {
-    let m = -Infinity;
-    for (let i = k; i < positions.length; i += 3) m = Math.max(m, positions[i]);
-    return m || 0;
-  });
+  const positionBounds = bounds(positions, 3);
+  const normalBounds = bounds(normals, 3);
+  const indexBounds = bounds(indices, 1);
 
   // Layout: POSITION | NORMAL | indices, each view 4-byte aligned, buffer padded to 4.
   const useShort = vertexCount < 0xffff;
@@ -157,10 +173,10 @@ const pack = (cad: CadSummary): Packed => {
     asset: { version: "2.0", generator: "Forge desktop CAD export" },
     scene: 0,
     scenes: [{ name: "Design", nodes: [0] }],
-    nodes: [{ name: mesh.primitive, mesh: 0 }],
+    nodes: [{ name: designName(title, mesh.primitive), mesh: 0 }],
     meshes: [
       {
-        name: mesh.primitive,
+        name: designName(title, mesh.primitive),
         primitives: [
           { attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0, mode: TRIANGLES },
         ],
@@ -177,14 +193,15 @@ const pack = (cad: CadSummary): Packed => {
       },
     ],
     accessors: [
-      { bufferView: 0, byteOffset: 0, componentType: FLOAT, count: vertexCount, type: "VEC3", min, max },
-      { bufferView: 1, byteOffset: 0, componentType: FLOAT, count: vertexCount, type: "VEC3" },
+      { bufferView: 0, byteOffset: 0, componentType: FLOAT, count: vertexCount, type: "VEC3", ...positionBounds },
+      { bufferView: 1, byteOffset: 0, componentType: FLOAT, count: vertexCount, type: "VEC3", ...normalBounds },
       {
         bufferView: 2,
         byteOffset: 0,
         componentType: useShort ? UNSIGNED_SHORT : UNSIGNED_INT,
         count: indices.length,
         type: "SCALAR",
+        ...indexBounds,
       },
     ],
     bufferViews: [
@@ -198,9 +215,9 @@ const pack = (cad: CadSummary): Packed => {
   return { primitive: mesh.primitive, doc, bin };
 };
 
-/** `.gltf` text for the design's primitive, buffer embedded as a base64 data URI. */
-export const buildGltf = (cad: CadSummary): string => {
-  const { doc, bin } = pack(cad);
+/** `.gltf` text for the design's primitive, buffer embedded as a base64 data URI; `title` names the node and mesh. */
+export const buildGltf = (cad: CadSummary, title?: string): string => {
+  const { doc, bin } = pack(cad, title);
   const base64 = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength).toString("base64");
   const withUri: GltfDocument = {
     ...doc,
@@ -209,9 +226,9 @@ export const buildGltf = (cad: CadSummary): string => {
   return JSON.stringify(withUri);
 };
 
-/** `.glb` bytes: 12-byte header, JSON chunk (space-padded), BIN chunk (zero-padded). */
-export const buildGlb = (cad: CadSummary): Uint8Array => {
-  const { doc, bin } = pack(cad);
+/** `.glb` bytes: 12-byte header, JSON chunk (space-padded), BIN chunk (zero-padded); `title` names the node and mesh. */
+export const buildGlb = (cad: CadSummary, title?: string): Uint8Array => {
+  const { doc, bin } = pack(cad, title);
   const jsonRaw = new TextEncoder().encode(JSON.stringify(doc));
   const jsonLength = align4(jsonRaw.byteLength);
   const binLength = bin.byteLength; // already a multiple of 4

@@ -25,8 +25,8 @@ type GltfDoc = {
   asset: { version: string };
   scene: number;
   scenes: { nodes: number[] }[];
-  nodes: { mesh?: number }[];
-  meshes: { primitives: { attributes: Record<string, number>; indices?: number; material?: number; mode?: number }[] }[];
+  nodes: { name?: string; mesh?: number }[];
+  meshes: { name?: string; primitives: { attributes: Record<string, number>; indices?: number; material?: number; mode?: number }[] }[];
   materials: unknown[];
   accessors: Accessor[];
   bufferViews: BufferView[];
@@ -173,12 +173,21 @@ const checkDocument = (doc: GltfDoc, bin: Uint8Array) => {
   expect(position.min).toEqual(actualMin);
   expect(position.max).toEqual(actualMax);
 
-  for (const n of readFloats(bin, doc, primitive.attributes.NORMAL)) {
+  const normals = readFloats(bin, doc, primitive.attributes.NORMAL);
+  for (const n of normals) {
     expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 5);
   }
-  for (const i of readIndices(bin, doc, primitive.indices!)) {
+  const indexValues = readIndices(bin, doc, primitive.indices!);
+  for (const i of indexValues) {
     expect(i).toBeLessThan(position.count);
   }
+
+  // NORMAL and indices min/max are present and are the true bounds of the stored values
+  expect(normal.min).toEqual([0, 1, 2].map((k) => Math.min(...normals.map((n) => n[k]))));
+  expect(normal.max).toEqual([0, 1, 2].map((k) => Math.max(...normals.map((n) => n[k]))));
+  const indexAccessor = doc.accessors[primitive.indices!];
+  expect(indexAccessor.min).toEqual([Math.min(...indexValues)]);
+  expect(indexAccessor.max).toEqual([Math.max(...indexValues)]);
 
   // model sits on the ground (y = 0) and is centred on x/z
   expect(position.min![1]).toBeCloseTo(0, 6);
@@ -236,5 +245,49 @@ describe(".gltf export reads back and agrees with the GLB", () => {
     expect(Buffer.from(bytes).equals(Buffer.from(glb.bin))).toBe(true);
     const { uri: _uri, ...gltfBuffer } = doc.buffers[0];
     expect({ ...doc, buffers: [gltfBuffer] }).toEqual(glb.doc);
+  });
+});
+
+describe("node and mesh are named from the design title", () => {
+  const names = (summary: CadSummary, title?: string) => {
+    const glb = readGlb(buildGlb(summary, title));
+    checkDocument(glb.doc, glb.bin);
+    const gltf = JSON.parse(buildGltf(summary, title)) as GltfDoc;
+    checkDocument(gltf, decodeDataUri(gltf.buffers[0].uri));
+    return {
+      glb: [glb.doc.nodes[0].name, glb.doc.meshes[0].name],
+      gltf: [gltf.nodes[0].name, gltf.meshes[0].name],
+    };
+  };
+
+  it.each([
+    ["box", "Bike Rack Bracket"],
+    ["plate", "Solar Panel Mount"],
+    ["cylinder", "Water Bottle"],
+    // non-ASCII: the GLB JSON chunk length must count UTF-8 bytes, not characters
+    ["sphere", "Löffel-Kugel — Prototyp ✓"],
+  ] as const)("%s uses the title %p in .glb and .gltf", (primitive, title) => {
+    const result = names(cad(primitive, dims), title);
+    expect(result.glb).toEqual([title, title]);
+    expect(result.gltf).toEqual([title, title]);
+  });
+
+  it.each(["box", "plate", "cylinder", "sphere"] as const)(
+    "%s falls back to the primitive name without a title",
+    (primitive) => {
+      const result = names(cad(primitive, dims));
+      expect(result.glb).toEqual([primitive, primitive]);
+      expect(result.gltf).toEqual([primitive, primitive]);
+    }
+  );
+
+  it("treats a blank title as missing", () => {
+    const result = names(cad("cylinder", dims), "   ");
+    expect(result.glb).toEqual(["cylinder", "cylinder"]);
+    expect(result.gltf).toEqual(["cylinder", "cylinder"]);
+  });
+
+  it("falls back to box when the summary names no primitive", () => {
+    expect(names(cad(undefined, undefined)).glb).toEqual(["box", "box"]);
   });
 });
