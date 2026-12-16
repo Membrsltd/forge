@@ -1,151 +1,204 @@
 # Forge UX review: create → analyse → read results → export
 
-Review of the browser build on `lily/team-1804353db-2`, done from the point of view of a
-first-time, non-expert user in demo mode. Evidence (screenshots and raw notes) is in
-[`docs/ux-review/before/`](docs/ux-review/before/NOTES.md); the IDs in brackets, such as
-(H-4), point to the matching entry in those notes.
+This review looks at the core loop of the browser build on `lily/team-1804353db-2`
+from the point of view of a first-time, non-expert user. It lists 24 problems
+(8 high, 11 medium, 5 low); none has been fixed yet. The worst:
+- **Export doesn't work in the browser.** Both main PDF buttons fail, and the JSON export is hard
+  to find and holds only the run log (UX-20 to UX-22).
+- **The result contradicts its own numbers** (UX-09, UX-10).
+- **The report and workshop have dead ends and too many equally loud buttons** (UX-13, UX-15).
 
-**Scope.** This pass covers the core loop: create a project, run the analysis, read the
-results and report, and export. Setup, settings and the workshop are only included where they
-sit on that path. The rest of their problems are listed at the end and stay in the notes for a later
-pass.
+## Method
 
-**Symptoms.** Each problem has one main symptom:
-- **lost**: the user can't tell where they are, what happens next, or how to finish.
-- **too much text**: more words or numbers than the decision needs.
-- **confusing label**: a word, name or number that means something different from what it says, or
-  disagrees with another one.
-- **cluttered layout**: too many things competing for attention, or space used badly.
+- **Build and setup.** Branch `lily/team-1804353db-2`, browser adapter started with
+  `FORGE_WEB_LAUNCH_KEY=uxreview PORT=3000 npm run dev:web` on Node 22.22.2.
+- **Fresh profile.** The server ran with `HOME` pointed at an empty folder, so the app saw a
+  first run: no AI connected, no ideas, no saved settings.
+- **Demo mode.** No AI was connected, so every run used demo mode (built-in sample results).
+- **How the screens were driven.** Headless Chrome 133 at 1440×900, controlled over the DevTools
+  protocol. Every screen was read as page text and captured as a screenshot.
+- **Evidence.** 16 screenshots and raw notes are in [`docs/ux-review/before/`](docs/ux-review/before/NOTES.md).
+  The IDs in brackets in each row, such as (H-4), point to the matching note.
+- **Re-check.** A second, independent pass confirmed the walkthrough and the export, score and
+  demo-dialog findings. It corrected one claim (UX-06: the log repeat count varies) and could
+  not reproduce another, which is left out of this review (notes M-3).
+- **Sources.** Every principle below was checked against the full source page, not a search
+  excerpt. NN/g and Apple pages were fetched in full. The Material 3 pages only render with
+  JavaScript, so they were rendered in headless Chrome and read from the result.
 
-**Severity.**
-- **High**: blocks the task or seriously misleads.
-- **Medium**: slows the user down or confuses them.
-- **Low**: polish.
+**How problems are rated**
 
-**Status.** Every item is `open`; nothing has been changed yet.
+| Field | Values |
+|---|---|
+| Symptom | **lost**: the user can't tell where they are, what happens next, or how to finish · **too much text**: more words or numbers than the decision needs · **confusing label**: a word, name or number that means something other than what it says, or disagrees with another one · **cluttered layout**: too many things competing for attention, or space used badly |
+| Severity | **High**: blocks the task or seriously misleads · **Medium**: slows the user down or confuses them · **Low**: polish |
+| Status | `open` (found, not fixed) for every item at this stage |
 
-## Summary
+## Journeys
 
-| Stage | High | Medium | Low |
+The four steps of the core loop, as a first-time user meets them.
+
+| # | Journey | Steps the user takes | Screenshots | Problems |
+|---|---|---|---|---|
+| J1 | Create a project | First launch → "Try demo mode first" → first-run dialog → "What do you want to invent?" → example chip → "Check this idea" → "Review your idea" → "Add detail" | 01-home, 02-setup, 03-create, 03b-brief, 03c-brief-detail | UX-01 to UX-04 |
+| J2 | Run the analysis | "Start analysis" → progress screen (11 steps) → Activity log | 04a-progress-transition, 04-progress | UX-05 to UX-08 |
+| J3 | Read results | "See the full result" → result page → Full report → Prototype workshop | 05-results, 05b-results-scores, 06-report, 07-workshop | UX-09 to UX-19 |
+| J4 | Export | Result "Export PDF" → Report "Export PDF" → Workshop → Run history → View logs → Export JSON / PDF | 08-export, 08b-export-pdf-browser | UX-20 to UX-24 |
+
+**Out of scope for this pass.** These are off the core path; they are in the notes and will be reviewed separately:
+- Terminal install steps in setup (H-2).
+- Two "Look again" controls (M-4).
+- Provider names that differ between setup, settings and the workshop (M-16, M-19, M-20).
+- Expert GPU and lab-pack options under Settings → "AI connection" (H-13, M-21).
+- The workshop's empty state styled as a red error (M-17).
+
+## Problems
+
+| Journey | High | Medium | Low |
 |---|---|---|---|
-| Create a project | 1 | 2 | 1 |
-| Run the analysis | 0 | 3 | 1 |
-| Read results and report | 4 | 5 | 2 |
-| Export | 3 | 1 | 1 |
+| J1 Create a project | 1 | 2 | 1 |
+| J2 Run the analysis | 0 | 3 | 1 |
+| J3 Read results | 4 | 5 | 2 |
+| J4 Export | 3 | 1 | 1 |
 | **Total** | **8** | **11** | **5** |
 
-The worst problems: export doesn't work in the browser (UX-20, UX-21, UX-22), the result
-shows numbers that contradict each other (UX-09, UX-10), and the report and workshop are
-full of dead ends and equally loud buttons (UX-13, UX-15).
+### J1. Create a project
 
----
+| ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
+|---|---|---|---|---|---|---|---|
+| UX-01 | First launch → demo-mode dialog | lost | docs/ux-review/before/01-home.png (the "Try demo mode first" button; the dialog itself was not saved as a screenshot, only read as page text) | High | Choosing "Try demo mode first" opens "Before your first analysis" at once. Its button, "I understand — start analysis", starts analysing the built-in "Solar cold-chain monitor demo", an idea the user never created or chose, and lands them on its finished run. (H-3) | Show the disclaimer only when the user presses **Start analysis** on their own idea, and label its button "I understand". After choosing demo mode, land on the home page with the demo idea listed as an example the user can open. | open |
+| UX-02 | First launch | lost | docs/ux-review/before/01-home.png | Medium | The first screen asks the user to pick an AI provider and billing model before saying what Forge does. Demo mode, the right path for a newcomer, is a secondary button with the same weight as "Skip for now". (H-1, M-2) | Start with one sentence on what Forge does and one primary **Try it with sample data** button. Put the provider choice second, under "Connect your own AI". | open |
+| UX-03 | Home → "Check this idea" | confusing label | docs/ux-review/before/03-create.png, docs/ux-review/before/03b-brief.png | Medium | "Check this idea" doesn't check anything; it opens a review step, and the real start is a second button, "Start analysis". (M-6) | Rename it to **Next: review details** so the two-step flow is expected. | open |
+| UX-04 | Review your idea → Add detail | confusing label | docs/ux-review/before/03c-brief-detail.png | Low | The placeholders don't match the example the user picked ("Commuter cyclists in cities…" for a herb planter). (L-4) | Use neutral placeholders, or ones that match the chosen example chip. | open |
 
-## 1. Create a project
+### J2. Run the analysis
 
-| ID | Screen | Symptom | Severity | Problem | Fix | Status |
-|---|---|---|---|---|---|---|
-| UX-01 | First launch → demo-mode dialog | lost | High | Choosing "Try demo mode first" opens "Before your first analysis" at once. Its button, "I understand — start analysis", starts analysing the built-in "Solar cold-chain monitor demo", an idea the user never created or chose, and lands them on its finished run. (H-3) | Show the disclaimer only when the user presses **Start analysis** on their own idea, and keep the button label honest ("I understand"). After choosing demo mode, land on the home page with the demo idea listed as an example the user can open. | open |
-| UX-02 | First launch | lost | Medium | The first screen asks the user to pick an AI provider and billing model before saying what Forge does. Demo mode, the right path for a newcomer, is a secondary button with the same weight as "Skip for now". (H-1, M-2) | Start with one sentence on what Forge does and a primary **Try it with sample data** button. Put the provider choice second, under "Connect your own AI". | open |
-| UX-03 | Home → "Check this idea" | confusing label | Medium | "Check this idea" doesn't check anything; it opens a review step, and the real start is a second button, "Start analysis". (M-6) | Rename it to **Next: review details** (or similar) so the two-step flow is expected. | open |
-| UX-04 | Review your idea → Add detail | confusing label | Low | The placeholders are fixed cycling examples ("Commuter cyclists in cities…"), so they don't match the example the user picked, such as a herb planter. (L-4) | Use neutral placeholders, or ones that match the chosen example chip. | open |
+| ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
+|---|---|---|---|---|---|---|---|
+| UX-05 | Progress | lost | docs/ux-review/before/04a-progress-transition.png | Medium | In demo mode a run takes about 20 ms, so the progress screen is never seen running (the screenshot only caught a cross-fade). The user doesn't learn what a real run looks like or how long it takes. (M-7) | Pace demo runs (about 1 second per step) and show an estimated time for a real run ("usually 3–10 minutes with your AI"). | open |
+| UX-06 | Progress → Activity log | confusing label | docs/ux-review/before/04-progress.png ("48 entries" for 24 events; the expanded list was read as page text) | Medium | The live log repeats each entry, and how often varies: 2× on the demo project and 4× on the planter idea, even after a reload. The saved log has no duplicates, so the log looks broken. (M-8) | Remove the duplicates in the live log (it looks like the update listener is attached more than once) so it matches the saved log. | open |
+| UX-07 | Progress → Activity log | confusing label | docs/ux-review/before/08-export.png (the same log lines in Run logs) | Medium | Log lines use internal names: "Started Parsing", "Novelty and FTO assessment", "Mock evidence generated", and "(mock mode)" next to "(demo mode)". (M-9) | Use the step names from the progress list ("Understanding your idea", …), replace "mock" with "demo" everywhere visible, and spell out FTO or drop it. | open |
+| UX-08 | Progress | lost | docs/ux-review/before/04-progress.png | Low | "Real-world simulations — Skipped" gives no reason; the reason is only in the log. (L-6) | Show the reason under the step: "Needs a connected AI. Demo mode skips it." | open |
 
-## 2. Run the analysis
+### J3. Read results
 
-| ID | Screen | Symptom | Severity | Problem | Fix | Status |
-|---|---|---|---|---|---|---|
-| UX-05 | Progress | lost | Medium | In demo mode a run takes about 20 ms, so the progress screen is never seen running and the user doesn't learn what a real run looks like or how long it takes. (M-7) | Pace demo runs (about 1 second per step) and show an estimated time for a real run ("usually 3–10 minutes with your AI"). | open |
-| UX-06 | Progress → Activity log | confusing label | Medium | The live log repeats each entry, and how often varies: 2× on the demo project and 4× on the planter idea, even after a reload. The saved log has no duplicates. The user sees a log that looks broken. (M-8) | Remove the duplicates in the live log (it looks like the update listener is attached more than once) so it matches the saved log. | open |
-| UX-07 | Progress → Activity log | confusing label | Medium | Log lines use internal names: "Started Parsing", "Novelty and FTO assessment", "Mock evidence generated", and "(mock mode)" next to "(demo mode)". (M-9) | Use the step names from the progress list ("Understanding your idea", …), replace "mock" with "demo" everywhere visible, and spell out FTO or drop it. | open |
-| UX-08 | Progress | lost | Low | "Real-world simulations — Skipped" gives no reason; the reason is only in the log. (L-6) | Show the reason inline under the step: "Needs a connected AI. Demo mode skips it." | open |
+| ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
+|---|---|---|---|---|---|---|---|
+| UX-09 | Result | confusing label | docs/ux-review/before/05-results.png, docs/ux-review/before/05b-results-scores.png | High | The page shows numbers that contradict each other: "Buildable 72/100" vs "Can it be built? 52/100", an overall score of 75 next to "How much was actually checked? 26/100", and "Medium confidence". The user can't tell which number to trust. (H-4) | Pick one number per question and say where it comes from. Give the second calculation a different name ("Simulation pass rate 45%") or show it only in the expanded detail. Say plainly when a low "checked" score lowers confidence. | open |
+| UX-10 | Result | confusing label | docs/ux-review/before/05-results.png | High | The demo targets ignore what the user typed. The idea says "under £25… a year on one coin cell"; the result says the app chose "under £15, six months on one charge" "because the idea does not give one", and mentions "monitors" for a planter. (H-5) | In demo mode, either build the sample targets from the limits in the brief, or say so up front: "Sample targets, not taken from your description". Never say "the idea does not give one" when it does. | open |
+| UX-11 | Result | too much text | docs/ux-review/before/05b-results-scores.png | Medium | The scoring breakdown shows raw internals: "requirement satisfaction 20.3 / 45", "adjacent prior art judgement −10 / 0", "labs that returned a result judgement 0 / 40", "1 limit(s)", "Go from 78 · Hold from 55". (M-10) | Lead with one plain answer per question (one line each). Move the sub-scores into a collapsed "How this was calculated" section, and write "1 limit", not "1 limit(s)". | open |
+| UX-12 | Result | cluttered layout | docs/ux-review/before/05b-results-scores.png | Medium | The page is about 3,300 px tall in two columns. The left column ends early and leaves a large empty area beside the long "Numerical tests" column. (M-11) | Use one reading column in priority order: verdict, what to settle first, risks, then the detail. Or let the long panel span the full width. | open |
+| UX-13 | Full report | lost | docs/ux-review/before/06-report.png (the dead-end sections are further down the page; they were read as page text) | High | Four sections are dead ends: "Executive brief / Competitive intelligence / Scenario analysis / Hiring plan & burn — Generate a build roadmap to see …", with no button to do that here. "Hiring plan & burn" is irrelevant for a small product idea. (H-6) | Hide sections that have no data. Where the data can be generated, put the action in the empty state (a "Create build roadmap" button). Show business-only sections only when they apply. | open |
+| UX-14 | Full report | confusing label | docs/ux-review/before/06-report.png | Medium | There are three confidence figures: "Medium" (result), "64%" (report decision) and "52%" (next action). The report says "Scenario check 52/100" while the result says the scenario check *raised* the score by 3. (M-13) | Use one confidence value, in one format (a word plus a percentage), everywhere, and label the scenario number as what it is. | open |
+| UX-15 | Prototype workshop | cluttered layout | docs/ux-review/before/07-workshop.png, docs/ux-review/before/07b-workshop-advanced.png | High | The page is about 8,700 px tall with around 20 equally weighted buttons at the top (Check feasibility, Redo with AI, Try a simulation, Create build plan, Executive PDF, Executive reel bundle, Business pack, RFQ pack, …) and no clear next step. It says "Build roadmap generated." while six panels below still say "Generate a build roadmap to …". (H-7, H-9) | Keep one primary action (the next step for this idea) and group the rest under "More". Fold the advanced panels by default. Fix the status so "generated" and the panels agree. | open |
+| UX-16 | Full report | cluttered layout | docs/ux-review/before/06-report.png | Medium | The same next step ("Define the minimum viable prototype (MVP) scope for …") appears three times on one screen, and "Top risk" appears twice. (M-14) | Show each fact once in the summary cards; remove the copies in the overview. | open |
+| UX-17 | Full report | lost | docs/ux-review/before/06-report.png (no banner) vs docs/ux-review/before/05-results.png (banner) | Medium | The report has no demo-mode banner, unlike the result page, so a sample can be read or shared as a real assessment. (M-15) | Reuse the result page's amber "sample result" banner on the report and in every export. | open |
+| UX-18 | Result, report | confusing label | docs/ux-review/before/08-export.png ("ID: mock-self-watering-planter-…"), docs/ux-review/before/06-report.png | Low | Internal names leak: "last run with Mock (offline)", "Engine: Primitive", "ID: mock-self-watering-planter-…", and "Technology readiness Level 3 of 9" with no explanation. (M-12, L-7, L-9) | Replace with the user's words ("sample run", "simple box model") and add a one-line explanation of readiness level. | open |
+| UX-19 | Result | confusing label | docs/ux-review/before/05-results.png ("6:12 PM") vs docs/ux-review/before/08b-export-pdf-browser.png ("6:13 PM") | Low | The "Analysed" time moved from 6:12 PM to 6:13 PM between visits with no re-run (cause not checked). (L-8) | Show the run's finish time, not a time that changes on later reads or saves. | open |
 
-## 3. Read results and report
+### J4. Export
 
-| ID | Screen | Symptom | Severity | Problem | Fix | Status |
-|---|---|---|---|---|---|---|
-| UX-09 | Result | confusing label | High | The page shows numbers that contradict each other: "Buildable 72/100" vs "Can it be built? 52/100", an overall score of 75 next to "How much was actually checked? 26/100", and "Medium confidence". The user can't tell which number to trust. (H-4) | Pick one number per question and say where it comes from. Give the second calculation a different name ("Simulation pass rate 45%") or show it only in the expanded detail. Say plainly that a low "checked" score lowers confidence. | open |
-| UX-10 | Result | confusing label | High | The demo targets ignore what the user typed. The idea says "under £25… a year on one coin cell"; the result says the app chose "under £15, six months on one charge" "because the idea does not give one", and names "monitors" for a planter. (H-5) | In demo mode, either build the sample targets from the limits in the brief, or say so up front: "Sample targets, not taken from your description". Never say "the idea does not give one" when it does. | open |
-| UX-11 | Result | too much text | Medium | The scoring breakdown shows raw internals: "requirement satisfaction 20.3 / 45", "adjacent prior art judgement −10 / 0", "labs that returned a result judgement 0 / 40", "1 limit(s)", "Go from 78 · Hold from 55". (M-10) | Lead with the plain answer per question (one line each). Move the sub-scores into a collapsed "How this was calculated" section, and write "1 limit", not "1 limit(s)". | open |
-| UX-12 | Result | cluttered layout | Medium | The page is about 3,300 px tall in two columns; the left column ends early and leaves a large empty area beside the long "Numerical tests" column. (M-11) | Use one reading column in priority order: verdict, what to settle first, risks, then the detail. Or balance the columns so the long panel spans the full width. | open |
-| UX-13 | Full report | lost | High | Four sections are dead ends: "Executive brief / Competitive intelligence / Scenario analysis / Hiring plan & burn — Generate a build roadmap to see …", with no button to do that here. "Hiring plan & burn" is irrelevant for a small product idea. (H-6) | Hide sections that have no data. Where the data can be generated, put the action in the empty state ("Create build roadmap" button). Show business-only sections only when they apply. | open |
-| UX-14 | Full report | confusing label | Medium | There are three confidence figures: "Medium" (result), "64%" (report decision) and "52%" (next action). The report says "Scenario check 52/100" while the result says the scenario check *raised* the score by 3. (M-13) | Use one confidence value, in one format (word plus percentage), everywhere, and label the scenario number as what it is. | open |
-| UX-15 | Prototype workshop | cluttered layout | High | The page is about 8,700 px tall with around 20 equally weighted buttons at the top (Check feasibility, Redo with AI, Try a simulation, Create build plan, Executive PDF, Executive reel bundle, Business pack, RFQ pack, …) and no clear next step. It says "Build roadmap generated." while six panels below still say "Generate a build roadmap to …". (H-7, H-9) | Keep one primary action (the next step for this idea) and group the rest under "More". Fold the advanced panels by default. Fix the status so "generated" and the panels agree. | open |
-| UX-16 | Full report | cluttered layout | Medium | The same next step ("Define the minimum viable prototype (MVP) scope for …") appears three times on one screen, and "Top risk" appears twice. (M-14) | Show each fact once in the summary cards; remove the copies in the overview. | open |
-| UX-17 | Full report | lost | Medium | The report has no demo-mode banner, unlike the result page, so a sample can be read or shared as a real assessment. (M-15) | Reuse the result page's amber "sample result" banner on the report and in every export. | open |
-| UX-18 | Result, report | confusing label | Low | Internal names leak: "last run with Mock (offline)", "Engine: Primitive", "ID: mock-self-watering-planter-…", "Technology readiness Level 3 of 9" with no explanation. (M-12, L-7, L-9) | Replace with user words ("sample run", "simple box model") and add a one-line tooltip for readiness level. | open |
-| UX-19 | Result | confusing label | Low | The "Analysed" time moved from 6:12 PM to 6:13 PM between visits with no re-run (cause not checked). (L-8) | Show the run's finish time, not a time that changes on later reads or saves. | open |
+| ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
+|---|---|---|---|---|---|---|---|
+| UX-20 | Result → Export PDF | lost | docs/ux-review/before/08b-export-pdf-browser.png | High | The main Export PDF button fails in the browser with "PDF export needs the desktop app. In the browser version, open the full report and print it instead." The button is offered anyway. (H-12) | In the browser build, make the button open the report's print view (`window.print()` with a print stylesheet) instead of failing, or replace it with **Print / Save as PDF**. | open |
+| UX-21 | Full report → Export PDF | lost | docs/ux-review/before/06-report.png (the button; the error was read as page text, not saved as a screenshot) | High | The report's Export PDF fails with only "Unable to export PDF.": no reason, no way forward. The message stays on screen after the user moves to another page. (H-12, L-12a) | Same fix as UX-20. Any remaining error should say what happened and what to do, and clear itself when the user leaves the page. | open |
+| UX-22 | Workshop → Run history → View logs → Export JSON | lost | docs/ux-review/before/08-export.png | High | JSON export is only reachable from the workshop's run history, about 8,000 px down and behind "View logs". The file has only `id, projectId, status, startedAt, endedAt, logs, stages`: no verdict, scores, risks or report. It's named `run-<uuid>.json`. (H-10, H-11) | Put one **Export** menu on the result page with "PDF report" and "Data (JSON)". The JSON should hold the brief, verdict, scores, risks, next steps and sources. Name files after the idea and date. | open |
+| UX-23 | Run logs → Export PDF | confusing label | docs/ux-review/before/08-export.png | Medium | This Export PDF does download, but the file is a 2-page technical log (UUIDs, ISO timestamps, stage codes, "(mock mode)") with no verdict or findings. The confirmation says "PDF exported as run-<uuid>.pdf" without saying where. (M-18) | Label it **Download run log (PDF)** so it isn't mistaken for the report, and say where the file went ("Saved to Downloads"). | open |
+| UX-24 | Full report → Exports tab | lost | docs/ux-review/before/06-report.png ("Choose export folder" and the Exports tab) | Low | The tab says "Export bundles — No bundles exported yet."; the Zip/Folder bundle choice only appears after "Show all detail", and "Choose export folder" means nothing in a browser. (L-9, L-11) | Always show the bundle export control on this tab. Hide "Choose export folder" in the browser build. | open |
 
-## 4. Export
+## Design principles
 
-| ID | Screen | Symptom | Severity | Problem | Fix | Status |
-|---|---|---|---|---|---|---|
-| UX-20 | Result → Export PDF | lost | High | The main Export PDF button fails in the browser with "PDF export needs the desktop app. In the browser version, open the full report and print it instead." The button is offered anyway. (H-12) | In the browser build, make the button open the report's print view (`window.print()` with a print stylesheet) instead of failing, or hide it and offer **Print / Save as PDF**. | open |
-| UX-21 | Full report → Export PDF | lost | High | The report's Export PDF fails with only "Unable to export PDF.": no reason, no way forward. The message stays on screen after the user moves to another page. (H-12, L-12a) | Same fix as UX-20. Any remaining error should say what happened and what to do, and clear itself when the user leaves the page. | open |
-| UX-22 | Workshop → Run history → View logs → Export JSON | lost | High | JSON export is only reachable from the workshop's run history (about 8,000 px down, behind "View logs"). The file has only `id, projectId, status, startedAt, endedAt, logs, stages`: no verdict, scores, risks or report. It's named `run-<uuid>.json`. (H-10, H-11) | Put one **Export** menu on the result page with "PDF report" and "Data (JSON)". The JSON should hold the brief, verdict, scores, risks, next steps and sources. Name files after the idea and date. | open |
-| UX-23 | Run logs → Export PDF | confusing label | Medium | This Export PDF does download, but the file is a 2-page technical log (UUIDs, ISO timestamps, stage codes, "(mock mode)") with no verdict or findings. The toast says "PDF exported as run-<uuid>.pdf" without saying where. (M-18) | Label it **Download run log (PDF)** so it isn't mistaken for the report, and say where the file went ("Saved to Downloads"). | open |
-| UX-24 | Full report → Exports tab | lost | Low | The tab says "Export bundles — No bundles exported yet."; the Zip/Folder bundle choice only appears after "Show all detail", and "Choose export folder" has no meaning in a browser. (L-9, L-11) | Always show the bundle export control on this tab. Hide "Choose export folder" in the browser build. | open |
+The fixes above follow seven principles. Each one is backed by the source in brackets (numbered as in
+[Sources](#sources)):
 
----
-
-## Outside this pass (kept in the notes)
-
-These are from the same walkthrough but sit off the core path. They will be reviewed separately:
-- Terminal install steps in setup (H-2).
-- Duplicate "Look again" controls (M-4).
-- Provider names that differ between setup, settings and the workshop (M-16, M-19, M-20).
-- Expert GPU and lab-pack options under the Settings "AI connection" tab (H-13, M-21).
-- Workshop empty state styled as a red error (M-17).
-- Setup's "— done" vs "Nothing found yet" (M-3, not reproduced; re-check before fixing).
+| Principle | Means in Forge | Problems |
+|---|---|---|
+| **Answer first, detail on request** [S1, S2] | Verdict and one plain answer per question at the top; sub-scores, logs and advanced tools behind a "How this was calculated" or "More" control, at most two levels deep. | UX-09, UX-11, UX-12, UX-15, UX-22, UX-24 |
+| **One primary action per screen** [S4, S5, S3] | A single high-emphasis button for the next step (demo mode on first launch, the next action in the workshop, one Export menu on the result page); everything else visibly secondary. | UX-02, UX-15, UX-16, UX-22 |
+| **Say what the system is doing** [S9] | Show when a run is in progress and how long it takes, why a step was skipped, where a file was saved, whether a result is a sample, and the real time of a run. | UX-05, UX-06, UX-08, UX-10, UX-17, UX-19, UX-23 |
+| **One word and one number for one thing** [S6] | "Demo", never "mock"; one confidence value in one format; two different exports never share a label. | UX-07, UX-09, UX-14, UX-23 |
+| **Users' words, not ours** [S10] | No "Parsing", "FTO", "Primitive", "judgement −10 / 0" or IDs; labels say what happens next ("Next: review details"); examples match the idea. | UX-03, UX-04, UX-07, UX-11, UX-18 |
+| **Errors and empty states lead somewhere** [S7, S8] | An error says what happened and what to do, near where it happened. An empty section shows the button that fills it, or is hidden. | UX-13, UX-20, UX-21, UX-24 |
+| **Explain at the moment it matters** [S11] | Show the disclaimer when the user starts their own analysis, not before they have done anything. | UX-01, UX-02 |
 
 ## Sources
 
-Each source was looked up for this review. The problems it supports are listed after it.
+Each page below was opened in full; the line under it summarises only what the page itself
+says. The problems it supports are listed after.
 
-1. **Nielsen Norman Group, "Progressive Disclosure"** (Jakob Nielsen):
+1. **[S1] Nielsen Norman Group, "Progressive Disclosure"** (Jakob Nielsen, 2006):
    https://www.nngroup.com/articles/progressive-disclosure/
-   - Says to show the few most important options first and defer advanced or rarely used ones to a
-     secondary screen, which makes apps easier to learn and less error-prone.
-   - Warns against more than two levels of disclosure.
-   - **Supports:** UX-11 (fold the sub-scores into "How this was calculated"), UX-15 (one primary action,
-     the rest under "More"), UX-24.
-2. **Nielsen Norman Group, "Inverted Pyramid: Writing for Comprehension"**:
+   - Defers advanced or rarely used features to a secondary screen, which makes apps easier to learn
+     and less error-prone: "Initially, show users only a few of the most important options."
+   - Designs that go beyond two disclosure levels "typically have low usability".
+   - **Supports:** UX-11 (sub-scores behind "How this was calculated"), UX-15 (one primary action,
+     the rest under "More"), UX-22 (export three levels deep in the workshop), UX-24.
+2. **[S2] Nielsen Norman Group, "Inverted Pyramid: Writing for Comprehension"** (Amy Schade, 2018):
    https://www.nngroup.com/articles/inverted-pyramid/
-   - Says to put the most important information, the conclusion, first, so readers who stop
-     early still get the main point; users don't read carefully online.
+   - "Start content with the most important piece of information", which may be the conclusion, so
+     readers who stop at any point still get the main point. It starts from the premise that
+     users don't read carefully online.
    - **Supports:** UX-09 and UX-11 (one plain answer per question before any breakdown), UX-12 (one
-     column in priority order: verdict, then what to settle, then the detail).
-3. **Nielsen Norman Group, "Visual Hierarchy in UX: Definition"**:
+     column in priority order).
+3. **[S3] Nielsen Norman Group, "Visual Hierarchy in UX: Definition"** (Kelley Gordon, 2021):
    https://www.nngroup.com/articles/visual-hierarchy-ux-definition/
-   - Says that elements with more space around them get more attention, and crowded groups split it.
+   - Hierarchy comes from colour and contrast, scale and grouping.
+   - An element with more space around it gets more attention, while a group with many elements
+     divides attention among them.
+   - Keep big elements to at most two: "If everything is contrasted, then nothing stands out."
    - **Supports:** UX-12 (empty column next to a crowded one), UX-15 (about 20 buttons of equal weight),
      UX-16 (repeated facts competing).
-4. **Material Design 3, "All buttons"** and **"Buttons — guidelines"**:
-   https://m3.material.io/components/all-buttons ·
-   https://m3.material.io/components/buttons/guidelines
-   - Says to choose button types by emphasis, with one prominent high-emphasis button per screen
-     for the primary action.
+4. **[S4] Material Design 3, "All buttons"**: https://m3.material.io/components/all-buttons
+   - Choose a button by the level of emphasis it provides: "Each screen should contain a single
+     prominent button for the primary action."
    - **Supports:** UX-02 (demo mode should be the primary action, not equal to "Skip for now"), UX-15 (no
-     single primary action in the workshop).
-5. **Nielsen Norman Group, "Error-Message Guidelines"** (Neusesser & Sunwall):
+     single primary action in the workshop), UX-22 (one Export menu as the result page's action).
+5. **[S5] Material Design 3, "Buttons — guidelines"**: https://m3.material.io/components/buttons/guidelines
+   - Use filled buttons for the most important actions. Buttons "shouldn't be overused. Too many
+     buttons on a screen can disrupt the visual hierarchy."
+   - **Supports:** UX-15 (about 20 buttons at the top of the workshop), UX-16.
+6. **[S6] Nielsen Norman Group, "Maintain Consistency and Adhere to Standards (Usability Heuristic #4)"**
+   (Rachel Krause, 2021): https://www.nngroup.com/articles/consistency-and-standards/
+   - "Users should not have to wonder whether different words, situations, or actions mean the same
+     thing."
+   - **Supports:** UX-07 ("mock" vs "demo"), UX-09 and UX-14 (several numbers for the same question),
+     UX-23 (two "Export PDF" buttons that produce very different files).
+7. **[S7] Nielsen Norman Group, "Error-Message Guidelines"** (Tim Neusesser & Evan Sunwall, 2023):
    https://www.nngroup.com/articles/error-message-guidelines/
-   - Says error messages should be visible, written in human-readable language, describe the problem
-     precisely, and offer constructive advice.
-   - **Supports:** UX-20 and UX-21 ("Unable to export PDF." gives no cause and no next step; the
-     message stays on screen on the wrong page).
-6. **Nielsen Norman Group, "Maintain Consistency and Adhere to Standards (Usability Heuristic #4)"**:
-   https://www.nngroup.com/articles/consistency-and-standards/
-   - Says users shouldn't have to wonder whether different words, situations or actions mean the
-     same thing.
-   - **Supports:** UX-07 ("mock" vs "demo"), UX-09 and UX-14 (several different numbers for the same
-     question), UX-23 (two "Export PDF" buttons that produce very different files).
-7. **Nielsen Norman Group, "Designing Empty States in Complex Applications: 3 Guidelines"**
-   (Kate Kaplan): https://www.nngroup.com/articles/empty-state-interface-design/
-   - Says empty states should show system status, teach what the feature does, and offer a direct path
-     to the action.
-   - **Supports:** UX-13 and UX-15 ("Generate a build roadmap to see …" with no button), UX-24 ("No
-     bundles exported yet" with the control hidden).
-8. **Apple Human Interface Guidelines, "Onboarding"**:
-   https://developer.apple.com/design/human-interface-guidelines/onboarding
-   - Says the best app needs no explanation. If onboarding is needed, it should be fast, fun and
-     optional, and help should appear near the part of the interface it is about.
-   - **Supports:** UX-01 (the disclaimer appears before the user does anything and starts a run
-     they didn't ask for; show it at the moment of **Start analysis** instead), UX-02.
+   - Errors must be noticeable and use human-readable language without jargon. "Merely stating the
+     problem is also not enough; offer some potential remedies."
+   - "Display the error message close to the error's source." (The page does not cover when to clear
+     an error.)
+   - **Supports:** UX-20 and UX-21 ("Unable to export PDF." gives no cause and no remedy, and it stays on
+     another page, away from the button that caused it).
+8. **[S8] Nielsen Norman Group, "Designing Empty States in Complex Applications: 3 Guidelines"**
+   (Kate Kaplan, 2021): https://www.nngroup.com/articles/empty-state-interface-design/
+   - Empty states can communicate system status, offer learning cues, and "Provide direct pathways
+     (i.e., links) to getting started with key tasks".
+   - **Supports:** UX-13 ("Generate a build roadmap to see …" with no button), UX-24 ("No bundles
+     exported yet" with the control hidden).
+9. **[S9] Nielsen Norman Group, "Visibility of System Status (Usability Heuristic #1)"**
+   (Aurora Harley, 2018): https://www.nngroup.com/articles/visibility-system-status/
+   - Systems should keep users informed about what is going on, through appropriate feedback within
+     reasonable time.
+   - "Sites and apps should clearly communicate to users what the system's state is".
+   - **Supports:** UX-05 (a run is never seen in progress), UX-06 (a log that misreports what happened),
+     UX-08 (a skipped step with no reason), UX-10 (says the idea gave no targets when it did),
+     UX-17 (the report hides that it is a sample), UX-19 (a run time that changes), UX-23 (no word on
+     where the file went).
+10. **[S10] Nielsen Norman Group, "Match Between the System and the Real World (Usability Heuristic #2)"**
+    (Anna Kaley, 2018): https://www.nngroup.com/articles/match-system-real-world/
+    - "Systems should speak the users' language with familiar words, phrases, and concepts rather than
+      system-oriented terms."
+    - "Never assume that users will understand an abbreviation or acronym at first read."
+    - **Supports:** UX-03 ("Check this idea" for a step that only reviews), UX-04 (examples unrelated to the
+      user's idea), UX-07 ("Parsing", "FTO"), UX-11, UX-18 ("Primitive", "mock-…" IDs).
+11. **[S11] Apple Human Interface Guidelines, "Onboarding"**:
+    https://developer.apple.com/design/human-interface-guidelines/onboarding (read from the page's
+    `.md` version, because the HTML page renders only its title without JavaScript)
+    - "Ideally, people can understand your app or game simply by experiencing it, but if onboarding
+      is necessary, design a flow that's fast, fun, and optional."
+    - "When you have instructional content that refers to a specific area of the interface, display
+      these instructions near that area."
+    - **Supports:** UX-01 (the disclaimer appears before the user does anything and starts a run they didn't
+      ask for; show it at **Start analysis** instead), UX-02.
