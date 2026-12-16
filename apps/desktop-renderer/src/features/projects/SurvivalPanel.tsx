@@ -3,9 +3,17 @@
 //
 // Two honesty rules mirror apps/desktop-main/src/labs/variation.ts:
 // 1. Only show measurements the lab tools actually produced; conditions the tools
-//    cannot represent are listed explicitly as not modelled (never omitted).
+//    cannot represent are listed explicitly as not modelled (never omitted), and
+//    subsystems that were never stressed are listed explicitly as untested.
 // 2. Where a tool defines no pass/fail threshold, mark the number as having no
 //    line drawn and state plainly that no line drawn is not a pass.
+
+import {
+  formatSubsystemLabel,
+  groupVariationBySubsystem,
+  hasSubsystemAttribution,
+  type VariationBreakEntry,
+} from "./redesignFormat";
 
 const formatNumber = (value: number): string => {
   if (!Number.isFinite(value)) return "n/a";
@@ -34,7 +42,11 @@ type WatchedSummary = {
   brokenBy: string[];
 };
 
-const summarizeWatchedFigures = (variation: ForgeVariationReport): WatchedSummary[] => {
+const summarizeWatchedFigures = (
+  outcomes: ForgeVariationOutcome[],
+  broke: VariationBreakEntry[],
+  survived: string[]
+): WatchedSummary[] => {
   const byLabel = new Map<string, WatchedSummary>();
 
   const ensure = (label: string): WatchedSummary => {
@@ -52,7 +64,7 @@ const summarizeWatchedFigures = (variation: ForgeVariationReport): WatchedSummar
     return entry;
   };
 
-  for (const outcome of variation.outcomes) {
+  for (const outcome of outcomes) {
     for (const delta of outcome.deltas) {
       const entry = ensure(delta.label);
       if (entry.baseline === undefined) entry.baseline = delta.baseline;
@@ -67,7 +79,7 @@ const summarizeWatchedFigures = (variation: ForgeVariationReport): WatchedSummar
     }
   }
 
-  for (const broken of variation.broke) {
+  for (const broken of broke) {
     const entry = ensure(broken.label);
     entry.hasLine = true;
     entry.broke = true;
@@ -78,7 +90,7 @@ const summarizeWatchedFigures = (variation: ForgeVariationReport): WatchedSummar
     }
   }
 
-  for (const label of variation.survived) {
+  for (const label of survived) {
     const existing = byLabel.get(label);
     if (!existing) {
       byLabel.set(label, {
@@ -101,15 +113,177 @@ const cellStyle = {
   verticalAlign: "top" as const,
 };
 
+const subsystemBadge = (
+  outcomes: ForgeVariationOutcome[],
+  summaries: WatchedSummary[],
+  brokeCount: number
+): { label: string; className: string } => {
+  const ranOutcomes = outcomes.filter((outcome) => outcome.verdict !== "not-run");
+  if (outcomes.length > 0 && ranOutcomes.length === 0) {
+    return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
+  }
+  if (brokeCount > 0 || summaries.some((item) => item.broke)) {
+    return { label: "breaks", className: "badge badge--nogo badge--overlap-high" };
+  }
+  if (summaries.some((item) => item.hasLine)) {
+    return { label: "survives", className: "badge badge--go" };
+  }
+  if (outcomes.length === 0) {
+    return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
+  }
+  return { label: "no line drawn", className: "badge" };
+};
+
+const WatchedSummaryList = ({ summaries }: { summaries: WatchedSummary[] }) => {
+  if (summaries.length === 0) return null;
+  return (
+    <ul className="overlap-list" style={{ marginBottom: 12 }}>
+      {summaries.map((item) => (
+        <li key={item.label}>
+          <div>
+            {item.broke ? (
+              <span className="badge badge--nogo badge--overlap-high">breaks</span>
+            ) : item.hasLine ? (
+              <span className="badge badge--go">survives</span>
+            ) : (
+              <span className="badge">no line drawn</span>
+            )}{" "}
+            <strong>{item.label}</strong>
+            {item.baseline !== undefined && (
+              <span style={{ color: "var(--color-ink-muted)" }}> (baseline {formatNumber(item.baseline)})</span>
+            )}
+          </div>
+          {item.broke ? (
+            <p style={{ margin: "2px 0 0" }}>
+              <strong>Broke under:</strong> {item.brokenBy.join("; ")}.
+            </p>
+          ) : item.hasLine ? (
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+              Held across every varied condition tried.
+            </p>
+          ) : (
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+              No pass/fail line is defined by the lab for this figure — no line drawn is not a pass.
+            </p>
+          )}
+          {item.standard && (
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
+              Lab standard: {item.standard}.
+            </p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+};
+
+const OutcomesTable = ({ outcomes }: { outcomes: ForgeVariationOutcome[] }) => {
+  if (outcomes.length === 0) return null;
+  return (
+    <>
+      <table className="results-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
+        <thead>
+          <tr>
+            <th style={cellStyle}>Condition</th>
+            <th style={cellStyle}>Number</th>
+            <th style={cellStyle}>Baseline</th>
+            <th style={cellStyle}>Varied</th>
+            <th style={cellStyle}>Change</th>
+            <th style={cellStyle}>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {outcomes.flatMap((outcome) => {
+            if (outcome.verdict === "not-run" || outcome.deltas.length === 0) {
+              return [
+                <tr key={outcome.condition.key}>
+                  <td style={cellStyle}>
+                    <strong>{outcome.condition.label}</strong>
+                    <div style={{ color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
+                      {outcome.condition.basis}
+                    </div>
+                  </td>
+                  <td colSpan={4} style={{ ...cellStyle, color: "var(--color-ink-muted)" }}>
+                    {outcome.note ?? "The lab did not return a measurement at this operating point."}
+                  </td>
+                  <td style={cellStyle}>
+                    <span className="badge badge--nogo badge--overlap-high">not run</span>
+                  </td>
+                </tr>,
+              ];
+            }
+
+            return outcome.deltas.map((delta, index) => (
+              <tr key={`${outcome.condition.key}-${delta.key}`}>
+                <td style={cellStyle}>
+                  <strong>{outcome.condition.label}</strong>
+                  {index === 0 && (
+                    <div style={{ color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
+                      {outcome.condition.basis}
+                      {outcome.note ? ` ${outcome.note}` : ""}
+                    </div>
+                  )}
+                </td>
+                <td style={cellStyle}>{delta.label}</td>
+                <td style={cellStyle}>{formatNumber(delta.baseline)}</td>
+                <td style={cellStyle}>{formatNumber(delta.varied)}</td>
+                <td style={cellStyle}>{formatChangePct(delta.changePct)}</td>
+                <td style={cellStyle}>
+                  {delta.broke === true ? (
+                    <span className="badge badge--nogo badge--overlap-high">breaks</span>
+                  ) : delta.broke === false ? (
+                    <span className="badge badge--go">survives</span>
+                  ) : (
+                    <span
+                      className="badge"
+                      title="No pass/fail line defined by the lab — no line drawn is not a pass"
+                    >
+                      no line drawn
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ));
+          })}
+        </tbody>
+      </table>
+      <p style={{ margin: "6px 0 0", color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
+        Where a row says <strong>no line drawn</strong>, the lab tool defines no pass/fail threshold for that
+        number; no line drawn is not a pass.
+      </p>
+    </>
+  );
+};
+
 /**
  * Renders the varied-condition survival report under the build route:
- * baseline numbers beside each varied condition's numbers, a clear survives/breaks
- * (or no-line-drawn) badge per number, the condition that broke it, and the
- * unmodelled conditions in plain words.
+ * baseline numbers beside each varied condition's numbers, grouped by
+ * subsystem when attributed, a clear survives/breaks (or no-line-drawn) badge
+ * per number, untested subsystems named plainly, and unmodelled conditions.
  */
 export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }) => {
   const baselineEntries = Object.entries(variation.baseline);
-  const summaries = summarizeWatchedFigures(variation);
+  const grouped = hasSubsystemAttribution(variation) ? groupVariationBySubsystem(variation) : [];
+  const summaries = summarizeWatchedFigures(variation.outcomes, variation.broke, variation.survived);
+  const untestedList = variation.untested ?? [];
+
+  const untestedSection = untestedList.length > 0 && (
+    <div style={{ marginTop: 10 }}>
+      <p style={{ margin: "0 0 6px" }}>
+        <span className="badge badge--nogo badge--overlap-high">untested</span>{" "}
+        <strong>Untested parts of this candidate:</strong> these subsystems were never stressed under varied conditions —{" "}
+        <strong>untested is not survival</strong>.
+      </p>
+      <ul className="overlap-list">
+        {untestedList.map((item, index) => (
+          <li key={`${item.subsystem}-${index}`}>
+            <strong>{formatSubsystemLabel(item.subsystem)}</strong>
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{item.why}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   const notModelledSection = variation.notModelled.length > 0 && (
     <div style={{ marginTop: 10 }}>
@@ -136,6 +310,7 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
         <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
           No varied-condition check was produced for this run. {variation.error}
         </p>
+        {untestedSection}
         {notModelledSection}
       </div>
     );
@@ -152,6 +327,26 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
         tool defines no threshold, <strong>no line drawn is not a pass</strong>.
       </p>
 
+      {(grouped.length > 0 || untestedList.length > 0) && (
+        <p style={{ margin: "0 0 10px", fontSize: "0.85em" }}>
+          <strong>Parts coverage:</strong>{" "}
+          {grouped.map((group) => (
+            <span key={`tested-${group.subsystem}`} className="badge badge--go" style={{ marginRight: 6 }}>
+              {group.label}: tested
+            </span>
+          ))}
+          {untestedList.map((item, index) => (
+            <span
+              key={`untested-${item.subsystem}-${index}`}
+              className="badge badge--nogo badge--overlap-high"
+              style={{ marginRight: 6 }}
+            >
+              {formatSubsystemLabel(item.subsystem)}: untested
+            </span>
+          ))}
+        </p>
+      )}
+
       {baselineEntries.length > 0 && (
         <p style={{ margin: "0 0 10px", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
           <strong>Baseline operating point:</strong>{" "}
@@ -159,121 +354,34 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
         </p>
       )}
 
-      {summaries.length > 0 && (
-        <ul className="overlap-list" style={{ marginBottom: 12 }}>
-          {summaries.map((item) => (
-            <li key={item.label}>
-              <div>
-                {item.broke ? (
-                  <span className="badge badge--nogo badge--overlap-high">breaks</span>
-                ) : item.hasLine ? (
-                  <span className="badge badge--go">survives</span>
-                ) : (
-                  <span className="badge">no line drawn</span>
-                )}{" "}
-                <strong>{item.label}</strong>
-                {item.baseline !== undefined && (
-                  <span style={{ color: "var(--color-ink-muted)" }}> (baseline {formatNumber(item.baseline)})</span>
-                )}
+      {grouped.length > 0 ? (
+        grouped.map((group) => {
+          const groupSummaries = summarizeWatchedFigures(group.outcomes, group.broke, group.survived);
+          const badge = subsystemBadge(group.outcomes, groupSummaries, group.broke.length);
+          return (
+            <section key={group.subsystem} className="survival__subsystem">
+              <div className="survival__subsystem-header">
+                <strong>{group.label}</strong>
+                <span className={badge.className}>{badge.label}</span>
               </div>
-              {item.broke ? (
-                <p style={{ margin: "2px 0 0" }}>
-                  <strong>Broke under:</strong> {item.brokenBy.join("; ")}.
-                </p>
-              ) : item.hasLine ? (
-                <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-                  Held across every varied condition tried.
-                </p>
-              ) : (
-                <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-                  No pass/fail line is defined by the lab for this figure — no line drawn is not a pass.
+              <WatchedSummaryList summaries={groupSummaries} />
+              <OutcomesTable outcomes={group.outcomes} />
+              {group.outcomes.length === 0 && groupSummaries.length === 0 && (
+                <p style={{ margin: 0, color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+                  No varied operating points were recorded for this subsystem.
                 </p>
               )}
-              {item.standard && (
-                <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
-                  Lab standard: {item.standard}.
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {variation.outcomes.length > 0 && (
+            </section>
+          );
+        })
+      ) : (
         <>
-          <table className="results-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
-            <thead>
-              <tr>
-                <th style={cellStyle}>Condition</th>
-                <th style={cellStyle}>Number</th>
-                <th style={cellStyle}>Baseline</th>
-                <th style={cellStyle}>Varied</th>
-                <th style={cellStyle}>Change</th>
-                <th style={cellStyle}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {variation.outcomes.flatMap((outcome) => {
-                if (outcome.verdict === "not-run" || outcome.deltas.length === 0) {
-                  return [
-                    <tr key={outcome.condition.key}>
-                      <td style={cellStyle}>
-                        <strong>{outcome.condition.label}</strong>
-                        <div style={{ color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
-                          {outcome.condition.basis}
-                        </div>
-                      </td>
-                      <td colSpan={4} style={{ ...cellStyle, color: "var(--color-ink-muted)" }}>
-                        {outcome.note ?? "The lab did not return a measurement at this operating point."}
-                      </td>
-                      <td style={cellStyle}>
-                        <span className="badge badge--nogo badge--overlap-high">not run</span>
-                      </td>
-                    </tr>,
-                  ];
-                }
-
-                return outcome.deltas.map((delta, index) => (
-                  <tr key={`${outcome.condition.key}-${delta.key}`}>
-                    <td style={cellStyle}>
-                      <strong>{outcome.condition.label}</strong>
-                      {index === 0 && (
-                        <div style={{ color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
-                          {outcome.condition.basis}
-                          {outcome.note ? ` ${outcome.note}` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td style={cellStyle}>{delta.label}</td>
-                    <td style={cellStyle}>{formatNumber(delta.baseline)}</td>
-                    <td style={cellStyle}>{formatNumber(delta.varied)}</td>
-                    <td style={cellStyle}>{formatChangePct(delta.changePct)}</td>
-                    <td style={cellStyle}>
-                      {delta.broke === true ? (
-                        <span className="badge badge--nogo badge--overlap-high">breaks</span>
-                      ) : delta.broke === false ? (
-                        <span className="badge badge--go">survives</span>
-                      ) : (
-                        <span
-                          className="badge"
-                          title="No pass/fail line defined by the lab — no line drawn is not a pass"
-                        >
-                          no line drawn
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ));
-              })}
-            </tbody>
-          </table>
-          <p style={{ margin: "6px 0 0", color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
-            Where a row says <strong>no line drawn</strong>, the lab tool defines no pass/fail threshold for that
-            number; no line drawn is not a pass.
-          </p>
+          <WatchedSummaryList summaries={summaries} />
+          <OutcomesTable outcomes={variation.outcomes} />
         </>
       )}
 
+      {untestedSection}
       {notModelledSection}
     </div>
   );

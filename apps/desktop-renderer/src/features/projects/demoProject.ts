@@ -243,6 +243,200 @@ export const demoExplorerReport: ForgeExplorerReport = {
   redesignPath: demoRedesignPath,
 };
 
+export const demoWholeDeviceVariationReport: ForgeVariationReport = {
+  candidateId: "demo-hybrid-1",
+  candidateTitle: "2.4 m aluminium sensor mast + 12 V telemetry divider (computational prediction, not a tested build)",
+  domain: "engineering",
+  baseline: {
+    safetyFactor: 1.56,
+    stressMPa: 154,
+    deflectionMm: 4.8,
+    safetyVerdict: "marginal",
+  },
+  subsystems: ["beam"],
+  outcomes: [
+    {
+      subsystem: "beam",
+      condition: {
+        key: "load-125",
+        label: "25% over the stated load",
+        kind: "load",
+        basis: "routine wind-gust load margin on the mast bracket.",
+      },
+      measured: {
+        safetyFactor: 1.25,
+        stressMPa: 192.5,
+        deflectionMm: 6.0,
+        safetyVerdict: "fails",
+      },
+      deltas: [
+        {
+          key: "safetyFactor",
+          label: "safety factor",
+          baseline: 1.56,
+          varied: 1.25,
+          changePct: -19.9,
+          broke: true,
+          standard: "the engineering lab calls a safety factor under 1.3 failing",
+        },
+        {
+          key: "deflectionMm",
+          label: "maximum deflection",
+          baseline: 4.8,
+          varied: 6.0,
+          changePct: 25,
+          broke: null,
+          standard: "no pass/fail line of its own; carries degradation check",
+        },
+      ],
+      verdict: "breaks",
+      note: "Computational prediction from the beam bending lab, not a tested build.",
+    },
+    {
+      subsystem: "beam",
+      condition: {
+        key: "tolerance-thin",
+        label: "5% under on section height",
+        kind: "tolerance",
+        basis: "ordinary extrusion tolerance on the mast cross-section.",
+      },
+      measured: {
+        safetyFactor: 1.41,
+        stressMPa: 170.6,
+        deflectionMm: 5.6,
+        safetyVerdict: "marginal",
+      },
+      deltas: [
+        {
+          key: "safetyFactor",
+          label: "safety factor",
+          baseline: 1.56,
+          varied: 1.41,
+          changePct: -9.6,
+          broke: false,
+          standard: "the engineering lab calls a safety factor under 1.3 failing",
+        },
+      ],
+      verdict: "holds",
+    },
+  ],
+  notModelled: [
+    {
+      key: "temperature",
+      label: "temperature",
+      why: "the materials table carries one modulus and yield strength at room temperature with no temperature coefficient.",
+    },
+  ],
+  survived: [],
+  broke: [
+    {
+      label: "safety factor",
+      underConditions: ["25% over the stated load"],
+      subsystem: "beam",
+    },
+  ],
+  untested: [
+    {
+      subsystem: "circuit",
+      why: "The candidate proposal supplied beam dimensions, while the 12 V telemetry divider netlist was not included in the stressed inputs.",
+    },
+  ],
+};
+
+export const demoWholeDeviceRedesignReport: ForgeRedesignReport = {
+  candidateId: "demo-hybrid-1",
+  candidateTitle: "2.4 m aluminium sensor mast + 12 V telemetry divider (computational prediction, not a tested build)",
+  domain: "engineering",
+  attempted: true,
+  attempts: [
+    {
+      lever: "wider-section",
+      label: "15% wider beam section",
+      variable: "beam.width_m",
+      from: 0.04,
+      to: 0.046,
+      breaksBefore: 1,
+      breaksAfter: 1,
+      fixed: [],
+      regressed: [],
+      verdict: "rejected",
+      note: "Rejected: safety factor at 25% overload reaches 1.44 (still marginal vs nominal); height enters squared and clears more margin.",
+    },
+    {
+      lever: "deeper-section",
+      label: "15% deeper beam section",
+      variable: "beam.height_m",
+      from: 0.06,
+      to: 0.069,
+      breaksBefore: 1,
+      breaksAfter: 0,
+      fixed: ["safety factor"],
+      regressed: [],
+      verdict: "kept",
+      note: "Computational prediction from the beam bending lab, not a tested build; circuit subsystem remains untested.",
+    },
+  ],
+  kept: {
+    lever: "deeper-section",
+    label: "15% deeper beam section",
+    variable: "beam.height_m",
+    from: 0.06,
+    to: 0.069,
+    breaksBefore: 1,
+    breaksAfter: 0,
+    fixed: ["safety factor"],
+    regressed: [],
+  },
+};
+
+export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
+  rounds: 1,
+  attempted: 2,
+  message: "Two-subsystem demo candidate: structure repaired under load; circuit subsystem named as untested.",
+  topCandidateId: "demo-hybrid-1",
+  candidates: [
+    {
+      id: "demo-hybrid-1",
+      round: 1,
+      origin: "proposed",
+      title: "2.4 m aluminium sensor mast + 12 V telemetry divider",
+      rationale: "Combines a 6061-T6 extruded mast with a 12 V-to-5 V telemetry divider for remote cold-chain relays.",
+      domain: "engineering",
+      score: 82,
+      outcomes: ["beam safety factor 1.56", "circuit nominal 4.86 V"],
+    },
+  ],
+  variation: demoWholeDeviceVariationReport,
+  redesign: demoWholeDeviceRedesignReport,
+  secondary: [
+    {
+      domain: "circuit",
+      attempted: 1,
+      topCandidateId: "demo-hybrid-circuit-1",
+      candidates: [
+        {
+          id: "demo-hybrid-circuit-1",
+          round: 1,
+          origin: "proposed",
+          title: "12 V-to-5 V telemetry divider",
+          rationale: "Resistive sense divider feeding the telemetry ADC.",
+          domain: "circuit",
+          score: 76,
+          outcomes: ["vout 4.86 V", "R1 0.23 W"],
+        },
+      ],
+    },
+  ],
+  secondarySurvival: [
+    {
+      domain: "circuit",
+      candidateId: "demo-hybrid-circuit-1",
+      candidateTitle: "12 V-to-5 V telemetry divider",
+      skipped: "No stressed netlist inputs were supplied for the circuit subsystem in this run.",
+    },
+  ],
+};
+
 export const createDemoProject = async (): Promise<DemoProject> => {
   const api = window.forge;
   if (!api?.createProject || !api.saveDraft) {

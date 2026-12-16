@@ -6266,12 +6266,14 @@ export const ProjectDetails = ({
                   variation={selectedJobExplorer?.variation}
                   redesign={selectedJobExplorer?.redesign}
                   redesignPath={selectedJobExplorer?.redesignPath}
+                  explorer={selectedJobExplorer ?? undefined}
                 />
                 <JobExport
                   job={selectedJob}
                   variation={selectedJobExplorer?.variation}
                   redesign={selectedJobExplorer?.redesign}
                   redesignPath={selectedJobExplorer?.redesignPath}
+                  explorer={selectedJobExplorer ?? undefined}
                 />
               </div>
             </div>
