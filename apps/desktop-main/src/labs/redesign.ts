@@ -592,17 +592,32 @@ const leversForKey = (key: string | undefined): InternalLever[] => {
   return LEVERS[bucket] ?? [];
 };
 
-const MOLECULE_NO_LEVER =
-  "Nothing here changes a variable in the molecule: changing one atom is a different compound, not a redesigned one, and nothing here can judge that from a docking score.";
-
 /**
- * Parts and domains with no lever, and the honest reason.
+ * Domains with no lever, and the honest reason (used for legacy callers with
+ * no subsystem attribution).
  *
  * Saying "no redesign found" where the truth is "this software cannot change
  * anything here" would be the same fiction the variation engine was built to
  * avoid.
  */
 const NO_LEVER: Record<string, string> = {
+  drug: "A molecule has no single numeric design variable to move: changing one atom is a different compound, not a redesigned one, and nothing here can judge that from a docking score.",
+  chemistry: "Nothing in this software changes a reaction's design variables and re-measures the result.",
+  biology: "Nothing in this software changes a biological design variable and re-measures the result.",
+  math: "A proof or a relation has no operating conditions to survive, so there is nothing to redesign against.",
+  physics: "Nothing in this software changes a physical design variable and re-measures the result.",
+  software: "Nothing in this software varies a software design's operating conditions, so there is no break to chase.",
+  general: "Nothing in this software changes a design variable for an unclassified idea.",
+};
+
+const MOLECULE_NO_LEVER =
+  "Nothing here changes a variable in the molecule: changing one atom is a different compound, not a redesigned one, and nothing here can judge that from a docking score.";
+
+/**
+ * Subsystem parts with no lever, naming the part rather than the candidate's
+ * overall domain.
+ */
+const SUBSYSTEM_NO_LEVER: Record<string, string> = {
   molecule: MOLECULE_NO_LEVER,
   dock: MOLECULE_NO_LEVER,
   drug: MOLECULE_NO_LEVER,
@@ -617,8 +632,8 @@ const NO_LEVER: Record<string, string> = {
   general: "Nothing here changes a variable in an unclassified idea.",
 };
 
-const noLeverWhyFor = (part: string): string =>
-  NO_LEVER[part] ?? `Nothing here changes a variable in the ${part}.`;
+const subsystemNoLeverWhyFor = (part: string): string =>
+  SUBSYSTEM_NO_LEVER[part] ?? `Nothing here changes a variable in the ${part}.`;
 
 /**
  * Reads "group.field" out of a proposal.
@@ -753,47 +768,6 @@ const uniqueSubsystemsFrom = (baseline: RedesignBaseline): string[] => {
   return out;
 };
 
-const reportHasSignatureFor = (sub: string, report: RedesignBaseline): boolean => {
-  if (report.error) return false;
-  const b = report.baseline;
-  switch (sub) {
-    case "beam":
-    case "engineering":
-      return "safetyFactor" in b || "stressMPa" in b;
-    case "column":
-      return "eulerCriticalLoadKN" in b;
-    case "conduction":
-    case "heat":
-      return "heatFlowW" in b;
-    case "circuit":
-    case "netlist":
-      return "outputVolts" in b || "totalPowerW" in b;
-    case "business":
-    case "unitEconomics":
-    case "unit-economics":
-    case "economics":
-      return "ltvToCac" in b || "ltv" in b;
-    case "molecule":
-    case "dock":
-    case "drug":
-    case "biology":
-      return "bestAffinityKcalPerMol" in b;
-    default:
-      return false;
-  }
-};
-
-const subsystemCoveredBy = (sub: string, report: RedesignBaseline, baseline: RedesignBaseline): boolean => {
-  if (report.outcomes.some((o) => o.subsystem === sub) || report.broke.some((b) => b.subsystem === sub)) {
-    return true;
-  }
-  const baseKeys = new Set(baseline.outcomes.filter((o) => o.subsystem === sub).map((o) => o.condition.key));
-  if (baseKeys.size > 0 && report.outcomes.some((o) => baseKeys.has(o.condition.key))) {
-    return true;
-  }
-  return reportHasSignatureFor(sub, report);
-};
-
 const tagSubsystem = (report: RedesignBaseline, sub: string, tagOutcomes: boolean): RedesignBaseline => ({
   ...report,
   outcomes: tagOutcomes
@@ -815,13 +789,16 @@ const scopedInputsForSubsystem = (sub: string, inputs: Record<string, unknown>):
 };
 
 /**
- * Re-measures a revised proposal through the real labs.
+ * Re-measures a revised proposal through `runVariations`.
  *
  * When the baseline carries no subsystem attribution, delegates straight to
- * `runVariations` so single-domain behavior is untouched. When the baseline
- * attributes breaks or outcomes to named subsystems, ensures every attributed
- * subsystem is re-measured — covering both a multi-subsystem `runVariations` and
- * the single-domain `runVariations` that only measures `candidate.domain`.
+ * `runVariations`. When the baseline attributes breaks or outcomes to named
+ * subsystems, calls `runVariations` once first: if that report already tags
+ * every attributed subsystem explicitly, returns it directly. Otherwise —
+ * because single-domain `runVariations` only measures the first matching
+ * subsystem of `candidate.domain` (e.g. `beam` before `column`/`conduction`,
+ * ignoring `circuit`/`drug`) and emits untagged results — re-measures each
+ * missing subsystem under its own domain and merges the tagged outcomes.
  */
 const remeasure = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
@@ -833,18 +810,6 @@ const remeasure = async (args: {
   signal?: AbortSignal;
 }): Promise<RedesignBaseline> => {
   const attributed = uniqueSubsystemsFrom(args.baseline);
-  if (attributed.length === 0) {
-    return (await runVariations({
-      candidate: args.candidate,
-      inputs: args.inputs,
-      labs: args.labs,
-      materialAlternatives: args.materialAlternatives,
-      pythonPath: args.pythonPath,
-      signal: args.signal,
-    })) as RedesignBaseline;
-  }
-
-  const tagOutcomes = args.baseline.outcomes.some((o) => Boolean(o.subsystem));
   const primary = (await runVariations({
     candidate: args.candidate,
     inputs: args.inputs,
@@ -854,22 +819,23 @@ const remeasure = async (args: {
     signal: args.signal,
   })) as RedesignBaseline;
 
-  const covered = attributed.filter((sub) => subsystemCoveredBy(sub, primary, args.baseline));
-  if (covered.length === attributed.length) {
-    return attributed.length === 1 ? tagSubsystem(primary, attributed[0], tagOutcomes) : primary;
-  }
+  if (attributed.length === 0) return primary;
 
-  // If the primary domain itself matches one of the attributed subsystems and
-  // errored, surface that real lab failure rather than masking it.
-  if (primary.error && attributed.some((sub) => SUBSYSTEM_TO_VARIATION_DOMAIN[sub] === args.candidate.domain)) {
+  const coveredByPrimary = new Set<string>();
+  for (const outcome of primary.outcomes) {
+    if (outcome.subsystem) coveredByPrimary.add(outcome.subsystem);
+  }
+  for (const entry of primary.broke) {
+    if (entry.subsystem) coveredByPrimary.add(entry.subsystem);
+  }
+  if (attributed.every((sub) => coveredByPrimary.has(sub))) {
     return primary;
   }
 
+  const tagOutcomes = args.baseline.outcomes.some((o) => Boolean(o.subsystem));
   let merged: RedesignBaseline =
-    !primary.error && covered.length > 0
-      ? covered.length === 1
-        ? tagSubsystem(primary, covered[0], tagOutcomes)
-        : primary
+    !primary.error && coveredByPrimary.size > 0
+      ? primary
       : {
           candidateId: args.candidate.id,
           candidateTitle: args.candidate.title,
@@ -885,7 +851,7 @@ const remeasure = async (args: {
   const survivedSet = new Set(merged.survived);
 
   for (const sub of attributed) {
-    if (covered.includes(sub)) continue;
+    if (coveredByPrimary.has(sub)) continue;
     if (args.signal?.aborted) break;
     const subDomain = SUBSYSTEM_TO_VARIATION_DOMAIN[sub];
     if (!subDomain) continue;
@@ -899,9 +865,7 @@ const remeasure = async (args: {
       signal: args.signal,
     })) as RedesignBaseline;
 
-    if (subReport.error) {
-      return subReport;
-    }
+    if (subReport.error) return subReport;
 
     const tagged = tagSubsystem(subReport, sub, tagOutcomes);
     for (const item of tagged.notModelled) {
@@ -989,10 +953,44 @@ export const runRedesign = async (args: {
     attempts: [],
   };
 
+  const hasAttributedBreak = args.baseline.broke.some(
+    (entry) => typeof entry.subsystem === "string" && entry.subsystem.trim().length > 0
+  );
+  const attributedOutcomes = uniqueSubsystemsFrom({ ...args.baseline, broke: [] });
+
+  // Preserve original ordering: when no subsystem attribution is present,
+  // refuse lever-less domains before checking whether anything broke.
+  if (!hasAttributedBreak && attributedOutcomes.length === 0) {
+    const domainLevers = LEVERS[String(domain)] ?? [];
+    if (domainLevers.length === 0) {
+      const noLeverWhy = NO_LEVER[String(domain)];
+      return {
+        ...base,
+        noLever: {
+          domain: String(domain ?? "unknown"),
+          why: noLeverWhy ?? "No design levers are defined for this domain.",
+        },
+      };
+    }
+  }
+
   // Nothing broke, so there is nothing to redesign for. Trying anyway would
   // produce an "improvement" with no problem behind it.
   const broken = brokenLabels(args.baseline);
-  if (broken.size === 0) return base;
+  if (broken.size === 0) {
+    if (attributedOutcomes.length > 0 && attributedOutcomes.every((sub) => leversForKey(sub).length === 0)) {
+      const joined = attributedOutcomes.join(", ");
+      return {
+        ...base,
+        noLever: {
+          domain: joined,
+          subsystem: joined,
+          why: attributedOutcomes.map(subsystemNoLeverWhyFor).join(" "),
+        },
+      };
+    }
+    return base;
+  }
 
   const excluded = new Set(args.excludeLevers ?? []);
   /*
@@ -1007,12 +1005,10 @@ export const runRedesign = async (args: {
   const seenLeverKeys = new Set<string>();
   const applicable: { lever: InternalLever; subsystem: string }[] = [];
   let hadAnyRepairablePart = false;
-  let hadAttributedBreak = false;
 
   for (const entry of args.baseline.broke) {
     const rawSubsystem =
       typeof entry.subsystem === "string" && entry.subsystem.trim().length > 0 ? entry.subsystem.trim() : undefined;
-    if (rawSubsystem) hadAttributedBreak = true;
     const lookupKey = rawSubsystem ?? (domain ? String(domain) : undefined);
     const partLevers = leversForKey(lookupKey);
     if (partLevers.length === 0) {
@@ -1039,12 +1035,14 @@ export const runRedesign = async (args: {
   if (!hadAnyRepairablePart) {
     const parts = unrepairableParts.length > 0 ? unrepairableParts : [String(domain ?? "unknown")];
     const joined = parts.join(", ");
-    const why = parts.map(noLeverWhyFor).join(" ");
+    const why = hasAttributedBreak
+      ? parts.map(subsystemNoLeverWhyFor).join(" ")
+      : NO_LEVER[joined] ?? "No design levers are defined for this domain.";
     return {
       ...base,
       noLever: {
         domain: joined,
-        ...(hadAttributedBreak ? { subsystem: joined } : {}),
+        ...(hasAttributedBreak ? { subsystem: joined } : {}),
         why,
       },
     };

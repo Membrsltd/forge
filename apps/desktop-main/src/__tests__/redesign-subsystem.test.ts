@@ -618,3 +618,157 @@ describe("cross-subsystem redesign paths", () => {
     expect(describeRedesignPath(path)).toContain("No chain of changes was attempted");
   });
 });
+
+describe("legacy no-subsystem, no-lever-domain behavior", () => {
+  const OLD_DRUG_WHY =
+    "A molecule has no single numeric design variable to move: changing one atom is a different compound, not a redesigned one, and nothing here can judge that from a docking score.";
+
+  it("refuses with the old NO_LEVER wording in runRedesign when broke is empty and no subsystem is attributed", async () => {
+    const drugReport = await runRedesign({
+      candidate: { id: "legacy-drug-empty", title: "Novel inhibitor", domain: "drug", smiles: "CCO" },
+      inputs: { smiles: "CCO" },
+      baseline: {
+        candidateId: "legacy-drug-empty",
+        candidateTitle: "Novel inhibitor",
+        domain: "drug",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(drugReport.attempted).toBe(false);
+    expect(drugReport.noLever).toEqual({
+      domain: "drug",
+      why: OLD_DRUG_WHY,
+    });
+    expect(drugReport.noLever?.subsystem).toBeUndefined();
+    expect(describeRedesign(drugReport)).toContain("No redesign was attempted");
+
+    const chemReport = await runRedesign({
+      candidate: { id: "legacy-chem-empty", title: "Catalyst route", domain: "chemistry" },
+      inputs: {},
+      baseline: {
+        candidateId: "legacy-chem-empty",
+        candidateTitle: "Catalyst route",
+        domain: "chemistry",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(chemReport.attempted).toBe(false);
+    expect(chemReport.noLever).toEqual({
+      domain: "chemistry",
+      why: "Nothing in this software changes a reaction's design variables and re-measures the result.",
+    });
+
+    const unknownReport = await runRedesign({
+      candidate: { id: "legacy-unknown-empty", title: "Unclassified" },
+      inputs: {},
+      baseline: {
+        candidateId: "legacy-unknown-empty",
+        candidateTitle: "Unclassified",
+        domain: undefined,
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(unknownReport.attempted).toBe(false);
+    expect(unknownReport.noLever).toEqual({
+      domain: "unknown",
+      why: "No design levers are defined for this domain.",
+    });
+  });
+
+  it("refuses with the old NO_LEVER wording in runRedesign when broke is non-empty and unattributed", async () => {
+    const report = await runRedesign({
+      candidate: { id: "legacy-drug-broke", title: "Novel inhibitor", domain: "drug", smiles: "CCO" },
+      inputs: { smiles: "CCO" },
+      baseline: {
+        candidateId: "legacy-drug-broke",
+        candidateTitle: "Novel inhibitor",
+        domain: "drug",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [{ label: "best docked binding affinity", underConditions: ["search budget cut to a quarter"] }],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(report.attempted).toBe(false);
+    expect(report.noLever).toEqual({
+      domain: "drug",
+      why: OLD_DRUG_WHY,
+    });
+    expect(report.noLever?.subsystem).toBeUndefined();
+    expect(report.noLever?.why).not.toContain("Nothing here changes a variable in the molecule");
+  });
+
+  it("refuses before checking broke.length === 0 in runRedesignPath for unattributed lever-less domains", async () => {
+    const emptyBrokePath = await runRedesignPath({
+      candidate: { id: "legacy-path-empty", title: "Novel inhibitor", domain: "drug", smiles: "CCO" },
+      inputs: { smiles: "CCO" },
+      baseline: {
+        candidateId: "legacy-path-empty",
+        candidateTitle: "Novel inhibitor",
+        domain: "drug",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(emptyBrokePath.attempted).toBe(false);
+    expect(emptyBrokePath.steps).toEqual([]);
+    expect(emptyBrokePath.stoppedBecause).toBe("stalled");
+    expect(emptyBrokePath.noLever).toEqual({
+      domain: "drug",
+      why: OLD_DRUG_WHY,
+    });
+    expect(emptyBrokePath.noLever?.subsystem).toBeUndefined();
+    expect(describeRedesignPath(emptyBrokePath)).toContain("No chain of changes was attempted");
+
+    const nonEmptyBrokePath = await runRedesignPath({
+      candidate: { id: "legacy-path-broke", title: "Novel inhibitor", domain: "drug", smiles: "CCO" },
+      inputs: { smiles: "CCO" },
+      baseline: {
+        candidateId: "legacy-path-broke",
+        candidateTitle: "Novel inhibitor",
+        domain: "drug",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [{ label: "best docked binding affinity", underConditions: ["search budget cut to a quarter"] }],
+      },
+      labs: fakeLabs(),
+    });
+
+    expect(nonEmptyBrokePath.attempted).toBe(false);
+    expect(nonEmptyBrokePath.steps).toEqual([]);
+    expect(nonEmptyBrokePath.stoppedBecause).toBe("stalled");
+    expect(nonEmptyBrokePath.noLever).toEqual({
+      domain: "drug",
+      why: OLD_DRUG_WHY,
+    });
+    expect(nonEmptyBrokePath.noLever?.subsystem).toBeUndefined();
+  });
+});

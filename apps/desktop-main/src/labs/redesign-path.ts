@@ -97,19 +97,40 @@ const breaksIn = (report: RedesignBaseline): number =>
 
 const availableLeverKeysFor = (
   domain: LabResults["domain"],
-  broke: readonly BrokenFigure[]
+  baseline: RedesignBaseline
 ): string[] => {
   const keys: string[] = [];
   const seen = new Set<string>();
-  for (const entry of broke) {
-    for (const key of leverKeysFor(domain, entry.subsystem)) {
+  const addKeys = (subsystem?: string) => {
+    for (const key of leverKeysFor(domain, subsystem)) {
       if (!seen.has(key)) {
         seen.add(key);
         keys.push(key);
       }
     }
+  };
+
+  if (baseline.broke.length > 0) {
+    for (const entry of baseline.broke) {
+      addKeys(entry.subsystem);
+    }
+    return keys;
   }
-  return keys;
+
+  const outcomeSubsystems = new Set<string>();
+  for (const outcome of baseline.outcomes) {
+    if (typeof outcome.subsystem === "string" && outcome.subsystem.trim().length > 0) {
+      outcomeSubsystems.add(outcome.subsystem.trim());
+    }
+  }
+  if (outcomeSubsystems.size > 0) {
+    for (const sub of outcomeSubsystems) {
+      addKeys(sub);
+    }
+    return keys;
+  }
+
+  return leverKeysFor(domain);
 };
 
 export const runRedesignPath = async (args: {
@@ -149,16 +170,17 @@ export const runRedesignPath = async (args: {
     stoppedBecause: "stalled",
   };
 
-  if (args.baseline.broke.length === 0) return base;
-
-  // No levers at all for any broken part: say which part and why, the same
-  // refusal runRedesign gives, rather than reporting a failed search that
-  // never happened.
-  const initialLeverKeys = availableLeverKeysFor(domain, args.baseline.broke);
+  // No levers at all for any broken part (or for the domain when unattributed):
+  // say which part or domain and why, the same refusal runRedesign gives,
+  // before checking broke.length === 0 so a break-less baseline on a
+  // lever-less domain reports the same refusal as before.
+  const initialLeverKeys = availableLeverKeysFor(domain, args.baseline);
   if (initialLeverKeys.length === 0) {
     const probe = await runRedesign({ candidate: args.candidate, inputs: args.inputs, baseline: args.baseline, labs });
     return { ...base, noLever: probe.noLever, stoppedBecause: "stalled" };
   }
+
+  if (args.baseline.broke.length === 0) return base;
 
   const report: RedesignPathReport = { ...base, attempted: true };
   let inputs = args.inputs;
@@ -182,7 +204,7 @@ export const runRedesignPath = async (args: {
       break;
     }
 
-    const currentLeverKeys = availableLeverKeysFor(domain, current.broke);
+    const currentLeverKeys = availableLeverKeysFor(domain, current);
     if (currentLeverKeys.length === 0) {
       const probe = await runRedesign({
         candidate: args.candidate,
