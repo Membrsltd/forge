@@ -12,7 +12,7 @@ In scope, from the local checkout only:
 | --- | --- |
 | Electron hardening: main window, PDF window, research browser | `apps/desktop-main/src/main.ts`, `ipc.ts` (`renderPdf`), `research-browser.ts` |
 | IPC input validation: 79 channels (78 in `ipc.ts`, 1 in `main.ts`) | `apps/desktop-main/src/ipc.ts`, `main.ts`, `preload.cts` |
-| Path traversal and file writes | `forge-app:` / `forge-media:` protocols in `main.ts`; every `fs.write*` / `copyFileSync` in `ipc.ts` |
+| Path traversal and file writes | `forge-app:` / `forge-media:` protocols in `main.ts`; every fs write, copy, rename, delete and chmod in `apps/desktop-main/src` and `apps/web/src` |
 | Command execution | `spawnSync("openscad")`, research-browser `spawn`, `nanoBananaImage.ts`, `claude-signin.ts`, `codex.ts`, `labs/gpu-runtime.ts`, `labs/lab-runner.ts`, `shell.openExternal` |
 | Secrets and redaction | `apps/desktop-main/src/env.ts`, `db.ts` (`simulation_providers`), `apps/web/src/shims/electron.ts` |
 | Auto-update | `apps/desktop-main/src/updates.ts` |
@@ -56,15 +56,15 @@ foothold; Python lab scripts; packaging and signing; the `site/` folder.
 | Main window | `main.ts:142` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
 | PDF window | `ipc.ts:819` (`renderPdf`) | `sandbox`, `contextIsolation`, `nodeIntegration: false`, `webSecurity`. No preload. | Hidden. `data:` URL with a strict CSP (`default-src 'none'`). Window-open is denied and navigation is prevented. The HTML is built from report data run through `escapeHtml`. |
 | Research browser: bar | `research-browser.ts:150` | `sandbox`, `contextIsolation`, `nodeIntegration: false` | `data:` page. Main only listens for `#skip-N` fragment changes. `executeJavaScript` is called with `JSON.stringify` values. |
-| Research browser: page | `research-browser.ts:151` | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). |
-| Research browser: headless Chrome (web adapter / no Electron) | `research-browser.ts:308` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`, a fixed list of paths. CDP runs over a pipe, not a TCP port. |
+| Research browser: page | `research-browser.ts:151` | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). `html()`/`show()` call `loadURL` directly, and `loadURL` does not fire `will-navigate`, so the address guard only covers navigations the page starts itself. |
+| Research browser: headless Chrome, used by the web adapter when Electron is absent | `research-browser.ts:308` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`. That function takes `env.FORGE_BROWSER` first, then checks known names (`google-chrome`, `chromium`, …) in every `PATH` directory on Linux, or fixed install paths on macOS and Windows. Anyone who controls the environment or `PATH` chooses the binary. CDP runs over a pipe, not a TCP port. |
 
 ### Custom protocols
 
 | Scheme | Where | Root | Containment |
 | --- | --- | --- | --- |
-| `forge-app:` (privileged: standard, secure, fetch) | `main.ts:345` | `<appPath>/apps/desktop-renderer/dist` | `decodeURIComponent(pathname)` → `path.resolve` → `isPathWithin` + `isFile`. No realpath. The root is inside the read-only app bundle. |
-| `forge-media:` | `main.ts:367` | `<userData>/media` | Strips the `forge-media://` prefix, decodes, resolves, then checks `isPathWithin` both lexically and on the realpath. |
+| `forge-app:` (privileged at main.ts:46: standard, secure, fetch) | `main.ts:351` | `<appPath>/apps/desktop-renderer/dist` | `decodeURIComponent(pathname)` → `path.resolve` → `isPathWithin` + `isFile`. No realpath. The root is inside the read-only app bundle. |
+| `forge-media:` | `main.ts:373` | `<userData>/media` | Strips the `forge-media://` prefix, decodes, resolves, then checks `isPathWithin` both lexically and on the realpath. |
 
 ### Preload bridge (`window.forge`)
 
@@ -173,7 +173,7 @@ No handler checks `event.senderFrame` or the sender's URL.
 | Call site | Command | Who controls it |
 | --- | --- | --- |
 | `ipc.ts:673`, `3632`, `3864` | `spawnSync("openscad", …)` | Fixed name, found on `PATH`. The arguments are app paths that include `jobId`. The SCAD source can be LLM-generated (`generateScadWithAI`). |
-| `research-browser.ts:308` | `spawn(<installed Chrome>, fixed flags)` | The executable comes from a fixed candidate list. |
+| `research-browser.ts:308` | `spawn(<installed Chrome>, fixed flags)` | Installed Chrome: `FORGE_BROWSER` first, then every `PATH` directory on Linux (fixed install paths on macOS and Windows) |
 | `integrations/nanoBananaImage.ts:26` | `spawn(config.nanoBananaBin ?? "nano-banana", [prompt, …, "--api-key", key])` | **`nanoBananaBin` can be set by the renderer through `config:save`.** `prompt` can be set through `media:generate-image`. |
 | `integrations/claude-signin.ts:32`, `:81` | `spawnSync(which/where, [cmd])`, `spawn("meridian")` | Fixed |
 | `integrations/codex.ts:123`, `:133` | `spawn(executable, ["app-server", …])`, `execFile` | The executable is found by detection |
@@ -185,25 +185,50 @@ No handler checks `event.senderFrame` or the sender's URL.
 
 ### File writes and copies
 
-All writes are in `ipc.ts` unless noted. Paths are built with `path.join(<root>, \`…${jobId}…\`)`,
-which normalises `..` and so does **not** contain traversal.
+Every non-test call that writes, copies, renames, deletes or changes permissions
+in `apps/desktop-main/src` and `apps/web/src`. `mkdirSync` is left out. Paths are
+built with `path.join(<root>, \`…${jobId}…\`)`, and `path.join` normalises `..`,
+so it does **not** keep a renderer-supplied ID inside the root.
 
-| Line | Root | Name pattern | Lookup gate before the write |
+**`ipc.ts`.** These are the sites a renderer can reach through IPC.
+
+| Site | Root | Name pattern | Lookup gate before the write |
 | --- | --- | --- | --- |
-| 1253, 1322 | `exports/…` | compliance or RFQ zip | Report by `jobId` |
-| 1396–1414, 1451 | **renderer `destination`** or `exports/bundles` | `bundle-${projectId}-…` | Report by `jobId` (`projectId` unchecked) |
-| 1483, 1499, 1519, 1538 | `media/` | `concept-${jobId}-…` | **None** (falls back to the latest report by project) |
-| 2541 | `media/` | `simulation-${jobId}-….webm` with renderer bytes | **None** |
-| 2589, 2605 | `exports/` | `bom-${jobId}-…` | Falls back to the latest report by project |
-| 3593, 3810 | `media/` | `blueprint-` / `simulation-infographic-${jobId}-…` | To check |
-| 3626, 3857, 3878 | `exports/` | `prototype-${jobId}.scad/.stl` | **None** |
-| 3748, 3768 | `media/` | trellis mesh and preview | To check |
-| 4044 | `Documents/Forge` | Sanitised title | Job lookup |
-| 4079, 4404 | `exports/executive`, `exports/pitch-pack` | `…-${jobId}.pdf` | The PDF builder throws on an unknown job |
-| 4120 | `exports/executive-reel` | Uses `report.projectId` | Report lookup |
-| `env.ts:166` | userData | `config.json` (0600, atomic rename) | n/a |
-| `shell.ts:58` | userData | shell state | n/a |
-| `userdata-migration.ts:87`, `:170` | userData | Copies from the pre-rename directory | n/a |
+| ipc.ts:1253 | `exports/…` | compliance-pack zip | Report by `jobId` |
+| ipc.ts:1322 | `exports/…` | RFQ-pack zip | Report by `jobId` |
+| ipc.ts:1396, ipc.ts:1398, ipc.ts:1401, ipc.ts:1414 (copy), ipc.ts:1451 | **renderer `destination`** or `exports/bundles` | `report.json`, `roadmap-sops.json`, `report.pdf`, `media/*` copies; zip `bundle-${projectId}-…` | Report by `jobId` (`projectId` unchecked) |
+| ipc.ts:1483, ipc.ts:1499, ipc.ts:1519, ipc.ts:1538 | `media/` | `concept-${jobId}-…` | **None** (falls back to the latest report by project) |
+| ipc.ts:2541 | `media/` | `simulation-${jobId}-….webm` with renderer bytes | **None** |
+| ipc.ts:2589, ipc.ts:2605 | `exports/` | `bom-${jobId}-….json/.csv` | Falls back to the latest report by project |
+| ipc.ts:3593 | `media/` | `blueprint-${jobId}-….svg` | **None** |
+| ipc.ts:3626 | `exports/` | `preview-${jobId}.scad` (`cad:generate-preview`; OpenSCAD then renders `media/preview-${jobId}-….png`) | **None** |
+| ipc.ts:3748 | `exports/trellis/` | `trellis-${jobId}-….<ext>` mesh (`cad:generate-trellis`, base64 from the server) | **None** |
+| ipc.ts:3768 | `media/` | `trellis-${jobId}-….<ext>` preview | **None** |
+| ipc.ts:3810 | `media/` | `simulation-infographic-${jobId}-….svg` | **None** |
+| ipc.ts:3857, ipc.ts:3878 | `exports/` | `prototype-${jobId}.scad` / `.stl` (`cad:export-stl`) | **None** |
+| ipc.ts:4044 | `Documents/Forge` | Sanitised title | Job lookup |
+| ipc.ts:4079 | `exports/executive` | `executive-${jobId}.pdf` | The PDF builder throws on an unknown job |
+| ipc.ts:4120 | `exports/executive-reel` | Uses `report.projectId` | Report lookup |
+| ipc.ts:4404 | `exports/pitch-pack` | `pitch-pack-${jobId}.pdf` | The PDF builder throws on an unknown job |
+
+**Other modules.** No renderer-chosen path reaches any of these.
+
+| Site | What | Path |
+| --- | --- | --- |
+| env.ts:166, env.ts:167, env.ts:168 | Write the config to a temp file (0600), rename it over `config.json`, chmod 0600 | `<userData>/config.json` |
+| env.ts:211 | chmod 0600 on load | `<userData>/config.json` |
+| shell.ts:58 | Window and theme state | `<userData>/<STATE_FILE>` |
+| db.ts:1247 | `new Database(dbPath)` creates or opens the SQLite file | `<userData>/forge.db` |
+| db.ts:1256 | chmod 0600 on the db, `-wal` and `-shm` | `<userData>/forge.db*` |
+| userdata-migration.ts:87 | `cpSync` from the pre-rename user-data directory | userData |
+| userdata-migration.ts:170, userdata-migration.ts:171 | `rmSync` a stale target, then `renameSync` the legacy database into place | userData |
+| labs/gpu-runtime.ts:291 | `createWriteStream` for the downloaded `uv` archive (`redirect: "follow"`) | managed runtime directory |
+| labs/gpu-runtime.ts:298, labs/gpu-runtime.ts:300 | Extract the archive (PowerShell `Expand-Archive` with paths interpolated into the command string, or `tar -xzf`) | runtime `bin/` |
+| labs/gpu-runtime.ts:302 | `rm` the archive | runtime directory |
+| labs/gpu-runtime.ts:568 | `writeFile` the runtime state JSON | `<userData>/…` state file |
+| labs/gpu-runtime.ts:576 | `rm -r` the whole managed runtime (`gpu:remove`) | runtime directory |
+| integrations/codex.ts:320, integrations/codex.ts:414 | `mkdtemp` `forge-codex-*`, then `rm -r` it | OS temp |
+| integrations/nanoBananaImage.ts:78, integrations/nanoBananaImage.ts:121 | `mkdtemp` `forge-nb-*`, then `rm -r` it | OS temp |
 
 ### Secrets
 
@@ -218,9 +243,11 @@ which normalises `..` and so does **not** contain traversal.
 
 This is a notify-only check: one anonymous GET to
 `api.github.com/repos/<owner>/<repo>/releases/latest`, with owner and repo taken
-from `package.json`. It is opt-in (`checkForUpdates`), has a 6-second timeout,
-and returns `url` only when it starts with `https://github.com/`. Nothing is
-downloaded or executed, so there is no signature-verification surface.
+from `package.json`. It is **on by default (opt-out)**: `app:check-update` passes
+`enabled: loadConfig().checkForUpdates !== false` (ipc.ts:2071), and
+`normalizeConfig` stores the same default (ipc.ts:1865). It has a 6-second
+timeout and returns `url` only when it starts with `https://github.com/`. Nothing
+is downloaded or executed, so there is no signature-verification surface.
 
 ### Web adapter (`apps/web/src/server.ts`)
 
@@ -234,6 +261,7 @@ downloaded or executed, so there is no signature-verification surface.
 | `GET /media/*`, `GET /media-abs?path=` | Cookie + `Sec-Fetch-Site: same-origin` | realpath containment to `MEDIA_ROOT` |
 | `GET /api/download?path=&name=` | Cookie + CSRF | Roots: **userData, temp, downloads**. realpath containment. Serves `config.json` and `forge.db`. |
 | Static and not-found | none | Renderer SPA only; `/api*` and `/media*` fall through to a 404 |
+| `GET /` (fallback, server.ts:473) | **none** | Registered only when the renderer dist is missing. It returns a JSON "Renderer not built" message and exposes no data. |
 
 ### Dependencies (`npm audit`, 2026-12-16, Node v20.18.2)
 
@@ -255,9 +283,9 @@ item of this review. No code has been changed in this item.
 | --- | --- | --- | --- | --- |
 | SR-01 | Critical | IPC / command execution | Renderer can choose the spawned executable: `config:save` accepts `nanoBananaBin`, and `media:generate-image` spawns it with a renderer-chosen first argument (`prompt`). Combined with SR-03 (attacker bytes written via `media:save-video`), this is a plausible sandbox-escape-to-RCE chain. | Open (fix in a later item) |
 | SR-02 | High | IPC / file write | `report:export-bundle` writes a zip, or creates a folder with `report.json`, `report.pdf` and copied media, at any renderer-supplied `destination`. Nothing ties it to the path the user picked in `dialog:pick-export-destination`. `projectId` also goes into the bundle file name unsanitised. | Open (fix in a later item) |
-| SR-03 | High | IPC / path traversal | `jobId` (and `projectId`) are put into output file names without sanitising, and `path.join` resolves `..`. This lets a caller write outside `media/` and `exports/`. Worst case: `media:save-video` writes renderer-controlled bytes with no size limit and no job lookup. Also affected: `media:generate-image`, `simulation:export-bom`, `cad:export-stl` (`.scad`/`.stl`), `cad:generate-blueprint`, `simulation:generate-infographic`. | Open (fix in a later item) |
+| SR-03 | High | IPC / path traversal | `jobId` (and `projectId`) are put into output file names without sanitising, and `path.join` resolves `..`. This lets a caller write outside `media/` and `exports/`. Worst case: `media:save-video` writes renderer-controlled bytes with no size limit and no job lookup. Also affected: `media:generate-image`, `simulation:export-bom`, `cad:export-stl` (`.scad`/`.stl`), `cad:generate-preview` (`exports/preview-${jobId}.scad`, written before OpenSCAD is checked), `cad:generate-trellis` (`exports/trellis/trellis-${jobId}-…` and `media/trellis-${jobId}-…`), `cad:generate-blueprint`, `simulation:generate-infographic`. | Open (fix in a later item) |
 | SR-04 | Medium | Web adapter / secrets | The web build stores API keys in plaintext (the `safeStorage` shim cannot encrypt), and `/api/download` serves `userData/config.json` and `forge.db`. Any script with a session, such as renderer XSS, can read every key. | Open (fix in a later item) |
-| SR-05 | Medium | IPC / file read | `media:load-model` checks containment with `startsWith(userData)`. That matches sibling directories (`<userData>-x/…`) and does not resolve symlinks, so any `.obj` or ASCII `.stl` outside app data is readable. | Open (fix in a later item) |
+| SR-05 | Medium | IPC / file read | `media:load-model` checks containment with `startsWith(userData)` and does not resolve symlinks. Two inputs get past it: sibling directories whose names start with the userData path (e.g. `<userData>-x/model.obj`), and files behind a symlink that already sits inside userData (no IPC handler creates symlinks). Only `.obj` and ASCII `.stl` files are returned. | Open (fix in a later item) |
 | SR-06 | Medium | Dependencies | `SECURITY.md`'s advisories table does not match `npm audit` (31 vs 30; Electron has 8 advisories, 1 listed; new `semver`, `glob` and `minimatch` entries). Electron 41 is inside the high advisory range. | Open (fix in a later item) |
 | SR-07 | Low | IPC / network | `local:list-models` lets the renderer make main-process GETs to any http(s) URL, which bypasses the renderer CSP `connect-src`. The response status and the presence of model lists are reflected back (SSRF oracle). | Open (to be triaged) |
 | SR-08 | Low | Command execution | `codex:login` passes `login.authUrl` from a subprocess to `shell.openExternal` without the http(s) check that `main.ts` applies. | Open (to be triaged) |
