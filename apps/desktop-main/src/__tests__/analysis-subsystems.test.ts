@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import { openDatabase } from "../native-db.js";
 import { exploreCandidates } from "../analysis-agents.js";
 import * as explorerModule from "../labs/explorer.js";
 import type { ExplorerLabs } from "../labs/explorer.js";
@@ -757,7 +757,7 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
 
 describe("persisting subsystem variation and secondarySurvival in SQLite", () => {
   it("round-trips subsystem, subsystems, untested, and secondarySurvival through saveReport and getLatestReport/getReportByJob", () => {
-    const db = new Database(":memory:");
+    const db = openDatabase(":memory:");
     applyMigrationsForTest(db);
     const project = createProject(db, "Subsystems round-trip test");
     const job = createJob(db, project.id, ["realworld"]);
