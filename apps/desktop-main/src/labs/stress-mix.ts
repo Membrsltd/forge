@@ -336,6 +336,18 @@ export const runStressMix = async (args: {
       if (!measured || measured.noLine || measured.error) continue;
       const worstFactor = worstFactorFrom(measured, axis);
       if (worstFactor === undefined) continue;
+      /*
+       * And the axis has to actually move these inputs.
+       *
+       * In the survival chain the margin and the inputs come from the same
+       * sweep, so an axis that reached the margin necessarily applies here.
+       * The `margin` parameter does not guarantee that: a caller can hand over
+       * a margin measured on a different proposal, and then the corner moves
+       * every axis at once and cannot be assembled at all. Dropping the axis
+       * here keeps the corner measurable instead of leaving it to a branch
+       * that reports a corner nobody could measure.
+       */
+      if (axis.apply(args.inputs, worstFactor) === undefined) continue;
       ranges.push({
         axis: axis.key,
         label: axis.label,

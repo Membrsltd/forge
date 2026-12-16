@@ -558,6 +558,7 @@ const runSurvivalChain = async (args: {
   messages: string[];
   budgetExhausted: boolean;
   repairSkippedForTime?: "redesign" | "redesignPath";
+  repairSkippedBecause?: "budget" | "cancelled";
 }> => {
   const messages: string[] = [];
   let budgetExhausted = false;
@@ -570,11 +571,27 @@ const runSurvivalChain = async (args: {
    * and the budget is what actually cost the stage. runStressMix keeps the
    * first cause at every one of its own gates; this is the same rule.
    */
-  let stopCause: "budget" | "cancelled" | undefined = args.signal?.aborted ? "cancelled" : undefined;
-  const noteStop = (cause: "budget" | "cancelled"): void => {
-    if (stopCause === undefined) stopCause = cause;
+  type StopCause = "budget" | "cancelled";
+  /*
+   * Declared as a named type, and read through a getter, because every write
+   * goes through the closure below: TypeScript's control-flow analysis does not
+   * follow that, so it narrows the variable to whatever the initializer and the
+   * last visible assignment allow and then calls a comparison with the other
+   * arm unintentional. The getter keeps both arms checkable.
+   */
+  let stopCauseValue: StopCause | undefined;
+  const stopCause = (): StopCause | undefined => stopCauseValue;
+  /** Stages that never ran, each with the cause, in the order they were skipped. */
+  const skippedStages: { stage: string; cause: StopCause }[] = [];
+  const noteStop = (cause: StopCause, stage?: string): void => {
+    if (stopCauseValue === undefined) stopCauseValue = cause;
     if (cause === "budget") budgetExhausted = true;
+    if (stage !== undefined && !skippedStages.some((item) => item.stage === stage)) {
+      skippedStages.push({ stage, cause });
+    }
   };
+  const because = (cause: StopCause): string =>
+    cause === "cancelled" ? "the run was cancelled" : "the exploration budget ran out";
 
   const variation = await runVariations({
     candidate: args.candidate,
@@ -595,9 +612,14 @@ const runSurvivalChain = async (args: {
    */
   let repairedInputs: Record<string, unknown> | undefined;
 
+  if (variation.broke.length > 0 && args.signal?.aborted) {
+    // The cancellation twin of the gate below, which used to say nothing.
+    noteStop("cancelled", "redesign");
+    repairSkippedForTime = "redesign";
+  }
   if (variation.broke.length > 0 && !args.signal?.aborted) {
     if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
-      noteStop("budget");
+      noteStop("budget", "redesign");
       repairSkippedForTime = "redesign";
     } else {
       const redesignReport = await runRedesign({
@@ -614,10 +636,14 @@ const runSurvivalChain = async (args: {
         messages.push(describeRedesign(redesignReport));
       }
 
+      if (!redesignReport.kept && !redesignReport.noLever && args.signal?.aborted) {
+        noteStop("cancelled", "redesignPath");
+        repairSkippedForTime = "redesignPath";
+      }
       if (!redesignReport.kept && !redesignReport.noLever && !args.signal?.aborted) {
         const remaining = args.remainingBudgetMs?.();
         if (remaining !== undefined && remaining <= 0) {
-          noteStop("budget");
+          noteStop("budget", "redesignPath");
           repairSkippedForTime = "redesignPath";
         } else {
           const pathReport = await runRedesignPath({
@@ -634,8 +660,8 @@ const runSurvivalChain = async (args: {
           if (pathReport.attempted) {
             messages.push(describeRedesignPath(pathReport));
           }
-          if (pathReport.stoppedBecause === "budget") noteStop("budget");
-          if (pathReport.stoppedBecause === "cancelled") noteStop("cancelled");
+          if (pathReport.stoppedBecause === "budget") noteStop("budget", "redesignPath");
+          if (pathReport.stoppedBecause === "cancelled") noteStop("cancelled", "redesignPath");
         }
       }
     }
@@ -649,11 +675,12 @@ const runSurvivalChain = async (args: {
   let margin: StoredMarginReport | undefined;
   /** The same report, unstripped, for the stage that reuses its ranges. */
   let marginMeasured: MarginReport | undefined;
-  if (args.signal?.aborted) noteStop("cancelled");
+  if (args.signal?.aborted) noteStop("cancelled", "margin");
+  else if (budgetExhausted) noteStop("budget", "margin");
   if (!args.signal?.aborted && !budgetExhausted) {
     const remaining = args.remainingBudgetMs?.();
     // The clock running out AT this gate is the budget being exhausted.
-    if (remaining !== undefined && remaining <= 0) noteStop("budget");
+    if (remaining !== undefined && remaining <= 0) noteStop("budget", "margin");
     if (remaining === undefined || remaining > 0) {
       const marginReport = await runMargin({
         candidate: args.candidate,
@@ -680,10 +707,11 @@ const runSurvivalChain = async (args: {
    * gate, or inside the path itself -- and the sentence has to be pushed from
    * somewhere those cases also reach.
    */
-  if (margin === undefined && stopCause !== undefined) {
+  const marginSkip = skippedStages.find((item) => item.stage === "margin");
+  if (margin === undefined && marginSkip !== undefined) {
     messages.push(
-      `The margins of "${args.candidate.title}" were not measured: the ` +
-        `${stopCause === "cancelled" ? "run was cancelled" : "exploration budget ran out"} before the sweep could start.`
+      `The margins of "${args.candidate.title}" were not measured: ` +
+        `${because(marginSkip.cause)} before the sweep could start.`
     );
   }
 
@@ -724,7 +752,7 @@ const runSurvivalChain = async (args: {
      * signal here blamed the abort for a stage the clock had already cost.
      */
     if (args.signal?.aborted) noteStop("cancelled");
-    stressMix = stressMixNotRun(stopCause === "cancelled");
+    stressMix = stressMixNotRun(stopCause() === "cancelled");
     messages.push(describeStressMix(stressMix));
   } else {
     const remaining = args.remainingBudgetMs?.();
@@ -756,7 +784,11 @@ const runSurvivalChain = async (args: {
     messages.push(describeVariation(variation));
   }
 
-  return { variation, redesign, redesignPath, margin, stressMix, messages, budgetExhausted, repairSkippedForTime };
+  const repairSkip = skippedStages.find((item) => item.stage === "redesign" || item.stage === "redesignPath");
+  return {
+    variation, redesign, redesignPath, margin, stressMix, messages, budgetExhausted, repairSkippedForTime,
+    ...(repairSkip ? { repairSkippedBecause: repairSkip.cause } : {}),
+  };
 };
 
 /**
@@ -980,7 +1012,9 @@ export const exploreCandidates = async (
                */
               outcome.message =
                 `${outcome.message} The ${primarySurvival.repairSkippedForTime === "redesign" ? "repair" : "repair chain"}` +
-                ` for "${winner.title}" was skipped: the exploration budget ran out before it could run.`;
+                ` for "${winner.title}" was skipped: ${
+                  primarySurvival.repairSkippedBecause === "cancelled" ? "the run was cancelled" : "the exploration budget ran out"
+                } before it could run.`;
             }
             for (const message of primarySurvival.messages) {
               outcome.message = `${outcome.message} ${message}`;
@@ -993,17 +1027,35 @@ export const exploreCandidates = async (
            * budget cannot reach are explicitly recorded as skippedForTime so
            * they never read as survived.
            */
-          if (explorer.secondary?.length && !options.signal?.aborted) {
+          if (explorer.secondary?.length) {
             const secondarySurvival: SecondarySurvivalEntry[] = [];
             let outOfTime = outOfTimeForSecondaries;
+            let cancelled = options.signal?.aborted === true;
 
             for (const entry of explorer.secondary) {
-              if (options.signal?.aborted) break;
               const secondaryWinner =
                 entry.candidates.find((candidate) => candidate.id === entry.topCandidateId) ?? entry.candidates[0];
               if (!secondaryWinner) continue;
 
               const domain = String(entry.domain ?? secondaryWinner.domain ?? "general");
+
+              if (cancelled || options.signal?.aborted) {
+                /*
+                 * Recorded, not dropped. A cancelled run used to leave the
+                 * discipline out of secondarySurvival entirely with nothing
+                 * anywhere saying why, so a reader could not tell it from one
+                 * that was never explored.
+                 */
+                cancelled = true;
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  skippedForTime: true,
+                  skippedBecause: "cancelled",
+                });
+                continue;
+              }
 
               if (outOfTime || remainingBudgetMs() <= 0) {
                 outOfTime = true;
@@ -1012,6 +1064,7 @@ export const exploreCandidates = async (
                   candidateId: secondaryWinner.id,
                   candidateTitle: secondaryWinner.title,
                   skippedForTime: true,
+                  skippedBecause: "budget",
                 });
                 continue;
               }
@@ -1079,11 +1132,18 @@ export const exploreCandidates = async (
 
             if (secondarySurvival.length > 0) {
               outcome.labResults.explorer.secondarySurvival = secondarySurvival;
-              const skippedDomains = secondarySurvival
-                .filter((item) => item.skippedForTime)
+              // Named by cause, because "for time" is wrong for half of them.
+              const skippedByBudget = secondarySurvival
+                .filter((item) => item.skippedForTime && item.skippedBecause !== "cancelled")
                 .map((item) => item.domain);
-              if (skippedDomains.length > 0) {
-                outcome.message = `${outcome.message} Secondary survival skipped for time: ${skippedDomains.join(", ")}.`;
+              if (skippedByBudget.length > 0) {
+                outcome.message = `${outcome.message} Secondary survival skipped for time: ${skippedByBudget.join(", ")}.`;
+              }
+              const skippedByCancel = secondarySurvival
+                .filter((item) => item.skippedBecause === "cancelled")
+                .map((item) => item.domain);
+              if (skippedByCancel.length > 0) {
+                outcome.message = `${outcome.message} Secondary survival not measured, the run was cancelled: ${skippedByCancel.join(", ")}.`;
               }
               const repairSkipped = secondarySurvival.filter((item) => item.repairSkippedForTime);
               if (repairSkipped.length > 0) {

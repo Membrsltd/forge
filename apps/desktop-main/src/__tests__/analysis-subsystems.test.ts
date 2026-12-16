@@ -680,6 +680,9 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
         candidateId: "business-r0c1",
         candidateTitle: "Hosted service",
         skippedForTime: true,
+        // Which of the two causes it was, so "for time" is not asserted of a
+        // discipline that a cancellation, not the clock, left unmeasured.
+        skippedBecause: "budget",
       },
     ]);
     expect(secondaryEconSpy).not.toHaveBeenCalled();
@@ -725,11 +728,30 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
       }),
     });
 
-    // Explorer produced the secondary candidate, then primary variation triggered
-    // abort, so the secondary survival pass must not run at all.
+    /*
+     * Explorer produced the secondary candidate, then primary variation
+     * triggered the abort, so the secondary survival pass must do no work --
+     * and must say that it did none.
+     *
+     * This previously asserted `secondarySurvival` was undefined. Dropping the
+     * disciplines entirely is what the record used to do, and it left a
+     * cancelled run indistinguishable from one where the discipline was never
+     * explored: the budget twin of this gate recorded skippedForTime and a
+     * sentence, this one recorded nothing. The assertion is now stricter --
+     * still no lab call, and the reason is on the record.
+     */
     expect(outcome.labResults.explorer?.secondary).toHaveLength(1);
-    expect(outcome.labResults.explorer?.secondarySurvival).toBeUndefined();
     expect(secondaryEconSpy).not.toHaveBeenCalled();
+    expect(outcome.labResults.explorer?.secondarySurvival).toEqual([
+      {
+        domain: "business",
+        candidateId: "business-r0c1",
+        candidateTitle: "Hosted service",
+        skippedForTime: true,
+        skippedBecause: "cancelled",
+      },
+    ]);
+    expect(outcome.message).toContain("Secondary survival not measured, the run was cancelled: business");
   });
 });
 

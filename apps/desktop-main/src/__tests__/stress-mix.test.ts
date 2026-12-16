@@ -302,6 +302,48 @@ describe("the ranges and the counts are the measured ones", () => {
     expect(sample.wilsonHigh).toBeCloseTo(Math.min(1, centre + half), 5);
   });
 
+  it("drops an axis a handed-over margin claims but these inputs cannot move", async () => {
+    /*
+     * The `margin` parameter does not promise that the margin and the inputs
+     * came from the same sweep. Handed one measured elsewhere, the corner used
+     * to move an axis that does not apply, fail to assemble at all, and be
+     * recorded as a corner nobody could measure -- where the record's own
+     * `held` was unpinned, so it could have claimed that corner held.
+     *
+     * The axis is dropped instead, which keeps the corner measurable and makes
+     * that branch unreachable rather than merely defended.
+     */
+    const report = await runStressMix({
+      candidate: { id: "inconsistent-margin", title: "Margin from another proposal", domain: "business" },
+      // Only cac is present; churn has nothing to scale.
+      inputs: { unitEconomics: { cac: 40, arpu: 12, grossMarginPct: 80 } },
+      labs: labs(),
+      trials: 3,
+      margin: {
+        candidateId: "inconsistent-margin",
+        candidateTitle: "Margin from another proposal",
+        attempted: true,
+        margins: [
+          { axis: "cac", label: "cost of acquiring a customer", variable: "unitEconomics.cac",
+            subsystem: "unitEconomics", direction: "up", basis: "probe", flipFactor: 2, labCalls: 1 },
+          { axis: "churn", label: "monthly churn", variable: "unitEconomics.churnPerMonth",
+            subsystem: "unitEconomics", direction: "up", basis: "probe", flipFactor: 1.5, labCalls: 1 },
+        ],
+        combined: [],
+        stoppedBecause: "complete",
+        labCalls: 2,
+      } as unknown as Parameters<typeof runStressMix>[0]["margin"],
+    });
+
+    const entry = report.subsystems.find((item) => item.subsystem === "unitEconomics");
+    // The axis that cannot move these inputs is not in the ranges at all.
+    expect(entry?.axes.map((axis) => axis.axis)).toEqual(["cac"]);
+    // And the corner is a measured one, not a corner that could not be built.
+    expect(entry?.corner?.verdict).not.toBe("not-run");
+    expect(entry?.corner?.factors).toEqual({ cac: 2 });
+    expect(describeStressMix(report)).not.toContain("worst case: not measured");
+  });
+
   it("does not call a corner the lab refused a failure", async () => {
     const base = { unitEconomics: { arpuPerMonth: 50, grossMarginPct: 80, churnPerMonth: 0.05, cac: 200 } };
     const subject = { id: "cand-refused", title: "Subscription", domain: "business" as const };
@@ -1057,6 +1099,14 @@ describe("the analysis path", () => {
        */
       if (explorer?.margin === undefined) {
         expect(message).toMatch(/margins of "100R \/ 1k divider" were not measured/);
+        /*
+         * And which cause it was. The sentence shipped with its reason
+         * unpinned in both directions, so either wording hard-coded would have
+         * passed -- including "the run was cancelled" on a run nobody
+         * cancelled.
+         */
+        expect(message).toContain("margins of \"100R / 1k divider\" were not measured: the exploration budget ran out");
+        expect(message).not.toContain("were not measured: the run was cancelled");
       }
       if (explorer?.redesign === undefined && (explorer?.variation?.broke.length ?? 0) > 0) {
         expect(message).toMatch(/repair( chain)? for "100R \/ 1k divider" was skipped|no single change/);
@@ -1067,9 +1117,13 @@ describe("the analysis path", () => {
          */
         expect(message).toContain('The repair for "100R / 1k divider" was skipped');
       }
-      if (explorer?.redesign !== undefined && explorer?.redesignPath === undefined && explorer.redesign.kept === undefined) {
-        expect(message).toContain('The repair chain for "100R / 1k divider" was skipped');
-      }
+      /*
+       * No guard for the chained repair here: on this candidate the
+       * single-lever repair is always kept, so runRedesignPath is never
+       * reached and a guard for it would never fire. The chained stage is
+       * covered by "names the chained repair" below, on a candidate whose
+       * repair is rejected.
+       */
 
       const stressMix = explorer?.stressMix;
 
@@ -1168,6 +1222,54 @@ describe("the analysis path", () => {
     for (const entry of secondaries) {
       // Every secondary that got as far as a margin got a stress mix as well.
       if (entry.margin !== undefined) expect(entry.stressMix).toBeDefined();
+    }
+  });
+
+  /*
+   * The other axis. Every gate in runSurvivalChain has two causes, and six
+   * rounds of review found the budget one handled and the cancellation one
+   * silent -- so this runs the same enumeration against an abort instead of a
+   * clock. Aborting after N lab calls walks the cancellation through the same
+   * stages the clock steps walk above.
+   */
+  it.each([1, 2, 3, 4, 6, 10])("names every stage a cancellation cost (abort after %i lab calls)", async (limit) => {
+    const controller = new AbortController();
+    const outcome = outcomeFor();
+    let calls = 0;
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => {
+          calls += 1;
+          if (calls >= limit) controller.abort();
+          return solveDivider(netlist);
+        }) as unknown as VariationLabs["runCircuit"],
+      }),
+      signal: controller.signal,
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    expect(controller.signal.aborted).toBe(true);
+    const explorer = outcome.labResults.explorer;
+    const message = outcome.message;
+
+    // The margins: present, or named with the cancellation as the reason.
+    if (explorer !== undefined && explorer.margin === undefined) {
+      expect(message).toContain('The margins of "100R / 1k divider" were not measured: the run was cancelled');
+    }
+    /*
+     * The repair: a design that broke and was never repaired must not read
+     * like one that needed no repair. Before this, the cancellation twins of
+     * both repair gates set no stage and pushed no sentence.
+     */
+    if (explorer !== undefined && explorer.redesign === undefined && (explorer.variation?.broke.length ?? 0) > 0) {
+      expect(message).toMatch(/repair( chain)? for "100R \/ 1k divider" was skipped: the run was cancelled/);
+    }
+    // And the stress mix says cancelled, not budget.
+    if (explorer?.stressMix !== undefined && explorer.stressMix.attempted === false) {
+      expect(explorer.stressMix.stoppedBecause).toBe("cancelled");
     }
   });
 

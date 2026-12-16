@@ -808,6 +808,8 @@ export type SecondarySurvivalEntry = {
    * never read as survived.
    */
   skippedForTime?: boolean;
+  /** Which of the two causes left this discipline unmeasured. */
+  skippedBecause?: "budget" | "cancelled";
   /**
    * Set when variation ran and found breaks, but the shared exploration
    * wall-clock budget ran out before the named repair stage could be
