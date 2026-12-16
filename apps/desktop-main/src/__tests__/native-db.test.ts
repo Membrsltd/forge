@@ -137,6 +137,33 @@ describe("explainNativeLoadError inside Electron", () => {
     expect(error.cause).toBe(original);
   });
 
+  it("on Node below 22.12, tells you to switch to Node 22 with `nvm use` before `npm run native:node`", () => {
+    // Rebuilding for Node 20 would only produce a build for a runtime that
+    // package.json engines (>=22.12) does not support.
+    for (const node of ["20.18.2", "22.11.0"]) {
+      const error = explainNativeLoadError(dlopenError(RAW_ABI_MESSAGE), { node, modules: "115" });
+
+      expect(error.message).toContain(`Node.js v${node}`);
+      expect(error.message).toMatch(/nvm use[^\n]*Node 22[^\n]*\.nvmrc/);
+      expect(error.message.indexOf("nvm use")).toBeGreaterThanOrEqual(0);
+      expect(error.message.indexOf("nvm use")).toBeLessThan(error.message.indexOf("npm run native:node"));
+    }
+  });
+
+  it("does not suggest `nvm use` on Node 22.12+ or inside Electron", () => {
+    for (const versions of [
+      { node: "22.12.0", modules: "127" },
+      { node: "22.22.2", modules: "127" },
+      { node: "24.1.0", modules: "137" },
+      { node: "22.20.0", modules: "145", electron: "41.10.7" },
+    ]) {
+      const error = explainNativeLoadError(dlopenError(RAW_ABI_MESSAGE), versions);
+
+      expect(error.name).toBe("NativeModuleAbiError");
+      expect(error.message).not.toContain("nvm use");
+    }
+  });
+
   it("leads with the Node rebuild under plain Node", () => {
     const error = explainNativeLoadError(dlopenError(RAW_ABI_MESSAGE), {
       node: "20.18.2",

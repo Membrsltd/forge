@@ -37,6 +37,13 @@ const isAbiMismatch = (error: unknown): error is Error =>
   typeof (error as { message?: unknown }).message === "string" &&
   ABI_MISMATCH.test((error as Error).message);
 
+// Matches package.json "engines": { "node": ">=22.12" }.
+const isBelowSupportedNode = (node: string | undefined): boolean => {
+  const [major, minor] = (node ?? "").split(".").map(Number);
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+  return major < 22 || (major === 22 && minor < 12);
+};
+
 /**
  * Return an actionable NativeModuleAbiError for an ABI mismatch, or the
  * error itself unchanged for anything else. `versions` defaults to the
@@ -55,7 +62,12 @@ export const explainNativeLoadError = (
 
   const forApp = "npm run native:electron   (before running the app: npm run dev / npm run dist)";
   const forTests = "npm run native:node       (before running tests: npm run test:main)";
-  const fixes = inElectron ? [forApp, forTests] : [forTests, forApp];
+  // Below the supported Node (package.json engines), rebuilding would only
+  // produce a build for an unsupported runtime: switch Node first.
+  const switchNode = "nvm use                   (switch to Node 22, per .nvmrc; this repo needs Node >= 22.12)";
+  const fixes = inElectron
+    ? [forApp, forTests]
+    : [...(isBelowSupportedNode(versions.node) ? [switchNode] : []), forTests, forApp];
 
   const message = [
     `better-sqlite3's native module was built for a different runtime ` +
