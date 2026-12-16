@@ -31,6 +31,12 @@ Run the suites with `npm run test:main` (or `npm run test:coverage`).
 | J-14 | The research browser meets a site check | The page is returned once the check clears, the person is asked once, and Skip or a stopped run moves on at once | Covered by: `apps/desktop-main/src/__tests__/research-challenge.test.ts` |
 | J-15 | Read the verdict and score on a finished report | Buildability is computed from measured pass rates, novelty never decides buildability, and Go/Hold/No-go follow the stated policy | Covered by: `apps/desktop-main/src/__tests__/verdict.test.ts`, `apps/desktop-main/src/__tests__/scoring.test.ts` |
 | J-16 | Guided setup on first launch | Setup lists what is installed without exposing keys and passes only when the AI really replies | Covered by: `apps/desktop-main/src/__tests__/setup.test.ts` |
+| J-17 | Save an idea draft, quit and reopen the app | The draft loads back field for field, each project keeps one draft holding the last save, and deleting a project deletes its draft only | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| J-18 | Follow an analysis job through its stages and reopen the app | Stage statuses, logs, final status and end time survive a restart, and jobs list newest first | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| J-19 | Open a finished report after restarting the app | The report reads back unchanged by its job and as the project's latest, and the newest of several is the latest | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| J-20 | Open a database left by an older build (schema version 1 or 3) | It is upgraded to the current version with every table, and its projects, drafts and jobs are kept | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| J-21 | Start the renamed app over the old app's user data | Carried-over and old-named databases open with their projects, including writes still in the journal, and the old directory is kept | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts`, `apps/desktop-main/src/__tests__/userdata-migration.test.ts` |
+| J-22 | First start with no user-data directory | The directory and an empty current-version database are created, and the database file is readable by its owner only | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
 
 ## Edge cases
 
@@ -49,3 +55,9 @@ Run the suites with `npm run test:main` (or `npm run test:coverage`).
 | E-11 | A request to the web adapter uses an encoded path | It is classified by the matched route rather than the raw URL, and encoded route paths are refused | Covered by: `apps/desktop-main/src/__tests__/untrusted-input.test.ts` |
 | E-12 | The new user-data directory already holds a database or configuration | The migration refuses to touch it and never replaces a current-name database | Covered by: `apps/desktop-main/src/__tests__/userdata-migration.test.ts` |
 | E-13 | Update checks are disabled or the network fails | No network call is made when disabled, and failures stay quiet | Covered by: `apps/desktop-main/src/__tests__/updates.test.ts` |
+| E-14 | The app is closed while an analysis is running | On the next start that job is marked failed with a reason, finished jobs are untouched, and a second start fails nothing | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| E-15 | A stored draft or report has damaged JSON | It is treated as absent instead of crashing the read | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| E-16 | The database file is empty after a crash at creation | It is opened as a new database with the full schema | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| E-17 | The database file is not an SQLite database | Opening it fails and the file's bytes are left untouched | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
+| E-18 | The database is reopened repeatedly or migrations run again | Version, tables and data are unchanged and nothing is duplicated | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts`, `apps/desktop-main/src/__tests__/migrations.test.ts` |
+| E-19 | A draft save arrives with no input | It is refused with a message about the input, and nothing is stored | Covered by: `apps/desktop-main/src/__tests__/db-persistence.test.ts` |
