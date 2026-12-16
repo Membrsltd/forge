@@ -67,9 +67,11 @@ Note: `node_modules` in this worktree is a symlink to the main checkout, so I di
   terminal and run `npm install -g @anthropic-ai/claude-code`, then `claude`, then
   `npm install -g @rynfar/meridian`. That's a developer workflow inside a consumer
   onboarding.
-- **M-3** `confusing-label` — The status disagrees with itself. The top of the page says
-  "Nothing found yet. That is normal on a new computer.", while steps 1 and 3 in the expanded
-  panel say "— done".
+- **M-3** `confusing-label` — **Not reproduced (unconfirmed).** In my run the status disagreed
+  with itself: the top of the page said "Nothing found yet. That is normal on a new computer.",
+  while steps 1 and 3 in the expanded panel said "— done". A second, independent run showed no
+  "— done" markers. `claude` and `meridian` are installed on this machine, so it probably depends
+  on when helper detection finishes. Re-check before fixing.
 - **M-4** `cluttered` — There are two "Look again" controls (a link at the top and a button in
   the panel). Opening a panel pushes the primary "Test and connect" button below the
   fold (02-setup.png).
@@ -106,9 +108,11 @@ Note: `node_modules` in this worktree is a symlink to the main checkout, so I di
 - **M-7** `lost` — In demo mode a run finishes in about 20 ms, so the progress screen is never
   seen running (04a is a cross-fade frame). A newcomer never sees what a real
   run looks like or how long it takes.
-- **M-8** `broken` — The live "Activity log" on the progress screen shows **every entry
-  twice** (48 entries for 24 events). The same run's log under Workshop → Run history is
-  not duplicated.
+- **M-8** `broken` — The live "Activity log" on the progress screen **repeats every entry,
+  and the repeat count varies**: 2× on the demo project (48 entries for 24 events) and 4× on
+  the self-watering planter idea (96 entries for 24 events), on its first run, a re-run and
+  after a page reload. The saved log has no duplicates: Workshop → Run history and the
+  exported JSON hold 24 entries each.
 - **M-9** `confusing-label` — Log lines use internal names: "Started Parsing", "Novelty
   and FTO assessment", "Mock evidence generated", "(mock mode)", next to "(demo
   mode)". "Mock" and "Demo" are used for the same thing.
@@ -192,6 +196,9 @@ Note: `node_modules` in this worktree is a symlink to the main checkout, so I di
   file (`run-<uuid>.pdf`, 2 pages) is a raw technical log: UUIDs, ISO timestamps, stage
   codes ("modelling", "realworld"), "(mock mode)". No verdict or findings, so not something a user
   could share. The toast says "PDF exported as run-<uuid>.pdf" without saying where.
+- **L-12a** `broken` — The "Unable to export PDF." error message stays on screen after you
+  leave the report and move to another page (e.g. the idea brief), so it looks as if the new
+  page failed.
 - **L-11** — Report → "Exports" tab: "Export bundles — No bundles exported yet." with a
   "Zip bundle / Folder bundle" choice that only appears after "Show all detail".
 
