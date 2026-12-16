@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // electron-builder loads ESM-only dependencies with require(), which needs
-// Node 22.12 or newer. Day-to-day development works on Node 20.18+.
+// Node 22.12 or newer. Development needs it too: package.json engines and
+// .nvmrc pin Node 22, and Node 20 cannot install the dependencies.
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 12)) {
   console.error(
