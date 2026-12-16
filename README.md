@@ -274,25 +274,48 @@ behalf, not ours.
 
 ## Build from source
 
-Requirements: Node 22.12+ for development, Python 3.10+ for the lab runner.
-(Node 20 cannot install the dependencies: electron's installer `require()`s an
-ESM module, and `require(ESM)` needs 22.12. `package.json` enforces this.)
+Requirements: Node 22.12+ and Python 3.10+ for the lab runner. The repo pins
+Node 22 in `.nvmrc`, so `nvm use` with no version picks it. Node 20 doesn't
+work: electron's installer `require()`s an ESM module, which needs Node 22.12,
+and `engines` in `package.json` enforces this.
 
 ```sh
 git clone https://github.com/Membrsltd/forge.git
 cd forge
-nvm use 20
-npm install
-npm test                   # 84 tests
-npm run typecheck          # TypeScript across all workspaces
-npm run build              # Compile main process + renderer
-npm start                  # Launch the Electron app in dev mode
+nvm use                    # reads .nvmrc → Node 22
+npm ci                     # clean install from package-lock.json
+npm run typecheck          # TypeScript for the main process and renderer
+npm run test:main          # main-process Jest suite (`npm test` runs the same)
+npm run build              # compile main process + renderer
+npm run check:placeholders # no unset placeholders outside the checklist
 ```
 
-To package a signed desktop build:
+### better-sqlite3: Electron vs Node builds
+
+better-sqlite3 is a native module, and its compiled binary works with one
+runtime at a time. Electron and Node 22 need different builds. With the wrong
+build, the desktop window fails during startup before anything is drawn, or
+the tests fail with "Module did not self-register" or a `NODE_MODULE_VERSION`
+error. Rebuild for the runtime you're about to use:
 
 ```sh
-nvm use 22                 # electron-builder needs Node 22
+npm run native:electron    # before the desktop app (npm run dev)
+npm run native:node        # before npm run test:main (and the web adapter)
+```
+
+`npm ci` builds it for Node, so the tests run straight after install. Switch
+to the Electron build before launching the app:
+
+```sh
+npm run native:electron
+npm run dev                # renderer dev server + Electron (there is no `npm start`)
+npm run native:node        # switch back before running tests again
+```
+
+To package a signed desktop build (Node 22.12+). `dist` builds better-sqlite3
+for Electron itself and switches it back to Node when it finishes:
+
+```sh
 npm run dist -- --linux dir --publish never   # or --mac / --win
 ```
 
