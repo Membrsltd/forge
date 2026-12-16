@@ -509,7 +509,7 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
           notModelled: [],
           survived: [],
           broke: [],
-          untested: ["no proposal inputs to vary"],
+          untested: [{ subsystem: "engineering", why: "no proposal inputs to vary" }],
         },
       },
       {
@@ -524,7 +524,7 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
           notModelled: [],
           survived: [],
           broke: [],
-          untested: ["no proposal inputs to vary"],
+          untested: [{ subsystem: "business", why: "no proposal inputs to vary" }],
         },
       },
     ]);
@@ -816,7 +816,7 @@ describe("persisting subsystem variation and secondarySurvival in SQLite", () =>
             survived: ["maximum deflection"],
             broke: [{ label: "safety factor", underConditions: ["25% over the stated load"], subsystem: "beam" }],
             subsystems: [{ key: "beam", label: "beam bending", measured: 2 }],
-            untested: ["column: no axial load stated"],
+            untested: [{ subsystem: "column", why: "no axial load stated" }],
           },
           secondarySurvival: [
             {
@@ -855,7 +855,7 @@ describe("persisting subsystem variation and secondarySurvival in SQLite", () =>
                 survived: ["voltage at node OUT"],
                 broke: [{ label: "power in the hottest resistor", underConditions: ["supply 10% high"], subsystem: "circuit" }],
                 subsystems: [{ key: "circuit", label: "circuit", measured: 4 }],
-                untested: ["transient thermal soak"],
+                untested: [{ subsystem: "circuit", why: "transient thermal soak" }],
               },
               redesign: {
                 candidateId: "circuit-r0c1",
@@ -914,7 +914,7 @@ describe("persisting subsystem variation and secondarySurvival in SQLite", () =>
       expect(stored).not.toBeNull();
       const explorer = stored!.payload.labResults!.explorer!;
       expect(explorer.variation!.subsystems).toEqual([{ key: "beam", label: "beam bending", measured: 2 }]);
-      expect(explorer.variation!.untested).toEqual(["column: no axial load stated"]);
+      expect(explorer.variation!.untested).toEqual([{ subsystem: "column", why: "no axial load stated" }]);
       expect(explorer.variation!.outcomes[0].subsystem).toBe("beam");
       expect(explorer.variation!.broke[0].subsystem).toBe("beam");
       expect(explorer.secondarySurvival).toEqual(payload.labResults!.explorer!.secondarySurvival);

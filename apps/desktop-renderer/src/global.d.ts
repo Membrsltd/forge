@@ -1352,7 +1352,13 @@ declare global {
     variation?: ForgeVariationReport;
     redesign?: ForgeRedesignReport;
     redesignPath?: ForgeRedesignPath;
-    skipped?: string;
+    /**
+     * True when the shared exploration budget ran out before this discipline
+     * was stressed. Declared as `skipped?: string` on lily/swarm-00050106a-3,
+     * which nothing emits: analysis-agents.ts sets this boolean, and the panel
+     * was sniffing /time|budget|cancel/ over the absent string to recover it.
+     */
+    skippedForTime?: boolean;
   }
 
   interface ForgeExplorerReport {

@@ -859,7 +859,7 @@ export const exploreCandidates = async (
                     notModelled: [],
                     survived: [],
                     broke: [],
-                    untested: ["no proposal inputs to vary"],
+                    untested: [{ subsystem: String(domain), why: "no proposal inputs to vary" }],
                   },
                 });
                 outcome.message = `${outcome.message} [${domain}] Secondary survival untested: no proposal inputs to vary.`;

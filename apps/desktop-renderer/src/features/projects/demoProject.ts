@@ -432,7 +432,22 @@ export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
       domain: "circuit",
       candidateId: "demo-hybrid-circuit-1",
       candidateTitle: "12 V-to-5 V telemetry divider",
-      skipped: "No stressed netlist inputs were supplied for the circuit subsystem in this run.",
+      /*
+       * Shaped the way the analysis path really records this: a candidate with
+       * nothing to vary gets a variation carrying `untested`, not a `skipped`
+       * string. `skippedForTime` means the budget ran out, which is a
+       * different thing and is not what happened here.
+       */
+      variation: {
+        candidateId: "demo-hybrid-circuit-1",
+        candidateTitle: "12 V-to-5 V telemetry divider",
+        baseline: {},
+        outcomes: [],
+        notModelled: [],
+        survived: [],
+        broke: [],
+        untested: [{ subsystem: "circuit", why: "no netlist inputs were supplied to vary" }],
+      },
     },
   ],
 };

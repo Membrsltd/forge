@@ -138,6 +138,13 @@ export type VariationReport = {
    * whichever figures happen to appear.
    */
   subsystems?: { key: string; label: string; measured: number; error?: string }[];
+  /**
+   * Parts of the candidate nothing measured, and why.
+   *
+   * Written by the analysis path onto this same report (a secondary discipline
+   * whose winner carried no inputs to vary), so the type has to admit it.
+   */
+  untested?: { subsystem: string; why: string }[];
   error?: string;
 };
 

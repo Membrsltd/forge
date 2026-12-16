@@ -327,14 +327,13 @@ export const formatSecondaryDisciplineStatus = (
     const candidateId = survival?.candidateId ?? topSec?.id;
     const candidateTitle = survival?.candidateTitle ?? topSec?.title;
 
-    if (survival?.skipped) {
-      const skippedForTime = /time|budget|cancel/i.test(survival.skipped);
+    if (survival?.skippedForTime) {
       return {
         domain,
         candidateId,
         candidateTitle,
-        status: skippedForTime ? "skipped-for-time" : "never-stressed",
-        detail: survival.skipped,
+        status: "skipped-for-time",
+        detail: "the exploration budget ran out before this discipline was stressed",
         survival,
       };
     }

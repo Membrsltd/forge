@@ -623,7 +623,15 @@ export type StoredVariationReport = {
    */
   subsystems?: { key: string; label: string; measured: number; error?: string }[];
   /** Subsystems or parts present on the candidate that could not be stressed. */
-  untested?: string[];
+  /**
+   * Parts of the candidate nothing measured, and why.
+   *
+   * A pair rather than one string: the producer was already encoding
+   * "<subsystem>: <why>" into a single value, and the renderer (CandidateTree,
+   * JobExport, SurvivalPanel) reads the two apart, so the string form only
+   * forced a split back out at the far end.
+   */
+  untested?: { subsystem: string; why: string }[];
   error?: string;
 };
 
