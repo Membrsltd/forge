@@ -1,8 +1,6 @@
 # Forge security review
 
-Branch `lily/team-1804353db-5`. Started 2026-12-16. Status: **recon complete. No
-fixes made yet.** The findings below are provisional. Each one gets reproduction
-steps, a fix, and a `security-*.test.ts` in a later item.
+Branch `lily/team-1804353db-5`. Started 2026-12-16. Status: **recon complete; Electron hardening item done (SR-12, SR-16 fixed).** Findings marked Open are provisional. Each one gets reproduction steps, a fix, and a `security-*.test.ts` in a later item.
 
 ## Scope
 
@@ -44,8 +42,10 @@ foothold; Python lab scripts; packaging and signing; the `site/` folder.
   The test sends the attack payload through the real handler and asserts that it
   is rejected. No existing test will be weakened, skipped or deleted.
 - **Gates.** `npm run typecheck`, `npm test` and `npm run build` must pass on
-  Node 22. Note: this shell currently has Node **v20.18.2**, so the gate needs
-  Node 22 selected before the fix items.
+  Node 22. This shell defaults to Node v20.18.2, so the gates are run with
+  `PATH=$HOME/.nvm/versions/node/v22.22.2/bin:$PATH`. `npm run typecheck:web` is not one of the
+  gates and currently fails on an existing error in `labs/redesign.ts:1090`
+  (`LeverResolution.note`), in a file no fix has touched.
 
 ## Attack surface
 
@@ -53,19 +53,19 @@ foothold; Python lab scripts; packaging and signing; the `site/` folder.
 
 | Surface | Where | webPreferences / controls | Notes |
 | --- | --- | --- | --- |
-| Main window | main.ts:142 | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
+| Main window | main.ts:191 | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
 | PDF window | ipc.ts:819 (`renderPdf`) | `sandbox`, `contextIsolation`, `nodeIntegration: false`, `webSecurity`. No preload. | Hidden. `data:` URL with a strict CSP (`default-src 'none'`). Window-open is denied and navigation is prevented. The HTML is built from report data run through `escapeHtml`. |
-| Research browser: window | research-browser.ts:139 | `new BaseWindow({ show: false, … })`. A container with no web contents of its own, so it has no webPreferences. | The menu is removed. Hosts the bar and page views below. Normally shown inactive when the browser is headed. It is brought forward and focused when it needs the person: `askPerson` (research-browser.ts:227, research-browser.ts:228) and `show()` (research-browser.ts:241). |
+| Research browser: window | research-browser.ts:139 | `new BaseWindow({ show: false, … })`. A container with no web contents of its own, so it has no webPreferences. | The menu is removed. Hosts the bar and page views below. Normally shown inactive when the browser is headed. It is brought forward and focused when it needs the person: `askPerson` (research-browser.ts:241, research-browser.ts:242) and `show()` (research-browser.ts:255). |
 | Research browser: bar | research-browser.ts:150 | `sandbox`, `contextIsolation`, `nodeIntegration: false` | `data:` page. Main only listens for `#skip-N` fragment changes. `executeJavaScript` is called with `JSON.stringify` values. |
-| Research browser: page | research-browser.ts:151 | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). `loadURL` does not fire `will-navigate`, so URLs are checked before loading instead. `browserReadPage` refuses non-public addresses (research-browser.ts:596), and the search-engine and `show()` URLs are app-built. The gap is server-side redirects, because there is no `will-redirect` guard. |
-| Research browser: headless Chrome, used by the web adapter when Electron is absent | `research-browser.ts:308` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`. That function takes `env.FORGE_BROWSER` first, then checks known names (`google-chrome`, `chromium`, …) in every `PATH` directory on Linux, or fixed install paths on macOS and Windows. Anyone who controls the environment or `PATH` chooses the binary. CDP runs over a pipe, not a TCP port. |
+| Research browser: page | research-browser.ts:151 | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate`, `will-redirect` and `will-frame-navigate` are all limited to `isPublicWebAddress`. In iframes, `about:`, `blob:` and `data:` are allowed because they fetch nothing over the network. `loadURL` does not fire `will-navigate`, so URLs are checked before loading instead: `browserReadPage` refuses non-public addresses (research-browser.ts:610), and the search-engine and `show()` URLs are app-built. Before SR-16 was fixed, server-side redirects and iframes reached private addresses. Residual risk: a public hostname that resolves to a private IP (DNS rebinding) is not caught by a host-name check. |
+| Research browser: headless Chrome, used by the web adapter when Electron is absent | `research-browser.ts:322` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`. That function takes `env.FORGE_BROWSER` first, then checks known names (`google-chrome`, `chromium`, …) in every `PATH` directory on Linux, or fixed install paths on macOS and Windows. Anyone who controls the environment or `PATH` chooses the binary. CDP runs over a pipe, not a TCP port. |
 
 ### Custom protocols
 
 | Scheme | Where | Root | Containment |
 | --- | --- | --- | --- |
-| `forge-app:` (privileged at main.ts:46: standard, secure, fetch) | `main.ts:351` | `<appPath>/apps/desktop-renderer/dist` | `decodeURIComponent(pathname)` → `path.resolve` → `isPathWithin` + `isFile`. No realpath. The root is inside the read-only app bundle. |
-| `forge-media:` | `main.ts:373` | `<userData>/media` | Strips the `forge-media://` prefix, decodes, resolves, then checks `isPathWithin` both lexically and on the realpath. |
+| `forge-app:` (privileged at main.ts:95: standard, secure, fetch) | `main.ts:400` | `<appPath>/apps/desktop-renderer/dist` | `decodeURIComponent(pathname)` → `path.resolve` → `isPathWithin` + `isFile`. No realpath. The root is inside the read-only app bundle. |
+| `forge-media:` | `main.ts:422` | `<userData>/media` | Strips the `forge-media://` prefix, decodes, resolves, then checks `isPathWithin` both lexically and on the realpath. |
 
 ### Preload bridge (`window.forge`)
 
@@ -87,7 +87,7 @@ SQLite only (parameterised). Line numbers are for `ipc.ts` unless noted.
 
 | # | Channel | Line | Args | Effect | Risk |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `shell:set-theme` | main.ts:339 | `theme: unknown` | Allow-listed to light/dark/system; writes the shell state file | FS-W (fixed name) |
+| 1 | `shell:set-theme` | main.ts:388 | `theme: unknown` | Allow-listed to light/dark/system; writes the shell state file | FS-W (fixed name) |
 | 2 | `project:list` | 1555 | none | List projects | DB |
 | 3 | `project:create` | 1559 | `name` | Insert | DB |
 | 4 | `project:delete` | 1563 | `projectId` | Delete | DB |
@@ -167,14 +167,14 @@ SQLite only (parameterised). Line numbers are for `ipc.ts` unless noted.
 | 78 | `analysis:start` | 4462 | `projectId \| {projectId,forceReparse}` | Runs the pipeline (LLM, research browser, labs, optional auto-export) | NET, EXEC, FS-W |
 | 79 | `simulation:run` | 4588 | `{projectId}` | Runs the simulation (LLM or external engine), then `generateBlueprintMedia` (4730), `generateCadPreviewMedia` (4757, OpenSCAD), `generateSimulationInfographicMedia` (4790) and `exportPrototypeStlInternal` (4820, OpenSCAD, .scad/.stl writes) | NET, EXEC, FS-W, DB |
 
-No handler checks `event.senderFrame` or the sender's URL.
+Since SR-12 was fixed, `main.ts` wraps `ipcMain.handle` before any handler is registered. Every channel, `main.ts`'s own and all of `ipc.ts`'s, answers only the top-level frame serving `forge-app://renderer` (or the loopback dev server in development). The web adapter does not use `main.ts` and keeps its own session and CSRF checks.
 
 ### Process execution and external launches
 
 | Call site | Command | Who controls it |
 | --- | --- | --- |
 | ipc.ts:673, ipc.ts:3632, ipc.ts:3864 | `spawnSync("openscad", …)`: version probe, preview render, STL export | The name is fixed and found on `PATH`, with no shell. The arguments are app paths that include `jobId`. The SCAD source can be LLM-generated (`generateScadWithAI`). |
-| research-browser.ts:308 | `spawn(<installed Chrome>, fixed flags)` | `findInstalledBrowser()`: `FORGE_BROWSER` first; then known names in every `PATH` directory on Linux; fixed install paths on macOS, and under `PROGRAMFILES`, `PROGRAMFILES(X86)` and `LOCALAPPDATA` on Windows |
+| research-browser.ts:322 | `spawn(<installed Chrome>, fixed flags)` | `findInstalledBrowser()`: `FORGE_BROWSER` first; then known names in every `PATH` directory on Linux; fixed install paths on macOS, and under `PROGRAMFILES`, `PROGRAMFILES(X86)` and `LOCALAPPDATA` on Windows |
 | integrations/nanoBananaImage.ts:26 | `spawn(bin, [prompt, …, "-s", size, "-m", model, "--api-key", key])` | `bin` is `config.nanoBananaBin`, else the `NANO_BANANA_BIN` env var, else `nano-banana` from `PATH` (nanoBananaImage.ts:17, nanoBananaImage.ts:77). **`nanoBananaBin` can be set by the renderer through `config:save`**, and `prompt` through `media:generate-image` (SR-01). The renderer-settable `nanoBananaModel` (any string, `normalizeText`) is passed as the `-m` argument, and `nanoBananaSize` (allow-listed 512/1K/2K/4K) as `-s` (ipc.ts:1492, ipc.ts:1493). `geminiApiKey` goes on the command line as `--api-key` (SR-09). |
 | integrations/claude-signin.ts:32 | `spawnSync(which/where, [command])` | Fixed finder; `command` is an app constant |
 | integrations/claude-signin.ts:81 | `spawn("meridian", [])` | `meridian` from `PATH`. It runs with `shell: true` on Windows (claude-signin.ts:84). |
@@ -185,7 +185,7 @@ No handler checks `event.senderFrame` or the sender's URL.
 | labs/gpu-runtime.ts:298, labs/gpu-runtime.ts:300, labs/gpu-runtime.ts:305 | `powershell Expand-Archive` (the archive and destination paths are interpolated into the command string) or `tar -xzf`, then `chmod 0755` on the extracted `uv` binary | The `uv` archive is downloaded with `redirect: "follow"` and has no hash check before it is extracted and made executable |
 | labs/gpu-runtime.ts:345, labs/gpu-runtime.ts:357, labs/gpu-runtime.ts:387, labs/gpu-runtime.ts:411, labs/gpu-runtime.ts:448 | `uv python install`, `uv venv`, `uv pip install` (torch and packs) | The `uv` binary downloaded above. Each pack maps to one of two fixed specs. The `extra_packages` installed at gpu-runtime.ts:411 come from the JSON printed by `gpu_detect.py`. That script runs under the renderer-chosen `pythonPath` (gpu-runtime.ts:331), so that program also chooses what gets pip-installed. |
 | labs/gpu-runtime.ts:498 | `exec(python, ["-c", <torch matmul check>])` | The managed venv's python, created by the steps above |
-| main.ts:72 | `shell.openExternal` | Only http(s), from window-open, navigation and the menu |
+| main.ts:121 | `shell.openExternal` | Only http(s), from window-open, navigation and the menu |
 | ipc.ts:2174 | `shell.openExternal(login.authUrl)` | The URL comes from the codex subprocess. It is checked first by `validateAuthUrl` (codex.ts:200, called at codex.ts:288): `https:` only, and the host must be chatgpt.com/openai.com or a subdomain (SR-08, positive control). |
 | ipc.ts:4067 | `shell.showItemInFolder` | Limited to export roots |
 
@@ -299,7 +299,8 @@ item of this review. No code has been changed in this item.
 | SR-09 | Low | Secrets | The Gemini API key is passed on the nano-banana command line (`--api-key`), where other local users can see it in the process list. | Open (to be triaged) |
 | SR-10 | Low | Command execution | `openscad` is resolved from `PATH` and runs LLM-generated SCAD. The SCAD can `include`/`import` local files into the output STL. There is no shell. | Open (to be triaged) |
 | SR-11 | Low | File write | `simulation:export-bom` CSV does not neutralise formula cells (`=`, `+`, `-`, `@`) from model-generated material names. | Open (to be triaged) |
-| SR-12 | Low | Electron hardening | No IPC handler checks `event.senderFrame` origin. This is defence in depth: today only the main window has the preload. | Open (to be triaged) |
+| SR-12 | Low | Electron hardening | No IPC handler checked who was calling. The preload bridge is exposed to whatever the main window shows, so a page the window ended up on, or a frame inside the app, could call every handler. **Reproduction:** invoke any channel with `senderFrame.url` set to `https://attacker.example/`, a `data:` or `file:` page, `forge-app://evil/`, a destroyed frame (`null`), or an iframe on `forge-app://renderer`. All were answered. **Fix:** `main.ts` wraps `ipcMain.handle` before any handler is registered and refuses a call unless it comes from the top-level frame serving `forge-app://renderer` (or the loopback dev-server origin). | Fixed (`security-electron.test.ts` › IPC sender check (SR-12)) |
 | SR-13 | Info | IPC | `idea:parse-freetext` is registered but not exposed in preload. It is dead surface on desktop and live on the web adapter. | Open (to be triaged) |
-| SR-14 | Info | Electron hardening | Main, PDF and research-browser contents are all sandboxed with context isolation, no node integration, denied permissions and window-open, and guarded navigation. `forge-media:` checks realpath containment. Auto-update is notify-only with an https://github.com URL pin. No issue found. | Accepted (positive control) |
+| SR-14 | Info | Electron hardening | Main, PDF and research-browser contents are all sandboxed with context isolation, no node integration, denied permissions and window-open, and guarded navigation. `forge-media:` checks realpath containment. Auto-update is notify-only with an https://github.com URL pin. No issue found. Locked in by regression tests that run the attack payloads: navigation and window-open to `file:`, `javascript:`, `ms-msdt:`; permission requests; `<webview>`; `forge-app:` traversal; `forge-media:` traversal, sibling-prefix and symlink. | Accepted (positive control; regression-tested in `security-electron.test.ts` › main window, protocols, research browser) |
 | SR-15 | Medium | Secrets / IPC | The renderer can redirect the stored `trellisHfToken` to a server of its choosing. `config:save` accepts any http(s) `trellisBaseUrl`. The address-change rule (ipc.ts:2099) drops `trellisApiKey` but not `trellisHfToken`. `cad:check-trellis-auth` then POSTs `{hfToken}` to `${trellisBaseUrl}/auth-check` (ipc.ts:3960), and `cad:generate-trellis` sends it in its request body (ipc.ts:3704). A compromised renderer, which can never read the key itself (it gets the placeholder), can therefore send the Hugging Face token to its own server. | Open (fix in a later item) |
+| SR-16 | Medium | Electron hardening | The research browser followed server redirects and iframe navigations to this computer and the local network. Only `will-navigate` was guarded, and Electron reports a 30x redirect as `will-redirect` and an iframe load as `will-frame-navigate`. A hostile public page could redirect the browser to, or embed, `http://127.0.0.1:<port>/`, `169.254.169.254` or a LAN admin page, and the text read there would go into the report and to the LLM provider. **Reproduction:** fire `will-redirect` / `will-frame-navigate` on the research page with each of `127.0.0.1:11434`, `localhost:3000/api/download`, `169.254.169.254`, `192.168.1.1`, `10.0.0.5`, `[::1]` and `file:///etc/passwd`. None were prevented. **Fix:** both events now apply `isPublicWebAddress`. In iframes, `about:`, `blob:` and `data:` stay allowed. | Fixed (`security-electron.test.ts` › research browser (SR-16)) |

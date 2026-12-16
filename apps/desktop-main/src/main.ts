@@ -25,7 +25,21 @@ import {
   type ThemeChoice,
 } from "./shell.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// The packaged app is ESM, where this module's own folder comes from
+// import.meta. Jest loads it as CommonJS, where import.meta is a syntax error,
+// so the expression is only evaluated at run time and falls back to the
+// CommonJS __dirname there. The preload path is the only user.
+const moduleDir = (): string => {
+  try {
+    // eslint-disable-next-line no-new-func
+    const meta: any = new Function("return import.meta")();
+    if (meta?.url) return path.dirname(fileURLToPath(String(meta.url)));
+  } catch {
+    // CommonJS (tests).
+  }
+  return typeof __dirname === "string" ? __dirname : process.cwd();
+};
+const mainDir = moduleDir();
 const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
 
 const resolveDevServerUrl = () => {
@@ -42,6 +56,41 @@ const resolveDevServerUrl = () => {
 
 const devServerUrl = resolveDevServerUrl();
 const isDev = Boolean(devServerUrl);
+
+/**
+ * Only the app's own page may call into the main process.
+ *
+ * The preload bridge is exposed to whatever the main window shows, so without
+ * a check here a page the window ended up on, or a frame inside the app, could
+ * reach every handler. The window already refuses to navigate away, and
+ * webviews are blocked. This is the check that still holds if either of those
+ * ever fails. A call is answered only from the top-level frame, and only when
+ * that frame is serving the app itself (forge-app://renderer, or the
+ * loopback dev server in development).
+ */
+const isTrustedIpcSender = (event: { senderFrame?: { url?: string; parent?: unknown } | null }) => {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  try {
+    const url = new URL(String(frame.url ?? ""));
+    if (devServerUrl) return url.origin === new URL(devServerUrl).origin;
+    return url.protocol === "forge-app:" && url.host === "renderer";
+  } catch {
+    return false;
+  }
+};
+
+// Every handler goes through ipcMain.handle, both main.ts's own and the ones
+// registerIpcHandlers adds, so the check is applied once, here, before any of
+// them is registered.
+const registerHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = ((channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+  registerHandle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error(`Refused "${channel}": the IPC sender is not Forge's own page.`);
+    }
+    return listener(event, ...args);
+  })) as typeof ipcMain.handle;
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -156,7 +205,7 @@ const createWindow = () => {
     ...(process.platform === "linux" && fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: path.join(mainDir, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

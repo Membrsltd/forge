@@ -1,0 +1,387 @@
+/**
+ * Electron hardening, tested by attack rather than by reading the source.
+ *
+ * Electron is replaced with fakes that record every handler the app installs
+ * (navigation, window-open, permissions, protocols, IPC). Each test then plays
+ * the part of the attacker against the real main.ts / research-browser.ts code
+ * and asserts the attempt is refused.
+ *
+ * SECURITY_REVIEW.md: SR-12 (IPC sender not checked), SR-16 (research browser
+ * follows redirects and sub-frame navigations to this computer or the LAN), and
+ * the SR-14 positive controls for the main window and the two protocols.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+type Listener = (...args: any[]) => unknown;
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "forge-sec-electron-"));
+const appRoot = path.join(tmp, "app");
+const userData = path.join(tmp, "userData");
+const rendererDist = path.join(appRoot, "apps", "desktop-renderer", "dist");
+const mediaRoot = path.join(userData, "media");
+fs.mkdirSync(rendererDist, { recursive: true });
+fs.mkdirSync(mediaRoot, { recursive: true });
+fs.writeFileSync(path.join(rendererDist, "index.html"), "<!doctype html>");
+fs.writeFileSync(path.join(appRoot, "package.json"), JSON.stringify({ version: "1.0.0" }));
+fs.writeFileSync(path.join(mediaRoot, "render.png"), "png");
+// Targets an attacker would aim at.
+fs.writeFileSync(path.join(userData, "config.json"), '{"openaiApiKey":"sk-secret"}');
+fs.mkdirSync(`${mediaRoot}-evil`, { recursive: true });
+fs.writeFileSync(path.join(`${mediaRoot}-evil`, "x.png"), "evil");
+
+class FakeEmitter {
+  listeners: Record<string, Listener[]> = {};
+  on(name: string, fn: Listener) {
+    (this.listeners[name] ||= []).push(fn);
+    return this;
+  }
+  once(name: string, fn: Listener) {
+    return this.on(name, fn);
+  }
+  /** Fire an event the way Electron would; returns whether any listener called preventDefault. */
+  fire(name: string, ...args: unknown[]) {
+    let prevented = false;
+    const event = { preventDefault: () => (prevented = true), ...((args[0] as object) ?? {}) };
+    for (const fn of this.listeners[name] ?? []) fn(event, ...args.slice(1));
+    return prevented;
+  }
+}
+
+class FakeSession extends FakeEmitter {
+  permissionRequest: Listener | null = null;
+  permissionCheck: Listener | null = null;
+  setPermissionRequestHandler(fn: Listener) {
+    this.permissionRequest = fn;
+  }
+  setPermissionCheckHandler(fn: Listener) {
+    this.permissionCheck = fn;
+  }
+  addWordToSpellCheckerDictionary() {}
+}
+
+class FakeWebContents extends FakeEmitter {
+  session = new FakeSession();
+  windowOpen: Listener | null = null;
+  url = "";
+  setWindowOpenHandler(fn: Listener) {
+    this.windowOpen = fn;
+  }
+  loadURL = jest.fn(async (url: string) => {
+    this.url = url;
+  });
+  send() {}
+  openDevTools() {}
+  isDestroyed() {
+    return false;
+  }
+  setUserAgent() {}
+  getUserAgent() {
+    return "Mozilla/5.0 Chrome/140 Electron/41";
+  }
+  setAudioMuted() {}
+  executeJavaScript = jest.fn(async () => undefined);
+  close() {}
+}
+
+class FakeWindow extends FakeEmitter {
+  static all: FakeWindow[] = [];
+  webContents = new FakeWebContents();
+  contentView = { addChildView: () => undefined };
+  constructor(public options: any) {
+    super();
+    FakeWindow.all.push(this);
+  }
+  static getAllWindows() {
+    return FakeWindow.all;
+  }
+  static getFocusedWindow() {
+    return null;
+  }
+  loadURL(url: string) {
+    return this.webContents.loadURL(url);
+  }
+  isDestroyed() {
+    return false;
+  }
+  isMinimized() {
+    return false;
+  }
+  isVisible() {
+    return true;
+  }
+  isFocused() {
+    return true;
+  }
+  isMaximized() {
+    return false;
+  }
+  isFullScreen() {
+    return false;
+  }
+  getNormalBounds() {
+    return { x: 0, y: 0, width: 1200, height: 800 };
+  }
+  getContentBounds() {
+    return { x: 0, y: 0, width: 1200, height: 800 };
+  }
+  show() {}
+  showInactive() {}
+  focus() {}
+  restore() {}
+  maximize() {}
+  close() {}
+  removeMenu() {}
+  setBackgroundColor() {}
+  setTitleBarOverlay() {}
+  setProgressBar() {}
+  flashFrame() {}
+}
+
+class FakeView {
+  static all: FakeView[] = [];
+  webContents = new FakeWebContents();
+  constructor(public options: any) {
+    FakeView.all.push(this);
+  }
+  setBounds() {}
+}
+
+const ipcHandlers = new Map<string, Listener>();
+const protocols = new Map<string, Listener>();
+const openExternal = jest.fn(async () => undefined);
+
+jest.mock("electron", () => {
+  const app = {
+    commandLine: { appendSwitch: () => undefined, hasSwitch: () => false },
+    getPath: (name: string) => (name === "userData" ? userData : path.join(tmp, name)),
+    getAppPath: () => appRoot,
+    getVersion: () => "1.0.0",
+    requestSingleInstanceLock: () => true,
+    on: () => undefined,
+    quit: () => undefined,
+    whenReady: () => Promise.resolve(),
+    setAboutPanelOptions: () => undefined,
+    showAboutPanel: () => undefined,
+    setAppUserModelId: () => undefined,
+  };
+  return {
+    __esModule: true,
+    app,
+    BrowserWindow: FakeWindow,
+    BaseWindow: FakeWindow,
+    WebContentsView: FakeView,
+    ipcMain: { handle: (channel: string, fn: Listener) => ipcHandlers.set(channel, fn), on: () => undefined },
+    protocol: {
+      registerSchemesAsPrivileged: () => undefined,
+      registerFileProtocol: (scheme: string, fn: Listener) => protocols.set(scheme, fn),
+    },
+    shell: { openExternal },
+    clipboard: { writeText: () => undefined },
+    Menu: { buildFromTemplate: () => ({ popup: () => undefined }), setApplicationMenu: () => undefined },
+    nativeTheme: { themeSource: "system", shouldUseDarkColors: false },
+    Notification: Object.assign(function () {}, { isSupported: () => false }),
+    screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] },
+    safeStorage: { isEncryptionAvailable: () => false },
+  };
+});
+
+// Everything main.ts starts that is not window or IPC security is stubbed out.
+// registerIpcHandlers registers one ordinary handler, so the test can check
+// that handlers ipc.ts adds get the same sender check as main.ts's own.
+jest.mock("../ipc.js", () => ({
+  registerIpcHandlers: () => {
+    const { ipcMain } = jest.requireMock("electron");
+    ipcMain.handle("project:list", () => ["a project"]);
+  },
+}));
+jest.mock("../db.js", () => ({ createDatabase: () => ({ prepare: () => ({ get: () => undefined }) }) }));
+jest.mock("../labs/gpu-runtime.js", () => ({ readRuntimeState: () => Promise.resolve(null) }));
+jest.mock("../labs/lab-runner.js", () => ({ registerManagedPython: () => undefined }));
+jest.mock("../userdata-migration.js", () => ({ migratePreviousUserData: () => ({ migrated: false }) }));
+jest.mock("../integrations/codex.js", () => ({ disposeCodexAppServer: () => Promise.resolve() }));
+jest.mock("../integrations/claude-signin.js", () => ({ disposeClaudeGateway: () => undefined }));
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+let mainWindow: FakeWindow;
+
+beforeAll(async () => {
+  Object.defineProperty(process.versions, "electron", { value: "41.10.7", configurable: true });
+  await import("../main.js");
+  await flush();
+  mainWindow = FakeWindow.all[0];
+});
+
+afterAll(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+/** A page in the main window calling an IPC channel. */
+const fromApp = () => ({
+  sender: mainWindow.webContents,
+  senderFrame: { url: "forge-app://renderer/index.html", parent: null },
+});
+/** The same call, but from a frame that is not the app: an injected iframe, or a page navigated away. */
+const fromFrame = (url: string, parent: unknown = null) => ({
+  sender: mainWindow.webContents,
+  senderFrame: { url, parent },
+});
+
+const requestProtocol = (scheme: string, url: string) =>
+  new Promise<any>((resolve) => protocols.get(scheme)!({ url }, resolve));
+
+describe("main window (SR-14 positive controls)", () => {
+  it("is sandboxed, context-isolated and has no Node integration", () => {
+    const prefs = mainWindow.options.webPreferences;
+    expect(prefs).toMatchObject({
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    });
+    expect(mainWindow.webContents.loadURL).toHaveBeenCalledWith("forge-app://renderer/index.html");
+  });
+
+  it("refuses to navigate away from the app and hands only http(s) to the system browser", async () => {
+    openExternal.mockClear();
+    for (const target of ["file:///etc/passwd", "javascript:alert(1)", "smb://attacker/share", "forge-media:///etc/passwd"]) {
+      expect(mainWindow.webContents.fire("will-navigate", {}, target)).toBe(true);
+    }
+    await flush();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(mainWindow.webContents.fire("will-navigate", {}, "https://example.com/")).toBe(true);
+    await flush();
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/");
+  });
+
+  it("denies every window.open, and never opens a non-web scheme externally", async () => {
+    openExternal.mockClear();
+    for (const url of ["file:///C:/Windows/System32/calc.exe", "ms-msdt:/id", "vbscript:x", "http://example.com/"]) {
+      expect(mainWindow.webContents.windowOpen!({ url })).toEqual({ action: "deny" });
+    }
+    await flush();
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith("http://example.com/");
+  });
+
+  it("refuses every permission request and every <webview>", () => {
+    for (const permission of ["media", "geolocation", "notifications", "openExternal", "clipboard-read"]) {
+      const callback = jest.fn();
+      mainWindow.webContents.session.permissionRequest!(mainWindow.webContents, permission, callback);
+      expect(callback).toHaveBeenCalledWith(false);
+    }
+    expect(mainWindow.webContents.fire("will-attach-webview", {}, {}, {})).toBe(true);
+  });
+});
+
+describe("forge-app: and forge-media: protocols (SR-14 positive controls)", () => {
+  it("forge-app: serves the renderer and nothing outside it", async () => {
+    expect(await requestProtocol("forge-app", "forge-app://renderer/index.html")).toEqual({
+      path: path.join(rendererDist, "index.html"),
+    });
+    for (const attack of [
+      "forge-app://renderer/..%2f..%2f..%2fpackage.json",
+      "forge-app://renderer/%2e%2e/%2e%2e/%2e%2e/package.json",
+      `forge-app://renderer/${encodeURIComponent(path.join(userData, "config.json"))}`,
+      "forge-app://renderer/%E0%A4%A",
+    ]) {
+      expect(await requestProtocol("forge-app", attack)).toEqual({ error: -6 });
+    }
+  });
+
+  it("forge-media: serves media and refuses traversal, sibling prefixes and symlinks out", async () => {
+    expect(await requestProtocol("forge-media", `forge-media://${path.join(mediaRoot, "render.png")}`)).toEqual({
+      path: fs.realpathSync(path.join(mediaRoot, "render.png")),
+    });
+    fs.symlinkSync(path.join(userData, "config.json"), path.join(mediaRoot, "link.png"));
+    for (const attack of [
+      `forge-media://${mediaRoot}/../config.json`,
+      `forge-media://${encodeURIComponent(path.join(mediaRoot, "..", "config.json"))}`,
+      `forge-media://${mediaRoot}-evil/x.png`,
+      `forge-media://${path.join(mediaRoot, "link.png")}`,
+      "forge-media://%E0%A4%A",
+    ]) {
+      expect(await requestProtocol("forge-media", attack)).toEqual({ error: -6 });
+    }
+  });
+});
+
+describe("IPC sender check (SR-12)", () => {
+  it("answers the app's own top-level page", async () => {
+    // Electron accepts a value or a promise from a handler, so compare what it resolves to.
+    await expect(Promise.resolve(ipcHandlers.get("project:list")!(fromApp()))).resolves.toEqual(["a project"]);
+    await expect(Promise.resolve(ipcHandlers.get("shell:set-theme")!(fromApp(), "dark"))).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["a web page the window was navigated to", "https://attacker.example/"],
+    ["a data: page", "data:text/html,<script>forge.saveConfig({})</script>"],
+    ["a file: page", "file:///tmp/evil.html"],
+    ["a look-alike scheme", "forge-app://evil/index.html"],
+    ["a destroyed frame", null],
+  ])("refuses %s, for ipc.ts handlers and main.ts's own", async (_label, url) => {
+    const event = url === null ? { sender: mainWindow.webContents, senderFrame: null } : fromFrame(url);
+    await expect(Promise.resolve().then(() => ipcHandlers.get("project:list")!(event))).rejects.toThrow(/sender/i);
+    await expect(Promise.resolve().then(() => ipcHandlers.get("shell:set-theme")!(event, "dark"))).rejects.toThrow(/sender/i);
+  });
+
+  it("refuses an iframe inside the app, even one serving the app's own origin", async () => {
+    const event = fromFrame("forge-app://renderer/index.html", { url: "forge-app://renderer/index.html" });
+    await expect(Promise.resolve().then(() => ipcHandlers.get("project:list")!(event))).rejects.toThrow(/sender/i);
+  });
+});
+
+describe("research browser (SR-16)", () => {
+  let page: FakeWebContents;
+
+  beforeAll(async () => {
+    const research = await import("../research-browser.js");
+    await research.showResearchBrowser();
+    // The page view is the one with the research partition; the other is the status bar.
+    page = FakeView.all.find((view) => view.options?.webPreferences?.partition === "persist:research")!.webContents;
+  });
+
+  it("is sandboxed, isolated, on its own profile, with pop-ups, permissions and downloads refused", () => {
+    const prefs = FakeView.all.map((view) => view.options.webPreferences);
+    for (const p of prefs) expect(p).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false });
+    expect(page.windowOpen!({ url: "https://example.com/" })).toEqual({ action: "deny" });
+    const callback = jest.fn();
+    page.session.permissionRequest!(page, "media", callback);
+    expect(callback).toHaveBeenCalledWith(false);
+    expect(page.session.fire("will-download", {})).toBe(true);
+  });
+
+  const privateTargets = [
+    "http://127.0.0.1:11434/api/tags",
+    "http://localhost:3000/api/download?path=/",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://192.168.1.1/admin",
+    "http://10.0.0.5/",
+    "http://[::1]:8080/",
+    "file:///etc/passwd",
+  ];
+
+  it.each(privateTargets)("refuses a link-click navigation to %s", (target) => {
+    expect(page.fire("will-navigate", {}, target)).toBe(true);
+  });
+
+  it.each(privateTargets)("refuses a server redirect to %s", (target) => {
+    // A public page answering 302 Location: <target>. Electron reports this as
+    // will-redirect, not will-navigate, so the link guard alone never sees it.
+    expect(page.fire("will-redirect", { url: target, isMainFrame: true }, target)).toBe(true);
+  });
+
+  it.each(privateTargets)("refuses an iframe navigating to %s", (target) => {
+    // A public page embedding <iframe src=target>. Sub-frame navigations are
+    // reported as will-frame-navigate.
+    expect(page.fire("will-frame-navigate", { url: target, isMainFrame: false }, target)).toBe(true);
+  });
+
+  it("still follows ordinary public redirects and frames", () => {
+    expect(page.fire("will-redirect", { url: "https://www.example.com/", isMainFrame: true }, "https://www.example.com/")).toBe(false);
+    expect(page.fire("will-frame-navigate", { url: "https://cdn.example.com/x", isMainFrame: false }, "https://cdn.example.com/x")).toBe(false);
+  });
+});

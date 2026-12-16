@@ -174,6 +174,20 @@ const createDesktopLoader = (): PageLoader => {
     contents.on("will-navigate", (event: { preventDefault: () => void }, url: string) => {
       if (!isPublicWebAddress(url)) event.preventDefault();
     });
+    // A server redirect (a 30x Location) and a navigation inside an iframe
+    // never raise will-navigate, so each gets the same check. Without them any
+    // public page could steer this browser at this computer or the local
+    // network, by redirecting or by embedding a frame, and what it found there
+    // would be read back into the report.
+    contents.on("will-redirect", (event: { url?: string; preventDefault: () => void }, url?: string) => {
+      if (!isPublicWebAddress(event.url ?? url ?? "")) event.preventDefault();
+    });
+    contents.on("will-frame-navigate", (event: { url?: string; isMainFrame?: boolean; preventDefault: () => void }) => {
+      const target = event.url ?? "";
+      // Frames that fetch nothing over the network are left alone; pages build ads and widgets from them.
+      if (!event.isMainFrame && /^(about|blob|data):/i.test(target)) return;
+      if (!isPublicWebAddress(target)) event.preventDefault();
+    });
     layout();
     win.on("resize", layout);
     win.on("closed", () => {
