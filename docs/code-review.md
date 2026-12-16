@@ -430,3 +430,9 @@ If only five things are fixed, these:
 
 Then: break up `ProjectDetails.tsx` and `ipc.ts`; calibrate or demote the
 explorer's rubric; put Python in CI.
+
+**Milestone 9 status:** Margin sweeps (`apps/desktop-main/src/labs/margin.ts`,
+Milestone 8) are implemented and tested; `labs/stress-mix.ts` (Milestone 9:
+worst-case corner, seeded sample with Wilson 95% interval, `stressMix`
+persistence, and app/export display) is documented here against the Milestone 9
+contract and is being integrated separately.
