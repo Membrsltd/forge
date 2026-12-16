@@ -11,6 +11,11 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **How much room before it breaks, and combined stressors (Milestones 8 & 9).**
+  - **Breaking points (`labs/margin.ts`):** Sweeps each measured subsystem's operating axes with coarse steps (up to 12 steps across `0.1×–4×`) and bisection to 1% tolerance inside a 3-minute budget, using that subsystem's own lab verdict rather than an invented threshold. Refuses axes with no pass/fail line (such as heat conduction without a stated limit or drug candidates with no operating parameter) and reports out-of-range sweeps as the searched bound rather than infinite margin.
+  - **Combined faults:** Tests pairs of axes within the same subsystem at half of each axis's measured headroom (never pairing across subsystems that share no verdict) to surface faults that are survivable alone but fail together.
+  - **Worst-case corner and seeded sample with Wilson interval (`labs/stress-mix.ts`):** Evaluates each measured subsystem at its worst-case corner (every stressor at its worst simultaneously) and across a seeded, reproducible sample of combined conditions within the stressor ranges, reporting the passing/failing share with a **Wilson 95% confidence interval** (explicitly a share of sampled combinations, not a real-world failure rate).
+  - **App panel and exports:** Shows breaking points, combined faults, worst-case corner outcomes, and seeded sample shares with Wilson intervals in the project result view (`SurvivalPanel` / margin & stress-mix panel), and carries them into the Markdown, JSON (`JobExport`), and renderer-generated PDF (`JobExportPdf`) exports.
 - **Whole-device survival across subsystems (Milestone 7).** A multi-part
   invention is now presented by subsystem so a passing primary structure cannot
   hide an untested or skipped companion discipline:
