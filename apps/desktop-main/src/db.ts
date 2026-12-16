@@ -5,7 +5,6 @@ import fs from "node:fs";
 import { app } from "electron";
 import { protectLocalSecret, revealLocalSecret } from "./env.js";
 import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
-import { openDatabase } from "./native-db.js";
 
 export type DraftInput = {
   title: string;
@@ -1245,7 +1244,7 @@ export const createDatabase = () => {
   // A profile from before the file was renamed keeps its data under the old
   // name; take it over rather than opening an empty database beside it.
   adoptLegacyDatabase(userDataDir);
-  const db = openDatabase(dbPath);
+  const db = new Database(dbPath);
 
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
