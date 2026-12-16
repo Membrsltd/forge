@@ -684,7 +684,37 @@
 .details__trellis-progress-error { margin-top: 12px; font-size: 0.875rem; color: var(--color-bad); }
 
 /* Repair attempts and multi-step path (RedesignPanel.tsx) */
+.survival__subsystem {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+.survival__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
 .redesign { margin-top: 14px; }
+.redesign__subsystem {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+.redesign__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
 .redesign__verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
 .redesign__badge--partial { background: var(--color-warn-soft); color: var(--color-warn); }
 .redesign__muted { color: var(--color-ink-lo); }

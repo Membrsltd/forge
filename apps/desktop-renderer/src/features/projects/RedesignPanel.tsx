@@ -10,11 +10,17 @@
 
 import {
   formatStopReason,
+  formatSubsystemLabel,
+  getPathSubsystems,
+  groupBreaksBySubsystem,
+  groupRedesignAttemptsBySubsystem,
   hasValidKeptAttempt,
   isExplicitlyNotRun,
   isPathFullySurvived,
   isPathNotRun,
   pathStillBreaking,
+  resolveRepairSubsystem,
+  type VariationBreakEntry,
 } from "./redesignFormat";
 
 const formatNumber = (value: number): string => {
@@ -72,7 +78,91 @@ const singleLeverSummaryBadge = (
   return { label: "no single change kept", className: "badge badge--nogo badge--overlap-high" };
 };
 
-const SingleLeverSection = ({ redesign }: { redesign: ForgeRedesignReport }) => {
+const subsystemRepairBadge = (
+  attempts: ForgeRedesignAttempt[],
+  kept?: ForgeRedesignKept
+): { label: string; className: string } => {
+  const ranAttempts = attempts.filter((attempt) => attempt.verdict !== "not-run");
+  if (ranAttempts.length === 0) {
+    return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
+  }
+  const keptAttempt = attempts.find((attempt) => attempt.verdict === "kept");
+  if (keptAttempt) {
+    const breaksAfter = kept?.lever === keptAttempt.lever ? kept.breaksAfter : keptAttempt.breaksAfter;
+    if (breaksAfter === 0) {
+      return { label: "repaired", className: "badge badge--go" };
+    }
+    return { label: "partial repair", className: "badge redesign__badge--partial" };
+  }
+  return { label: "not repaired", className: "badge badge--nogo badge--overlap-high" };
+};
+
+const AttemptItem = ({
+  attempt,
+  isKept,
+}: {
+  attempt: ForgeRedesignAttempt;
+  isKept: boolean;
+}) => {
+  const badge = attemptVerdictDisplay(attempt.verdict);
+  const deltaPct = formatNumericDeltaPct(attempt.from, attempt.to);
+
+  return (
+    <li className={isKept ? "redesign__attempt redesign__attempt--best" : "redesign__attempt"}>
+      <div className="redesign__attempt-header">
+        <span className={badge.className}>{badge.label}</span>
+        <strong>{attempt.label}</strong>
+      </div>
+
+      <p className="redesign__detail">
+        <strong>Variable:</strong> <code>{attempt.variable}</code>{" "}
+        <span className="redesign__change-values">
+          {formatValue(attempt.from)} → {formatValue(attempt.to)}
+          {deltaPct ? ` (${deltaPct})` : ""}
+        </span>
+      </p>
+
+      {attempt.verdict === "not-run" ? (
+        <p className="redesign__detail redesign__muted">
+          {attempt.note ?? "The lab did not return a measurement for this design change."}
+        </p>
+      ) : (
+        <>
+          <p className="redesign__detail">
+            <strong>Breaking conditions:</strong> {attempt.breaksBefore} → {attempt.breaksAfter}
+          </p>
+
+          {attempt.fixed.length > 0 ? (
+            <p className="redesign__detail">
+              <span className="badge badge--go">fixed</span> {attempt.fixed.join("; ")}.
+            </p>
+          ) : (
+            <p className="redesign__detail redesign__muted">Fixed: none.</p>
+          )}
+
+          {attempt.regressed.length > 0 ? (
+            <p className="redesign__detail">
+              <span className="badge badge--nogo badge--overlap-high">regressed</span>{" "}
+              {attempt.regressed.join("; ")}.
+            </p>
+          ) : (
+            <p className="redesign__detail redesign__muted">Regressed: none.</p>
+          )}
+
+          {attempt.note && <p className="redesign__cost">{attempt.note}</p>}
+        </>
+      )}
+    </li>
+  );
+};
+
+const SingleLeverSection = ({
+  redesign,
+  breaks,
+}: {
+  redesign: ForgeRedesignReport;
+  breaks?: VariationBreakEntry[];
+}) => {
   if (redesign.error) {
     return (
       <>
@@ -112,6 +202,7 @@ const SingleLeverSection = ({ redesign }: { redesign: ForgeRedesignReport }) => 
 
   const summary = singleLeverSummaryBadge(redesign);
   const ranCount = redesign.attempts.filter((attempt) => attempt.verdict !== "not-run").length;
+  const attemptGroups = groupRedesignAttemptsBySubsystem(redesign.attempts, breaks);
 
   return (
     <>
@@ -132,64 +223,38 @@ const SingleLeverSection = ({ redesign }: { redesign: ForgeRedesignReport }) => 
       </div>
 
       {redesign.attempts.length > 0 ? (
-        <ul className="redesign__attempts">
-          {redesign.attempts.map((attempt, index) => {
-            const isKept = attempt.verdict === "kept" && redesign.kept?.lever === attempt.lever;
-            const badge = attemptVerdictDisplay(attempt.verdict);
-            const deltaPct = formatNumericDeltaPct(attempt.from, attempt.to);
-
+        attemptGroups ? (
+          attemptGroups.map((group) => {
+            const badge = subsystemRepairBadge(group.attempts, redesign.kept);
             return (
-              <li
-                key={`${attempt.lever}-${index}`}
-                className={isKept ? "redesign__attempt redesign__attempt--best" : "redesign__attempt"}
-              >
-                <div className="redesign__attempt-header">
+              <section key={group.subsystem} className="redesign__subsystem">
+                <div className="redesign__subsystem-header">
+                  <strong>{group.label}</strong>
                   <span className={badge.className}>{badge.label}</span>
-                  <strong>{attempt.label}</strong>
                 </div>
-
-                <p className="redesign__detail">
-                  <strong>Variable:</strong> <code>{attempt.variable}</code>{" "}
-                  <span className="redesign__change-values">
-                    {formatValue(attempt.from)} → {formatValue(attempt.to)}
-                    {deltaPct ? ` (${deltaPct})` : ""}
-                  </span>
-                </p>
-
-                {attempt.verdict === "not-run" ? (
-                  <p className="redesign__detail redesign__muted">
-                    {attempt.note ?? "The lab did not return a measurement for this design change."}
-                  </p>
-                ) : (
-                  <>
-                    <p className="redesign__detail">
-                      <strong>Breaking conditions:</strong> {attempt.breaksBefore} → {attempt.breaksAfter}
-                    </p>
-
-                    {attempt.fixed.length > 0 ? (
-                      <p className="redesign__detail">
-                        <span className="badge badge--go">fixed</span> {attempt.fixed.join("; ")}.
-                      </p>
-                    ) : (
-                      <p className="redesign__detail redesign__muted">Fixed: none.</p>
-                    )}
-
-                    {attempt.regressed.length > 0 ? (
-                      <p className="redesign__detail">
-                        <span className="badge badge--nogo badge--overlap-high">regressed</span>{" "}
-                        {attempt.regressed.join("; ")}.
-                      </p>
-                    ) : (
-                      <p className="redesign__detail redesign__muted">Regressed: none.</p>
-                    )}
-
-                    {attempt.note && <p className="redesign__cost">{attempt.note}</p>}
-                  </>
-                )}
-              </li>
+                <ul className="redesign__attempts">
+                  {group.attempts.map((attempt, index) => (
+                    <AttemptItem
+                      key={`${group.subsystem}-${attempt.lever}-${index}`}
+                      attempt={attempt}
+                      isKept={attempt.verdict === "kept" && redesign.kept?.lever === attempt.lever}
+                    />
+                  ))}
+                </ul>
+              </section>
             );
-          })}
-        </ul>
+          })
+        ) : (
+          <ul className="redesign__attempts">
+            {redesign.attempts.map((attempt, index) => (
+              <AttemptItem
+                key={`${attempt.lever}-${index}`}
+                attempt={attempt}
+                isKept={attempt.verdict === "kept" && redesign.kept?.lever === attempt.lever}
+              />
+            ))}
+          </ul>
+        )
       ) : (
         <p className="redesign__muted" style={{ margin: "6px 0 0" }}>
           No single-variable change was run.
@@ -199,10 +264,30 @@ const SingleLeverSection = ({ redesign }: { redesign: ForgeRedesignReport }) => 
   );
 };
 
-const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath }) => {
+const formatStillBreakingList = (
+  redesignPath: ForgeRedesignPath,
+  breaks?: VariationBreakEntry[]
+): string[] => {
+  const entries = redesignPath.stillBreaking ?? [];
+  if (entries.length === 0) return pathStillBreaking(redesignPath);
+  return entries.map((entry) => {
+    const matchedSubsystem = breaks?.find((b) => b.label === entry.label && b.subsystem)?.subsystem;
+    return matchedSubsystem ? `${formatSubsystemLabel(matchedSubsystem)}: ${entry.label}` : entry.label;
+  });
+};
+
+const RedesignPathSection = ({
+  redesignPath,
+  breaks,
+}: {
+  redesignPath: ForgeRedesignPath;
+  breaks?: VariationBreakEntry[];
+}) => {
   const notRun = isPathNotRun(redesignPath);
   const explicitlyNotRun = isExplicitlyNotRun(redesignPath);
   const fullySurvived = isPathFullySurvived(redesignPath);
+  const pathSubsystems = getPathSubsystems(redesignPath.steps, breaks);
+  const stillBreakingLabels = formatStillBreakingList(redesignPath, breaks);
 
   return (
     <div className="redesign__path">
@@ -212,6 +297,12 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
         re-measuring each step with the same real labs under the same conditions. This multi-step path and any material
         lever are <strong>computational predictions, not tested builds</strong>.
       </p>
+
+      {pathSubsystems.length > 1 && (
+        <p className="redesign__detail" style={{ marginBottom: 8 }}>
+          <strong>Cross-subsystem path:</strong> {pathSubsystems.map(formatSubsystemLabel).join(" → ")}.
+        </p>
+      )}
 
       {notRun ? (
         <div className="redesign__path-outcome">
@@ -223,9 +314,9 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
           <p className="redesign__detail">
             <strong>Stopped because:</strong> {formatStopReason(redesignPath.stoppedBecause)}.
           </p>
-          {pathStillBreaking(redesignPath).length > 0 && (
+          {stillBreakingLabels.length > 0 && (
             <p className="redesign__detail">
-              <strong>Still breaks:</strong> {pathStillBreaking(redesignPath).join("; ")}.
+              <strong>Still breaks:</strong> {stillBreakingLabels.join("; ")}.
             </p>
           )}
         </div>
@@ -234,10 +325,12 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
           <ol className="redesign__path-steps">
             {redesignPath.steps.map((step, index) => {
               const deltaPct = formatNumericDeltaPct(step.from, step.to);
+              const stepSubsystem = resolveRepairSubsystem(step.variable, step.fixed, breaks);
               return (
                 <li key={`${step.lever}-${index}`} className="redesign__path-step">
                   <div className="redesign__attempt-header">
                     <span className="badge">Step {index + 1}</span>
+                    {stepSubsystem && <span className="badge">{formatSubsystemLabel(stepSubsystem)}</span>}
                     <strong>{step.label}</strong>
                   </div>
                   <p className="redesign__detail">
@@ -281,8 +374,8 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
                 </div>
                 <p className="redesign__detail">
                   <strong>Still breaks:</strong>{" "}
-                  {pathStillBreaking(redesignPath).length > 0
-                    ? pathStillBreaking(redesignPath).join("; ")
+                  {stillBreakingLabels.length > 0
+                    ? stillBreakingLabels.join("; ")
                     : "unspecified remaining breaks"}
                   .
                 </p>
@@ -303,7 +396,8 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
  * survival under SurvivalPanel.
  */
 /**
- * What the repairs were trying to fix, named.
+ * What the repairs were trying to fix, named (grouped by subsystem when
+ * attributed).
  *
  * The attempts below report break counts ("1 -> 0"), which says how many
  * figures moved but never which ones, so a reader could not tell whether the
@@ -311,22 +405,43 @@ const RedesignPathSection = ({ redesignPath }: { redesignPath: ForgeRedesignPath
  * run's own `broke` list, so the names and the conditions are the measured
  * ones rather than a restatement.
  */
-const BreaksToFix = ({ breaks }: { breaks: { label: string; underConditions: string[] }[] }) => (
-  <p className="redesign__breaks">
-    <strong>Breaks to fix:</strong>{" "}
-    {breaks.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.
-  </p>
-);
+const BreaksToFix = ({ breaks }: { breaks: VariationBreakEntry[] }) => {
+  const groups = groupBreaksBySubsystem(breaks);
+  if (groups) {
+    return (
+      <div className="redesign__breaks">
+        <strong>Breaks to fix:</strong>
+        <ul className="overlap-list" style={{ margin: "4px 0 0" }}>
+          {groups.map((group) => (
+            <li key={group.subsystem}>
+              <strong>{group.label}:</strong>{" "}
+              {group.items.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  return (
+    <p className="redesign__breaks">
+      <strong>Breaks to fix:</strong>{" "}
+      {breaks.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.
+    </p>
+  );
+};
 
 export const RedesignPanel = ({
   redesign,
   redesignPath,
   breaks,
+  untested,
 }: {
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
   /** The figures the variation run found broken, from `variation.broke`. */
-  breaks?: { label: string; underConditions: string[] }[];
+  breaks?: { label: string; underConditions: string[] }[] | VariationBreakEntry[];
+  /** Subsystems never stressed by variation, so never repaired here either. */
+  untested?: ForgeVariationUntested[];
 }) => {
   if (!redesign && !redesignPath) return null;
 
@@ -334,8 +449,15 @@ export const RedesignPanel = ({
     <div className="redesign">
       <h3 className="review__sub">Design repairs</h3>
       {breaks && breaks.length > 0 && <BreaksToFix breaks={breaks} />}
-      {redesign && <SingleLeverSection redesign={redesign} />}
-      {redesignPath && <RedesignPathSection redesignPath={redesignPath} />}
+      {redesign && <SingleLeverSection redesign={redesign} breaks={breaks} />}
+      {redesignPath && <RedesignPathSection redesignPath={redesignPath} breaks={breaks} />}
+      {untested && untested.length > 0 && (
+        <p className="redesign__detail redesign__muted" style={{ marginTop: 10 }}>
+          <span className="badge badge--nogo badge--overlap-high">untested</span>{" "}
+          <strong>Not tested or repaired:</strong>{" "}
+          {untested.map((item) => `${formatSubsystemLabel(item.subsystem)} (${item.why})`).join("; ")}.
+        </p>
+      )}
     </div>
   );
 };

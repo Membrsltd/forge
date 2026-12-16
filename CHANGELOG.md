@@ -11,6 +11,25 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Whole-device survival across subsystems (Milestone 7).** A multi-part
+  invention is now presented by subsystem so a passing primary structure cannot
+  hide an untested or skipped companion discipline:
+  - **Subsystem grouping and explicit `untested` parts:** `SurvivalPanel`,
+    `RedesignPanel`, and `redesignFormat.ts` group varied-condition outcomes,
+    broken figures, and single-lever or multi-step repairs (including
+    cross-subsystem paths) by subsystem, and render `untested[]` parts loudly
+    rather than omitting them.
+  - **Candidate tree and exports:** `CandidateTree` flags candidates whose
+    other discipline was skipped for time or never stressed (`secondarySurvival[]`),
+    and `JobExport` (Markdown/JSON) and `JobExportPdf` carry the same
+    per-subsystem grouping, `untested` callouts, and secondary-discipline status
+    so exported files match the screen.
+  - **Shared IPC contract and demo fixture:** Extended `global.d.ts` and
+    `apps/desktop-main/src/__tests__/renderer-contract.test.ts` with
+    `outcome.subsystem`, `broke[].subsystem`, `subsystems[]`, `untested[]`, and
+    `explorer.secondarySurvival[]`, and added a two-subsystem (structure plus
+    circuit) whole-device demo candidate to `demoProject.ts`.
+
 - **One design change, tried against the real tools.** When the winning
   candidate breaks under the varied conditions above, Forge now changes one
   design variable, puts the changed design back through the same real labs

@@ -21,6 +21,11 @@
 
 import { SurvivalPanel } from "./SurvivalPanel.js";
 import { RedesignPanel } from "./RedesignPanel.js";
+import {
+  formatSecondaryDisciplineStatus,
+  formatSubsystemLabel,
+  type SecondaryDisciplineStatus,
+} from "./redesignFormat.js";
 
 export { SurvivalPanel, RedesignPanel };
 
@@ -46,11 +51,15 @@ const CandidateNode = ({
   byId,
   isTop,
   depth,
+  otherDisciplineWarnings,
+  untestedParts,
 }: {
   candidate: ForgeExplorerCandidate;
   byId: Map<string, ForgeExplorerCandidate>;
   isTop: boolean;
   depth: number;
+  otherDisciplineWarnings?: SecondaryDisciplineStatus[];
+  untestedParts?: ForgeVariationUntested[];
 }) => {
   const parents = (candidate.parentIds ?? []).map((id) => byId.get(id)).filter(Boolean) as ForgeExplorerCandidate[];
   const refinedFrom = candidate.parentId ? byId.get(candidate.parentId) : undefined;
@@ -87,6 +96,21 @@ const CandidateNode = ({
           <span className="badge">newly designed — predicted, never made</span>
         </>
       )}
+      {otherDisciplineWarnings?.map((warning) => (
+        <span key={`warn-${warning.domain}`} className="badge badge--nogo badge--overlap-high" style={{ marginLeft: 6 }}>
+          {warning.domain}{" "}
+          {warning.status === "skipped-for-time" ? "skipped for time" : "never stressed"}
+        </span>
+      ))}
+      {untestedParts?.map((part, index) => (
+        <span
+          key={`untested-${part.subsystem}-${index}`}
+          className="badge badge--nogo badge--overlap-high"
+          style={{ marginLeft: 6 }}
+        >
+          {formatSubsystemLabel(part.subsystem)} untested
+        </span>
+      ))}
 
       {/*
         * The lineage, in words. "Round 3" tells a reader nothing about where a
@@ -155,7 +179,62 @@ const CandidateNode = ({
           Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
         </p>
       )}
+      {otherDisciplineWarnings && otherDisciplineWarnings.length > 0 && (
+        <p style={{ margin: "4px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+          <strong>Other discipline not stressed:</strong>{" "}
+          {otherDisciplineWarnings
+            .map((warning) => `${formatSubsystemLabel(warning.domain)} (${warning.detail})`)
+            .join("; ")}{" "}
+          — untested is not survival.
+        </p>
+      )}
     </li>
+  );
+};
+
+const SecondarySurvivalSection = ({ statuses }: { statuses: SecondaryDisciplineStatus[] }) => {
+  if (statuses.length === 0) return null;
+
+  return (
+    <div style={{ marginTop: 14 }}>
+      <h3 className="review__sub">Secondary discipline survival</h3>
+      <ul className="overlap-list">
+        {statuses.map((item) => (
+          <li key={item.domain}>
+            <div>
+              {item.status === "stressed" ? (
+                <span className="badge badge--go">stressed</span>
+              ) : item.status === "skipped-for-time" ? (
+                <span className="badge badge--nogo badge--overlap-high">skipped for time</span>
+              ) : (
+                <span className="badge badge--nogo badge--overlap-high">never stressed</span>
+              )}{" "}
+              <strong>{formatSubsystemLabel(item.domain)}</strong>
+              {item.candidateTitle && (
+                <span style={{ color: "var(--color-ink-muted)" }}> — {item.candidateTitle}</span>
+              )}
+            </div>
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+              {item.detail}
+              {item.status !== "stressed" ? " Untested is not survival." : ""}
+            </p>
+            {item.status === "stressed" && item.survival?.variation && (
+              <>
+                <SurvivalPanel variation={item.survival.variation} />
+                {(item.survival.redesign || item.survival.redesignPath) && (
+                  <RedesignPanel
+                    redesign={item.survival.redesign}
+                    redesignPath={item.survival.redesignPath}
+                    breaks={item.survival.variation?.broke}
+                    untested={item.survival.variation?.untested}
+                  />
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 };
 
@@ -216,6 +295,10 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
     else roots.push(candidate);
   }
 
+  const secondaryStatuses = formatSecondaryDisciplineStatus(explorer);
+  const unStressedDisciplines = secondaryStatuses.filter((status) => status.status !== "stressed");
+  const winnerId = explorer.topCandidateId ?? explorer.candidates[0]?.id;
+
   const render = (candidate: ForgeExplorerCandidate, depth: number): JSX.Element[] => [
     <CandidateNode
       key={candidate.id}
@@ -223,6 +306,8 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
       byId={byId}
       isTop={outright && candidate.id === explorer.topCandidateId}
       depth={depth}
+      otherDisciplineWarnings={candidate.id === winnerId ? unStressedDisciplines : undefined}
+      untestedParts={candidate.id === winnerId ? explorer.variation?.untested : undefined}
     />,
     ...(children.get(candidate.id) ?? []).flatMap((child) => render(child, depth + 1)),
   ];
@@ -232,8 +317,14 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
       <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>
       {explorer.variation && <SurvivalPanel variation={explorer.variation} />}
       {(explorer.redesign || explorer.redesignPath) && (
-        <RedesignPanel redesign={explorer.redesign} redesignPath={explorer.redesignPath} breaks={explorer.variation?.broke} />
+        <RedesignPanel
+          redesign={explorer.redesign}
+          redesignPath={explorer.redesignPath}
+          breaks={explorer.variation?.broke}
+          untested={explorer.variation?.untested}
+        />
       )}
+      <SecondarySurvivalSection statuses={secondaryStatuses} />
     </>
   );
 };
@@ -263,6 +354,7 @@ export const BuildRouteView = ({
   const variationReport = variation ?? explorer?.variation;
   const redesignReport = redesign ?? explorer?.redesign;
   const redesignPathReport = redesignPath ?? explorer?.redesignPath;
+  const secondaryStatuses = formatSecondaryDisciplineStatus(explorer);
 
   if (route.error) {
     return (
@@ -272,8 +364,14 @@ export const BuildRouteView = ({
         </p>
         {variationReport && <SurvivalPanel variation={variationReport} />}
         {(redesignReport || redesignPathReport) && (
-          <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} breaks={variationReport?.broke} />
+          <RedesignPanel
+            redesign={redesignReport}
+            redesignPath={redesignPathReport}
+            breaks={variationReport?.broke}
+            untested={variationReport?.untested}
+          />
         )}
+        <SecondarySurvivalSection statuses={secondaryStatuses} />
       </>
     );
   }
@@ -330,8 +428,14 @@ export const BuildRouteView = ({
 
       {variationReport && <SurvivalPanel variation={variationReport} />}
       {(redesignReport || redesignPathReport) && (
-        <RedesignPanel redesign={redesignReport} redesignPath={redesignPathReport} breaks={variationReport?.broke} />
+        <RedesignPanel
+          redesign={redesignReport}
+          redesignPath={redesignPathReport}
+          breaks={variationReport?.broke}
+          untested={variationReport?.untested}
+        />
       )}
+      <SecondarySurvivalSection statuses={secondaryStatuses} />
     </>
   );
 };

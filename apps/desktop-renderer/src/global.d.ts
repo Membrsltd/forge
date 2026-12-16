@@ -1236,11 +1236,18 @@ declare global {
     deltas: ForgeVariationDelta[];
     verdict: "holds" | "degrades" | "breaks" | "not-run";
     note?: string;
+    /** Subsystem that produced this outcome when a candidate spans multiple parts. */
+    subsystem?: string;
   }
 
   interface ForgeVariationNotModelled {
     key: string;
     label: string;
+    why: string;
+  }
+
+  interface ForgeVariationUntested {
+    subsystem: string;
     why: string;
   }
 
@@ -1252,7 +1259,9 @@ declare global {
     outcomes: ForgeVariationOutcome[];
     notModelled: ForgeVariationNotModelled[];
     survived: string[];
-    broke: { label: string; underConditions: string[] }[];
+    broke: { label: string; underConditions: string[]; subsystem?: string }[];
+    subsystems?: string[];
+    untested?: ForgeVariationUntested[];
     error?: string;
   }
 
@@ -1336,6 +1345,16 @@ declare global {
     error?: string;
   }
 
+  interface ForgeSecondarySurvival {
+    domain: string;
+    candidateId?: string;
+    candidateTitle?: string;
+    variation?: ForgeVariationReport;
+    redesign?: ForgeRedesignReport;
+    redesignPath?: ForgeRedesignPath;
+    skipped?: string;
+  }
+
   interface ForgeExplorerReport {
     rounds: number;
     attempted: number;
@@ -1360,6 +1379,7 @@ declare global {
       topCandidateId?: string;
       candidates: ForgeExplorerCandidate[];
     }[];
+    secondarySurvival?: ForgeSecondarySurvival[];
   }
 
 }

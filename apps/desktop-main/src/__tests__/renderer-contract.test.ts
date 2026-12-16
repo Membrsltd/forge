@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 
@@ -149,6 +150,31 @@ const KNOWN_DB_OPTIONAL_OMISSIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Milestone 7 whole-device fields declared as optional on the renderer IPC
+ * contract ahead of / alongside the parallel main-process `labs/variation.ts`
+ * and `db.ts` changes. `checkContract` only skips a path in this set when the
+ * main-process type does not yet declare the property; once main declares it,
+ * every nested property and optionality rule is checked automatically.
+ */
+const PENDING_WHOLE_DEVICE_OPTIONAL_FIELDS: ReadonlySet<string> = new Set([
+  "ForgeVariationOutcome.subsystem",
+  "ForgeVariationReport.outcomes[].subsystem",
+  "ForgeVariationReport.broke[].subsystem",
+  "ForgeVariationReport.subsystems",
+  "ForgeVariationReport.untested",
+  "ForgeExplorerReport.variation.outcomes[].subsystem",
+  "ForgeExplorerReport.variation.broke[].subsystem",
+  "ForgeExplorerReport.variation.subsystems",
+  "ForgeExplorerReport.variation.untested",
+  "ForgeExplorerReport.secondarySurvival",
+]);
+
+const VARIATION_AND_DB_OMISSIONS: ReadonlySet<string> = new Set([
+  ...KNOWN_DB_OPTIONAL_OMISSIONS,
+  ...PENDING_WHOLE_DEVICE_OPTIONAL_FIELDS,
+]);
+
+/**
  * Verifies that every property declared on `rendererType` exists on `mainType`
  * and is never stricter in optionality (a required renderer field must be
  * required in main), recursing into nested objects and array element types.
@@ -262,6 +288,7 @@ describe("renderer-main TypeScript contract guard", () => {
       rendererName: string;
       mainName: string;
       mainType: ts.Type;
+      mainOmissions?: ReadonlySet<string>;
       dbLabel: string;
       dbType: ts.Type;
       dbOmissions?: ReadonlySet<string>;
@@ -291,8 +318,10 @@ describe("renderer-main TypeScript contract guard", () => {
         rendererName: "ForgeVariationOutcome",
         mainName: "VariationOutcome",
         mainType: findDeclaredType(ctx, VARIATION_TS, "VariationOutcome"),
+        mainOmissions: PENDING_WHOLE_DEVICE_OPTIONAL_FIELDS,
         dbLabel: 'db.ts:LabResults["explorer"]["variation"]["outcomes"][]',
         dbType: getArrayElementType(checker, getPropType(checker, dbVariationType, "outcomes")),
+        dbOmissions: PENDING_WHOLE_DEVICE_OPTIONAL_FIELDS,
       },
       {
         rendererName: "ForgeVariationNotModelled",
@@ -305,9 +334,10 @@ describe("renderer-main TypeScript contract guard", () => {
         rendererName: "ForgeVariationReport",
         mainName: "VariationReport",
         mainType: findDeclaredType(ctx, VARIATION_TS, "VariationReport"),
+        mainOmissions: PENDING_WHOLE_DEVICE_OPTIONAL_FIELDS,
         dbLabel: 'db.ts:LabResults["explorer"]["variation"]',
         dbType: dbVariationType,
-        dbOmissions: KNOWN_DB_OPTIONAL_OMISSIONS,
+        dbOmissions: VARIATION_AND_DB_OMISSIONS,
       },
     ];
 
@@ -315,13 +345,22 @@ describe("renderer-main TypeScript contract guard", () => {
       rendererName,
       mainName,
       mainType,
+      mainOmissions,
       dbLabel,
       dbType,
       dbOmissions,
     }) => {
       const rendererType = findDeclaredType(ctx, GLOBAL_DTS, rendererName);
       expect(
-        checkContract(checker, rendererType, mainType, rendererName, `global.d.ts:${rendererName}`, `labs/variation.ts:${mainName}`)
+        checkContract(
+          checker,
+          rendererType,
+          mainType,
+          rendererName,
+          `global.d.ts:${rendererName}`,
+          `labs/variation.ts:${mainName}`,
+          mainOmissions
+        )
       ).toEqual([]);
       expect(
         checkContract(
@@ -472,12 +511,21 @@ describe("renderer-main TypeScript contract guard", () => {
     const dbExplorerObj = stripNullish(dbExplorerType);
 
     it.each([
-      { prop: "variation", prefixedOmission: "ForgeExplorerReport.variation.domain" },
-      { prop: "redesign", prefixedOmission: "ForgeExplorerReport.redesign.domain" },
-      { prop: "redesignPath", prefixedOmission: undefined },
+      {
+        prop: "variation",
+        omissions: new Set([
+          "ForgeExplorerReport.variation.domain",
+          "ForgeExplorerReport.variation.outcomes[].subsystem",
+          "ForgeExplorerReport.variation.broke[].subsystem",
+          "ForgeExplorerReport.variation.subsystems",
+          "ForgeExplorerReport.variation.untested",
+        ]),
+      },
+      { prop: "redesign", omissions: new Set(["ForgeExplorerReport.redesign.domain"]) },
+      { prop: "redesignPath", omissions: undefined },
     ])("ForgeExplorerReport.$prop matches db.ts:LabResults[\"explorer\"][\"$prop\"]", ({
       prop,
-      prefixedOmission,
+      omissions,
     }) => {
       const rProp = explorerReportType.getProperty(prop);
       const mProp = dbExplorerObj.getProperty(prop);
@@ -486,7 +534,6 @@ describe("renderer-main TypeScript contract guard", () => {
       expect((rProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
       expect((mProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
 
-      const omissions = prefixedOmission ? new Set([prefixedOmission]) : undefined;
       expect(
         checkContract(
           checker,
@@ -498,6 +545,32 @@ describe("renderer-main TypeScript contract guard", () => {
           omissions
         )
       ).toEqual([]);
+    });
+
+    it("ForgeExplorerReport.secondarySurvival is declared optional and matches db.ts when present", () => {
+      const rProp = explorerReportType.getProperty("secondarySurvival");
+      expect(rProp).toBeDefined();
+      expect((rProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      const mProp = dbExplorerObj.getProperty("secondarySurvival");
+      if (mProp) {
+        expect((mProp.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+        const omissions = new Set([
+          "ForgeExplorerReport.secondarySurvival[].variation.domain",
+          "ForgeExplorerReport.secondarySurvival[].redesign.domain",
+        ]);
+        expect(
+          checkContract(
+            checker,
+            checker.getTypeOfSymbol(rProp!),
+            checker.getTypeOfSymbol(mProp),
+            "ForgeExplorerReport.secondarySurvival",
+            "global.d.ts:ForgeExplorerReport.secondarySurvival",
+            'db.ts:LabResults["explorer"]["secondarySurvival"]',
+            omissions
+          )
+        ).toEqual([]);
+      }
     });
   });
 
@@ -757,6 +830,240 @@ describe("renderer-main TypeScript contract guard", () => {
         KNOWN_DB_OPTIONAL_OMISSIONS
       );
       expect(dbErrors).toEqual([expect.stringContaining("ForgeVariationReport.domain")]);
+    });
+  });
+
+  describe("whole-device survival contract (Milestone 7)", () => {
+    const buildM7VariationSource = () => {
+      const source = readFileSync(VARIATION_TS, "utf8");
+      const withOutcomeSubsystem = source.replace(
+        "  verdict: \"holds\" | \"degrades\" | \"breaks\" | \"not-run\";\n  note?: string;",
+        "  verdict: \"holds\" | \"degrades\" | \"breaks\" | \"not-run\";\n  note?: string;\n  subsystem?: string;"
+      );
+      return withOutcomeSubsystem.replace(
+        "  broke: { label: string; underConditions: string[] }[];\n  error?: string;",
+        "  broke: { label: string; underConditions: string[]; subsystem?: string }[];\n  subsystems?: string[];\n  untested?: { subsystem: string; why: string }[];\n  error?: string;"
+      );
+    };
+
+    const buildM7DbSource = () => {
+      const source = readFileSync(DB_TS, "utf8");
+      const withVariation = source
+        .replace(
+          "        verdict: \"holds\" | \"degrades\" | \"breaks\" | \"not-run\";\n        note?: string;",
+          "        verdict: \"holds\" | \"degrades\" | \"breaks\" | \"not-run\";\n        note?: string;\n        subsystem?: string;"
+        )
+        .replace(
+          "      broke: { label: string; underConditions: string[] }[];\n      error?: string;",
+          "      broke: { label: string; underConditions: string[]; subsystem?: string }[];\n      subsystems?: string[];\n      untested?: { subsystem: string; why: string }[];\n      error?: string;"
+        );
+      return withVariation.replace(
+        "    secondary?: {",
+        `    secondarySurvival?: {
+      domain: string;
+      candidateId?: string;
+      candidateTitle?: string;
+      variation?: NonNullable<NonNullable<LabResults["explorer"]>["variation"]>;
+      redesign?: NonNullable<NonNullable<LabResults["explorer"]>["redesign"]>;
+      redesignPath?: NonNullable<NonNullable<LabResults["explorer"]>["redesignPath"]>;
+      skipped?: string;
+    }[];
+    secondary?: {`
+      );
+    };
+
+    it("declares all Milestone 7 fields as optional on global.d.ts", () => {
+      const outcomeType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeVariationOutcome");
+      const outcomeSubsystem = outcomeType.getProperty("subsystem");
+      expect(outcomeSubsystem).toBeDefined();
+      expect((outcomeSubsystem!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      const reportType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeVariationReport");
+      const subsystemsProp = reportType.getProperty("subsystems");
+      const untestedProp = reportType.getProperty("untested");
+      const brokeProp = reportType.getProperty("broke");
+      expect(subsystemsProp).toBeDefined();
+      expect((subsystemsProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(untestedProp).toBeDefined();
+      expect((untestedProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(brokeProp).toBeDefined();
+
+      const brokeElem = getArrayElementType(checker, checker.getTypeOfSymbol(brokeProp!));
+      const brokeSubsystem = brokeElem.getProperty("subsystem");
+      expect(brokeSubsystem).toBeDefined();
+      expect((brokeSubsystem!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
+      const secondarySurvival = explorerType.getProperty("secondarySurvival");
+      expect(secondarySurvival).toBeDefined();
+      expect((secondarySurvival!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+    });
+
+    it("matches the shared Milestone 7 contract with zero field drift", () => {
+      const m7Ctx = createContractProgram({
+        [VARIATION_TS]: buildM7VariationSource(),
+        [DB_TS]: buildM7DbSource(),
+      });
+      const m7Checker = m7Ctx.checker;
+      const m7LabResults = findDeclaredType(m7Ctx, DB_TS, "LabResults");
+      const m7Explorer = getPropType(m7Checker, m7LabResults, "explorer");
+      const m7DbVariation = getPropType(m7Checker, m7Explorer, "variation");
+      const m7DbSecondary = getPropType(m7Checker, m7Explorer, "secondarySurvival");
+      const m7MainVariation = findDeclaredType(m7Ctx, VARIATION_TS, "VariationReport");
+      const m7MainOutcome = findDeclaredType(m7Ctx, VARIATION_TS, "VariationOutcome");
+
+      const rOutcome = findDeclaredType(m7Ctx, GLOBAL_DTS, "ForgeVariationOutcome");
+      expect(
+        checkContract(m7Checker, rOutcome, m7MainOutcome, "ForgeVariationOutcome", "global.d.ts", "m7:VariationOutcome")
+      ).toEqual([]);
+      expect(
+        checkContract(
+          m7Checker,
+          rOutcome,
+          getArrayElementType(m7Checker, getPropType(m7Checker, m7DbVariation, "outcomes")),
+          "ForgeVariationOutcome",
+          "global.d.ts",
+          "m7:db.outcomes[]"
+        )
+      ).toEqual([]);
+
+      const rReport = findDeclaredType(m7Ctx, GLOBAL_DTS, "ForgeVariationReport");
+      expect(
+        checkContract(m7Checker, rReport, m7MainVariation, "ForgeVariationReport", "global.d.ts", "m7:VariationReport")
+      ).toEqual([]);
+      expect(
+        checkContract(
+          m7Checker,
+          rReport,
+          m7DbVariation,
+          "ForgeVariationReport",
+          "global.d.ts",
+          "m7:db.variation",
+          KNOWN_DB_OPTIONAL_OMISSIONS
+        )
+      ).toEqual([]);
+
+      const rUntested = findDeclaredType(m7Ctx, GLOBAL_DTS, "ForgeVariationUntested");
+      const m7DbUntested = getArrayElementType(m7Checker, getPropType(m7Checker, m7DbVariation, "untested"));
+      expect(
+        checkContract(m7Checker, rUntested, m7DbUntested, "ForgeVariationUntested", "global.d.ts", "m7:db.untested[]")
+      ).toEqual([]);
+
+      const rSecondary = findDeclaredType(m7Ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
+      expect(
+        checkContract(
+          m7Checker,
+          rSecondary,
+          getArrayElementType(m7Checker, m7DbSecondary),
+          "ForgeSecondarySurvival",
+          "global.d.ts",
+          "m7:db.secondarySurvival[]",
+          new Set([
+            "ForgeSecondarySurvival.variation.domain",
+            "ForgeSecondarySurvival.redesign.domain",
+          ])
+        )
+      ).toEqual([]);
+    });
+
+    it("fails when ForgeVariationOutcome.subsystem is declared required against optional main field", () => {
+      const syntheticGlobal = `
+        export {};
+        declare global {
+          interface ForgeVariationCondition {
+            key: string;
+            label: string;
+            kind: "load" | "tolerance" | "temperature" | "material" | "supply" | "repeat";
+            basis: string;
+          }
+          interface ForgeVariationDelta {
+            key: string;
+            label: string;
+            baseline: number;
+            varied: number;
+            changePct: number;
+            broke: boolean | null;
+            standard: string;
+          }
+          interface ForgeVariationOutcome {
+            condition: ForgeVariationCondition;
+            measured: Record<string, number | string>;
+            deltas: ForgeVariationDelta[];
+            verdict: "holds" | "degrades" | "breaks" | "not-run";
+            note?: string;
+            subsystem: string;
+          }
+        }
+      `;
+      const syntheticCtx = createContractProgram({
+        [GLOBAL_DTS]: syntheticGlobal,
+        [VARIATION_TS]: buildM7VariationSource(),
+      });
+      const rOutcome = findDeclaredType(syntheticCtx, GLOBAL_DTS, "ForgeVariationOutcome");
+      const mOutcome = findDeclaredType(syntheticCtx, VARIATION_TS, "VariationOutcome");
+      const errors = checkContract(
+        syntheticCtx.checker,
+        rOutcome,
+        mOutcome,
+        "ForgeVariationOutcome",
+        "synthetic:ForgeVariationOutcome",
+        "m7:VariationOutcome"
+      );
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("ForgeVariationOutcome.subsystem");
+      expect(errors[0]).toContain("required");
+    });
+
+    it("fails when ForgeVariationUntested or ForgeSecondarySurvival uses drifted field names", () => {
+      const syntheticGlobal = `
+        export {};
+        declare global {
+          interface ForgeVariationUntested {
+            subsystem: string;
+            reason: string;
+          }
+          interface ForgeSecondarySurvival {
+            domain: string;
+            survivedAll?: boolean;
+          }
+        }
+      `;
+      const syntheticCtx = createContractProgram({
+        [GLOBAL_DTS]: syntheticGlobal,
+        [VARIATION_TS]: buildM7VariationSource(),
+        [DB_TS]: buildM7DbSource(),
+      });
+      const m7LabResults = findDeclaredType(syntheticCtx, DB_TS, "LabResults");
+      const m7Explorer = getPropType(syntheticCtx.checker, m7LabResults, "explorer");
+      const m7DbVariation = getPropType(syntheticCtx.checker, m7Explorer, "variation");
+      const m7DbUntested = getArrayElementType(
+        syntheticCtx.checker,
+        getPropType(syntheticCtx.checker, m7DbVariation, "untested")
+      );
+      const m7DbSecondary = getArrayElementType(
+        syntheticCtx.checker,
+        getPropType(syntheticCtx.checker, m7Explorer, "secondarySurvival")
+      );
+
+      const untestedErrors = checkContract(
+        syntheticCtx.checker,
+        findDeclaredType(syntheticCtx, GLOBAL_DTS, "ForgeVariationUntested"),
+        m7DbUntested,
+        "ForgeVariationUntested",
+        "synthetic:ForgeVariationUntested",
+        "m7:db.untested[]"
+      );
+      expect(untestedErrors).toEqual([expect.stringContaining("ForgeVariationUntested.reason")]);
+
+      const secondaryErrors = checkContract(
+        syntheticCtx.checker,
+        findDeclaredType(syntheticCtx, GLOBAL_DTS, "ForgeSecondarySurvival"),
+        m7DbSecondary,
+        "ForgeSecondarySurvival",
+        "synthetic:ForgeSecondarySurvival",
+        "m7:db.secondarySurvival[]"
+      );
+      expect(secondaryErrors).toEqual([expect.stringContaining("ForgeSecondarySurvival.survivedAll")]);
     });
   });
 });

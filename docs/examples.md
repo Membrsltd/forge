@@ -137,6 +137,24 @@ Computed via SciPy's normal-distribution PPF, the canonical textbook formula.
 
 ---
 
+## Whole-device survival — structure plus circuit
+
+When an invention spans multiple disciplines, Forge groups survival and repair
+results by subsystem and reports any part that was never stressed as explicitly
+**untested** rather than omitting it (silence must never read as survival).
+
+**Two-subsystem demo candidate** (`demoWholeDeviceExplorerReport` in
+`apps/desktop-renderer/src/features/projects/demoProject.ts`): a **2.4 m
+aluminium sensor mast** (`beam`) paired with a **12 V-to-5 V telemetry divider**
+(`circuit`).
+
+| Subsystem | Status | Varied conditions / finding | Repair |
+| --- | --- | --- | --- |
+| `beam` (Structure) | **breaks → repaired** | Baseline safety factor **1.56** drops to **1.25** (**fails**) at **25% over the stated load**; holds at **1.41** under **5% under on section height** | **Kept** (computational prediction, not a tested build): 15% deeper section (`beam.height_m`: `0.06` → `0.069`), breaks `1 → 0`; wider section (`beam.width_m`) rejected |
+| `circuit` (Circuit) | **untested** | Named in `untested[]` and `secondarySurvival[]` because no stressed netlist inputs were supplied in this run | **Not repaired** — untested is not survival |
+
+---
+
 ## Reproducing these
 
 Each example was run on the exact app you can download:

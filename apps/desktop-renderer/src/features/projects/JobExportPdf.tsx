@@ -2,12 +2,21 @@ import React, { useState } from "react";
 import { notify } from "../../lib/toast";
 import {
   extractJobExplorer,
+  formatSecondaryDisciplineStatus,
   formatStopReason,
+  formatSubsystemLabel,
+  getPathSubsystems,
+  groupBreaksBySubsystem,
+  groupRedesignAttemptsBySubsystem,
+  groupVariationBySubsystem,
+  hasSubsystemAttribution,
   hasValidKeptAttempt,
   isExplicitlyNotRun,
   isPathFullySurvived,
   isPathNotRun,
   pathStillBreaking,
+  resolveRepairSubsystem,
+  type VariationBreakEntry,
 } from "./redesignFormat";
 import { buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
 
@@ -36,6 +45,7 @@ type JobExportPdfProps = {
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  explorer?: ForgeExplorerReport;
 };
 
 const downloadPdfBytes = (filename: string, bytes: Uint8Array) => {
@@ -46,6 +56,31 @@ const downloadPdfBytes = (filename: string, bytes: Uint8Array) => {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+};
+
+const pushPdfSurvivedAndBroken = (
+  lines: string[],
+  survived: string[],
+  broke: VariationBreakEntry[]
+) => {
+  lines.push("Survived figures:");
+  if (survived.length === 0) {
+    lines.push("  - None");
+  } else {
+    for (const label of survived) {
+      lines.push(`  - ${label}`);
+    }
+  }
+
+  lines.push("Broken figures:");
+  if (broke.length === 0) {
+    lines.push("  - None");
+  } else {
+    for (const item of broke) {
+      const conditions = item.underConditions.length > 0 ? item.underConditions.join(", ") : "unspecified condition";
+      lines.push(`  - ${item.label} (broken under: ${conditions})`);
+    }
+  }
 };
 
 export const formatVariedConditionsPdfSection = (variation?: ForgeVariationReport): string | null => {
@@ -59,22 +94,21 @@ export const formatVariedConditionsPdfSection = (variation?: ForgeVariationRepor
     lines.push(`Note: ${variation.error}`);
   }
 
-  lines.push("Survived figures:");
-  if (variation.survived.length === 0) {
-    lines.push("  - None");
-  } else {
-    for (const label of variation.survived) {
-      lines.push(`  - ${label}`);
+  const groups = hasSubsystemAttribution(variation) ? groupVariationBySubsystem(variation) : [];
+  if (groups.length > 0) {
+    for (const group of groups) {
+      lines.push(`Subsystem — ${group.label}:`);
+      pushPdfSurvivedAndBroken(lines, group.survived, group.broke);
     }
+  } else {
+    pushPdfSurvivedAndBroken(lines, variation.survived, variation.broke);
   }
 
-  lines.push("Broken figures:");
-  if (variation.broke.length === 0) {
-    lines.push("  - None");
-  } else {
-    for (const item of variation.broke) {
-      const conditions = item.underConditions.length > 0 ? item.underConditions.join(", ") : "unspecified condition";
-      lines.push(`  - ${item.label} (broken under: ${conditions})`);
+  const untestedList = variation.untested ?? [];
+  if (untestedList.length > 0) {
+    lines.push("Untested parts (untested is not survival):");
+    for (const item of untestedList) {
+      lines.push(`  - ${formatSubsystemLabel(item.subsystem)}: ${item.why}`);
     }
   }
 
@@ -90,12 +124,42 @@ export const formatVariedConditionsPdfSection = (variation?: ForgeVariationRepor
   return lines.join("\n");
 };
 
-export const formatRedesignPdfSection = (redesign?: ForgeRedesignReport): string | null => {
+const formatAttemptPdfLine = (attempt: ForgeRedesignAttempt): string => {
+  if (attempt.verdict === "not-run") {
+    return `  - ${attempt.label} (${attempt.variable}: ${attempt.from} -> ${attempt.to}) — not run${attempt.note ? `: ${attempt.note}` : ""}`;
+  }
+  const fixedText = attempt.fixed.length > 0 ? attempt.fixed.join(", ") : "none";
+  const regressedText = attempt.regressed.length > 0 ? attempt.regressed.join(", ") : "none";
+  return `  - ${attempt.label} (${attempt.variable}: ${attempt.from} -> ${attempt.to}) — ${attempt.verdict}; breaks ${attempt.breaksBefore} -> ${attempt.breaksAfter}; fixed: ${fixedText}; regressed: ${regressedText}`;
+};
+
+export const formatRedesignPdfSection = (
+  redesign?: ForgeRedesignReport,
+  breaks?: VariationBreakEntry[],
+  untested?: ForgeVariationUntested[]
+): string | null => {
   if (!redesign) return null;
 
   const lines: string[] = ["Redesign (single-lever attempts)"];
   if (redesign.candidateTitle) {
     lines.push(`Candidate: ${redesign.candidateTitle}`);
+  }
+
+  if (breaks && breaks.length > 0) {
+    const breakGroups = groupBreaksBySubsystem(breaks);
+    if (breakGroups) {
+      lines.push("Breaks to fix:");
+      for (const group of breakGroups) {
+        const text = group.items
+          .map((item) => `${item.label} (under ${item.underConditions.join(", ")})`)
+          .join("; ");
+        lines.push(`  - ${group.label}: ${text}`);
+      }
+    } else {
+      lines.push(
+        `Breaks to fix: ${breaks.map((item) => `${item.label} (under ${item.underConditions.join(", ")})`).join("; ")}.`
+      );
+    }
   }
 
   if (redesign.error) {
@@ -125,35 +189,51 @@ export const formatRedesignPdfSection = (redesign?: ForgeRedesignReport): string
     lines.push("Status: no single change lowered breaks without regressions.");
   }
 
-  lines.push("Attempts:");
-  if (redesign.attempts.length === 0) {
-    lines.push("  - None");
-  } else {
-    for (const attempt of redesign.attempts) {
-      if (attempt.verdict === "not-run") {
-        lines.push(
-          `  - ${attempt.label} (${attempt.variable}: ${attempt.from} -> ${attempt.to}) — not run${attempt.note ? `: ${attempt.note}` : ""}`
-        );
-        continue;
+  const attemptGroups = groupRedesignAttemptsBySubsystem(redesign.attempts, breaks);
+  if (attemptGroups) {
+    for (const group of attemptGroups) {
+      lines.push(`Attempts — ${group.label}:`);
+      for (const attempt of group.attempts) {
+        lines.push(formatAttemptPdfLine(attempt));
       }
-      const fixedText = attempt.fixed.length > 0 ? attempt.fixed.join(", ") : "none";
-      const regressedText = attempt.regressed.length > 0 ? attempt.regressed.join(", ") : "none";
-      lines.push(
-        `  - ${attempt.label} (${attempt.variable}: ${attempt.from} -> ${attempt.to}) — ${attempt.verdict}; breaks ${attempt.breaksBefore} -> ${attempt.breaksAfter}; fixed: ${fixedText}; regressed: ${regressedText}`
-      );
     }
+  } else {
+    lines.push("Attempts:");
+    if (redesign.attempts.length === 0) {
+      lines.push("  - None");
+    } else {
+      for (const attempt of redesign.attempts) {
+        lines.push(formatAttemptPdfLine(attempt));
+      }
+    }
+  }
+
+  if (untested && untested.length > 0) {
+    lines.push(
+      `Untested parts (not repaired): ${untested
+        .map((item) => `${formatSubsystemLabel(item.subsystem)} (${item.why})`)
+        .join("; ")}.`
+    );
   }
 
   return lines.join("\n");
 };
 
-export const formatRedesignPathPdfSection = (redesignPath?: ForgeRedesignPath): string | null => {
+export const formatRedesignPathPdfSection = (
+  redesignPath?: ForgeRedesignPath,
+  breaks?: VariationBreakEntry[]
+): string | null => {
   if (!redesignPath) return null;
 
   const lines: string[] = [
     "Redesign path (multi-step)",
     "Note: multi-step redesign paths and material levers are computational predictions, not tested builds.",
   ];
+
+  const pathSubsystems = getPathSubsystems(redesignPath.steps, breaks);
+  if (pathSubsystems.length > 1) {
+    lines.push(`Cross-subsystem path: ${pathSubsystems.map(formatSubsystemLabel).join(" -> ")}.`);
+  }
 
   if (isPathNotRun(redesignPath)) {
     const explicitlyNotRun = isExplicitlyNotRun(redesignPath);
@@ -173,8 +253,10 @@ export const formatRedesignPathPdfSection = (redesignPath?: ForgeRedesignPath): 
   lines.push("Steps:");
   redesignPath.steps.forEach((step, index) => {
     const fixedText = step.fixed.length > 0 ? step.fixed.join(", ") : "none";
+    const stepSub = resolveRepairSubsystem(step.variable, step.fixed, breaks);
+    const subTag = stepSub ? `[${formatSubsystemLabel(stepSub)}] ` : "";
     lines.push(
-      `  ${index + 1}. ${step.label} (${step.variable}: ${step.from} -> ${step.to}) — breaks ${step.breaksBefore} -> ${step.breaksAfter}; fixed: ${fixedText}`
+      `  ${index + 1}. ${subTag}${step.label} (${step.variable}: ${step.from} -> ${step.to}) — breaks ${step.breaksBefore} -> ${step.breaksAfter}; fixed: ${fixedText}`
     );
   });
 
@@ -192,6 +274,43 @@ export const formatRedesignPathPdfSection = (redesignPath?: ForgeRedesignPath): 
       for (const item of pathStillBreaking(redesignPath)) {
         lines.push(`  - ${item}`);
       }
+    }
+  }
+
+  return lines.join("\n");
+};
+
+export const formatSecondarySurvivalPdfSection = (
+  explorer?: ForgeExplorerReport
+): string | null => {
+  const statuses = formatSecondaryDisciplineStatus(explorer);
+  if (statuses.length === 0) return null;
+
+  const lines: string[] = ["Secondary discipline survival"];
+  for (const item of statuses) {
+    lines.push(
+      `Discipline — ${formatSubsystemLabel(item.domain)}${item.candidateTitle ? ` (${item.candidateTitle})` : ""}:`
+    );
+    if (item.status === "stressed" && item.survival?.variation) {
+      lines.push(`  - Stressed: ${item.detail}`);
+      for (const broken of item.survival.variation.broke) {
+        const conds = broken.underConditions.length > 0 ? broken.underConditions.join(", ") : "unspecified condition";
+        lines.push(`  - Broken: ${broken.label} (${conds})`);
+      }
+      for (const survived of item.survival.variation.survived) {
+        lines.push(`  - Survived: ${survived}`);
+      }
+      for (const untested of item.survival.variation.untested ?? []) {
+        lines.push(`  - Untested: ${formatSubsystemLabel(untested.subsystem)} (${untested.why})`);
+      }
+      if (item.survival.redesign?.kept) {
+        lines.push(
+          `  - Kept repair (prediction): ${item.survival.redesign.kept.label} (${item.survival.redesign.kept.breaksBefore} -> ${item.survival.redesign.kept.breaksAfter} breaks)`
+        );
+      }
+    } else {
+      const label = item.status === "skipped-for-time" ? "skipped for time" : "never stressed";
+      lines.push(`  - Status: ${label} (${item.detail}). Untested is not survival.`);
     }
   }
 
@@ -220,16 +339,19 @@ export const buildJobPdfBytes = ({
   variation,
   redesign,
   redesignPath,
+  explorer,
 }: {
   jobId: string;
   job?: PdfJobRecord;
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  explorer?: ForgeExplorerReport;
 }): Uint8Array => {
-  const resolvedVariation = variation ?? job?.variation ?? job?.explorer?.variation;
-  const resolvedRedesign = redesign ?? job?.redesign ?? job?.explorer?.redesign;
-  const resolvedRedesignPath = redesignPath ?? job?.redesignPath ?? job?.explorer?.redesignPath;
+  const resolvedExplorer = explorer ?? job?.explorer;
+  const resolvedVariation = variation ?? job?.variation ?? resolvedExplorer?.variation;
+  const resolvedRedesign = redesign ?? job?.redesign ?? resolvedExplorer?.redesign;
+  const resolvedRedesignPath = redesignPath ?? job?.redesignPath ?? resolvedExplorer?.redesignPath;
 
   const blocks: PdfBlock[] = [
     { kind: "title", text: `Forge Run ${jobId.slice(0, 8)}` },
@@ -268,13 +390,27 @@ export const buildJobPdfBytes = ({
   }
 
   pushSectionBlocks(blocks, formatVariedConditionsPdfSection(resolvedVariation));
-  pushSectionBlocks(blocks, formatRedesignPdfSection(resolvedRedesign));
-  pushSectionBlocks(blocks, formatRedesignPathPdfSection(resolvedRedesignPath));
+  pushSectionBlocks(
+    blocks,
+    formatRedesignPdfSection(resolvedRedesign, resolvedVariation?.broke, resolvedVariation?.untested)
+  );
+  pushSectionBlocks(
+    blocks,
+    formatRedesignPathPdfSection(resolvedRedesignPath, resolvedVariation?.broke)
+  );
+  pushSectionBlocks(blocks, formatSecondarySurvivalPdfSection(resolvedExplorer));
 
   return buildPdfFromBlocks(blocks);
 };
 
-export const JobExportPdf = ({ jobId, job, variation, redesign, redesignPath }: JobExportPdfProps) => {
+export const JobExportPdf = ({
+  jobId,
+  job,
+  variation,
+  redesign,
+  redesignPath,
+  explorer,
+}: JobExportPdfProps) => {
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExport = async () => {
@@ -288,20 +424,23 @@ export const JobExportPdf = ({ jobId, job, variation, redesign, redesignPath }: 
         }
       }
 
-      let resolvedVariation = variation ?? resolvedJob?.variation ?? resolvedJob?.explorer?.variation;
-      let resolvedRedesign = redesign ?? resolvedJob?.redesign ?? resolvedJob?.explorer?.redesign;
-      let resolvedRedesignPath = redesignPath ?? resolvedJob?.redesignPath ?? resolvedJob?.explorer?.redesignPath;
+      let resolvedExplorer = explorer ?? resolvedJob?.explorer;
+      let resolvedVariation = variation ?? resolvedJob?.variation ?? resolvedExplorer?.variation;
+      let resolvedRedesign = redesign ?? resolvedJob?.redesign ?? resolvedExplorer?.redesign;
+      let resolvedRedesignPath =
+        redesignPath ?? resolvedJob?.redesignPath ?? resolvedExplorer?.redesignPath;
 
       if (
-        (!resolvedVariation || !resolvedRedesign || !resolvedRedesignPath) &&
+        (!resolvedExplorer || !resolvedVariation || !resolvedRedesign || !resolvedRedesignPath) &&
         window.forge?.getReportByJob
       ) {
         const report = await window.forge.getReportByJob(jobId).catch(() => null);
-        const explorer = extractJobExplorer(report);
-        if (explorer) {
-          resolvedVariation = resolvedVariation ?? explorer.variation;
-          resolvedRedesign = resolvedRedesign ?? explorer.redesign;
-          resolvedRedesignPath = resolvedRedesignPath ?? explorer.redesignPath;
+        const fetchedExplorer = extractJobExplorer(report);
+        if (fetchedExplorer) {
+          resolvedExplorer = resolvedExplorer ?? fetchedExplorer;
+          resolvedVariation = resolvedVariation ?? fetchedExplorer.variation;
+          resolvedRedesign = resolvedRedesign ?? fetchedExplorer.redesign;
+          resolvedRedesignPath = resolvedRedesignPath ?? fetchedExplorer.redesignPath;
         }
       }
 
@@ -311,6 +450,7 @@ export const JobExportPdf = ({ jobId, job, variation, redesign, redesignPath }: 
         variation: resolvedVariation,
         redesign: resolvedRedesign,
         redesignPath: resolvedRedesignPath,
+        explorer: resolvedExplorer,
       });
       const filename = `run-${jobId}.pdf`;
       downloadPdfBytes(filename, pdfBytes);
@@ -321,8 +461,6 @@ export const JobExportPdf = ({ jobId, job, variation, redesign, redesignPath }: 
       setIsExporting(false);
     }
   };
-
-  const variedConditionsSummary = formatVariedConditionsPdfSection(variation);
 
   return (
     <button
