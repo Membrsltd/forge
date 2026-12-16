@@ -7,7 +7,7 @@ import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
 import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
 import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
-import { runMargin, describeMargin } from "./labs/margin.js";
+import { runMargin, describeMargin, type MarginReport } from "./labs/margin.js";
 import { runStressMix, describeStressMix } from "./labs/stress-mix.js";
 import type {
   LabResults,
@@ -635,6 +635,8 @@ const runSurvivalChain = async (args: {
    * gone does not start a sweep it cannot finish.
    */
   let margin: StoredMarginReport | undefined;
+  /** The same report, unstripped, for the stage that reuses its ranges. */
+  let marginMeasured: MarginReport | undefined;
   if (!args.signal?.aborted && !budgetExhausted) {
     const remaining = args.remainingBudgetMs?.();
     if (remaining === undefined || remaining > 0) {
@@ -647,6 +649,7 @@ const runSurvivalChain = async (args: {
         signal: args.signal,
       });
       margin = marginReport;
+      marginMeasured = marginReport;
       if (marginReport.attempted || marginReport.noAxes) {
         messages.push(describeMargin(marginReport));
       }
@@ -663,14 +666,20 @@ const runSurvivalChain = async (args: {
    * rest of the chain.
    */
   let stressMix: StoredStressMixReport | undefined;
-  if (!args.signal?.aborted && !budgetExhausted && margin?.attempted) {
+  // Runs whenever the margins were measured at all, so a domain with nothing
+  // to sweep still records why rather than leaving the field simply absent.
+  if (!args.signal?.aborted && !budgetExhausted && margin !== undefined) {
     const remaining = args.remainingBudgetMs?.();
     if (remaining === undefined || remaining > 0) {
       const mixReport = await runStressMix({
         candidate: args.candidate,
         inputs: repairedInputs ?? args.inputs,
         labs: args.labs,
-        ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+        // The margins measured a moment ago, on these same inputs: sweeping
+        // them again would double every lab call inside the shared budget.
+        margin: marginMeasured,
+        ...(remaining !== undefined ? { budgetMs: remaining } : {}),
+        ...(args.now ? { now: args.now } : {}),
         pythonPath: args.pythonPath,
         signal: args.signal,
       });
@@ -841,6 +850,8 @@ export const exploreCandidates = async (
           if (explorer.truncated) outcome.labResults.explorer.stoppedEarly = explorer.truncated;
 
           const winner = explorer.topCandidate ?? explorer.candidates[0];
+          /** Set when stressing the primary winner used up the shared budget. */
+          let outOfTimeForSecondaries = false;
 
           /*
            * Re-measure the winner at other operating points. Every figure above
@@ -868,13 +879,24 @@ export const exploreCandidates = async (
                   }
                 : {}),
             };
+            /*
+             * The primary winner is stressed inside the same shared budget as
+             * the secondary ones. Without these two the primary's margin and
+             * stress mix fell back to their own three-minute defaults on the
+             * real clock: they neither saw the exploration budget nor spent
+             * it, so a run could overrun it and an injected test clock was
+             * ignored on this path alone.
+             */
             const primarySurvival = await runSurvivalChain({
               candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
               inputs: variationInputs,
               labs: variationLabs,
               pythonPath: options.pythonPath,
               signal: options.signal,
+              remainingBudgetMs,
+              now,
             });
+            if (primarySurvival.budgetExhausted) outOfTimeForSecondaries = true;
             outcome.labResults.explorer.variation = primarySurvival.variation;
             if (primarySurvival.redesign) {
               outcome.labResults.explorer.redesign = primarySurvival.redesign;
@@ -901,7 +923,7 @@ export const exploreCandidates = async (
            */
           if (explorer.secondary?.length && !options.signal?.aborted) {
             const secondarySurvival: SecondarySurvivalEntry[] = [];
-            let outOfTime = false;
+            let outOfTime = outOfTimeForSecondaries;
 
             for (const entry of explorer.secondary) {
               if (options.signal?.aborted) break;

@@ -1,4 +1,5 @@
 import { runStressMix, describeStressMix } from "../labs/stress-mix.js";
+import { runMargin } from "../labs/margin.js";
 import type { VariationLabs } from "../labs/variation.js";
 import type { LabResults } from "../db.js";
 import { exploreCandidates } from "../analysis-agents.js";
@@ -291,6 +292,84 @@ describe("the run is bounded", () => {
   });
 });
 
+describe("what it says when a lab fails or a design already fails", () => {
+  it("blames the lab, not the design, when the sweep crashed", async () => {
+    /*
+     * The beam lab refusing mid-sweep is what a missing Python install looks
+     * like. The domain does have an operating parameter, so reporting "this
+     * domain has nothing to sweep" would blame the design for a missing tool.
+     */
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs({
+        runBeamBending: (async (inputs: Record<string, number>) => {
+          if (inputs.load_N_per_m > 19_500) throw new Error("the beam lab is not installed");
+          return beamLab(inputs);
+        }) as VariationLabs["runBeamBending"],
+      }),
+      trials: 4,
+    });
+
+    const beam = report.subsystems.find((entry) => entry.subsystem === "beam");
+    expect(beam?.error).toContain("the beam lab is not installed");
+    expect(beam?.noLine).toBeUndefined();
+    expect(report.error).toContain("the beam lab is not installed");
+    // The honest reason, not the catch-all about the domain.
+    expect(JSON.stringify(report)).not.toContain("nothing to sweep");
+  });
+
+  it("does not call a design that already fails 'holding' at its worst corner", async () => {
+    // Safety factor 0.69: the lab calls this "fails" as proposed.
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: { ...BEAM, load_N_per_m: 60_000 } },
+      labs: labs(),
+      trials: 6,
+    });
+
+    const beam = report.subsystems.find((entry) => entry.subsystem === "beam")!;
+    expect(beam.nominalVerdict).toBe("fails");
+    // Nothing got worse, because nothing could: it was already failing.
+    expect(beam.corner?.held).toBe(true);
+    expect(beam.corner?.verdict).toBe("fails");
+
+    const text = describeStressMix(report);
+    expect(text).toContain('no worse than as proposed ("fails")');
+    expect(text).not.toContain("worst case: holds");
+    expect(text).not.toMatch(/combinations held/);
+  });
+
+  it("reuses a margin the caller already measured instead of sweeping twice", async () => {
+    let beamCalls = 0;
+    const counting = labs({
+      runBeamBending: (async (inputs: Record<string, number>) => {
+        beamCalls += 1;
+        return beamLab(inputs);
+      }) as VariationLabs["runBeamBending"],
+    });
+
+    const fresh = await runStressMix({ candidate, inputs: { beam: BEAM }, labs: counting, trials: 5 });
+    const sweptTwice = beamCalls;
+
+    beamCalls = 0;
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: counting });
+    const afterMargin = beamCalls;
+    const reused = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: counting,
+      margin: measured,
+      trials: 5,
+    });
+
+    // Handed the margin, it spends nothing on measuring the ranges again.
+    expect(beamCalls - afterMargin).toBeLessThan(sweptTwice);
+    expect(reused.subsystems[0]?.axes).toEqual(fresh.subsystems[0]?.axes);
+    expect(reused.subsystems[0]?.sample).toEqual(fresh.subsystems[0]?.sample);
+  });
+});
+
 describe("the analysis path", () => {
   /*
    * Drives `exploreCandidates`, the function the real-world stage calls, and
@@ -371,6 +450,55 @@ describe("the analysis path", () => {
       if (prompt.includes("REFINED variants")) return JSON.stringify({ candidates: [] });
       return JSON.stringify({ candidates: [PROPOSAL] });
     },
+  });
+
+  it("stresses the primary winner inside the shared exploration budget", async () => {
+    /*
+     * The clock is injected at exploreCandidates, which is the only budget the
+     * run has. Before this was wired, the primary winner's margin and stress
+     * mix were handed no budget and no clock at all: they fell back to their
+     * own three-minute defaults on the real Date.now, so an injected clock was
+     * ignored on this path and the shared budget was neither seen nor spent.
+     */
+    const outcome = {
+      message: "Real-world checks ran.",
+      labResults: {
+        domain: "circuit",
+        ran: {
+          bioactivity: false, trials: false, targets: false, cheminfo: false, docking: false,
+          circuit: true, physics: false, fda: false, protein: false, papers: false,
+          market: false, unitEconomics: false, secEdgar: false, github: false,
+          worldBank: false, math: false, engineering: false, europePmc: false,
+          explorer: false, materials: false,
+        },
+        compounds: [],
+      } as unknown as LabResults,
+    };
+
+    // A clock that races past the "fast" depth's five-minute budget.
+    let clock = 0;
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => solveDivider(netlist)) as unknown as VariationLabs["runCircuit"],
+      }),
+      now: () => (clock += 20_000),
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    const stressMix = outcome.labResults.explorer?.stressMix;
+    /*
+     * The shared budget was both consulted and spent: the margin stage stops
+     * on it, and the stress mix is not started at all because there is no time
+     * left for it. Handed no budget and no clock, as before this was wired,
+     * both stages ignored the racing clock and ran to "complete" on real time.
+     */
+    expect(outcome.labResults.explorer?.margin?.stoppedBecause).toBe("budget");
+    expect(stressMix).toBeUndefined();
+    // The injected clock is the one being consulted.
+    expect(clock).toBeGreaterThan(0);
   });
 
   it("persists the stress mix on the project record", async () => {

@@ -8,6 +8,7 @@ import {
   MIN_FACTOR,
   verdictReaderFor,
   type MarginAxis,
+  type MarginReport,
   type MarginResult,
 } from "./margin.js";
 
@@ -192,6 +193,15 @@ export const runStressMix = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"] };
   inputs: Record<string, unknown>;
   labs?: VariationLabs;
+  /**
+   * The margin report for this same design, when the caller already has one.
+   *
+   * The survival chain measures the margins immediately before this runs, and
+   * sweeping them again doubles every lab call inside a shared budget -- and
+   * with a lab that is not perfectly repeatable the two sweeps could disagree,
+   * leaving a corner built on ranges nothing else in the report mentions.
+   */
+  margin?: MarginReport;
   /** Combinations to sample per subsystem. */
   trials?: number;
   budgetMs?: number;
@@ -234,14 +244,17 @@ export const runStressMix = async (args: {
    * the two could disagree; worse, a corner built on a guess would look exactly
    * like one built on a measurement.
    */
-  const margin = await runMargin({
+  const margin =
+    args.margin ??
+    (await runMargin({
     candidate: args.candidate,
     inputs: args.inputs,
     labs,
-    ...(args.budgetMs !== undefined ? { budgetMs, now } : {}),
-    pythonPath: args.pythonPath,
-    signal: args.signal,
-  });
+      ...(args.budgetMs !== undefined ? { budgetMs } : {}),
+      ...(args.now ? { now } : {}),
+      pythonPath: args.pythonPath,
+      signal: args.signal,
+    }));
 
   if (!margin.attempted || margin.noAxes) {
     return {
@@ -314,7 +327,15 @@ export const runStressMix = async (args: {
         nominalVerdict: margin.margins.find((entry) => entry.subsystem === key)?.nominalVerdict ?? "unknown",
         axes: [],
         labCalls: 0,
-        noLine: noLineReason ?? NO_AXES.general,
+        /*
+         * Why there is nothing to combine, from what actually happened. A
+         * subsystem whose sweep crashed has an operating parameter; the lab
+         * failed. Reporting that as "this domain has nothing to sweep" would
+         * blame the design for a missing tool.
+         */
+        ...(noLineReason ? { noLine: noLineReason } : {}),
+        ...(!noLineReason && margin.error ? { error: margin.error } : {}),
+        ...(!noLineReason && !margin.error ? { noLine: NO_AXES.general } : {}),
       });
       continue;
     }
@@ -377,7 +398,9 @@ export const runStressMix = async (args: {
               verdict: measured.verdict,
               held: measured.held,
               note: measured.held
-                ? `Every axis at its worst together and the lab still calls it "${measured.verdict}".`
+                ? measured.verdict === nominalVerdict
+                  ? `Every axis at its worst together and the lab still calls it "${measured.verdict}", which is what it called the design as proposed.`
+                  : `Every axis at its worst together and the lab still calls it "${measured.verdict}".`
                 : `Every axis at its worst together and the lab calls it "${measured.verdict}", against "${nominalVerdict}" as proposed.`,
             };
     } catch (error) {
@@ -451,6 +474,7 @@ export const runStressMix = async (args: {
   }
 
   if (notReached.length > 0) report.notReached = notReached;
+  if (!report.attempted && margin.error) report.error = margin.error;
   return report;
 };
 
@@ -469,13 +493,26 @@ export const describeStressMix = (report: StressMixReport): string => {
     const worst = entry.axes.map((axis) => `${axis.label} at ${axis.worstFactor}x`).join(", ");
     lines.push(`  ${entry.label} (${worst}):`);
     if (entry.corner) {
-      lines.push(`    worst case: ${entry.corner.held ? "holds" : "FAILS"}. ${entry.corner.note ?? ""}`.trimEnd());
+      /*
+       * A corner is judged against the verdict the design already had, so
+       * "held" means no worse than as proposed -- which is not the same as
+       * passing. A proposal the lab already calls "fails" would otherwise be
+       * reported as holding at its worst corner.
+       */
+      const sameAsProposed = entry.corner.held && entry.corner.verdict === entry.nominalVerdict;
+      const standing = entry.corner.held
+        ? sameAsProposed
+          ? `no worse than as proposed ("${entry.nominalVerdict}")`
+          : "holds"
+        : "FAILS";
+      lines.push(`    worst case: ${standing}. ${entry.corner.note ?? ""}`.trimEnd());
     }
     if (entry.sample) {
       const percent = Math.round(entry.sample.share * 100);
       lines.push(
-        `    ${entry.sample.held} of ${entry.sample.held + entry.sample.broke} sampled combinations held (${percent}%, ` +
-          `95% interval ${entry.sample.wilsonLow} to ${entry.sample.wilsonHigh}): ${entry.sample.label}.`
+        `    ${entry.sample.held} of ${entry.sample.held + entry.sample.broke} sampled combinations came out no worse ` +
+          `than as proposed ("${entry.nominalVerdict}") (${percent}%, 95% interval ${entry.sample.wilsonLow} to ` +
+          `${entry.sample.wilsonHigh}): ${entry.sample.label}.`
       );
     }
   }
