@@ -759,6 +759,49 @@
   font-size: 0.875rem;
 }
 
+/* Margins and combined stress mix (MarginPanel.tsx) */
+.margin { margin-top: 14px; }
+.margin__verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
+.margin__intro { margin: 4px 0 8px; font-size: 0.875rem; color: var(--color-ink-lo); }
+.margin__subblock { margin-top: 12px; }
+.margin__list { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.margin__item {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+.margin__header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.margin__detail { margin: 0; font-size: 0.84rem; color: var(--color-ink); }
+.margin__muted { color: var(--color-ink-lo); }
+.margin__subsystem {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  display: grid;
+  gap: 8px;
+}
+.margin__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.margin__box {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 8px;
+  background: var(--color-surface-1, transparent);
+}
+
 /* --------------------------------------------------------- 7. Responsive */
 
 @media (max-width: 1240px) {

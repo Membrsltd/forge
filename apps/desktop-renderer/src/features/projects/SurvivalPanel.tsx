@@ -14,6 +14,7 @@ import {
   hasSubsystemAttribution,
   type VariationBreakEntry,
 } from "./redesignFormat";
+import { MarginPanel } from "./MarginPanel";
 
 const formatNumber = (value: number): string => {
   if (!Number.isFinite(value)) return "n/a";
@@ -261,7 +262,15 @@ const OutcomesTable = ({ outcomes }: { outcomes: ForgeVariationOutcome[] }) => {
  * subsystem when attributed, a clear survives/breaks (or no-line-drawn) badge
  * per number, untested subsystems named plainly, and unmodelled conditions.
  */
-export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }) => {
+export const SurvivalPanel = ({
+  variation,
+  margin,
+  stressMix,
+}: {
+  variation: ForgeVariationReport;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
+}) => {
   const baselineEntries = Object.entries(variation.baseline);
   const grouped = hasSubsystemAttribution(variation) ? groupVariationBySubsystem(variation) : [];
   const summaries = summarizeWatchedFigures(variation.outcomes, variation.broke, variation.survived);
@@ -312,6 +321,7 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
         </p>
         {untestedSection}
         {notModelledSection}
+        {(margin || stressMix) && <MarginPanel margin={margin} stressMix={stressMix} />}
       </div>
     );
   }
@@ -383,6 +393,7 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
 
       {untestedSection}
       {notModelledSection}
+      {(margin || stressMix) && <MarginPanel margin={margin} stressMix={stressMix} />}
     </div>
   );
 };

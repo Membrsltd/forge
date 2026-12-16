@@ -221,6 +221,109 @@ export const demoRedesignPath: ForgeRedesignPath = {
   stoppedBecause: "survived-all",
 };
 
+export const demoMarginReport: ForgeMarginReport = {
+  candidateId: "demo-biz-1",
+  candidateTitle: "Clinic subscription tier — £45/mo cold-chain monitoring",
+  attempted: true,
+  margins: [
+    {
+      axis: "cac",
+      label: "cost of acquiring a customer",
+      subsystem: "unitEconomics",
+      variable: "unitEconomics.cac",
+      direction: "up",
+      basis: "acquisition cost is the figure that moves most between a plan and a real channel.",
+      nominalVerdict: "healthy",
+      nominalValue: 360,
+      flipFactor: 1.81,
+      flipValue: 651.6,
+      flipVerdict: "risky",
+      headroomPct: 81,
+      labCalls: 8,
+    },
+    {
+      axis: "churn",
+      label: "monthly churn",
+      subsystem: "unitEconomics",
+      variable: "unitEconomics.churnPerMonth",
+      direction: "up",
+      basis: "churn sets lifetime value, and early estimates of it are usually optimistic.",
+      nominalVerdict: "healthy",
+      nominalValue: 0.016,
+      flipFactor: 2.09,
+      flipValue: 0.03344,
+      flipVerdict: "risky",
+      headroomPct: 109,
+      labCalls: 9,
+    },
+  ],
+  combined: [
+    {
+      axes: ["cac", "churn"],
+      label: "cost of acquiring a customer and monthly churn together",
+      fractionOfEachMargin: 0.5,
+      factors: [1.405, 1.545],
+      verdict: "risky",
+      failedTogether: true,
+      note: 'Each is inside its own measured room at this point, and together they are not: the lab calls this "risky" (LTV/CAC 2.88x).',
+    },
+  ],
+  stoppedBecause: "complete",
+};
+
+export const demoStressMixReport: ForgeStressMixReport = {
+  candidateId: "demo-biz-1",
+  candidateTitle: "Clinic subscription tier — £45/mo cold-chain monitoring",
+  attempted: true,
+  subsystems: [
+    {
+      subsystem: "unitEconomics",
+      label: "Unit economics",
+      nominalVerdict: "healthy",
+      axes: [
+        {
+          axis: "cac",
+          label: "cost of acquiring a customer",
+          variable: "unitEconomics.cac",
+          direction: "up",
+          minFactor: 1,
+          maxFactor: 1.5,
+          worstFactor: 1.5,
+          basis: "acquisition cost overrun up to +50% on clinic onboarding.",
+        },
+        {
+          axis: "churn",
+          label: "monthly churn",
+          variable: "unitEconomics.churnPerMonth",
+          direction: "up",
+          minFactor: 1,
+          maxFactor: 1.6,
+          worstFactor: 1.6,
+          basis: "retention loss up to +60% above baseline monthly churn.",
+        },
+      ],
+      corner: {
+        factors: { cac: 1.5, churn: 1.6 },
+        verdict: "risky",
+        held: false,
+        note: "At +50% acquisition cost and +60% churn simultaneously, LTV/CAC drops to 2.60x (< 3.0x healthy line).",
+      },
+      sample: {
+        seed: 20260901,
+        trials: 64,
+        held: 49,
+        broke: 15,
+        share: 0.765625,
+        wilsonLow: 0.6487,
+        wilsonHigh: 0.8525,
+        label: "share of sampled combinations within these ranges",
+      },
+      labCalls: 65,
+    },
+  ],
+  stoppedBecause: "complete",
+};
+
 export const demoExplorerReport: ForgeExplorerReport = {
   rounds: 1,
   attempted: 1,
@@ -241,6 +344,8 @@ export const demoExplorerReport: ForgeExplorerReport = {
   variation: demoVariationReport,
   redesign: demoRedesignReport,
   redesignPath: demoRedesignPath,
+  margin: demoMarginReport,
+  stressMix: demoStressMixReport,
 };
 
 export const demoWholeDeviceVariationReport: ForgeVariationReport = {
@@ -389,6 +494,106 @@ export const demoWholeDeviceRedesignReport: ForgeRedesignReport = {
   },
 };
 
+export const demoWholeDeviceMarginReport: ForgeMarginReport = {
+  candidateId: "demo-hybrid-1",
+  candidateTitle: "2.4 m aluminium sensor mast + 12 V telemetry divider (computational prediction, not a tested build)",
+  attempted: true,
+  margins: [
+    {
+      axis: "beam-load",
+      label: "load on the beam",
+      subsystem: "beam",
+      variable: "beam.load_N_per_m",
+      direction: "up",
+      basis: "the distributed load is what the beam is sized for, and the one number most likely to be underestimated.",
+      nominalVerdict: "safe",
+      nominalValue: 180,
+      flipFactor: 1.37,
+      flipValue: 246.6,
+      flipVerdict: "marginal",
+      headroomPct: 37,
+      labCalls: 9,
+    },
+    {
+      axis: "column-load",
+      label: "axial load on the column",
+      subsystem: "column",
+      variable: "column.axial_load_kN",
+      direction: "up",
+      basis: "the stated axial load is what the Euler critical load has to beat.",
+      nominalVerdict: "stands",
+      nominalValue: 12,
+      searchedTo: 3,
+      labCalls: 9,
+    },
+    {
+      axis: "heat-delta",
+      label: "temperature difference across the wall",
+      subsystem: "conduction",
+      variable: "conduction.delta_T_K",
+      direction: "up",
+      basis: "Fourier's law takes the temperature difference directly, so this is a real input rather than a proxy.",
+      nominalVerdict: "unknown",
+      nominalValue: 35,
+      labCalls: 0,
+      noLine: "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip.",
+    },
+  ],
+  combined: [],
+  stoppedBecause: "complete",
+};
+
+export const demoWholeDeviceStressMixReport: ForgeStressMixReport = {
+  candidateId: "demo-hybrid-1",
+  candidateTitle: "2.4 m aluminium sensor mast + 12 V telemetry divider (computational prediction, not a tested build)",
+  attempted: true,
+  subsystems: [
+    {
+      subsystem: "beam",
+      label: "Structure (beam)",
+      nominalVerdict: "safe",
+      axes: [
+        {
+          axis: "beam-load",
+          label: "load on the beam",
+          variable: "beam.load_N_per_m",
+          direction: "up",
+          minFactor: 1,
+          maxFactor: 1.3,
+          worstFactor: 1.3,
+          basis: "wind-gust distributed load up to +30% over nominal.",
+        },
+      ],
+      corner: {
+        factors: { "beam-load": 1.3 },
+        verdict: "safe",
+        held: true,
+        note: "After the deeper-section repair, 1.3x distributed load stays inside the safe band.",
+      },
+      sample: {
+        seed: 20260902,
+        trials: 40,
+        held: 38,
+        broke: 2,
+        share: 0.95,
+        wilsonLow: 0.835,
+        wilsonHigh: 0.9862,
+        label: "share of sampled combinations within these ranges",
+      },
+      labCalls: 41,
+    },
+    {
+      subsystem: "conduction",
+      label: "Thermal (heat conduction)",
+      nominalVerdict: "unknown",
+      axes: [],
+      labCalls: 0,
+      noLine: "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip.",
+    },
+  ],
+  stoppedBecause: "complete",
+};
+
 export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
   rounds: 1,
   attempted: 2,
@@ -408,6 +613,8 @@ export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
   ],
   variation: demoWholeDeviceVariationReport,
   redesign: demoWholeDeviceRedesignReport,
+  margin: demoWholeDeviceMarginReport,
+  stressMix: demoWholeDeviceStressMixReport,
   secondary: [
     {
       domain: "circuit",
@@ -447,6 +654,23 @@ export const demoWholeDeviceExplorerReport: ForgeExplorerReport = {
         survived: [],
         broke: [],
         untested: [{ subsystem: "circuit", why: "no netlist inputs were supplied to vary" }],
+      },
+      margin: {
+        candidateId: "demo-hybrid-circuit-1",
+        candidateTitle: "12 V-to-5 V telemetry divider",
+        attempted: false,
+        margins: [],
+        combined: [],
+        stoppedBecause: "no-axes",
+        noAxes: { domain: "circuit", why: "No netlist was recorded for this candidate." },
+      },
+      stressMix: {
+        candidateId: "demo-hybrid-circuit-1",
+        candidateTitle: "12 V-to-5 V telemetry divider",
+        attempted: false,
+        subsystems: [],
+        stoppedBecause: "no-axes",
+        noAxes: { domain: "circuit", why: "No netlist was recorded for this candidate." },
       },
     },
   ],
@@ -595,6 +819,93 @@ export const demoCircuitRedesignPath: ForgeRedesignPath = {
   stoppedBecause: "survived-all",
 };
 
+export const demoCircuitMarginReport: ForgeMarginReport = {
+  candidateId: "demo-circuit-1",
+  candidateTitle: "12 V LED-driver & 5 V sense divider (computational prediction, not a tested build)",
+  attempted: true,
+  margins: [
+    {
+      axis: "supply",
+      label: "supply voltage",
+      subsystem: "circuit",
+      variable: "netlist (every source)",
+      direction: "up",
+      basis: "a mains-derived or battery rail is not held at its nominal value.",
+      nominalVerdict: "within requirement",
+      flipFactor: 1.13,
+      flipVerdict: "out of window",
+      headroomPct: 13,
+      labCalls: 8,
+    },
+    {
+      axis: "resistor-tolerance",
+      label: "resistor values",
+      subsystem: "circuit",
+      variable: "netlist (every resistor)",
+      direction: "up",
+      basis: "ordinary carbon-film and thick-film parts sit anywhere inside their tolerance band.",
+      nominalVerdict: "within requirement",
+      searchedTo: 3,
+      labCalls: 9,
+    },
+  ],
+  combined: [],
+  stoppedBecause: "complete",
+};
+
+export const demoCircuitStressMixReport: ForgeStressMixReport = {
+  candidateId: "demo-circuit-1",
+  candidateTitle: "12 V LED-driver & 5 V sense divider (computational prediction, not a tested build)",
+  attempted: true,
+  subsystems: [
+    {
+      subsystem: "circuit",
+      label: "Circuit",
+      nominalVerdict: "within requirement",
+      axes: [
+        {
+          axis: "supply",
+          label: "supply voltage",
+          variable: "netlist (every source)",
+          direction: "up",
+          minFactor: 0.95,
+          maxFactor: 1.1,
+          worstFactor: 1.1,
+          basis: "nominal 12 V rail variation within ±5% to +10%.",
+        },
+        {
+          axis: "resistor-tolerance",
+          label: "resistor values",
+          variable: "netlist (every resistor)",
+          direction: "up",
+          minFactor: 0.95,
+          maxFactor: 1.05,
+          worstFactor: 1.05,
+          basis: "5% resistor tolerance band across divider elements.",
+        },
+      ],
+      corner: {
+        factors: { supply: 1.1, "resistor-tolerance": 1.05 },
+        verdict: "within requirement",
+        held: true,
+        note: "With R1 rated at 0.5 W, simultaneous +10% supply and +5% resistor tolerance hold inside 4.50–5.50 V.",
+      },
+      sample: {
+        seed: 20260903,
+        trials: 50,
+        held: 46,
+        broke: 4,
+        share: 0.92,
+        wilsonLow: 0.8116,
+        wilsonHigh: 0.9685,
+        label: "share of sampled combinations within these ranges",
+      },
+      labCalls: 51,
+    },
+  ],
+  stoppedBecause: "complete",
+};
+
 export const demoCircuitExplorerReport: ForgeExplorerReport = {
   rounds: 1,
   attempted: 1,
@@ -617,6 +928,8 @@ export const demoCircuitExplorerReport: ForgeExplorerReport = {
   variation: demoCircuitVariationReport,
   redesign: demoCircuitRedesignReport,
   redesignPath: demoCircuitRedesignPath,
+  margin: demoCircuitMarginReport,
+  stressMix: demoCircuitStressMixReport,
 };
 
 export const createDemoProject = async (): Promise<DemoProject> => {

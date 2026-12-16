@@ -1351,6 +1351,103 @@ declare global {
     error?: string;
   }
 
+  interface ForgeMarginAxisResult {
+    axis: string;
+    label: string;
+    subsystem: string;
+    variable: string;
+    direction: "up" | "down";
+    basis: string;
+    nominalVerdict: string;
+    nominalValue?: number;
+    flipFactor?: number;
+    flipValue?: number;
+    flipVerdict?: string;
+    headroomPct?: number;
+    /** How far the sweep went when nothing flipped; not a claim of no limit. */
+    searchedTo?: number;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }
+
+  interface ForgeMarginCombinedFault {
+    axes: string[];
+    label: string;
+    fractionOfEachMargin: number;
+    factors: number[];
+    verdict: string;
+    failedTogether: boolean;
+    note: string;
+    error?: string;
+  }
+
+  interface ForgeMarginReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    margins: ForgeMarginAxisResult[];
+    combined: ForgeMarginCombinedFault[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+    notReached?: string[];
+    noAxes?: { domain: string; why: string };
+    error?: string;
+  }
+
+  interface ForgeStressMixAxisRange {
+    axis: string;
+    label: string;
+    variable: string;
+    direction: "up" | "down";
+    minFactor: number;
+    maxFactor: number;
+    worstFactor: number;
+    basis: string;
+  }
+
+  interface ForgeStressMixCorner {
+    factors: Record<string, number>;
+    verdict: string;
+    held: boolean;
+    note?: string;
+    error?: string;
+  }
+
+  interface ForgeStressMixSample {
+    seed: number;
+    trials: number;
+    held: number;
+    broke: number;
+    notRun?: number;
+    share: number;
+    wilsonLow: number;
+    wilsonHigh: number;
+    label: string;
+  }
+
+  interface ForgeStressMixSubsystem {
+    subsystem: string;
+    label: string;
+    nominalVerdict: string;
+    axes: ForgeStressMixAxisRange[];
+    corner?: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }
+
+  interface ForgeStressMixReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    subsystems: ForgeStressMixSubsystem[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+    notReached?: string[];
+    noAxes?: { domain: string; why: string };
+    error?: string;
+  }
+
   interface ForgeSecondarySurvival {
     domain: string;
     candidateId?: string;
@@ -1358,6 +1455,8 @@ declare global {
     variation?: ForgeVariationReport;
     redesign?: ForgeRedesignReport;
     redesignPath?: ForgeRedesignPath;
+    margin?: ForgeMarginReport;
+    stressMix?: ForgeStressMixReport;
     /**
      * True when the shared exploration budget ran out before this discipline
      * was stressed. Declared as `skipped?: string` on lily/swarm-00050106a-3,
@@ -1377,6 +1476,8 @@ declare global {
     variation?: ForgeVariationReport;
     redesign?: ForgeRedesignReport;
     redesignPath?: ForgeRedesignPath;
+    margin?: ForgeMarginReport;
+    stressMix?: ForgeStressMixReport;
     stoppedEarly?: {
       reason: "budget" | "cancelled";
       elapsedMs: number;

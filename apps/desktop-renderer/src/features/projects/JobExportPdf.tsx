@@ -18,7 +18,8 @@ import {
   resolveRepairSubsystem,
   type VariationBreakEntry,
 } from "./redesignFormat";
-import { buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
+import { buildMarginPdfBlocks, buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
+import { formatMarginTextLines } from "./marginFormat";
 
 export type PdfJobRecord = {
   id: string;
@@ -36,6 +37,8 @@ export type PdfJobRecord = {
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -45,6 +48,8 @@ type JobExportPdfProps = {
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -280,6 +285,14 @@ export const formatRedesignPathPdfSection = (
   return lines.join("\n");
 };
 
+export const formatMarginPdfSection = (
+  margin?: ForgeMarginReport,
+  stressMix?: ForgeStressMixReport
+): string | null => {
+  const lines = formatMarginTextLines(margin, stressMix);
+  return lines.length > 0 ? lines.join("\n") : null;
+};
+
 export const formatSecondarySurvivalPdfSection = (
   explorer?: ForgeExplorerReport
 ): string | null => {
@@ -312,6 +325,12 @@ export const formatSecondarySurvivalPdfSection = (
       const label = item.status === "skipped-for-time" ? "skipped for time" : "never stressed";
       lines.push(`  - Status: ${label} (${item.detail}). Untested is not survival.`);
     }
+    if (item.survival?.margin || item.survival?.stressMix) {
+      const marginLines = formatMarginTextLines(item.survival.margin, item.survival.stressMix);
+      for (const line of marginLines.slice(1)) {
+        lines.push(line.startsWith("  ") ? line : `  - ${line}`);
+      }
+    }
   }
 
   return lines.join("\n");
@@ -339,6 +358,8 @@ export const buildJobPdfBytes = ({
   variation,
   redesign,
   redesignPath,
+  margin,
+  stressMix,
   explorer,
 }: {
   jobId: string;
@@ -346,12 +367,16 @@ export const buildJobPdfBytes = ({
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
   explorer?: ForgeExplorerReport;
 }): Uint8Array => {
   const resolvedExplorer = explorer ?? job?.explorer;
   const resolvedVariation = variation ?? job?.variation ?? resolvedExplorer?.variation;
   const resolvedRedesign = redesign ?? job?.redesign ?? resolvedExplorer?.redesign;
   const resolvedRedesignPath = redesignPath ?? job?.redesignPath ?? resolvedExplorer?.redesignPath;
+  const resolvedMargin = margin ?? job?.margin ?? resolvedExplorer?.margin;
+  const resolvedStressMix = stressMix ?? job?.stressMix ?? resolvedExplorer?.stressMix;
 
   const blocks: PdfBlock[] = [
     { kind: "title", text: `Forge Run ${jobId.slice(0, 8)}` },
@@ -398,6 +423,7 @@ export const buildJobPdfBytes = ({
     blocks,
     formatRedesignPathPdfSection(resolvedRedesignPath, resolvedVariation?.broke)
   );
+  blocks.push(...buildMarginPdfBlocks(resolvedMargin, resolvedStressMix));
   pushSectionBlocks(blocks, formatSecondarySurvivalPdfSection(resolvedExplorer));
 
   return buildPdfFromBlocks(blocks);
@@ -409,6 +435,8 @@ export const JobExportPdf = ({
   variation,
   redesign,
   redesignPath,
+  margin,
+  stressMix,
   explorer,
 }: JobExportPdfProps) => {
   const [isExporting, setIsExporting] = useState(false);
@@ -429,9 +457,16 @@ export const JobExportPdf = ({
       let resolvedRedesign = redesign ?? resolvedJob?.redesign ?? resolvedExplorer?.redesign;
       let resolvedRedesignPath =
         redesignPath ?? resolvedJob?.redesignPath ?? resolvedExplorer?.redesignPath;
+      let resolvedMargin = margin ?? resolvedJob?.margin ?? resolvedExplorer?.margin;
+      let resolvedStressMix = stressMix ?? resolvedJob?.stressMix ?? resolvedExplorer?.stressMix;
 
       if (
-        (!resolvedExplorer || !resolvedVariation || !resolvedRedesign || !resolvedRedesignPath) &&
+        (!resolvedExplorer ||
+          !resolvedVariation ||
+          !resolvedRedesign ||
+          !resolvedRedesignPath ||
+          !resolvedMargin ||
+          !resolvedStressMix) &&
         window.forge?.getReportByJob
       ) {
         const report = await window.forge.getReportByJob(jobId).catch(() => null);
@@ -441,6 +476,8 @@ export const JobExportPdf = ({
           resolvedVariation = resolvedVariation ?? fetchedExplorer.variation;
           resolvedRedesign = resolvedRedesign ?? fetchedExplorer.redesign;
           resolvedRedesignPath = resolvedRedesignPath ?? fetchedExplorer.redesignPath;
+          resolvedMargin = resolvedMargin ?? fetchedExplorer.margin;
+          resolvedStressMix = resolvedStressMix ?? fetchedExplorer.stressMix;
         }
       }
 
@@ -450,6 +487,8 @@ export const JobExportPdf = ({
         variation: resolvedVariation,
         redesign: resolvedRedesign,
         redesignPath: resolvedRedesignPath,
+        margin: resolvedMargin,
+        stressMix: resolvedStressMix,
         explorer: resolvedExplorer,
       });
       const filename = `run-${jobId}.pdf`;
