@@ -639,6 +639,18 @@ const runSurvivalChain = async (args: {
   let marginMeasured: MarginReport | undefined;
   if (!args.signal?.aborted && !budgetExhausted) {
     const remaining = args.remainingBudgetMs?.();
+    /*
+     * The clock running out AT this gate is the budget being exhausted, and it
+     * has to be recorded as such. Reading it only as "do not start" left both
+     * this stage and the one after it absent from the record with nothing
+     * saying why -- the sibling of the case the branch below fixes.
+     */
+    if (remaining !== undefined && remaining <= 0) {
+      budgetExhausted = true;
+      messages.push(
+        `The margins of "${args.candidate.title}" were not measured: the exploration budget ran out before the sweep could start.`
+      );
+    }
     if (remaining === undefined || remaining > 0) {
       const marginReport = await runMargin({
         candidate: args.candidate,
@@ -676,19 +688,41 @@ const runSurvivalChain = async (args: {
    * explorer entry has no such field, so the honest answer goes in the report
    * itself, as the budget outcome the module already models.
    */
+  const stressMixNotRun = (cancelled: boolean): StoredStressMixReport => ({
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    attempted: false,
+    subsystems: [],
+    stoppedBecause: cancelled ? "cancelled" : "budget",
+    notReached: [
+      `every subsystem: the ${cancelled ? "run was cancelled" : "shared budget ran out"} before the combinations could be measured`,
+    ],
+  });
+
   if (budgetExhausted || args.signal?.aborted) {
+    stressMix = stressMixNotRun(args.signal?.aborted === true);
+    messages.push(describeStressMix(stressMix));
+  } else if (margin === undefined) {
+    /*
+     * No margins, no ranges to combine within, and the run was neither out of
+     * budget nor cancelled -- so say that, rather than leaving the field out.
+     */
     stressMix = {
       candidateId: args.candidate.id,
       candidateTitle: args.candidate.title,
       attempted: false,
       subsystems: [],
-      stoppedBecause: args.signal?.aborted ? "cancelled" : "budget",
-      notReached: [
-        `every subsystem: the ${args.signal?.aborted ? "run was cancelled" : "shared budget ran out"} before the combinations could be measured`,
-      ],
+      stoppedBecause: "no-axes",
+      notReached: ["every subsystem: the margins this stage needs were never measured"],
     };
-  } else if (!args.signal?.aborted && margin !== undefined) {
+    messages.push(describeStressMix(stressMix));
+  } else {
     const remaining = args.remainingBudgetMs?.();
+    if (remaining !== undefined && remaining <= 0) {
+      budgetExhausted = true;
+      stressMix = stressMixNotRun(false);
+      messages.push(describeStressMix(stressMix));
+    }
     if (remaining === undefined || remaining > 0) {
       const mixReport = await runStressMix({
         candidate: args.candidate,
@@ -703,9 +737,7 @@ const runSurvivalChain = async (args: {
         signal: args.signal,
       });
       stressMix = mixReport;
-      if (mixReport.attempted || mixReport.noAxes) {
-        messages.push(describeStressMix(mixReport));
-      }
+      messages.push(describeStressMix(mixReport));
       if (mixReport.stoppedBecause === "budget") budgetExhausted = true;
     }
   }

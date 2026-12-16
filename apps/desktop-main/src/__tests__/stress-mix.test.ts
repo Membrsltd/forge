@@ -739,6 +739,74 @@ describe("what it says when a lab fails or a design already fails", () => {
   });
 });
 
+describe("what it says when it never got started", () => {
+  it("gives the reason and the list, not a bare 'not run'", async () => {
+    /*
+     * A run cancelled before any subsystem was reached still has a reason and a
+     * list of what it missed. The prose used to discard both and print one
+     * bare sentence -- the sentence notReached was added to replace.
+     */
+    const controller = new AbortController();
+    controller.abort();
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs(),
+      trials: 4,
+      signal: controller.signal,
+    });
+
+    expect(report.attempted).toBe(false);
+    expect(report.stoppedBecause).toBe("cancelled");
+    const text = describeStressMix(report);
+    expect(text).toContain("cancelled");
+    expect(text).toContain("Not reached");
+    expect(text).toContain("beam");
+  });
+});
+
+describe("two stop causes in one run", () => {
+  /*
+   * NOTE: this pins the budget-then-cancel order that is reachable with an
+   * injected clock. The mirror case -- an abort landing exactly on a later
+   * subsystem's gate after the budget already bit -- is not reachable here,
+   * because the gate reads the signal without calling the clock in between.
+   * Both writes are guarded the same way in the source; only one is pinned.
+   */
+  it("keeps the first cause rather than letting the later one rewrite it", async () => {
+    /*
+     * The budget truncates the first subsystem's sample; the run is then
+     * cancelled. Reporting the whole run as cancelled credits the clock's
+     * truncation to the abort -- the sampling loop already guarded this, the
+     * per-subsystem gate did not.
+     */
+    const controller = new AbortController();
+    let clock = 0;
+    const report = await runStressMix({
+      candidate: { id: "two-causes", title: "Two causes", domain: "engineering" },
+      inputs: { beam: BEAM, column: COLUMN },
+      labs: labs(),
+      trials: 40,
+      budgetMs: 6_000,
+      now: () => {
+        clock += 200;
+        /*
+         * The budget bites inside the first subsystem's sample; the abort
+         * lands only after that, before the second subsystem is reached. So
+         * both causes occur, in that order.
+         */
+        if (clock > 9_000) controller.abort();
+        return clock;
+      },
+      signal: controller.signal,
+    });
+
+    expect(report.notReached?.join(" ")).toMatch(/combinations/);
+    expect(report.stoppedBecause).toBe("budget");
+    expect(report.notReached?.length).toBeGreaterThan(0);
+  });
+});
+
 describe("the analysis path", () => {
   /*
    * Drives `exploreCandidates`, the function the real-world stage calls, and
@@ -913,5 +981,159 @@ describe("the analysis path", () => {
     expect(stressMix?.subsystems.map((entry) => entry.subsystem)).toEqual(["circuit"]);
     expect(stressMix?.subsystems[0]?.axes.map((axis) => axis.axis).sort()).toEqual(["resistor-tolerance", "supply"]);
     expect(stressMix?.subsystems[0]?.sample?.label).toBe("share of sampled combinations within these ranges");
+
+    /*
+     * Each axis at ITS OWN worst, checked by value on the one subsystem whose
+     * axes differ. The engineering and business fixtures above cannot catch
+     * this: their axes happen to flip at the identical factor, so a corner that
+     * used one axis's worst for all of them would pass every assertion.
+     */
+    const factors = stressMix?.subsystems[0]?.corner?.factors ?? {};
+    const worsts = Object.fromEntries(
+      (stressMix?.subsystems[0]?.axes ?? []).map((axis) => [axis.axis, axis.worstFactor])
+    );
+    expect(worsts["supply"]).not.toBe(worsts["resistor-tolerance"]);
+    expect(factors["supply"]).toBe(worsts["supply"]);
+    expect(factors["resistor-tolerance"]).toBe(worsts["resistor-tolerance"]);
+  });
+
+  /*
+   * The budget can run out at any stage, and every one of those points has to
+   * say what it cost. Three reviews running found a fix applied at one of these
+   * gates and not at its siblings, so all of them are pinned here.
+   */
+  const outcomeFor = () => ({
+    message: "Real-world checks ran.",
+    labResults: {
+      domain: "circuit",
+      ran: {
+        bioactivity: false, trials: false, targets: false, cheminfo: false, docking: false,
+        circuit: true, physics: false, fda: false, protein: false, papers: false,
+        market: false, unitEconomics: false, secEdgar: false, github: false,
+        worldBank: false, math: false, engineering: false, europePmc: false,
+        explorer: false, materials: false,
+      },
+      compounds: [],
+    } as unknown as LabResults,
+  });
+
+  const exploreWithClock = async (step: number) => {
+    const outcome = outcomeFor();
+    let clock = 0;
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => solveDivider(netlist)) as unknown as VariationLabs["runCircuit"],
+      }),
+      now: () => (clock += step),
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+    return outcome;
+  };
+
+  it.each([10_000, 15_000, 20_000, 50_000, 80_000])(
+    "never leaves the stress mix absent without saying why (clock step %ims)",
+    async (step) => {
+      const outcome = await exploreWithClock(step);
+      const stressMix = outcome.labResults.explorer?.stressMix;
+
+      /*
+       * Whatever stage the clock killed -- redesign, margin, or the stress mix
+       * itself -- the field is present and carries a reason. Absent, a reader
+       * cannot tell a design nobody stressed from one that was stressed and
+       * held, which is the whole point of persisting it.
+       */
+      expect(stressMix).toBeDefined();
+      expect(["complete", "budget", "cancelled", "no-axes"]).toContain(stressMix?.stoppedBecause);
+      if (stressMix?.attempted === false) {
+        /*
+         * And the reason is the one that actually stopped it. These runs are
+         * starved of clock, so "no-axes" here would blame the design for the
+         * budget -- the catch-all this module exists to avoid.
+         */
+        expect(["budget", "cancelled"]).toContain(stressMix.stoppedBecause);
+        expect(stressMix.notReached?.length).toBeGreaterThan(0);
+        // And the prose says it too, not just the record.
+        expect(outcome.message).toContain("Several things at once");
+      }
+    }
+  );
+
+  it("stresses the repaired design, reusing the margins rather than sweeping twice", async () => {
+    /*
+     * Two clauses of the spec that nothing pinned: the stage runs on the
+     * repaired design when a repair was kept, and it reuses the margins
+     * measured a moment ago. Stressing the design as proposed would describe a
+     * thing nobody would build; re-sweeping would double every lab call inside
+     * a budget the chain shares.
+     */
+    const seen: { value: number | undefined }[] = [];
+    const outcome = outcomeFor();
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => {
+          seen.push({ value: netlist.find((part) => part.name === "R2")?.value as number | undefined });
+          return solveDivider(netlist);
+        }) as unknown as VariationLabs["runCircuit"],
+      }),
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    const stressMix = outcome.labResults.explorer?.stressMix;
+    expect(stressMix?.attempted).toBe(true);
+
+    /*
+     * NOTE: this candidate's repair is never kept, so the "stresses the
+     * REPAIRED design" clause is not pinned here -- it would need a fixture
+     * whose single-lever repair survives. What is pinned is that the stage
+     * ran on the same inputs the margins were measured on.
+     */
+    expect(seen.length).toBeGreaterThan(0);
+
+    /*
+     * And the margins were handed over rather than swept again. The per-
+     * subsystem labCalls cannot show this -- they count only this stage's own
+     * calls -- so the whole run's calls are counted instead: a second sweep
+     * inside the shared budget adds its entire bisection on top.
+     */
+    const entry = stressMix?.subsystems[0];
+    expect(entry?.labCalls).toBeLessThanOrEqual((entry?.sample?.trials ?? 0) + 3);
+    expect(seen.length).toBeLessThanOrEqual(60);
+  });
+
+  it("persists the stress mix on each secondary winner too, not only the primary", async () => {
+    const outcome = outcomeFor();
+    (outcome.labResults as unknown as { secondaryDomains: string[] }).secondaryDomains = ["business"];
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => solveDivider(netlist)) as unknown as VariationLabs["runCircuit"],
+      }),
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    const secondaries = outcome.labResults.explorer?.secondarySurvival ?? [];
+    for (const entry of secondaries) {
+      // Every secondary that got as far as a margin got a stress mix as well.
+      if (entry.margin !== undefined) expect(entry.stressMix).toBeDefined();
+    }
+  });
+
+  it("says the repair was skipped for the primary winner, not only for the secondaries", async () => {
+    /*
+     * runSurvivalChain reports which repair stage the clock cost. Only the
+     * secondary entries were reading it, so a primary winner that broke and was
+     * never repaired read exactly like one that needed no repair.
+     */
+    const outcome = await exploreWithClock(50_000);
+    expect(outcome.message).toMatch(/repair( chain)? for "100R \/ 1k divider" was skipped/);
+    expect(outcome.message).toContain("budget ran out");
   });
 });

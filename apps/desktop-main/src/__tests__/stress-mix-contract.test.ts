@@ -94,16 +94,57 @@ describe("the stored stress-mix types match what the module emits", () => {
      * added here without being added there, or renamed on one side only, is
      * the drift the absent renderer types cannot catch.
      */
-    const expected: Record<string, string[]> = {
-      StoredStressMixAxisRange: ["axis", "label", "variable", "direction", "minFactor", "maxFactor", "worstFactor", "basis"],
-      StoredStressMixCorner: ["factors", "verdict", "held", "note?", "error?"],
-      StoredStressMixSample: ["seed", "trials", "held", "broke", "notRun?", "share", "wilsonLow", "wilsonHigh", "label"],
-      StoredStressMixSubsystem: ["subsystem", "label", "nominalVerdict", "axes", "corner?", "sample?", "labCalls", "noLine?", "error?"],
-      StoredStressMixReport: ["candidateId", "candidateTitle", "attempted", "subsystems", "stoppedBecause", "notReached?", "noAxes?", "error?"],
+    const expected: Record<string, Record<string, string>> = {
+      StoredStressMixAxisRange: {
+        axis: "string", label: "string", variable: "string", direction: '"up" | "down"',
+        minFactor: "number", maxFactor: "number", worstFactor: "number", basis: "string",
+      },
+      StoredStressMixCorner: {
+        factors: "Record<string, number>", verdict: "string", held: "boolean",
+        "note?": "string", "error?": "string",
+      },
+      StoredStressMixSample: {
+        seed: "number", trials: "number", held: "number", broke: "number", "notRun?": "number",
+        share: "number", wilsonLow: "number", wilsonHigh: "number", label: "string",
+      },
+      StoredStressMixSubsystem: {
+        subsystem: "string", label: "string", nominalVerdict: "string",
+        axes: "StoredStressMixAxisRange[]", "corner?": "StoredStressMixCorner",
+        "sample?": "StoredStressMixSample", labCalls: "number", "noLine?": "string", "error?": "string",
+      },
+      StoredStressMixReport: {
+        candidateId: "string", candidateTitle: "string", attempted: "boolean",
+        subsystems: "StoredStressMixSubsystem[]",
+        stoppedBecause: '"complete" | "budget" | "cancelled" | "no-axes"',
+        "notReached?": "string[]", "noAxes?": "{ domain: string; why: string; }", "error?": "string",
+      },
     };
 
     for (const [name, fields] of Object.entries(expected)) {
-      expect(Object.keys(membersOf(declaredType(DB_TS, name))).sort()).toEqual([...fields].sort());
+      const actual = membersOf(declaredType(DB_TS, name));
+      expect(Object.keys(actual).sort()).toEqual(Object.keys(fields).sort());
+      /*
+       * And the declared TYPES, so a field changed identically on both the
+       * stored and the runtime side -- which drifts from the renderer contract
+       * while the two stay consistent with each other -- is caught here.
+       */
+      for (const [field, type] of Object.entries(fields)) {
+        expect(`${name}.${field}: ${actual[field]}`).toBe(`${name}.${field}: ${type}`);
+      }
+    }
+  });
+
+  it("carries stressMix next to margin on both entries the renderer contract names", () => {
+    /*
+     * Removing it from the explorer entry is caught by tsc; removing it from
+     * SecondarySurvivalEntry is caught by neither tsc nor the suite, because
+     * the spread `...(x ? { stressMix: x } : {})` evades excess-property
+     * checking. So it is checked structurally here.
+     */
+    for (const name of ["SecondarySurvivalEntry"]) {
+      const members = membersOf(declaredType(DB_TS, name));
+      expect(members["margin?"]).toBe("StoredMarginReport");
+      expect(members["stressMix?"]).toBe("StoredStressMixReport");
     }
   });
 });
