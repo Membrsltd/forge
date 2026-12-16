@@ -195,6 +195,13 @@ Variation checks whether a design holds at fixed test points; `runMargin` (`apps
   - **Churn alone at 1.168×**: `LTV/CAC = 3.42` (**healthy**).
   - **CAC + churn together at 1.168× each**: `LTV/CAC = 2.93` (**risky**, `failedTogether: true`). Two individually survivable faults prove unsurvivable together.
 
+### Combined-condition stress mix (worst-case corner + seeded sample)
+
+After single-axis margins, `labs/stress-mix.ts` runs on the repaired winning candidate inside the shared budget and emits `stressMix` (not `variation.combined`) for each measured subsystem:
+
+- **Worst-case corner**: sets every stressor to its worst value at once and evaluates the subsystem with its own lab.
+- **Seeded, reproducible sample**: draws a deterministic, seeded sample of combined conditions across the operating ranges and reports a **Wilson 95% interval** labelled **"share of sampled combinations within these ranges"** — explicitly a summary of the sampled combinations, not a real-world failure rate.
+
 ---
 
 ## Reproducing these

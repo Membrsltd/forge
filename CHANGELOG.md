@@ -11,6 +11,9 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Combined-condition stress mix (Milestone 9).**
+  - **Worst-case corner and sampled combinations (`labs/stress-mix.ts`):** For each measured subsystem of the repaired winning candidate, runs a worst-case corner (every stressor at its worst at once, judged by that subsystem's own lab) and a seeded, reproducible sample of combined conditions inside the shared budget, emitting `stressMix` (rather than `variation.combined`).
+  - **Wilson 95% interval:** Summarizes the sampled combinations with a Wilson 95% confidence interval labelled `"share of sampled combinations within these ranges"`, explicitly marked as not a real-world failure rate.
 - **How much room before it breaks (Milestone 8).**
   - **Breaking points (`labs/margin.ts`):** Sweeps each measured subsystem's operating axes with coarse steps (up to 12 steps across `0.1×–4×`) and bisection to 1% tolerance inside a 3-minute budget, using that subsystem's own lab verdict rather than an invented threshold. Records `noAxes` / `noLine` where there is no operating parameter or pass/fail line (such as `drug` or `conduction` without a stated limit), and reports out-of-range sweeps as `searchedTo` rather than claiming infinite margin.
   - **Combined faults:** Tests pairs of axes within the same subsystem at half of each axis's measured headroom (never pairing across subsystems that share no verdict) to surface faults that are survivable alone but fail together.
