@@ -2,6 +2,8 @@ module.exports = {
   preset: "ts-jest",
   testEnvironment: "node",
   testMatch: ["<rootDir>/src/__tests__/**/*.test.ts"],
+  // Stop before any suite if better-sqlite3 is built for another runtime.
+  globalSetup: "<rootDir>/src/__tests__/preflight.ts",
   moduleNameMapper: {
     "^(\\.{1,2}/.*)\\.js$": "$1",
   },
