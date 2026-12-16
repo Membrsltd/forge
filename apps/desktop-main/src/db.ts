@@ -598,6 +598,101 @@ export type LabDomain =
   | "chemistry"
   | "general";
 
+export type StoredVariationReport = {
+  candidateId: string;
+  candidateTitle: string;
+  baseline: Record<string, number | string>;
+  outcomes: {
+    condition: { key: string; label: string; kind: string; basis: string };
+    measured: Record<string, number | string>;
+    deltas: { key: string; label: string; baseline: number; varied: number; changePct: number; broke: boolean | null; standard: string }[];
+    verdict: "holds" | "degrades" | "breaks" | "not-run";
+    note?: string;
+    /** Which subsystem of the candidate produced this outcome (e.g. "beam", "circuit"). */
+    subsystem?: string;
+  }[];
+  notModelled: { key: string; label: string; why: string }[];
+  survived: string[];
+  broke: { label: string; underConditions: string[]; subsystem?: string }[];
+  /** Subsystems of the candidate that were stressed in this run. */
+  subsystems?: string[];
+  /** Subsystems or parts present on the candidate that could not be stressed. */
+  untested?: string[];
+  error?: string;
+};
+
+export type StoredRedesignReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  attempts: {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    regressed: string[];
+    verdict: "kept" | "rejected" | "not-run";
+    note?: string;
+  }[];
+  kept?: {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    /** What the change broke that had held. Empty is the point of keeping it. */
+    regressed: string[];
+  };
+  noLever?: { domain: string; why: string };
+  error?: string;
+};
+
+export type StoredRedesignPathReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  steps: {
+    order: number;
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+  }[];
+  breaksAtStart: number;
+  breaksAtEnd: number;
+  saved: boolean;
+  stillBreaking: { label: string; underConditions: string[] }[];
+  stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
+  noLever?: { domain: string; why: string };
+  error?: string;
+};
+
+export type SecondarySurvivalEntry = {
+  domain: string;
+  candidateId: string;
+  candidateTitle: string;
+  variation?: StoredVariationReport;
+  redesign?: StoredRedesignReport;
+  redesignPath?: StoredRedesignPathReport;
+  /**
+   * True when the shared exploration wall-clock budget ran out before this
+   * secondary discipline could be stressed. Absent when it ran; skipped must
+   * never read as survived.
+   */
+  skippedForTime?: boolean;
+};
+
 export type LabResults = {
   disease?: string;
   /** The domain the AI assigned the idea to; drives which labs fire. */
@@ -708,86 +803,23 @@ export type LabResults = {
      * its numbers survived and which broke. Absent when nothing in this
      * software can vary conditions for the domain.
      */
-    variation?: {
-      candidateId: string;
-      candidateTitle: string;
-      baseline: Record<string, number | string>;
-      outcomes: {
-        condition: { key: string; label: string; kind: string; basis: string };
-        measured: Record<string, number | string>;
-        deltas: { key: string; label: string; baseline: number; varied: number; changePct: number; broke: boolean | null; standard: string }[];
-        verdict: "holds" | "degrades" | "breaks" | "not-run";
-        note?: string;
-      }[];
-      notModelled: { key: string; label: string; why: string }[];
-      survived: string[];
-      broke: { label: string; underConditions: string[] }[];
-      error?: string;
-    };
+    variation?: StoredVariationReport;
     /**
      * One design variable changed to answer what the variation run found, and
      * whether the change survived more conditions. Absent when nothing broke,
      * or when the domain has no variable this software can move.
      */
-    redesign?: {
-      candidateId: string;
-      candidateTitle: string;
-      attempted: boolean;
-      attempts: {
-        lever: string;
-        label: string;
-        variable: string;
-        from: number | string;
-        to: number | string;
-        breaksBefore: number;
-        breaksAfter: number;
-        fixed: string[];
-        regressed: string[];
-        verdict: "kept" | "rejected" | "not-run";
-        note?: string;
-      }[];
-      kept?: {
-        lever: string;
-        label: string;
-        variable: string;
-        from: number | string;
-        to: number | string;
-        breaksBefore: number;
-        breaksAfter: number;
-        fixed: string[];
-        /** What the change broke that had held. Empty is the point of keeping it. */
-        regressed: string[];
-      };
-      noLever?: { domain: string; why: string };
-      error?: string;
-    };
+    redesign?: StoredRedesignReport;
     /**
      * A chain of design changes, tried when no single change kept anything.
      * Each step is one more variable on top of the last kept state.
      */
-    redesignPath?: {
-      candidateId: string;
-      candidateTitle: string;
-      attempted: boolean;
-      steps: {
-        order: number;
-        lever: string;
-        label: string;
-        variable: string;
-        from: number | string;
-        to: number | string;
-        breaksBefore: number;
-        breaksAfter: number;
-        fixed: string[];
-      }[];
-      breaksAtStart: number;
-      breaksAtEnd: number;
-      saved: boolean;
-      stillBreaking: { label: string; underConditions: string[] }[];
-      stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
-      noLever?: { domain: string; why: string };
-      error?: string;
-    };
+    redesignPath?: StoredRedesignPathReport;
+    /**
+     * Stress and repair results for each secondary domain's winning candidate,
+     * run inside the shared exploration wall-clock budget.
+     */
+    secondarySurvival?: SecondarySurvivalEntry[];
     /** Set when exploration stopped before its planned rounds. */
     stoppedEarly?: {
       reason: "budget" | "cancelled";
@@ -812,6 +844,7 @@ export type LabResults = {
         outcomes: string[];
         realNumbers: Record<string, unknown>;
         failures?: string[];
+        inputs?: Record<string, unknown>;
         origin?: "proposed" | "refined" | "crossover";
         parentIds?: string[];
         inherited?: string[];

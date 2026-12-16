@@ -5,9 +5,15 @@ import { runLabAgent, describeLabResults } from "./labs/agent.js";
 import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
 import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
-import { runRedesign, describeRedesign } from "./labs/redesign.js";
-import { runRedesignPath, describeRedesignPath } from "./labs/redesign-path.js";
-import type { LabResults } from "./db.js";
+import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
+import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
+import type {
+  LabResults,
+  SecondarySurvivalEntry,
+  StoredRedesignPathReport,
+  StoredRedesignReport,
+  StoredVariationReport,
+} from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { createLLMClient, resolveLlm, type LLMResolution, resolveSecondOpinionLlm } from "./integrations/llm.js";
@@ -439,6 +445,177 @@ const buildMockPrototypePlan = (parsedIdea: ParsedIdeaInput): string[] => {
 };
 
 /**
+ * Drop the raw re-measurement reports carried in memory on each attempt while
+ * keeping the findings (including `kept.regressed`) that justify keeping a
+ * change.
+ */
+const toStoredRedesign = (redesign: RedesignReport): StoredRedesignReport => ({
+  candidateId: redesign.candidateId,
+  candidateTitle: redesign.candidateTitle,
+  attempted: redesign.attempted,
+  attempts: redesign.attempts.map(({ report: _unused, ...rest }) => rest),
+  ...(redesign.kept
+    ? {
+        kept: {
+          lever: redesign.kept.lever,
+          label: redesign.kept.label,
+          variable: redesign.kept.variable,
+          from: redesign.kept.from,
+          to: redesign.kept.to,
+          breaksBefore: redesign.kept.breaksBefore,
+          breaksAfter: redesign.kept.breaksAfter,
+          fixed: redesign.kept.fixed,
+          // Dropping this left the stored record unable to show
+          // that the kept change broke nothing that had held,
+          // which is the whole basis for keeping it.
+          regressed: redesign.kept.regressed,
+        },
+      }
+    : {}),
+  ...(redesign.noLever ? { noLever: redesign.noLever } : {}),
+  ...(redesign.error ? { error: redesign.error } : {}),
+});
+
+/**
+ * Same reasoning as the redesign record: keep the findings and drop the raw
+ * re-measurements on each step.
+ */
+const toStoredRedesignPath = (path: RedesignPathReport): StoredRedesignPathReport => ({
+  candidateId: path.candidateId,
+  candidateTitle: path.candidateTitle,
+  attempted: path.attempted,
+  steps: path.steps.map(({ report: _unused, ...rest }) => rest),
+  breaksAtStart: path.breaksAtStart,
+  breaksAtEnd: path.breaksAtEnd,
+  saved: path.saved,
+  stillBreaking: path.stillBreaking,
+  stoppedBecause: path.stoppedBecause,
+  ...(path.noLever ? { noLever: path.noLever } : {}),
+  ...(path.error ? { error: path.error } : {}),
+});
+
+/**
+ * Normalise a candidate's proposal inputs for `runVariations`, translating
+ * snake_case `unit_economics` from explorer proposals or falling back to the
+ * idea-level `unitEconomics` when present.
+ */
+const buildVariationInputs = (
+  candidateInputs: Record<string, unknown>,
+  fallbackUnitEconomics?: LabResults["unitEconomics"]
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = { ...candidateInputs };
+  if (!result.unitEconomics) {
+    const rawEcon = candidateInputs.unit_economics as Record<string, unknown> | undefined;
+    if (
+      rawEcon &&
+      typeof rawEcon === "object" &&
+      rawEcon.arpu_per_month !== undefined &&
+      rawEcon.arpu_per_month !== null &&
+      Number.isFinite(Number(rawEcon.arpu_per_month))
+    ) {
+      result.unitEconomics = {
+        arpuPerMonth: Number(rawEcon.arpu_per_month),
+        grossMarginPct: Number(rawEcon.gross_margin_pct ?? 70),
+        churnPerMonth: Number(rawEcon.churn_per_month ?? 0.03),
+        cac: Number(rawEcon.cac ?? 100),
+      };
+    } else if (fallbackUnitEconomics) {
+      result.unitEconomics = {
+        arpuPerMonth: fallbackUnitEconomics.arpuPerMonth,
+        grossMarginPct: fallbackUnitEconomics.grossMarginPct,
+        churnPerMonth: fallbackUnitEconomics.churnPerMonth,
+        cac: fallbackUnitEconomics.cac,
+      };
+    }
+  }
+  return result;
+};
+
+/**
+ * Run the full survival and repair chain (`runVariations` -> `runRedesign` ->
+ * `runRedesignPath`) on one winning candidate, stripping raw per-step reports
+ * and optionally enforcing a shared wall-clock budget.
+ */
+const runSurvivalChain = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
+  inputs: Record<string, unknown>;
+  labs?: VariationLabs;
+  pythonPath?: string;
+  signal?: AbortSignal;
+  remainingBudgetMs?: () => number;
+  now?: () => number;
+}): Promise<{
+  variation: StoredVariationReport;
+  redesign?: StoredRedesignReport;
+  redesignPath?: StoredRedesignPathReport;
+  messages: string[];
+  budgetExhausted: boolean;
+}> => {
+  const messages: string[] = [];
+  let budgetExhausted = false;
+
+  const variation = await runVariations({
+    candidate: args.candidate,
+    inputs: args.inputs,
+    labs: args.labs,
+    pythonPath: args.pythonPath,
+    signal: args.signal,
+  });
+
+  let redesign: StoredRedesignReport | undefined;
+  let redesignPath: StoredRedesignPathReport | undefined;
+
+  if (variation.broke.length > 0 && !args.signal?.aborted) {
+    if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
+      budgetExhausted = true;
+    } else {
+      const redesignReport = await runRedesign({
+        candidate: args.candidate,
+        inputs: args.inputs,
+        baseline: variation,
+        labs: args.labs,
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      redesign = toStoredRedesign(redesignReport);
+      if (redesignReport.attempts.length > 0 || redesignReport.noLever) {
+        messages.push(describeRedesign(redesignReport));
+      }
+
+      if (!redesignReport.kept && !redesignReport.noLever && !args.signal?.aborted) {
+        const remaining = args.remainingBudgetMs?.();
+        if (remaining !== undefined && remaining <= 0) {
+          budgetExhausted = true;
+        } else {
+          const pathReport = await runRedesignPath({
+            candidate: args.candidate,
+            inputs: args.inputs,
+            baseline: variation,
+            labs: args.labs,
+            ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+            pythonPath: args.pythonPath,
+            signal: args.signal,
+          });
+          redesignPath = toStoredRedesignPath(pathReport);
+          if (pathReport.attempted) {
+            messages.push(describeRedesignPath(pathReport));
+          }
+          if (pathReport.stoppedBecause === "budget") {
+            budgetExhausted = true;
+          }
+        }
+      }
+    }
+  }
+
+  if (variation.outcomes.length > 0) {
+    messages.push(describeVariation(variation));
+  }
+
+  return { variation, redesign, redesignPath, messages, budgetExhausted };
+};
+
+/**
  * Run the autonomous explorer for a finished lab outcome and fold the result
  * back into it.
  *
@@ -483,6 +660,10 @@ export const exploreCandidates = async (
           deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5, budgetMs: 40 * 60_000 },
         } as const;
         const depth = depthPresets[options.depth];
+        const now = options.now ?? Date.now;
+        const startedAt = now();
+        const remainingBudgetMs = () => depth.budgetMs - Math.max(0, now() - startedAt);
+        const variationLabs = options.variationLabs ?? options.labs;
         // Two combinations of the leading pair at any depth, three when the
         // person asked for a deep run. One further model call, and the only
         // way the explorer can reach an approach whose merits are split
@@ -505,7 +686,7 @@ export const exploreCandidates = async (
           secondaryDomains: outcome.labResults.secondaryDomains,
           crossoverCount,
           budgetMs: depth.budgetMs,
-          now: options.now,
+          now,
         });
         /*
          * A run that ran out of time before a single candidate finished still
@@ -597,122 +778,99 @@ export const exploreCandidates = async (
           if (winner?.inputs && !options.signal?.aborted) {
             // Built once and shared, so the redesign provably starts from the
             // same proposal the variation run measured.
-            const variationInputs: Record<string, unknown> = {
-              ...winner.inputs,
-              // The business lab is driven by figures the earlier stage
-              // measured for the idea as a whole, not by the candidate's
-              // proposal, so they are passed through when present.
-              ...(outcome.labResults.unitEconomics
-                ? {
-                    unitEconomics: {
-                      arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
-                      grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
-                      churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
-                      cac: outcome.labResults.unitEconomics.cac,
-                    },
-                  }
-                : {}),
-            };
-            const variation = await runVariations({
+            const variationInputs = buildVariationInputs(winner.inputs, outcome.labResults.unitEconomics);
+            const primarySurvival = await runSurvivalChain({
               candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
               inputs: variationInputs,
-              labs: options.variationLabs,
+              labs: variationLabs,
               pythonPath: options.pythonPath,
               signal: options.signal,
             });
-            outcome.labResults.explorer.variation = variation;
+            outcome.labResults.explorer.variation = primarySurvival.variation;
+            if (primarySurvival.redesign) {
+              outcome.labResults.explorer.redesign = primarySurvival.redesign;
+            }
+            if (primarySurvival.redesignPath) {
+              outcome.labResults.explorer.redesignPath = primarySurvival.redesignPath;
+            }
+            for (const message of primarySurvival.messages) {
+              outcome.message = `${outcome.message} ${message}`;
+            }
+          }
 
-            /*
-             * When the winner broke, try to fix it. One design variable at a
-             * time, re-measured by the same real tools under the same
-             * conditions, kept only if it breaks under fewer of them. Until now
-             * the analysis could say a candidate fails at 25% over its stated
-             * load and had nothing to offer about it.
-             */
-            if (variation.broke.length > 0 && !options.signal?.aborted) {
-              const redesign = await runRedesign({
-                candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
-                inputs: variationInputs,
-                baseline: variation,
-                labs: options.variationLabs,
+          /*
+           * Stress and repair each secondary domain's winning candidate inside
+           * the same wall-clock budget and cancellation signal. Disciplines the
+           * budget cannot reach are explicitly recorded as skippedForTime so
+           * they never read as survived.
+           */
+          if (explorer.secondary?.length && !options.signal?.aborted) {
+            const secondarySurvival: SecondarySurvivalEntry[] = [];
+            let outOfTime = false;
+
+            for (const entry of explorer.secondary) {
+              if (options.signal?.aborted) break;
+              const secondaryWinner =
+                entry.candidates.find((candidate) => candidate.id === entry.topCandidateId) ?? entry.candidates[0];
+              if (!secondaryWinner) continue;
+
+              const domain = String(entry.domain ?? secondaryWinner.domain ?? "general");
+
+              if (outOfTime || remainingBudgetMs() <= 0) {
+                outOfTime = true;
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  skippedForTime: true,
+                });
+                continue;
+              }
+
+              const secondaryInputs = buildVariationInputs(
+                secondaryWinner.inputs ?? {},
+                domain === "business" ? outcome.labResults.unitEconomics : undefined
+              );
+
+              const secondaryResult = await runSurvivalChain({
+                candidate: {
+                  id: secondaryWinner.id,
+                  title: secondaryWinner.title,
+                  domain: (secondaryWinner.domain ?? entry.domain) as LabResults["domain"],
+                  smiles: secondaryWinner.smiles,
+                },
+                inputs: secondaryInputs,
+                labs: variationLabs,
                 pythonPath: options.pythonPath,
                 signal: options.signal,
+                remainingBudgetMs,
+                now,
               });
-              // Each attempt carries the full re-measurement in memory, which
-              // the message above is built from; storing three of those per
-              // analysis would bloat the report for no reader's benefit, so the
-              // persisted record keeps the findings and drops the raw runs.
-              outcome.labResults.explorer.redesign = {
-                candidateId: redesign.candidateId,
-                candidateTitle: redesign.candidateTitle,
-                attempted: redesign.attempted,
-                attempts: redesign.attempts.map(({ report: _unused, ...rest }) => rest),
-                ...(redesign.kept
-                  ? {
-                      kept: {
-                        lever: redesign.kept.lever,
-                        label: redesign.kept.label,
-                        variable: redesign.kept.variable,
-                        from: redesign.kept.from,
-                        to: redesign.kept.to,
-                        breaksBefore: redesign.kept.breaksBefore,
-                        breaksAfter: redesign.kept.breaksAfter,
-                        fixed: redesign.kept.fixed,
-                        // Dropping this left the stored record unable to show
-                        // that the kept change broke nothing that had held,
-                        // which is the whole basis for keeping it.
-                        regressed: redesign.kept.regressed,
-                      },
-                    }
-                  : {}),
-                ...(redesign.noLever ? { noLever: redesign.noLever } : {}),
-                ...(redesign.error ? { error: redesign.error } : {}),
-              };
-              if (redesign.attempts.length > 0 || redesign.noLever) {
-                outcome.message = `${outcome.message} ${describeRedesign(redesign)}`;
-              }
 
-              /*
-               * One change was not enough. Chain them: each step one more
-               * variable on top of the last kept state, each step re-measured,
-               * each kept only if it breaks under fewer conditions than the
-               * step before. Only reached when a single change kept nothing,
-               * so the cheap answer is always tried first.
-               */
-              if (!redesign.kept && !redesign.noLever && !options.signal?.aborted) {
-                const path = await runRedesignPath({
-                  candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
-                  inputs: variationInputs,
-                  baseline: variation,
-                  labs: options.variationLabs,
-                  pythonPath: options.pythonPath,
-                  signal: options.signal,
-                });
-                // Same reasoning as the redesign record: the findings are kept
-                // and the raw re-measurements dropped.
-                outcome.labResults.explorer.redesignPath = {
-                  candidateId: path.candidateId,
-                  candidateTitle: path.candidateTitle,
-                  attempted: path.attempted,
-                  steps: path.steps.map(({ report: _unused, ...rest }) => rest),
-                  breaksAtStart: path.breaksAtStart,
-                  breaksAtEnd: path.breaksAtEnd,
-                  saved: path.saved,
-                  stillBreaking: path.stillBreaking,
-                  stoppedBecause: path.stoppedBecause,
-                  ...(path.noLever ? { noLever: path.noLever } : {}),
-                  ...(path.error ? { error: path.error } : {}),
-                };
-                if (path.attempted) {
-                  outcome.message = `${outcome.message} ${describeRedesignPath(path)}`;
-                }
+              if (secondaryResult.budgetExhausted) outOfTime = true;
+
+              secondarySurvival.push({
+                domain,
+                candidateId: secondaryWinner.id,
+                candidateTitle: secondaryWinner.title,
+                variation: secondaryResult.variation,
+                ...(secondaryResult.redesign ? { redesign: secondaryResult.redesign } : {}),
+                ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
+              });
+
+              for (const message of secondaryResult.messages) {
+                outcome.message = `${outcome.message} [${domain}] ${message}`;
               }
             }
-            // Only worth saying out loud when something actually moved; a
-            // domain this software cannot vary should not add noise to every
-            // report that happens to be in it.
-            if (variation.outcomes.length > 0) {
-              outcome.message = `${outcome.message} ${describeVariation(variation)}`;
+
+            if (secondarySurvival.length > 0) {
+              outcome.labResults.explorer.secondarySurvival = secondarySurvival;
+              const skippedDomains = secondarySurvival
+                .filter((item) => item.skippedForTime)
+                .map((item) => item.domain);
+              if (skippedDomains.length > 0) {
+                outcome.message = `${outcome.message} Secondary survival skipped for time: ${skippedDomains.join(", ")}.`;
+              }
             }
           }
 
