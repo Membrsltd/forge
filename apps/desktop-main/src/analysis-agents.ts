@@ -8,10 +8,12 @@ import { runVariations, describeVariation, type VariationLabs } from "./labs/var
 import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
 import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
 import { runMargin, describeMargin } from "./labs/margin.js";
+import { runStressMix, describeStressMix } from "./labs/stress-mix.js";
 import type {
   LabResults,
   SecondarySurvivalEntry,
   StoredMarginReport,
+  StoredStressMixReport,
   StoredRedesignPathReport,
   StoredRedesignReport,
   StoredVariationReport,
@@ -535,8 +537,9 @@ const buildSecondaryVariationInputs = (
 
 /**
  * Run the full survival and repair chain (`runVariations` -> `runRedesign` ->
- * `runRedesignPath` -> `runMargin`) on one winning candidate, stripping raw
- * per-step reports and optionally enforcing a shared wall-clock budget.
+ * `runRedesignPath` -> `runMargin` -> `runStressMix`) on one winning
+ * candidate, stripping raw per-step reports and optionally enforcing a shared
+ * wall-clock budget.
  */
 const runSurvivalChain = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
@@ -551,6 +554,7 @@ const runSurvivalChain = async (args: {
   redesign?: StoredRedesignReport;
   redesignPath?: StoredRedesignPathReport;
   margin?: StoredMarginReport;
+  stressMix?: StoredStressMixReport;
   messages: string[];
   budgetExhausted: boolean;
   repairSkippedForTime?: "redesign" | "redesignPath";
@@ -650,11 +654,39 @@ const runSurvivalChain = async (args: {
     }
   }
 
+  /*
+   * Everything at once, measured inside the ranges runMargin just found.
+   *
+   * It runs on the same design the margins were measured on -- the repaired one
+   * when a repair was kept -- so the corner and the sample describe the thing
+   * that would actually be built, and share the same wall-clock budget as the
+   * rest of the chain.
+   */
+  let stressMix: StoredStressMixReport | undefined;
+  if (!args.signal?.aborted && !budgetExhausted && margin?.attempted) {
+    const remaining = args.remainingBudgetMs?.();
+    if (remaining === undefined || remaining > 0) {
+      const mixReport = await runStressMix({
+        candidate: args.candidate,
+        inputs: repairedInputs ?? args.inputs,
+        labs: args.labs,
+        ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      stressMix = mixReport;
+      if (mixReport.attempted || mixReport.noAxes) {
+        messages.push(describeStressMix(mixReport));
+      }
+      if (mixReport.stoppedBecause === "budget") budgetExhausted = true;
+    }
+  }
+
   if (variation.outcomes.length > 0) {
     messages.push(describeVariation(variation));
   }
 
-  return { variation, redesign, redesignPath, margin, messages, budgetExhausted, repairSkippedForTime };
+  return { variation, redesign, redesignPath, margin, stressMix, messages, budgetExhausted, repairSkippedForTime };
 };
 
 /**
@@ -853,6 +885,9 @@ export const exploreCandidates = async (
             if (primarySurvival.margin) {
               outcome.labResults.explorer.margin = primarySurvival.margin;
             }
+            if (primarySurvival.stressMix) {
+              outcome.labResults.explorer.stressMix = primarySurvival.stressMix;
+            }
             for (const message of primarySurvival.messages) {
               outcome.message = `${outcome.message} ${message}`;
             }
@@ -937,6 +972,7 @@ export const exploreCandidates = async (
                 ...(secondaryResult.redesign ? { redesign: secondaryResult.redesign } : {}),
                 ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
                 ...(secondaryResult.margin ? { margin: secondaryResult.margin } : {}),
+                ...(secondaryResult.stressMix ? { stressMix: secondaryResult.stressMix } : {}),
                 ...(secondaryResult.repairSkippedForTime
                   ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
                   : {}),

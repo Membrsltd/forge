@@ -732,6 +732,67 @@ export type StoredMarginReport = {
   error?: string;
 };
 
+/** Mirrors labs/stress-mix.ts:StressMixAxisRange. */
+export type StoredStressMixAxisRange = {
+  axis: string;
+  label: string;
+  variable: string;
+  direction: "up" | "down";
+  minFactor: number;
+  maxFactor: number;
+  /** The measured flip, or how far the sweep searched when nothing flipped. */
+  worstFactor: number;
+  basis: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixCorner. */
+export type StoredStressMixCorner = {
+  factors: Record<string, number>;
+  verdict: string;
+  held: boolean;
+  note?: string;
+  error?: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixSample. */
+export type StoredStressMixSample = {
+  /** Derived from the candidate id, so the sample can be reproduced. */
+  seed: number;
+  trials: number;
+  held: number;
+  broke: number;
+  notRun?: number;
+  share: number;
+  wilsonLow: number;
+  wilsonHigh: number;
+  label: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixSubsystem. */
+export type StoredStressMixSubsystem = {
+  subsystem: string;
+  label: string;
+  nominalVerdict: string;
+  axes: StoredStressMixAxisRange[];
+  corner?: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  labCalls: number;
+  noLine?: string;
+  error?: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixReport. */
+export type StoredStressMixReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: StoredStressMixSubsystem[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
 export type SecondarySurvivalEntry = {
   domain: string;
   candidateId: string;
@@ -740,6 +801,7 @@ export type SecondarySurvivalEntry = {
   redesign?: StoredRedesignReport;
   redesignPath?: StoredRedesignPathReport;
   margin?: StoredMarginReport;
+  stressMix?: StoredStressMixReport;
   /**
    * True when the shared exploration wall-clock budget ran out before this
    * secondary discipline could be stressed. Absent when it ran; skipped must
@@ -878,6 +940,8 @@ export type LabResults = {
     redesignPath?: StoredRedesignPathReport;
     /** How much room the repaired design has left, and what breaks it together. */
     margin?: StoredMarginReport;
+    /** The corner where every axis is at its worst, and a seeded sample. */
+    stressMix?: StoredStressMixReport;
     /**
      * Stress and repair results for each secondary domain's winning candidate,
      * run inside the shared exploration wall-clock budget.

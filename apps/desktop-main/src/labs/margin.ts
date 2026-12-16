@@ -40,8 +40,9 @@ export const DEFAULT_MAX_STEPS = 12;
 export const BISECTION_TOLERANCE = 0.01;
 
 /** How far an axis is pushed before the search gives up on finding a flip. */
-const MAX_FACTOR = 4;
-const MIN_FACTOR = 0.1;
+/** The widest an axis is pushed: the stated range every sweep works inside. */
+export const MAX_FACTOR = 4;
+export const MIN_FACTOR = 0.1;
 
 const SAFETY_RANK: Record<string, number> = { safe: 2, marginal: 1, fails: 0 };
 const ECONOMICS_RANK: Record<string, number> = { healthy: 2, risky: 1, underwater: 0 };
@@ -177,7 +178,7 @@ const scaleNetlist = (
  * quantity: these are the same fields the variation engine samples, swept
  * rather than spot-checked.
  */
-const AXES: Record<string, MarginAxis[]> = {
+export const AXES: Record<string, MarginAxis[]> = {
   engineering: [
     {
       key: "beam-load",
@@ -249,7 +250,7 @@ const AXES: Record<string, MarginAxis[]> = {
   ],
 };
 
-const NO_AXES: Record<string, string> = {
+export const NO_AXES: Record<string, string> = {
   drug: "A docking score has no operating parameter to sweep: changing the compound is a different compound, and the lab pins its seed, so there is nothing that moves by degrees.",
   biology: "Nothing here varies a biological assay by degrees; the docking lab answers for one compound against one receptor.",
   chemistry: "The cheminformatics tools describe a molecule rather than operate it, so there is no parameter with room to run out.",
@@ -260,7 +261,7 @@ const NO_AXES: Record<string, string> = {
 };
 
 /** The lab's own verdict for a set of inputs, or why there is not one. */
-type VerdictReader = (inputs: Record<string, unknown>) => Promise<{ verdict: string; rank: number } | { noLine: string }>;
+export type VerdictReader = (inputs: Record<string, unknown>) => Promise<{ verdict: string; rank: number } | { noLine: string }>;
 
 export const marginAxesFor = (domain: string | undefined): string[] =>
   (AXES[String(domain)] ?? []).map((axis) => axis.key);
@@ -273,7 +274,7 @@ export const marginAxesFor = (domain: string | undefined): string[] =>
  * answer "there is no line", because a circuit's standard comes from the
  * proposal rather than from the solver.
  */
-const verdictReaderFor = (
+export const verdictReaderFor = (
   domain: string | undefined,
   subsystem: string,
   labs: VariationLabs,

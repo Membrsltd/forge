@@ -1,0 +1,486 @@
+import type { LabResults } from "../db.js";
+import { realVariationLabs, type VariationLabs } from "./variation.js";
+import {
+  runMargin,
+  AXES,
+  NO_AXES,
+  MAX_FACTOR,
+  MIN_FACTOR,
+  verdictReaderFor,
+  type MarginAxis,
+  type MarginResult,
+} from "./margin.js";
+
+/**
+ * Everything going wrong at once, and how often that matters.
+ *
+ * runMargin measures one axis at a time and then pairs two of them at half
+ * their room. That leaves two questions it cannot answer. What happens at the
+ * corner, where every axis of a subsystem is at its worst together? And across
+ * the whole space inside those ranges, how often does the design actually hold,
+ * rather than at the handful of points anybody thought to check?
+ *
+ * This answers both from the same ranges runMargin measured, and invents
+ * nothing of its own:
+ *
+ * The axes are runMargin's axes, and the range of each is its measured flip
+ * factor -- or, where nothing flipped, how far the sweep actually searched,
+ * which is a weaker claim and is recorded as such. Both are clamped to the
+ * stated range the sweep works inside, so no corner is built out of a factor
+ * no sweep would ever have reached.
+ *
+ * The verdict is the lab's, per subsystem. A beam's corner is judged by the
+ * beam lab and a column's by the column lab, because the two share no verdict
+ * and a single answer for the whole candidate would be a different claim.
+ *
+ * The sample is seeded from the candidate's own id, so the same candidate
+ * gives the same sample every run and a reviewer can reproduce it. Each trial
+ * draws one factor per axis from inside that axis's range and runs the lab:
+ * the result is measured, never extrapolated.
+ *
+ * And the share comes with a Wilson 95% interval, because a sample is not a
+ * proof. Ten holds out of ten is 0.72 to 1.00, not certainty; zero out of ten
+ * is 0.00 to 0.28, not impossibility. Reporting the share alone would dress a
+ * small sample up as a guarantee.
+ */
+
+export const DEFAULT_STRESS_MIX_BUDGET_MS = 3 * 60_000;
+export const DEFAULT_TRIALS = 24;
+/** The label the share is always reported under, so it cannot drift. */
+export const SHARE_LABEL = "share of sampled combinations within these ranges";
+/** 95%, two-sided. */
+const Z = 1.96;
+
+const tidy = (value: number): number => Number(value.toFixed(6));
+
+const SUBSYSTEM_LABELS: Record<string, string> = {
+  beam: "beam bending",
+  column: "column buckling",
+  conduction: "heat path",
+  unitEconomics: "unit economics",
+  circuit: "circuit",
+  docking: "docking",
+};
+
+/** One axis's room, as measured, with the range it was measured inside. */
+export type StressMixAxisRange = {
+  axis: string;
+  label: string;
+  variable: string;
+  direction: "up" | "down";
+  minFactor: number;
+  maxFactor: number;
+  /**
+   * The worst factor this axis is taken to: its measured flip, or how far the
+   * sweep searched when nothing flipped. The second is not a limit, only the
+   * end of what was looked at.
+   */
+  worstFactor: number;
+  basis: string;
+};
+
+/** Every axis at its worst at once. */
+export type StressMixCorner = {
+  factors: Record<string, number>;
+  verdict: string;
+  held: boolean;
+  note?: string;
+  error?: string;
+};
+
+/** What a seeded sweep of the space inside those ranges found. */
+export type StressMixSample = {
+  seed: number;
+  trials: number;
+  held: number;
+  broke: number;
+  notRun?: number;
+  /** held / (held + broke): the trials the lab actually judged. */
+  share: number;
+  wilsonLow: number;
+  wilsonHigh: number;
+  label: string;
+};
+
+export type StressMixSubsystem = {
+  subsystem: string;
+  label: string;
+  nominalVerdict: string;
+  axes: StressMixAxisRange[];
+  corner?: StressMixCorner;
+  sample?: StressMixSample;
+  labCalls: number;
+  noLine?: string;
+  error?: string;
+};
+
+export type StressMixReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: StressMixSubsystem[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
+/**
+ * A seed from the candidate's id.
+ *
+ * FNV-1a, so the same candidate always samples the same points and a reviewer
+ * can rerun exactly what was reported. Deriving it from the id rather than the
+ * clock is the whole point: a sample nobody can reproduce is an anecdote.
+ */
+export const seedFromId = (id: string): number => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < id.length; index += 1) {
+    hash ^= id.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+};
+
+/** mulberry32: small, fast, and the same everywhere this runs. */
+export const makeRandom = (seed: number): (() => number) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+/**
+ * Wilson's score interval for a proportion.
+ *
+ * The normal approximation gives 0 to 0 for zero successes and 1 to 1 for all
+ * of them, which claims certainty a sample of this size cannot support. Wilson
+ * does not, which is why it is here.
+ */
+export const wilsonInterval = (successes: number, trials: number): { low: number; high: number } => {
+  if (trials <= 0) return { low: 0, high: 0 };
+  const p = successes / trials;
+  const denominator = 1 + (Z * Z) / trials;
+  const centre = (p + (Z * Z) / (2 * trials)) / denominator;
+  const half =
+    (Z / denominator) * Math.sqrt((p * (1 - p)) / trials + (Z * Z) / (4 * trials * trials));
+  return { low: tidy(Math.max(0, centre - half)), high: tidy(Math.min(1, centre + half)) };
+};
+
+/** The stated range an axis is swept inside, which a corner may not exceed. */
+const rangeFor = (axis: MarginAxis): { minFactor: number; maxFactor: number } =>
+  axis.direction === "up" ? { minFactor: 1, maxFactor: MAX_FACTOR } : { minFactor: MIN_FACTOR, maxFactor: 1 };
+
+/**
+ * The worst factor an axis is taken to, from what runMargin measured.
+ *
+ * A measured flip is the real edge. Where nothing flipped, the end of the
+ * search is the most that can honestly be said, and it is clamped the same way
+ * so no corner is built from a factor outside the range actually swept.
+ */
+const worstFactorFrom = (margin: MarginResult, axis: MarginAxis): number | undefined => {
+  const measured = margin.flipFactor ?? margin.searchedTo;
+  if (measured === undefined) return undefined;
+  const { minFactor, maxFactor } = rangeFor(axis);
+  return tidy(Math.min(maxFactor, Math.max(minFactor, measured)));
+};
+
+export const runStressMix = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"] };
+  inputs: Record<string, unknown>;
+  labs?: VariationLabs;
+  /** Combinations to sample per subsystem. */
+  trials?: number;
+  budgetMs?: number;
+  /** Injectable clock, so a budget can be tested without waiting. */
+  now?: () => number;
+  pythonPath?: string;
+  signal?: AbortSignal;
+}): Promise<StressMixReport> => {
+  const labs = args.labs ?? realVariationLabs;
+  const now = args.now ?? Date.now;
+  const startedAt = now();
+  const budgetMs = args.budgetMs ?? DEFAULT_STRESS_MIX_BUDGET_MS;
+  const trials = args.trials ?? DEFAULT_TRIALS;
+  const options = { pythonPath: args.pythonPath, signal: args.signal };
+  const domain = args.candidate.domain;
+
+  const report: StressMixReport = {
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    attempted: false,
+    subsystems: [],
+    stoppedBecause: "complete",
+  };
+
+  const overBudget = () => now() - startedAt >= budgetMs;
+  const axes = AXES[String(domain)] ?? [];
+
+  if (axes.length === 0) {
+    return {
+      ...report,
+      stoppedBecause: "no-axes",
+      noAxes: { domain: String(domain ?? "unknown"), why: NO_AXES[String(domain)] ?? NO_AXES.general },
+    };
+  }
+
+  /*
+   * The ranges come from runMargin, measured on the same inputs.
+   *
+   * Re-deriving them here would be a second opinion about the same thing, and
+   * the two could disagree; worse, a corner built on a guess would look exactly
+   * like one built on a measurement.
+   */
+  const margin = await runMargin({
+    candidate: args.candidate,
+    inputs: args.inputs,
+    labs,
+    ...(args.budgetMs !== undefined ? { budgetMs, now } : {}),
+    pythonPath: args.pythonPath,
+    signal: args.signal,
+  });
+
+  if (!margin.attempted || margin.noAxes) {
+    return {
+      ...report,
+      stoppedBecause: "no-axes",
+      noAxes: margin.noAxes ?? { domain: String(domain ?? "unknown"), why: NO_AXES.general },
+      ...(margin.error ? { error: margin.error } : {}),
+    };
+  }
+
+  const subsystemKeys = [...new Set(axes.map((axis) => axis.subsystem))];
+  const notReached: string[] = [];
+
+  for (const key of subsystemKeys) {
+    const mine = axes.filter((axis) => axis.subsystem === key);
+    const label = SUBSYSTEM_LABELS[key] ?? key;
+
+    /*
+     * A subsystem the candidate does not have is not reported at all.
+     *
+     * The axis table is per domain, so engineering always offers a heat path;
+     * a proposal with only a beam and a column has no heat path to combine
+     * anything for, and an entry saying so would be noise about a part that
+     * does not exist. An axis whose apply() declines at the nominal factor is
+     * how that absence shows up.
+     */
+    if (!mine.some((axis) => axis.apply(args.inputs, 1) !== undefined)) continue;
+
+    /*
+     * Checked before the ranges, not after: a cancelled or out-of-time run has
+     * no measured ranges either, and reporting that as "no line" would blame
+     * the design for the clock.
+     */
+    if (args.signal?.aborted) {
+      report.stoppedBecause = "cancelled";
+      notReached.push(key);
+      continue;
+    }
+    if (overBudget()) {
+      report.stoppedBecause = "budget";
+      notReached.push(key);
+      continue;
+    }
+
+    // Only the axes runMargin actually measured room for can bound a corner.
+    const ranges: StressMixAxisRange[] = [];
+    const byAxis = new Map<string, MarginAxis>();
+    for (const axis of mine) {
+      const measured = margin.margins.find((entry) => entry.axis === axis.key);
+      if (!measured || measured.noLine || measured.error) continue;
+      const worstFactor = worstFactorFrom(measured, axis);
+      if (worstFactor === undefined) continue;
+      ranges.push({
+        axis: axis.key,
+        label: axis.label,
+        variable: axis.variable,
+        direction: axis.direction,
+        ...rangeFor(axis),
+        worstFactor,
+        basis: axis.basis,
+      });
+      byAxis.set(axis.key, axis);
+    }
+
+    const noLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
+    if (ranges.length === 0) {
+      report.subsystems.push({
+        subsystem: key,
+        label,
+        nominalVerdict: margin.margins.find((entry) => entry.subsystem === key)?.nominalVerdict ?? "unknown",
+        axes: [],
+        labCalls: 0,
+        noLine: noLineReason ?? NO_AXES.general,
+      });
+      continue;
+    }
+
+    const read = verdictReaderFor(domain, key, labs, options);
+    const nominalVerdict = margin.margins.find((entry) => entry.subsystem === key)?.nominalVerdict ?? "unknown";
+    if (!read) {
+      report.subsystems.push({
+        subsystem: key,
+        label,
+        nominalVerdict,
+        axes: ranges,
+        labCalls: 0,
+        noLine: NO_AXES.general,
+      });
+      continue;
+    }
+
+    report.attempted = true;
+    let labCalls = 0;
+    const entry: StressMixSubsystem = { subsystem: key, label, nominalVerdict, axes: ranges, labCalls: 0 };
+
+    /*
+     * The corner's own baseline.
+     *
+     * "Held" means the lab's verdict is no worse than the one it gave the
+     * design as proposed, so a design that was already marginal is not called
+     * broken for staying marginal.
+     */
+    const nominalMeasured = await read(args.inputs);
+    const nominalRank = "noLine" in nominalMeasured ? 2 : nominalMeasured.rank;
+    const verdictOf = async (factors: Record<string, number>) => {
+      let moved: Record<string, unknown> | undefined = args.inputs;
+      for (const [axisKey, factor] of Object.entries(factors)) {
+        moved = moved ? byAxis.get(axisKey)!.apply(moved, factor) : undefined;
+      }
+      if (!moved) return { skipped: "these axes do not apply to the candidate's own inputs" } as const;
+      labCalls += 1;
+      const measured = await read(moved);
+      if ("noLine" in measured) return { skipped: measured.noLine } as const;
+      return { verdict: measured.verdict, held: measured.rank >= nominalRank } as const;
+    };
+
+    // The corner: every axis of this subsystem at its worst, together.
+    const cornerFactors: Record<string, number> = {};
+    for (const range of ranges) cornerFactors[range.axis] = range.worstFactor;
+    try {
+      const measured = await verdictOf(cornerFactors);
+      entry.corner =
+        "skipped" in measured
+          ? {
+              factors: cornerFactors,
+              verdict: "not-run",
+              held: false,
+              note: "The lab drew no line for this corner, so nothing is claimed about it.",
+              error: measured.skipped,
+            }
+          : {
+              factors: cornerFactors,
+              verdict: measured.verdict,
+              held: measured.held,
+              note: measured.held
+                ? `Every axis at its worst together and the lab still calls it "${measured.verdict}".`
+                : `Every axis at its worst together and the lab calls it "${measured.verdict}", against "${nominalVerdict}" as proposed.`,
+            };
+    } catch (error) {
+      entry.corner = {
+        factors: cornerFactors,
+        verdict: "not-run",
+        held: false,
+        note: "The lab refused this corner, so nothing is claimed about it.",
+        error: error instanceof Error ? error.message.slice(0, 140) : "failed",
+      };
+    }
+
+    /*
+     * The sample: points drawn from inside the ranges, not at their edges.
+     *
+     * Each trial takes one factor per axis between nominal and that axis's
+     * worst, so the combinations are ones the design could really meet rather
+     * than only the extreme the corner already covers.
+     */
+    const seed = seedFromId(args.candidate.id);
+    const random = makeRandom(seed);
+    let held = 0;
+    let broke = 0;
+    let notRun = 0;
+    let ran = 0;
+
+    for (let trial = 0; trial < trials; trial += 1) {
+      if (args.signal?.aborted) {
+        if (report.stoppedBecause === "complete") report.stoppedBecause = "cancelled";
+        break;
+      }
+      if (overBudget()) {
+        if (report.stoppedBecause === "complete") report.stoppedBecause = "budget";
+        break;
+      }
+      const factors: Record<string, number> = {};
+      for (const range of ranges) {
+        const span = range.worstFactor - 1;
+        factors[range.axis] = tidy(1 + random() * span);
+      }
+      ran += 1;
+      try {
+        const measured = await verdictOf(factors);
+        if ("skipped" in measured) notRun += 1;
+        else if (measured.held) held += 1;
+        else broke += 1;
+      } catch {
+        notRun += 1;
+      }
+    }
+
+    if (ran > 0) {
+      const judged = held + broke;
+      const wilson = wilsonInterval(held, judged);
+      entry.sample = {
+        seed,
+        trials: ran,
+        held,
+        broke,
+        ...(notRun > 0 ? { notRun } : {}),
+        share: judged > 0 ? tidy(held / judged) : 0,
+        wilsonLow: wilson.low,
+        wilsonHigh: wilson.high,
+        label: SHARE_LABEL,
+      };
+      if (ran < trials) notReached.push(`${key}: ${trials - ran} of ${trials} combinations`);
+    }
+
+    entry.labCalls = labCalls;
+    report.subsystems.push(entry);
+  }
+
+  if (notReached.length > 0) report.notReached = notReached;
+  return report;
+};
+
+/** The report as text, for the record and for the stages that read it. */
+export const describeStressMix = (report: StressMixReport): string => {
+  if (report.error) return `Several things at once: ${report.error}`;
+  if (report.noAxes) return `Several things at once: not run — ${report.noAxes.why}`;
+  if (!report.attempted) return "Several things at once: not run.";
+
+  const lines: string[] = [`Everything going wrong at once for "${report.candidateTitle}":`];
+  for (const entry of report.subsystems) {
+    if (entry.noLine) {
+      lines.push(`  ${entry.label}: nothing to combine — ${entry.noLine}`);
+      continue;
+    }
+    const worst = entry.axes.map((axis) => `${axis.label} at ${axis.worstFactor}x`).join(", ");
+    lines.push(`  ${entry.label} (${worst}):`);
+    if (entry.corner) {
+      lines.push(`    worst case: ${entry.corner.held ? "holds" : "FAILS"}. ${entry.corner.note ?? ""}`.trimEnd());
+    }
+    if (entry.sample) {
+      const percent = Math.round(entry.sample.share * 100);
+      lines.push(
+        `    ${entry.sample.held} of ${entry.sample.held + entry.sample.broke} sampled combinations held (${percent}%, ` +
+          `95% interval ${entry.sample.wilsonLow} to ${entry.sample.wilsonHigh}): ${entry.sample.label}.`
+      );
+    }
+  }
+  if (report.notReached && report.notReached.length > 0) {
+    lines.push(`  Not reached (${report.stoppedBecause}): ${report.notReached.join("; ")}.`);
+  }
+  return lines.join("\n");
+};
