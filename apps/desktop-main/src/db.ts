@@ -692,6 +692,46 @@ export type StoredRedesignPathReport = {
   error?: string;
 };
 
+/** Mirrors labs/margin.ts:MarginReport. */
+export type StoredMarginReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  margins: {
+    axis: string;
+    label: string;
+    subsystem: string;
+    variable: string;
+    direction: "up" | "down";
+    basis: string;
+    nominalVerdict: string;
+    nominalValue?: number;
+    flipFactor?: number;
+    flipValue?: number;
+    flipVerdict?: string;
+    headroomPct?: number;
+    /** How far the sweep went when nothing flipped; not a claim of no limit. */
+    searchedTo?: number;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }[];
+  combined: {
+    axes: string[];
+    label: string;
+    fractionOfEachMargin: number;
+    factors: number[];
+    verdict: string;
+    failedTogether: boolean;
+    note: string;
+    error?: string;
+  }[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
 export type SecondarySurvivalEntry = {
   domain: string;
   candidateId: string;
@@ -699,6 +739,7 @@ export type SecondarySurvivalEntry = {
   variation?: StoredVariationReport;
   redesign?: StoredRedesignReport;
   redesignPath?: StoredRedesignPathReport;
+  margin?: StoredMarginReport;
   /**
    * True when the shared exploration wall-clock budget ran out before this
    * secondary discipline could be stressed. Absent when it ran; skipped must
@@ -835,6 +876,7 @@ export type LabResults = {
      * Each step is one more variable on top of the last kept state.
      */
     redesignPath?: StoredRedesignPathReport;
+  margin?: StoredMarginReport;
     /**
      * Stress and repair results for each secondary domain's winning candidate,
      * run inside the shared exploration wall-clock budget.

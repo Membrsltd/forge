@@ -7,9 +7,11 @@ import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
 import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
 import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
+import { runMargin, describeMargin } from "./labs/margin.js";
 import type {
   LabResults,
   SecondarySurvivalEntry,
+  StoredMarginReport,
   StoredRedesignPathReport,
   StoredRedesignReport,
   StoredVariationReport,
@@ -533,8 +535,8 @@ const buildSecondaryVariationInputs = (
 
 /**
  * Run the full survival and repair chain (`runVariations` -> `runRedesign` ->
- * `runRedesignPath`) on one winning candidate, stripping raw per-step reports
- * and optionally enforcing a shared wall-clock budget.
+ * `runRedesignPath` -> `runMargin`) on one winning candidate, stripping raw
+ * per-step reports and optionally enforcing a shared wall-clock budget.
  */
 const runSurvivalChain = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
@@ -548,6 +550,7 @@ const runSurvivalChain = async (args: {
   variation: StoredVariationReport;
   redesign?: StoredRedesignReport;
   redesignPath?: StoredRedesignPathReport;
+  margin?: StoredMarginReport;
   messages: string[];
   budgetExhausted: boolean;
   repairSkippedForTime?: "redesign" | "redesignPath";
@@ -566,6 +569,14 @@ const runSurvivalChain = async (args: {
 
   let redesign: StoredRedesignReport | undefined;
   let redesignPath: StoredRedesignPathReport | undefined;
+  /*
+   * The proposal as it stands after any kept repair.
+   *
+   * The margin that matters is the margin of the design that will be built, so
+   * when a repair was kept the sweep starts from the repaired inputs. Sweeping
+   * the original would report the headroom of a design nobody is going to make.
+   */
+  let repairedInputs: Record<string, unknown> | undefined;
 
   if (variation.broke.length > 0 && !args.signal?.aborted) {
     if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
@@ -581,6 +592,7 @@ const runSurvivalChain = async (args: {
         signal: args.signal,
       });
       redesign = toStoredRedesign(redesignReport);
+      if (redesignReport.kept && redesignReport.revisedInputs) repairedInputs = redesignReport.revisedInputs;
       if (redesignReport.attempts.length > 0 || redesignReport.noLever) {
         messages.push(describeRedesign(redesignReport));
       }
@@ -601,6 +613,7 @@ const runSurvivalChain = async (args: {
             signal: args.signal,
           });
           redesignPath = toStoredRedesignPath(pathReport);
+          if (pathReport.steps.length > 0 && pathReport.revisedInputs) repairedInputs = pathReport.revisedInputs;
           if (pathReport.attempted) {
             messages.push(describeRedesignPath(pathReport));
           }
@@ -612,11 +625,36 @@ const runSurvivalChain = async (args: {
     }
   }
 
+  /*
+   * How much room is left, measured after the repairs rather than before, and
+   * only once there is something to measure: a run whose budget is already
+   * gone does not start a sweep it cannot finish.
+   */
+  let margin: StoredMarginReport | undefined;
+  if (!args.signal?.aborted && !budgetExhausted) {
+    const remaining = args.remainingBudgetMs?.();
+    if (remaining === undefined || remaining > 0) {
+      const marginReport = await runMargin({
+        candidate: args.candidate,
+        inputs: repairedInputs ?? args.inputs,
+        labs: args.labs,
+        ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      margin = marginReport;
+      if (marginReport.attempted || marginReport.noAxes) {
+        messages.push(describeMargin(marginReport));
+      }
+      if (marginReport.stoppedBecause === "budget") budgetExhausted = true;
+    }
+  }
+
   if (variation.outcomes.length > 0) {
     messages.push(describeVariation(variation));
   }
 
-  return { variation, redesign, redesignPath, messages, budgetExhausted, repairSkippedForTime };
+  return { variation, redesign, redesignPath, margin, messages, budgetExhausted, repairSkippedForTime };
 };
 
 /**
@@ -812,6 +850,9 @@ export const exploreCandidates = async (
             if (primarySurvival.redesignPath) {
               outcome.labResults.explorer.redesignPath = primarySurvival.redesignPath;
             }
+            if (primarySurvival.margin) {
+              outcome.labResults.explorer.margin = primarySurvival.margin;
+            }
             for (const message of primarySurvival.messages) {
               outcome.message = `${outcome.message} ${message}`;
             }
@@ -895,6 +936,7 @@ export const exploreCandidates = async (
                 variation: secondaryResult.variation,
                 ...(secondaryResult.redesign ? { redesign: secondaryResult.redesign } : {}),
                 ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
+                ...(secondaryResult.margin ? { margin: secondaryResult.margin } : {}),
                 ...(secondaryResult.repairSkippedForTime
                   ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
                   : {}),

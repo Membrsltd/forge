@@ -1,0 +1,703 @@
+import type { LabResults } from "../db.js";
+import { realVariationLabs, type VariationLabs } from "./variation.js";
+import type { CircuitComponent } from "./lab-runner.js";
+
+/**
+ * How much room a design has before it breaks, and what breaks it together.
+ *
+ * The variation engine asks "does this hold at 125% load?" and answers yes or
+ * no. That is a sample, not a margin: a design that holds at 125% and one that
+ * holds at 400% both come back "holds", and nothing distinguishes the design
+ * with room to spare from the one about to tip over.
+ *
+ * This sweeps the one input each lab really takes until the lab's own verdict
+ * flips, and reports where that happened. Two things make it honest:
+ *
+ * The verdict is the lab's, never this module's. A beam flips when the beam
+ * lab stops calling it safe; a business flips when the economics lab stops
+ * calling it healthy; a circuit flips when it leaves the window the proposal
+ * itself stated. Where a lab draws no line and the design states no
+ * requirement, there is no margin to find and this says so rather than
+ * inventing a threshold to measure against.
+ *
+ * The sweep is bounded, and a sweep that ran out of room says so. A design
+ * that still holds at the end of its range is reported as "no flip inside the
+ * range searched" -- not as having infinite margin, which would be a claim
+ * about ground this never covered.
+ *
+ * Then the combined cases. Faults do not queue up politely: a supply 8% high
+ * and resistors 4% high can each be survivable alone and fail together. Each
+ * combined case loads two axes at a fraction of the room each was measured to
+ * have on its own, so a case that fails is one where things safe apart were
+ * not safe together. The fractions are stated in the result; nothing is
+ * extrapolated, every case is measured.
+ */
+
+export const DEFAULT_MARGIN_BUDGET_MS = 3 * 60_000;
+/** Coarse steps before bisecting, so one axis cannot spend the whole budget. */
+export const DEFAULT_MAX_STEPS = 12;
+/** Stop bisecting once the bracket is this tight, as a fraction. */
+export const BISECTION_TOLERANCE = 0.01;
+
+/** How far an axis is pushed before the search gives up on finding a flip. */
+const MAX_FACTOR = 4;
+const MIN_FACTOR = 0.1;
+
+const SAFETY_RANK: Record<string, number> = { safe: 2, marginal: 1, fails: 0 };
+const ECONOMICS_RANK: Record<string, number> = { healthy: 2, risky: 1, underwater: 0 };
+
+const num = (value: unknown): number | undefined => {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const tidy = (value: number): number => Number(value.toFixed(6));
+
+/**
+ * One thing that can go wrong, and how to make it worse.
+ *
+ * `direction` is which way the axis has to move for the design to get worse,
+ * so a sweep knows whether raising or lowering the value is the fault. Keeping
+ * it explicit avoids a search that walks confidently in the safe direction and
+ * reports no flip.
+ */
+export type MarginAxis = {
+  key: string;
+  label: string;
+  /** The subsystem this axis belongs to, when the candidate has several. */
+  subsystem: string;
+  /** What is being changed, named for the reader. */
+  variable: string;
+  /** "up" when a larger value is the fault; "down" when a smaller one is. */
+  direction: "up" | "down";
+  /** The real-world reason this axis moves at all. */
+  basis: string;
+  /** Applies a multiplier to the proposal, or undefined if it does not apply. */
+  apply: (inputs: Record<string, unknown>, factor: number) => Record<string, unknown> | undefined;
+};
+
+/** Where an axis stopped holding. */
+export type MarginResult = {
+  axis: string;
+  label: string;
+  subsystem: string;
+  variable: string;
+  direction: "up" | "down";
+  basis: string;
+  /** The verdict the lab gave the design as proposed. */
+  nominalVerdict: string;
+  /** The value the proposal states for this variable. */
+  nominalValue?: number;
+  /**
+   * The multiplier at which the lab's verdict first changed, and the value
+   * there. Absent when nothing flipped inside the range searched.
+   */
+  flipFactor?: number;
+  flipValue?: number;
+  flipVerdict?: string;
+  /** flipFactor as a percentage of headroom, for reading: 1.4 -> "40% over". */
+  headroomPct?: number;
+  /** How far the search went when nothing flipped. */
+  searchedTo?: number;
+  /** Lab calls spent, so the cost of a sweep is visible. */
+  labCalls: number;
+  /** Set when there is no line to find a margin against. */
+  noLine?: string;
+  error?: string;
+};
+
+/** Two things going wrong at once. */
+export type CombinedFault = {
+  axes: string[];
+  label: string;
+  /** The fraction of each axis's own measured room that was applied. */
+  fractionOfEachMargin: number;
+  factors: number[];
+  verdict: string;
+  /** True when the pair failed although each part alone was survivable there. */
+  failedTogether: boolean;
+  note: string;
+  error?: string;
+};
+
+export type MarginReport = {
+  candidateId: string;
+  candidateTitle: string;
+  domain: LabResults["domain"];
+  attempted: boolean;
+  margins: MarginResult[];
+  combined: CombinedFault[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  /** Axes never reached because the budget ran out; absent when all ran. */
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
+/** Replaces one numeric field of a nested block, leaving everything else. */
+const scaleField = (
+  inputs: Record<string, unknown>,
+  group: string,
+  field: string,
+  factor: number
+): Record<string, unknown> | undefined => {
+  const block = inputs[group] as Record<string, unknown> | undefined;
+  if (!block || typeof block !== "object") return undefined;
+  const current = num(block[field]);
+  if (current === undefined) return undefined;
+  return { ...inputs, [group]: { ...block, [field]: tidy(current * factor) } };
+};
+
+const readField = (inputs: Record<string, unknown>, group: string, field: string): number | undefined =>
+  num((inputs[group] as Record<string, unknown> | undefined)?.[field]);
+
+const GROUND = new Set(["0", "gnd", "GND"]);
+
+/** Scales every component of one kind in a netlist. */
+const scaleNetlist = (
+  inputs: Record<string, unknown>,
+  kind: "V" | "R",
+  factor: number
+): Record<string, unknown> | undefined => {
+  const netlist = inputs.netlist;
+  if (!Array.isArray(netlist)) return undefined;
+  const parts = netlist as CircuitComponent[];
+  if (!parts.some((part) => part.kind === kind)) return undefined;
+  return {
+    ...inputs,
+    netlist: parts.map((part) => (part.kind === kind ? { ...part, value: tidy(part.value * factor) } : part)),
+  };
+};
+
+/**
+ * The axes, per domain.
+ *
+ * Each is an input one of the real labs genuinely takes, moved in the
+ * direction that makes the design worse. Nothing here is a new physical
+ * quantity: these are the same fields the variation engine samples, swept
+ * rather than spot-checked.
+ */
+const AXES: Record<string, MarginAxis[]> = {
+  engineering: [
+    {
+      key: "beam-load",
+      label: "load on the beam",
+      subsystem: "beam",
+      variable: "beam.load_N_per_m",
+      direction: "up",
+      basis: "the distributed load is what the beam is sized for, and the one number most likely to be underestimated.",
+      apply: (inputs, factor) => scaleField(inputs, "beam", "load_N_per_m", factor),
+    },
+    {
+      key: "column-load",
+      label: "axial load on the column",
+      subsystem: "column",
+      variable: "column.axial_load_kN",
+      direction: "up",
+      basis: "the stated axial load is what the Euler critical load has to beat.",
+      apply: (inputs, factor) => scaleField(inputs, "column", "axial_load_kN", factor),
+    },
+    {
+      key: "heat-delta",
+      label: "temperature difference across the wall",
+      subsystem: "conduction",
+      variable: "conduction.delta_T_K",
+      direction: "up",
+      basis: "Fourier's law takes the temperature difference directly, so this is a real input rather than a proxy.",
+      apply: (inputs, factor) => scaleField(inputs, "conduction", "delta_T_K", factor),
+    },
+  ],
+  business: [
+    {
+      key: "cac",
+      label: "cost of acquiring a customer",
+      subsystem: "unitEconomics",
+      variable: "unitEconomics.cac",
+      direction: "up",
+      basis: "acquisition cost is the figure that moves most between a plan and a real channel.",
+      apply: (inputs, factor) => scaleField(inputs, "unitEconomics", "cac", factor),
+    },
+    {
+      key: "churn",
+      label: "monthly churn",
+      subsystem: "unitEconomics",
+      variable: "unitEconomics.churnPerMonth",
+      direction: "up",
+      basis: "churn sets lifetime value, and early estimates of it are usually optimistic.",
+      apply: (inputs, factor) => scaleField(inputs, "unitEconomics", "churnPerMonth", factor),
+    },
+  ],
+  circuit: [
+    {
+      key: "supply",
+      label: "supply voltage",
+      subsystem: "circuit",
+      variable: "netlist (every source)",
+      direction: "up",
+      basis: "a mains-derived or battery rail is not held at its nominal value.",
+      apply: (inputs, factor) => scaleNetlist(inputs, "V", factor),
+    },
+    {
+      key: "resistor-tolerance",
+      label: "resistor values",
+      subsystem: "circuit",
+      variable: "netlist (every resistor)",
+      direction: "up",
+      basis: "ordinary carbon-film and thick-film parts sit anywhere inside their tolerance band.",
+      apply: (inputs, factor) => scaleNetlist(inputs, "R", factor),
+    },
+  ],
+};
+
+const NO_AXES: Record<string, string> = {
+  drug: "A docking score has no operating parameter to sweep: changing the compound is a different compound, and the lab pins its seed, so there is nothing that moves by degrees.",
+  biology: "Nothing here varies a biological assay by degrees; the docking lab answers for one compound against one receptor.",
+  chemistry: "The cheminformatics tools describe a molecule rather than operate it, so there is no parameter with room to run out.",
+  math: "A proof or a solved equation does not have an operating margin.",
+  physics: "The units check either balances or it does not; there is no quantity to sweep.",
+  software: "Nothing in this software measures a program's operating limits.",
+  general: "No lab here takes an operating parameter for this domain, so there is nothing to sweep.",
+};
+
+/** The lab's own verdict for a set of inputs, or why there is not one. */
+type VerdictReader = (inputs: Record<string, unknown>) => Promise<{ verdict: string; rank: number } | { noLine: string }>;
+
+export const marginAxesFor = (domain: string | undefined): string[] =>
+  (AXES[String(domain)] ?? []).map((axis) => axis.key);
+
+/**
+ * Builds the reader that turns a set of inputs into the lab's verdict.
+ *
+ * Each domain's reader calls the same lab the variation engine calls, and
+ * reports the verdict that lab returns. The circuit reader is the one that can
+ * answer "there is no line", because a circuit's standard comes from the
+ * proposal rather than from the solver.
+ */
+const verdictReaderFor = (
+  domain: string | undefined,
+  subsystem: string,
+  labs: VariationLabs,
+  options: { pythonPath?: string; signal?: AbortSignal }
+): VerdictReader | undefined => {
+  if (domain === "engineering") {
+    return async (inputs) => {
+      if (subsystem === "beam" && inputs.beam) {
+        const reply = (await labs.runBeamBending(inputs.beam as Record<string, number>, options)) as Record<string, unknown>;
+        if (reply.error) throw new Error(String(reply.error));
+        const verdict = String(reply.safety_verdict ?? "unknown");
+        return { verdict, rank: SAFETY_RANK[verdict] ?? 2 };
+      }
+      if (subsystem === "column" && inputs.column) {
+        const column = inputs.column as Record<string, unknown>;
+        const stated = num(column.axial_load_kN ?? column.axialLoadKN);
+        if (stated === undefined) {
+          return {
+            noLine:
+              "The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.",
+          };
+        }
+        const reply = (await labs.runColumnBuckling(column, options)) as Record<string, unknown>;
+        if (reply.error) throw new Error(String(reply.error));
+        const critical = num(reply.euler_critical_load_kN) ?? 0;
+        return critical <= stated ? { verdict: "buckles", rank: 0 } : { verdict: "stands", rank: 2 };
+      }
+      if (subsystem === "conduction" && inputs.conduction) {
+        return {
+          noLine:
+            "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip.",
+        };
+      }
+      return { noLine: `This proposal has no ${subsystem} for the engineering labs to judge.` };
+    };
+  }
+
+  if (domain === "business") {
+    return async (inputs) => {
+      const economics = inputs.unitEconomics as
+        | { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number }
+        | undefined;
+      if (!economics) return { noLine: "No unit economics were recorded for this candidate." };
+      const reply = (await labs.runUnitEconomics(economics, options)) as Record<string, unknown>;
+      if (reply.error) throw new Error(String(reply.error));
+      const verdict = String(reply.verdict ?? "unknown");
+      return { verdict, rank: ECONOMICS_RANK[verdict] ?? 2 };
+    };
+  }
+
+  if (domain === "circuit") {
+    return async (inputs) => {
+      if (!Array.isArray(inputs.netlist)) return { noLine: "No netlist was recorded for this candidate." };
+      const requirements = (inputs.circuitRequirements ?? inputs.requirements) as
+        | { outputVoltsMin?: number; outputVoltsMax?: number; resistorPowerRatingW?: number }
+        | undefined;
+      const target = num(inputs.target_voltage ?? inputs.targetVoltage);
+      const tolerancePct = num(inputs.output_tolerance_pct ?? inputs.outputTolerancePct);
+      const band = target !== undefined && tolerancePct !== undefined ? Math.abs(target * (tolerancePct / 100)) : undefined;
+      const min = num(requirements?.outputVoltsMin) ?? (band !== undefined ? target! - band : undefined);
+      const max = num(requirements?.outputVoltsMax) ?? (band !== undefined ? target! + band : undefined);
+      const rating =
+        num(requirements?.resistorPowerRatingW) ??
+        num(inputs.resistor_power_rating_W ?? inputs.resistorPowerRatingW);
+
+      if (min === undefined && max === undefined && rating === undefined) {
+        return {
+          noLine:
+            "The solver reports voltages and currents and draws no line of its own, and this proposal states no output window and no resistor rating, so there is no verdict to flip.",
+        };
+      }
+
+      const reply = await labs.runCircuit(inputs.netlist as CircuitComponent[], options);
+      const names = Object.keys(reply.nodeVoltages).filter((name) => name !== "0" && name.toLowerCase() !== "gnd");
+      const watchNode = names.sort()[names.length - 1] ?? names[0];
+      const outputVolts = reply.nodeVoltages[watchNode] ?? 0;
+      const resistors = reply.elements.filter((element) => element.kind === "R" && typeof element.power === "number");
+      const hottest = resistors.reduce((worst, element) => ((element.power ?? 0) > (worst?.power ?? 0) ? element : worst), resistors[0]);
+
+      const outOfWindow = (min !== undefined && outputVolts < min) || (max !== undefined && outputVolts > max);
+      const overRating = rating !== undefined && (hottest?.power ?? 0) > rating;
+      if (outOfWindow || overRating) {
+        return { verdict: outOfWindow && overRating ? "out of window and over rating" : outOfWindow ? "out of window" : "over rating", rank: 0 };
+      }
+      return { verdict: "within requirement", rank: 2 };
+    };
+  }
+
+  return undefined;
+};
+
+/**
+ * Sweeps one axis until the lab's verdict drops, then narrows the bracket.
+ *
+ * Coarse steps first, because the flip could be anywhere and bisecting a range
+ * that never flips wastes the whole budget on a question with no answer. Once
+ * a step has flipped, the answer is between it and the step before, and
+ * bisection closes that gap to the stated tolerance.
+ */
+const sweepAxis = async (args: {
+  axis: MarginAxis;
+  inputs: Record<string, unknown>;
+  nominalRank: number;
+  nominalVerdict: string;
+  read: VerdictReader;
+  maxSteps: number;
+  overBudget: () => boolean;
+  signal?: AbortSignal;
+}): Promise<MarginResult> => {
+  const { axis, inputs, nominalRank, nominalVerdict, read } = args;
+  let labCalls = 0;
+  const countCall = () => {
+    labCalls += 1;
+  };
+
+  const base: MarginResult = {
+    axis: axis.key,
+    label: axis.label,
+    subsystem: axis.subsystem,
+    variable: axis.variable,
+    direction: axis.direction,
+    basis: axis.basis,
+    nominalVerdict,
+    labCalls: 0,
+  };
+
+  const [group, field] = axis.variable.split(".");
+  base.nominalValue = field ? readField(inputs, group, field) : undefined;
+
+  const at = async (factor: number): Promise<{ rank: number; verdict: string } | undefined> => {
+    const moved = axis.apply(inputs, factor);
+    if (!moved) return undefined;
+    countCall();
+    const reply = await read(moved);
+    if ("noLine" in reply) return undefined;
+    return reply;
+  };
+
+  // The multiplier walks away from 1 in the direction that makes things worse.
+  const factorAt = (step: number): number =>
+    axis.direction === "up" ? 1 + step * 0.25 : Math.max(MIN_FACTOR, 1 - step * 0.1);
+  const limit = axis.direction === "up" ? MAX_FACTOR : MIN_FACTOR;
+
+  let lastGood = 1;
+  let firstBad: number | undefined;
+  let firstBadVerdict: string | undefined;
+
+  for (let step = 1; step <= args.maxSteps; step += 1) {
+    if (args.signal?.aborted) {
+      return { ...base, labCalls, error: "Cancelled before the sweep finished." };
+    }
+    if (args.overBudget()) {
+      return { ...base, labCalls, searchedTo: lastGood, error: "The margin budget ran out during this sweep." };
+    }
+    const factor = factorAt(step);
+    const measured = await at(factor);
+    if (!measured) {
+      return {
+        ...base,
+        labCalls,
+        noLine: `This axis does not apply to the candidate's own inputs, so there is nothing to sweep.`,
+      };
+    }
+    if (measured.rank < nominalRank) {
+      firstBad = factor;
+      firstBadVerdict = measured.verdict;
+      break;
+    }
+    lastGood = factor;
+    const reachedLimit = axis.direction === "up" ? factor >= limit : factor <= limit;
+    if (reachedLimit) break;
+  }
+
+  if (firstBad === undefined) {
+    return { ...base, labCalls, searchedTo: tidy(lastGood) };
+  }
+
+  // Narrow between the last factor that held and the first that did not.
+  let low = lastGood;
+  let high = firstBad;
+  let highVerdict = firstBadVerdict!;
+  while (Math.abs(high - low) > BISECTION_TOLERANCE && !args.overBudget() && !args.signal?.aborted) {
+    const mid = (low + high) / 2;
+    const measured = await at(mid);
+    if (!measured) break;
+    if (measured.rank < nominalRank) {
+      high = mid;
+      highVerdict = measured.verdict;
+    } else {
+      low = mid;
+    }
+  }
+
+  const flipFactor = tidy(high);
+  return {
+    ...base,
+    labCalls,
+    flipFactor,
+    flipValue: base.nominalValue !== undefined ? tidy(base.nominalValue * flipFactor) : undefined,
+    flipVerdict: highVerdict,
+    headroomPct: tidy((flipFactor - 1) * 100),
+  };
+};
+
+export const runMargin = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"] };
+  inputs: Record<string, unknown>;
+  labs?: VariationLabs;
+  maxSteps?: number;
+  budgetMs?: number;
+  /** Injectable clock, so a budget can be tested without waiting. */
+  now?: () => number;
+  /** Fraction of each axis's own room applied in the combined cases. */
+  combinedFraction?: number;
+  pythonPath?: string;
+  signal?: AbortSignal;
+}): Promise<MarginReport> => {
+  const labs = args.labs ?? realVariationLabs;
+  const now = args.now ?? Date.now;
+  const startedAt = now();
+  const budgetMs = args.budgetMs ?? DEFAULT_MARGIN_BUDGET_MS;
+  const maxSteps = args.maxSteps ?? DEFAULT_MAX_STEPS;
+  const combinedFraction = args.combinedFraction ?? 0.5;
+  const options = { pythonPath: args.pythonPath, signal: args.signal };
+  const domain = args.candidate.domain;
+
+  const report: MarginReport = {
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    domain,
+    attempted: false,
+    margins: [],
+    combined: [],
+    stoppedBecause: "complete",
+  };
+
+  const overBudget = () => now() - startedAt >= budgetMs;
+
+  const axes = AXES[String(domain)] ?? [];
+  if (axes.length === 0) {
+    const why = NO_AXES[String(domain)] ?? NO_AXES.general;
+    return { ...report, stoppedBecause: "no-axes", noAxes: { domain: String(domain ?? "unknown"), why } };
+  }
+
+  try {
+    /*
+     * Each axis is judged by its own subsystem's verdict.
+     *
+     * A column's axial load has nothing to do with whether a beam is safe, so
+     * reading one verdict for the whole candidate would sweep the column and
+     * report that nothing ever flipped. Each axis asks the lab that owns it.
+     */
+    const readerFor = (subsystem: string) => verdictReaderFor(domain, subsystem, labs, options);
+    const nominalFor = new Map<string, { verdict: string; rank: number }>();
+    const noLineFor = new Map<string, string>();
+    for (const subsystem of new Set(axes.map((axis) => axis.subsystem))) {
+      const read = readerFor(subsystem);
+      if (!read) {
+        noLineFor.set(subsystem, NO_AXES.general);
+        continue;
+      }
+      const nominal = await read(args.inputs);
+      if ("noLine" in nominal) noLineFor.set(subsystem, nominal.noLine);
+      else nominalFor.set(subsystem, nominal);
+    }
+
+    if (nominalFor.size === 0) {
+      const why = [...new Set(noLineFor.values())].join(" ") || NO_AXES.general;
+      return { ...report, stoppedBecause: "no-axes", noAxes: { domain: String(domain ?? "unknown"), why } };
+    }
+    report.attempted = true;
+
+    const notReached: string[] = [];
+    for (const axis of axes) {
+      if (args.signal?.aborted) {
+        report.stoppedBecause = "cancelled";
+        notReached.push(axis.key);
+        continue;
+      }
+      if (overBudget()) {
+        report.stoppedBecause = "budget";
+        notReached.push(axis.key);
+        continue;
+      }
+      const nominal = nominalFor.get(axis.subsystem);
+      const read = readerFor(axis.subsystem);
+      if (!nominal || !read) {
+        report.margins.push({
+          axis: axis.key,
+          label: axis.label,
+          subsystem: axis.subsystem,
+          variable: axis.variable,
+          direction: axis.direction,
+          basis: axis.basis,
+          nominalVerdict: "unknown",
+          labCalls: 0,
+          noLine: noLineFor.get(axis.subsystem) ?? NO_AXES.general,
+        });
+        continue;
+      }
+      report.margins.push(
+        await sweepAxis({
+          axis,
+          inputs: args.inputs,
+          nominalRank: nominal.rank,
+          nominalVerdict: nominal.verdict,
+          read,
+          maxSteps,
+          overBudget,
+          signal: args.signal,
+        })
+      );
+    }
+    if (notReached.length > 0) report.notReached = notReached;
+
+    /*
+     * Combined faults, measured rather than reasoned about.
+     *
+     * Only axes that were measured to have room are worth combining: an axis
+     * that already failed has no fraction of its room to take. Each pair is
+     * loaded to the same fraction of its own margin and run through the lab,
+     * so a failure here is a real measurement of two survivable faults being
+     * unsurvivable together.
+     */
+    const withRoom = report.margins.filter((margin) => margin.flipFactor !== undefined && !margin.noLine && !margin.error);
+    for (let i = 0; i < withRoom.length; i += 1) {
+      for (let j = i + 1; j < withRoom.length; j += 1) {
+        if (args.signal?.aborted || overBudget()) {
+          if (report.stoppedBecause === "complete") report.stoppedBecause = args.signal?.aborted ? "cancelled" : "budget";
+          break;
+        }
+        const first = withRoom[i];
+        const second = withRoom[j];
+        // Only within a subsystem: two subsystems do not share a verdict, so
+        // "they failed together" would not mean anything across them.
+        if (first.subsystem !== second.subsystem) continue;
+        const firstAxis = axes.find((axis) => axis.key === first.axis)!;
+        const secondAxis = axes.find((axis) => axis.key === second.axis)!;
+
+        const partOf = (margin: MarginResult) => 1 + (margin.flipFactor! - 1) * combinedFraction;
+        const firstFactor = tidy(partOf(first));
+        const secondFactor = tidy(partOf(second));
+
+        const once = firstAxis.apply(args.inputs, firstFactor);
+        const both = once ? secondAxis.apply(once, secondFactor) : undefined;
+        if (!both) continue;
+
+        try {
+          const read = readerFor(first.subsystem)!;
+          const measured = await read(both);
+          if ("noLine" in measured) continue;
+          const failedTogether = measured.rank < nominalFor.get(first.subsystem)!.rank;
+          report.combined.push({
+            axes: [first.axis, second.axis],
+            label: `${first.label} and ${second.label} together`,
+            fractionOfEachMargin: combinedFraction,
+            factors: [firstFactor, secondFactor],
+            verdict: measured.verdict,
+            failedTogether,
+            note: failedTogether
+              ? `Each is inside its own measured room at this point, and together they are not: the lab calls this "${measured.verdict}".`
+              : `Still "${measured.verdict}" with both loaded to ${Math.round(combinedFraction * 100)}% of their own room.`,
+          });
+        } catch (error) {
+          report.combined.push({
+            axes: [first.axis, second.axis],
+            label: `${first.label} and ${second.label} together`,
+            fractionOfEachMargin: combinedFraction,
+            factors: [firstFactor, secondFactor],
+            verdict: "not-run",
+            failedTogether: false,
+            note: "The lab refused this combination, so nothing is claimed about it.",
+            error: error instanceof Error ? error.message.slice(0, 140) : "failed",
+          });
+        }
+      }
+    }
+
+    return report;
+  } catch (error) {
+    return {
+      ...report,
+      error: `Measuring the margins failed: ${error instanceof Error ? error.message.slice(0, 140) : "unknown error"}.`,
+    };
+  }
+};
+
+/** The report as text, for the stages that read it and for the record. */
+export const describeMargin = (report: MarginReport): string => {
+  if (report.error) return `Margins: ${report.error}`;
+  if (report.noAxes) return `Margins: not run — ${report.noAxes.why}`;
+  if (!report.attempted) return "Margins: not run.";
+
+  const lines: string[] = [`How much room "${report.candidateTitle}" has before it breaks:`];
+  for (const margin of report.margins) {
+    if (margin.noLine) {
+      lines.push(`  ${margin.label}: no margin to measure — ${margin.noLine}`);
+      continue;
+    }
+    if (margin.error) {
+      lines.push(`  ${margin.label}: not measured — ${margin.error}`);
+      continue;
+    }
+    if (margin.flipFactor === undefined) {
+      lines.push(
+        `  ${margin.label}: still "${margin.nominalVerdict}" at ${margin.searchedTo}x, the end of the range searched — no flip found, which is not the same as no limit.`
+      );
+      continue;
+    }
+    lines.push(
+      `  ${margin.label}: holds to ${margin.headroomPct}% over, then the lab calls it "${margin.flipVerdict}"` +
+        (margin.flipValue !== undefined ? ` (at ${margin.flipValue}).` : ".")
+    );
+  }
+
+  if (report.combined.length > 0) {
+    lines.push(`  Several things going wrong at once:`);
+    for (const combined of report.combined) {
+      lines.push(`    ${combined.label} — ${combined.failedTogether ? "FAILS" : "holds"}. ${combined.note}`);
+    }
+  }
+
+  if (report.notReached && report.notReached.length > 0) {
+    lines.push(`  Not reached (${report.stoppedBecause}): ${report.notReached.join(", ")}.`);
+  }
+  return lines.join("\n");
+};
