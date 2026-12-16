@@ -43,6 +43,7 @@
     "lint": "npm run typecheck",
     "test": "npm run test:main",
     "test:main": "npm --workspace apps/desktop-main test -- --runInBand",
+    "test:coverage": "npm --workspace apps/desktop-main test -- --runInBand --coverage --coverageReporters=json-summary --coverageReporters=text-summary",
     "typecheck": "npm run typecheck:renderer && npm run typecheck:main",
     "typecheck:renderer": "tsc -p apps/desktop-renderer/tsconfig.json --noEmit",
     "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit",
