@@ -876,7 +876,8 @@ export type LabResults = {
      * Each step is one more variable on top of the last kept state.
      */
     redesignPath?: StoredRedesignPathReport;
-  margin?: StoredMarginReport;
+    /** How much room the repaired design has left, and what breaks it together. */
+    margin?: StoredMarginReport;
     /**
      * Stress and repair results for each secondary domain's winning candidate,
      * run inside the shared exploration wall-clock budget.
