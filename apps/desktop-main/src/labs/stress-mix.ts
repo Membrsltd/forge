@@ -10,6 +10,7 @@ import {
   type MarginAxis,
   type MarginReport,
   type MarginResult,
+  type VerdictReader,
 } from "./margin.js";
 
 /**
@@ -171,7 +172,15 @@ export const makeRandom = (seed: number): (() => number) => {
  * does not, which is why it is here.
  */
 export const wilsonInterval = (successes: number, trials: number): { low: number; high: number } => {
-  if (trials <= 0) return { low: 0, high: 0 };
+  /*
+   * No observations is no information, so the interval is the whole range.
+   *
+   * Returning 0 to 0 would state with certainty that nothing ever holds, on
+   * the strength of nothing -- the same false certainty this function exists
+   * to avoid. runStressMix omits the sample entirely in that case, so this is
+   * the answer for any other caller.
+   */
+  if (trials <= 0) return { low: 0, high: 1 };
   const p = successes / trials;
   const denominator = 1 + (Z * Z) / trials;
   const centre = (p + (Z * Z) / (2 * trials)) / denominator;
@@ -266,10 +275,21 @@ export const runStressMix = async (args: {
     }));
 
   if (!margin.attempted || margin.noAxes) {
+    /*
+     * The reason has to be the real one. A sweep that failed on a missing lab
+     * is not a domain with nothing to sweep: engineering has three axes, and
+     * saying otherwise blames the design for a missing tool in the one field a
+     * reader is given to explain it.
+     */
+    const why =
+      margin.noAxes?.why ??
+      margin.error ??
+      NO_AXES[String(domain)] ??
+      NO_AXES.general;
     return {
       ...report,
       stoppedBecause: "no-axes",
-      noAxes: margin.noAxes ?? { domain: String(domain ?? "unknown"), why: NO_AXES.general },
+      noAxes: { domain: String(domain ?? "unknown"), why },
       ...(margin.error ? { error: margin.error } : {}),
     };
   }
@@ -374,7 +394,24 @@ export const runStressMix = async (args: {
      * design as proposed, so a design that was already marginal is not called
      * broken for staying marginal.
      */
-    const nominalMeasured = await read(args.inputs);
+    /*
+     * Guarded like every other lab call. Unguarded, a lab that refuses this one
+     * read threw out of runStressMix entirely, taking with it every subsystem
+     * that was fine -- and on the analysis path, the whole secondarySurvival
+     * record for a winner whose variation, redesign and margins had all already
+     * been measured.
+     */
+    let nominalMeasured: Awaited<ReturnType<VerdictReader>>;
+    try {
+      nominalMeasured = await read(args.inputs);
+    } catch (error) {
+      entry.error = `The lab would not measure this subsystem as proposed: ${
+        error instanceof Error ? error.message.slice(0, 140) : "failed"
+      }.`;
+      entry.labCalls = labCalls;
+      report.subsystems.push(entry);
+      continue;
+    }
     const nominalRank = "noLine" in nominalMeasured ? 2 : nominalMeasured.rank;
     const verdictOf = async (factors: Record<string, number>) => {
       let moved: Record<string, unknown> | undefined = args.inputs;
@@ -461,8 +498,23 @@ export const runStressMix = async (args: {
       }
     }
 
-    if (ran > 0) {
-      const judged = held + broke;
+    /*
+     * A share needs something to be a share of.
+     *
+     * When every sampled combination was refused -- a solver that died after
+     * the margins were measured -- there is no proportion and no interval.
+     * Reporting share 0 with a 95% interval of 0 to 0 would be a zero-width
+     * certainty drawn from zero measurements, which is the exact claim Wilson
+     * is here to prevent. The counts are real, so they are reported as what
+     * they are: trials the lab would not judge.
+     */
+    const judged = held + broke;
+    if (ran > 0 && judged === 0) {
+      entry.error = `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.`;
+      notReached.push(`${key}: all ${ran} sampled combinations were refused by the lab`);
+    }
+
+    if (ran > 0 && judged > 0) {
       const wilson = wilsonInterval(held, judged);
       entry.sample = {
         seed,
@@ -507,6 +559,10 @@ export const describeStressMix = (report: StressMixReport): string => {
       lines.push(`  ${entry.label}: nothing to combine — ${entry.noLine}`);
       continue;
     }
+    if (entry.error && entry.axes.length === 0) {
+      lines.push(`  ${entry.label}: not measured — ${entry.error}`);
+      continue;
+    }
     const worst = entry.axes.map((axis) => `${axis.label} at ${axis.worstFactor}x`).join(", ");
     lines.push(`  ${entry.label} (${worst}):`);
     if (entry.corner) {
@@ -529,12 +585,22 @@ export const describeStressMix = (report: StressMixReport): string => {
           : "FAILS";
       lines.push(`    worst case: ${standing}. ${entry.corner.note ?? ""}`.trimEnd());
     }
+    if (entry.error) {
+      lines.push(`    ${entry.error}`);
+    }
     if (entry.sample) {
       const percent = Math.round(entry.sample.share * 100);
+      const judged = entry.sample.held + entry.sample.broke;
+      const refused = entry.sample.notRun ?? 0;
       lines.push(
-        `    ${entry.sample.held} of ${entry.sample.held + entry.sample.broke} sampled combinations came out no worse ` +
-          `than as proposed ("${entry.nominalVerdict}") (${percent}%, 95% interval ${entry.sample.wilsonLow} to ` +
-          `${entry.sample.wilsonHigh}): ${entry.sample.label}.`
+        `    ${entry.sample.held} of ${judged} judged combinations came out no worse than as proposed ` +
+          `("${entry.nominalVerdict}") (${percent}%, 95% interval ${entry.sample.wilsonLow} to ` +
+          `${entry.sample.wilsonHigh}): ${entry.sample.label}.` +
+          // Named, not dropped: a denominator smaller than the sample needs
+          // saying so, or the share reads as covering every combination drawn.
+          (refused > 0
+            ? ` ${refused} of the ${entry.sample.trials} drawn were refused by the lab and are in neither figure.`
+            : "")
       );
     }
   }

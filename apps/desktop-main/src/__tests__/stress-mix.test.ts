@@ -1,4 +1,4 @@
-import { runStressMix, describeStressMix } from "../labs/stress-mix.js";
+import { runStressMix, describeStressMix, wilsonInterval } from "../labs/stress-mix.js";
 import { runMargin } from "../labs/margin.js";
 import type { VariationLabs } from "../labs/variation.js";
 import type { LabResults } from "../db.js";
@@ -140,7 +140,7 @@ describe("the sampled combinations", () => {
     expect(other.subsystems[0]?.sample?.seed).not.toBe(first.subsystems[0]?.sample?.seed);
   });
 
-  it("counts held, broke and not-run, and labels the share exactly", async () => {
+  it("counts every trial it ran and labels the share exactly", async () => {
     const report = await runStressMix({ candidate, inputs: { beam: BEAM }, labs: labs(), trials: 10 });
 
     const sample = report.subsystems[0]!.sample!;
@@ -378,6 +378,167 @@ describe("the ranges and the counts are the measured ones", () => {
   });
 });
 
+describe("the interval itself", () => {
+  it("is the published Wilson interval, and the full range for no observations", () => {
+    // Checked against the published values for n = 10.
+    expect(wilsonInterval(10, 10).low).toBeCloseTo(0.722459831, 6);
+    expect(wilsonInterval(10, 10).high).toBe(1);
+    expect(wilsonInterval(0, 10).low).toBe(0);
+    expect(wilsonInterval(0, 10).high).toBeCloseTo(0.277540169, 6);
+
+    /*
+     * And no observations is no information: the whole range, not a zero-width
+     * claim that nothing ever holds on the strength of nothing measured.
+     */
+    expect(wilsonInterval(0, 0)).toEqual({ low: 0, high: 1 });
+  });
+});
+
+describe("a share needs something to be a share of", () => {
+  const refusingAfter = (calls: number) => {
+    let seen = 0;
+    return labs({
+      runBeamBending: (async (inputs: Record<string, number>) => {
+        seen += 1;
+        if (seen > calls) throw new Error("solver subprocess exited");
+        return beamLab(inputs);
+      }) as VariationLabs["runBeamBending"],
+    });
+  };
+
+  it("reports no share and no interval when the lab judged nothing", async () => {
+    /*
+     * A solver that dies once the margins are measured leaves every sampled
+     * combination refused. There is then no proportion and no interval:
+     * reporting a share of 0 with a 95% interval of 0 to 0 would be a
+     * zero-width certainty drawn from zero measurements -- the exact claim
+     * Wilson is in this module to prevent.
+     */
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: labs() });
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: refusingAfter(1),
+      margin: measured,
+      trials: 8,
+    });
+
+    const entry = report.subsystems[0]!;
+    expect(entry.sample).toBeUndefined();
+    expect(entry.error).toContain("refused all 8 sampled combination");
+    expect(report.notReached!.join(" ")).toContain("all 8 sampled combinations were refused");
+
+    const text = describeStressMix(report);
+    expect(text).not.toContain("0 of 0");
+    expect(text).not.toContain("interval 0 to 0");
+    expect(text).toContain("refused all 8 sampled combination");
+  });
+
+  it("keeps reporting a real share when some trials were judged", async () => {
+    // The guard must not swallow a sample that does have something in it.
+    const measured = await runMargin({ candidate, inputs: { beam: BEAM }, labs: labs() });
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs(),
+      margin: measured,
+      trials: 8,
+    });
+
+    const sample = report.subsystems[0]!.sample!;
+    expect(sample.held + sample.broke).toBeGreaterThan(0);
+    expect(sample.share).toBeGreaterThan(0);
+    expect(sample.wilsonHigh).toBeGreaterThan(sample.wilsonLow);
+  });
+
+  it("names the refused trials in the text instead of hiding them in the denominator", async () => {
+    const base = { unitEconomics: { arpuPerMonth: 50, grossMarginPct: 80, churnPerMonth: 0.05, cac: 200 } };
+    const subject = { id: "cand-prose", title: "Subscription", domain: "business" as const };
+    const measured = await runMargin({ candidate: subject, inputs: base, labs: labs() });
+
+    const report = await runStressMix({
+      candidate: subject,
+      inputs: base,
+      labs: labs({
+        runUnitEconomics: (async (inputs: { cac: number }) => {
+          if (inputs.cac > 240) throw new Error("the unit economics model is not installed");
+          return economicsLab(inputs as never);
+        }) as VariationLabs["runUnitEconomics"],
+      }),
+      margin: measured,
+      trials: 30,
+    });
+
+    const sample = report.subsystems[0]!.sample!;
+    expect(sample.notRun).toBeGreaterThan(0);
+    const judged = sample.held + sample.broke;
+
+    const text = describeStressMix(report);
+    // The figure's own denominator, named as judged rather than as sampled.
+    expect(text).toContain(`${sample.held} of ${judged} judged combinations`);
+    // And the refused trials accounted for, not dropped from the prose.
+    expect(text).toContain(`${sample.notRun} of the ${sample.trials} drawn were refused`);
+  });
+
+  it("does not throw when the lab refuses the subsystem's own baseline", async () => {
+    /*
+     * The nominal read was the one lab call outside a try. A lab refusing it
+     * threw out of runStressMix entirely, taking every other subsystem with it
+     * -- and on the analysis path the whole survival record for a winner whose
+     * variation, redesign and margins had all already been measured.
+     */
+    const both = { beam: BEAM, column: COLUMN };
+    const measured = await runMargin({ candidate, inputs: both, labs: labs() });
+
+    let seen = 0;
+    const report = await runStressMix({
+      candidate,
+      inputs: both,
+      labs: labs({
+        runBeamBending: (async (inputs: Record<string, number>) => {
+          seen += 1;
+          throw new Error("the beam lab died");
+        }) as VariationLabs["runBeamBending"],
+      }),
+      margin: measured,
+      trials: 4,
+    });
+
+    expect(seen).toBeGreaterThan(0);
+    const beam = report.subsystems.find((entry) => entry.subsystem === "beam");
+    expect(beam?.error).toContain("the beam lab died");
+
+    // The column was fine and is not lost with it.
+    const column = report.subsystems.find((entry) => entry.subsystem === "column");
+    expect(column?.corner?.verdict).toBe("buckles");
+    expect(column?.sample?.trials).toBe(4);
+  });
+
+  it("blames the failing lab, not the domain, when the margin sweep itself failed", async () => {
+    /*
+     * margin returning attempted:false with an error is not the same as a
+     * domain with nothing to sweep. Engineering has three axes; saying it has
+     * none blames the design for a missing tool, in the one field a reader is
+     * given to explain why nothing ran.
+     */
+    const report = await runStressMix({
+      candidate,
+      inputs: { beam: BEAM },
+      labs: labs({
+        runBeamBending: (async () => {
+          throw new Error("the beam lab is not installed");
+        }) as VariationLabs["runBeamBending"],
+      }),
+      trials: 4,
+    });
+
+    expect(report.stoppedBecause).toBe("no-axes");
+    expect(report.noAxes?.why).toContain("the beam lab is not installed");
+    expect(report.noAxes?.why).not.toContain("nothing to sweep");
+    expect(JSON.stringify(report)).not.toContain("nothing to sweep");
+  });
+});
+
 describe("one entry per subsystem", () => {
   it("reports every subsystem the candidate has, each with its own axes", async () => {
     const report = await runStressMix({
@@ -505,7 +666,6 @@ describe("what it says when a lab fails or a design already fails", () => {
     const text = describeStressMix(report);
     expect(text).toContain('no worse than as proposed ("fails")');
     expect(text).not.toContain("worst case: holds");
-    expect(text).not.toMatch(/combinations held/);
   });
 
   it("reuses a margin the caller already measured instead of sweeping twice", async () => {
