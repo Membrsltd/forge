@@ -446,9 +446,10 @@ export const formatMarginMarkdown = (
           if (sub.sample.trials === 0) {
             lines.push(`- ${sampleLabel}: not run (0 sampled trials completed; not a pass)`);
           } else {
-            const notRunText = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
+            const notRunText = sub.sample.notRun ? `, ${sub.sample.notRun} refused by the lab` : "";
             lines.push(
-              `- ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunText}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
+              // Over the judged trials, as the share and the interval are.
+              `- ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.held + sub.sample.broke} judged held, ${sub.sample.broke} broke${notRunText}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
             );
           }
         }

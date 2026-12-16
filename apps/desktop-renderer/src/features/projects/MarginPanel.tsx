@@ -390,9 +390,16 @@ const StressMixSection = ({ stressMix }: { stressMix: ForgeStressMixReport }) =>
                             <strong>{sub.sample.label || SAMPLE_SHARE_LABEL}</strong>
                           </div>
                           <p className="margin__detail">
-                            <strong>Sample count:</strong> {sub.sample.held} of {sub.sample.trials} held (
-                            {sub.sample.broke} broke
-                            {sub.sample.notRun ? `, ${sub.sample.notRun} not run` : ""}) ·{" "}
+                            {/*
+                              Over the judged trials, which is what the share
+                              and the interval beside it are over. held/trials
+                              put a second denominator next to the percentage:
+                              with a refused trial, "10% held" sat beside
+                              "3 of 40", which is 7.5%.
+                            */}
+                            <strong>Sample count:</strong> {sub.sample.held} of {sub.sample.held + sub.sample.broke}{" "}
+                            judged held ({sub.sample.broke} broke
+                            {sub.sample.notRun ? `, ${sub.sample.notRun} refused by the lab` : ""}) ·{" "}
                             <strong>95% Wilson interval:</strong> {formatSharePct(sub.sample.wilsonLow)}–
                             {formatSharePct(sub.sample.wilsonHigh)} · <code>seed {sub.sample.seed}</code>
                           </p>

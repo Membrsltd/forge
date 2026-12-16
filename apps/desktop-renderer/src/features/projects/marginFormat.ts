@@ -216,9 +216,18 @@ export const formatMarginTextLines = (
           if (sub.sample.trials === 0) {
             lines.push(`  - ${subLabel} ${sampleLabel}: not run (0 sampled trials completed; not a pass)`);
           } else {
-            const notRunNote = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
+            const notRunNote = sub.sample.notRun ? `, ${sub.sample.notRun} refused by the lab` : "";
+            /*
+             * The fraction has to be over the same trials the share is.
+             *
+             * `share` and the Wilson interval are both over the combinations
+             * the lab actually judged, so printing held/trials beside the
+             * percentage put two different denominators next to each other:
+             * a refused trial made "10%" sit next to "3/40", which is 7.5%.
+             */
+            const judged = sub.sample.held + sub.sample.broke;
             lines.push(
-              `  - ${subLabel} ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunNote}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
+              `  - ${subLabel} ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${judged} judged held, ${sub.sample.broke} broke${notRunNote}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
             );
           }
         }
