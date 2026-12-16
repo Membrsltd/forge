@@ -184,7 +184,7 @@ Variation checks whether a design holds at fixed test points; `runMargin` (`apps
 
 - **Nominal design**: 2 m span, 0.05 m × 0.10 m rectangular section, 250 MPa yield strength, carrying **17,000 N/m**. The beam lab computes a nominal safety factor of **2.451** and rates it **safe** (the `safe` threshold is 2.0).
 - **Analytic breaking point**: `2.45098 / 2 = 1.22549×` nominal load.
-- **Measured flip**: `runMargin` brackets the flip with 2 coarse steps and narrows it with 4 bisection steps to 1% tolerance (**6 lab calls** total), reporting `flipFactor: 1.226563` (**1.2266×**, `flipValue: 20,851.571` N/m, **22.66% headroom**), where the beam lab's verdict turns from **safe** to **marginal**.
+- **Measured flip**: `runMargin` brackets the flip with 1 coarse step (`1.25×`) and narrows it with 5 bisection steps to 1% tolerance (**6 lab calls** total), reporting `flipFactor: 1.226563` (**1.2266×**, `flipValue: 20,851.571` N/m, **22.66% headroom**), where the beam lab's verdict turns from **safe** to **marginal**.
 
 ### Worked business example — unit-economics margin and combined CAC + churn
 
@@ -195,12 +195,14 @@ Variation checks whether a design holds at fixed test points; `runMargin` (`apps
   - **Churn alone at 1.168×**: `LTV/CAC = 3.42` (**healthy**).
   - **CAC + churn together at 1.168× each**: `LTV/CAC = 2.93` (**risky**, `failedTogether: true`). Two individually survivable faults prove unsurvivable together.
 
-### Combined-condition stress mix (worst-case corner + seeded sample)
+### Combined-condition stress mix (planned — Milestone 9, not yet implemented)
 
-After single-axis margins, `labs/stress-mix.ts` runs on the repaired winning candidate inside the shared wall-clock budget and persists `stressMix` (not `variation.combined`) for each measured subsystem (primary and secondary), shown in the app and exports:
+Once `labs/stress-mix.ts` is implemented, it is planned to run after single-axis margins on the repaired winning candidate inside the shared wall-clock budget and persist `stressMix` (not `variation.combined`) for each measured subsystem (primary and secondary), to be shown in the app and exports:
 
 - **Worst-case corner**: sets every stressor to its worst value at once and evaluates the subsystem with its own lab.
 - **Seeded, reproducible sample**: draws a deterministic, seeded sample of combined conditions across the operating ranges and reports a **Wilson 95% interval** labelled **"share of sampled combinations within these ranges"** — explicitly a summary of the sampled combinations, not a real-world failure rate.
+
+*(A concrete worked stress-mix example will be added here from real output once `labs/stress-mix.ts` lands.)*
 
 ---
 

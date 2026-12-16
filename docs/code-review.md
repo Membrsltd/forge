@@ -434,5 +434,5 @@ explorer's rubric; put Python in CI.
 **Milestone 9 status:** Margin sweeps (`apps/desktop-main/src/labs/margin.ts`,
 Milestone 8) are implemented and tested; `labs/stress-mix.ts` (Milestone 9:
 worst-case corner, seeded sample with Wilson 95% interval, `stressMix`
-persistence, and app/export display) is documented here against the Milestone 9
-contract and is being integrated separately.
+persistence, and app/export display) is **planned, not yet implemented** in
+this branch, and is documented as planned pending implementation.
