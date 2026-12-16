@@ -495,11 +495,11 @@ const toStoredRedesignPath = (path: RedesignPathReport): StoredRedesignPathRepor
 });
 
 /**
- * Normalise a candidate's proposal inputs for `runVariations`, translating
- * snake_case `unit_economics` from explorer proposals or falling back to the
- * idea-level `unitEconomics` when present.
+ * Normalise a secondary winner's proposal inputs for `runVariations`,
+ * preferring the candidate's own `unitEconomics` or snake_case `unit_economics`
+ * and falling back to the idea-level `unitEconomics` only when absent.
  */
-const buildVariationInputs = (
+const buildSecondaryVariationInputs = (
   candidateInputs: Record<string, unknown>,
   fallbackUnitEconomics?: LabResults["unitEconomics"]
 ): Record<string, unknown> => {
@@ -550,9 +550,11 @@ const runSurvivalChain = async (args: {
   redesignPath?: StoredRedesignPathReport;
   messages: string[];
   budgetExhausted: boolean;
+  repairSkippedForTime?: "redesign" | "redesignPath";
 }> => {
   const messages: string[] = [];
   let budgetExhausted = false;
+  let repairSkippedForTime: "redesign" | "redesignPath" | undefined;
 
   const variation = await runVariations({
     candidate: args.candidate,
@@ -568,6 +570,7 @@ const runSurvivalChain = async (args: {
   if (variation.broke.length > 0 && !args.signal?.aborted) {
     if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
       budgetExhausted = true;
+      repairSkippedForTime = "redesign";
     } else {
       const redesignReport = await runRedesign({
         candidate: args.candidate,
@@ -586,6 +589,7 @@ const runSurvivalChain = async (args: {
         const remaining = args.remainingBudgetMs?.();
         if (remaining !== undefined && remaining <= 0) {
           budgetExhausted = true;
+          repairSkippedForTime = "redesignPath";
         } else {
           const pathReport = await runRedesignPath({
             candidate: args.candidate,
@@ -612,7 +616,7 @@ const runSurvivalChain = async (args: {
     messages.push(describeVariation(variation));
   }
 
-  return { variation, redesign, redesignPath, messages, budgetExhausted };
+  return { variation, redesign, redesignPath, messages, budgetExhausted, repairSkippedForTime };
 };
 
 /**
@@ -778,7 +782,22 @@ export const exploreCandidates = async (
           if (winner?.inputs && !options.signal?.aborted) {
             // Built once and shared, so the redesign provably starts from the
             // same proposal the variation run measured.
-            const variationInputs = buildVariationInputs(winner.inputs, outcome.labResults.unitEconomics);
+            const variationInputs: Record<string, unknown> = {
+              ...winner.inputs,
+              // The business lab is driven by figures the earlier stage
+              // measured for the idea as a whole, not by the candidate's
+              // proposal, so they are passed through when present.
+              ...(outcome.labResults.unitEconomics
+                ? {
+                    unitEconomics: {
+                      arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
+                      grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
+                      churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
+                      cac: outcome.labResults.unitEconomics.cac,
+                    },
+                  }
+                : {}),
+            };
             const primarySurvival = await runSurvivalChain({
               candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
               inputs: variationInputs,
@@ -827,8 +846,28 @@ export const exploreCandidates = async (
                 continue;
               }
 
-              const secondaryInputs = buildVariationInputs(
-                secondaryWinner.inputs ?? {},
+              if (!secondaryWinner.inputs || Object.keys(secondaryWinner.inputs).length === 0) {
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  variation: {
+                    candidateId: secondaryWinner.id,
+                    candidateTitle: secondaryWinner.title,
+                    baseline: {},
+                    outcomes: [],
+                    notModelled: [],
+                    survived: [],
+                    broke: [],
+                    untested: ["no proposal inputs to vary"],
+                  },
+                });
+                outcome.message = `${outcome.message} [${domain}] Secondary survival untested: no proposal inputs to vary.`;
+                continue;
+              }
+
+              const secondaryInputs = buildSecondaryVariationInputs(
+                secondaryWinner.inputs,
                 domain === "business" ? outcome.labResults.unitEconomics : undefined
               );
 
@@ -856,6 +895,9 @@ export const exploreCandidates = async (
                 variation: secondaryResult.variation,
                 ...(secondaryResult.redesign ? { redesign: secondaryResult.redesign } : {}),
                 ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
+                ...(secondaryResult.repairSkippedForTime
+                  ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
+                  : {}),
               });
 
               for (const message of secondaryResult.messages) {
@@ -870,6 +912,12 @@ export const exploreCandidates = async (
                 .map((item) => item.domain);
               if (skippedDomains.length > 0) {
                 outcome.message = `${outcome.message} Secondary survival skipped for time: ${skippedDomains.join(", ")}.`;
+              }
+              const repairSkipped = secondarySurvival.filter((item) => item.repairSkippedForTime);
+              if (repairSkipped.length > 0) {
+                outcome.message = `${outcome.message} Secondary repair skipped for time: ${repairSkipped
+                  .map((item) => `${item.domain} (${item.repairSkippedForTime})`)
+                  .join(", ")}.`;
               }
             }
           }

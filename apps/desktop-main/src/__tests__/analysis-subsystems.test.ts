@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import { exploreCandidates } from "../analysis-agents.js";
+import * as explorerModule from "../labs/explorer.js";
 import type { ExplorerLabs } from "../labs/explorer.js";
 import type { VariationLabs } from "../labs/variation.js";
 import {
@@ -330,10 +331,210 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
     }
   });
 
-  it("marks unreached secondary disciplines skippedForTime when the wall-clock budget runs out mid-pass", async () => {
+  it("preserves idea-level unitEconomics precedence over candidate inputs for the primary winner", async () => {
+    const primaryEconSpy = jest.fn(async (args: any) => unitEconomicsLab(args));
+    const outcome = freshOutcome("business", []);
+    outcome.labResults.unitEconomics = {
+      arpuPerMonth: 100,
+      grossMarginPct: 80,
+      churnPerMonth: 0.02,
+      cac: 200,
+      monthlyContributionMargin: 80,
+      expectedLifetimeMonths: 50,
+      ltv: 4000,
+      ltvToCac: 20,
+      paybackMonths: 2.5,
+      verdict: "healthy",
+    };
+
+    const client = {
+      chat: async (messages: any) => {
+        const prompt = String(messages[messages.length - 1]?.content ?? "");
+        if (prompt.includes("Two approaches scored highest")) return JSON.stringify({ candidates: [] });
+        if (prompt.includes("REFINED variants")) return JSON.stringify({ candidates: [] });
+        if (prompt.includes("ordered route")) return JSON.stringify({ steps: [] });
+        if (prompt.includes('"competitors_search_term"')) {
+          return JSON.stringify({
+            candidates: [
+              {
+                title: "Candidate with own economics",
+                rationale: "Proposal carries lower ARPU than idea-level lab.",
+                market: { population: { low: 500, likely: 1200, high: 3000 } },
+                unit_economics: HEALTHY_ECONOMICS,
+                unitEconomics: {
+                  arpuPerMonth: 18,
+                  grossMarginPct: 72,
+                  churnPerMonth: 0.06,
+                  cac: 45,
+                },
+              },
+            ],
+          });
+        }
+        return JSON.stringify({ candidates: [] });
+      },
+    };
+
+    await exploreCandidates(outcome, {
+      parsedIdea: idea,
+      client,
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: variationLabs({
+        runUnitEconomics: primaryEconSpy as unknown as VariationLabs["runUnitEconomics"],
+      }),
+    });
+
+    expect(primaryEconSpy).toHaveBeenCalled();
+    expect(primaryEconSpy.mock.calls[0][0]).toMatchObject({
+      arpuPerMonth: 100,
+      grossMarginPct: 80,
+      churnPerMonth: 0.02,
+      cac: 200,
+    });
+  });
+
+  it("records secondary winners with missing or empty inputs as untested rather than clean", async () => {
+    const beamSpy = jest.fn(async (args: Record<string, number>) => beamLab(args));
+    const econSpy = jest.fn(async (args: any) => unitEconomicsLab(args));
+    const outcome = freshOutcome("physics", ["engineering", "business"]);
+
+    const emptyTested = {
+      measured: [] as string[],
+      missing: [] as string[],
+      notApplicable: [] as string[],
+      completeness: 0,
+      depth: "thin" as const,
+    };
+    const explorerSpy = jest.spyOn(explorerModule, "runAutonomousExplorer").mockResolvedValue({
+      rounds: 1,
+      attempted: 1,
+      message: "Explored fake candidates.",
+      topCandidate: {
+        id: "r0c1",
+        round: 1,
+        origin: "proposed",
+        title: "Primary physics candidate",
+        rationale: "Nominal physics.",
+        domain: "physics",
+        score: 90,
+        outcomes: ["within tolerance"],
+        realNumbers: { ratioActualOverTarget: 1.01 },
+        tested: emptyTested,
+      },
+      candidates: [
+        {
+          id: "r0c1",
+          round: 1,
+          origin: "proposed",
+          title: "Primary physics candidate",
+          rationale: "Nominal physics.",
+          domain: "physics",
+          score: 90,
+          outcomes: ["within tolerance"],
+          realNumbers: { ratioActualOverTarget: 1.01 },
+          tested: emptyTested,
+        },
+      ],
+      secondary: [
+        {
+          domain: "engineering",
+          attempted: 1,
+          topCandidateId: "engineering-r0c1",
+          candidates: [
+            {
+              id: "engineering-r0c1",
+              round: 1,
+              origin: "proposed",
+              title: "Bracket without inputs",
+              rationale: "Missing beam dimensions.",
+              domain: "engineering",
+              score: 50,
+              outcomes: [],
+              realNumbers: {},
+              tested: emptyTested,
+            },
+          ],
+        },
+        {
+          domain: "business",
+          attempted: 1,
+          topCandidateId: "business-r0c1",
+          candidates: [
+            {
+              id: "business-r0c1",
+              round: 1,
+              origin: "proposed",
+              title: "Service with empty inputs",
+              rationale: "Empty proposal object.",
+              domain: "business",
+              score: 50,
+              outcomes: [],
+              realNumbers: {},
+              inputs: {},
+              tested: emptyTested,
+            },
+          ],
+        },
+      ],
+    });
+
+    try {
+      await exploreCandidates(outcome, {
+        parsedIdea: idea,
+        client: makeClient(),
+        depth: "fast",
+        labs: explorerLabs(),
+        variationLabs: variationLabs({
+          runBeamBending: beamSpy as unknown as VariationLabs["runBeamBending"],
+          runUnitEconomics: econSpy as unknown as VariationLabs["runUnitEconomics"],
+        }),
+      });
+    } finally {
+      explorerSpy.mockRestore();
+    }
+
+    expect(beamSpy).not.toHaveBeenCalled();
+    expect(econSpy).not.toHaveBeenCalled();
+    expect(outcome.labResults.explorer?.secondarySurvival).toEqual([
+      {
+        domain: "engineering",
+        candidateId: "engineering-r0c1",
+        candidateTitle: "Bracket without inputs",
+        variation: {
+          candidateId: "engineering-r0c1",
+          candidateTitle: "Bracket without inputs",
+          baseline: {},
+          outcomes: [],
+          notModelled: [],
+          survived: [],
+          broke: [],
+          untested: ["no proposal inputs to vary"],
+        },
+      },
+      {
+        domain: "business",
+        candidateId: "business-r0c1",
+        candidateTitle: "Service with empty inputs",
+        variation: {
+          candidateId: "business-r0c1",
+          candidateTitle: "Service with empty inputs",
+          baseline: {},
+          outcomes: [],
+          notModelled: [],
+          survived: [],
+          broke: [],
+          untested: ["no proposal inputs to vary"],
+        },
+      },
+    ]);
+    expect(outcome.message).toContain("no proposal inputs to vary");
+  });
+
+  it("marks unreached secondary disciplines skippedForTime and flags repairSkippedForTime when budget runs out after variation before redesign", async () => {
     // Fast budget is 5 * 60_000 = 300_000 ms. Keep elapsed time inside budget
-    // until the first secondary discipline (engineering) finishes its variation
-    // baseline, then push elapsed time past the budget before business starts.
+    // across all 5 runVariations beam calls (baseline + 4 varied conditions),
+    // exhausting the budget on the 5th call so redesign is not attempted.
     let currentTime = 0;
     let secondaryBeamCalls = 0;
     const secondaryEconSpy = jest.fn(async (args: any) => unitEconomicsLab(args));
@@ -347,8 +548,6 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
       variationLabs: variationLabs({
         runBeamBending: async (args: Record<string, number>) => {
           secondaryBeamCalls += 1;
-          // Exhaust budget during the engineering variation/redesign pass so
-          // engineering completes or stops cleanly and business is skipped.
           if (secondaryBeamCalls >= 5) {
             currentTime = 350_000;
           }
@@ -366,7 +565,11 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
     const [engineering, business] = secondarySurvival!;
     expect(engineering.domain).toBe("engineering");
     expect(engineering.variation).toBeDefined();
+    expect(engineering.variation!.broke.length).toBeGreaterThan(0);
+    expect(engineering.redesign).toBeUndefined();
+    expect(engineering.redesignPath).toBeUndefined();
     expect(engineering.skippedForTime).toBeUndefined();
+    expect(engineering.repairSkippedForTime).toBe("redesign");
 
     expect(business.domain).toBe("business");
     expect(business.candidateTitle).toBe("Delta-v as a service");
@@ -375,7 +578,49 @@ describe("secondary-domain survival and repair in analysis-agents", () => {
     expect(business.redesign).toBeUndefined();
     expect(business.redesignPath).toBeUndefined();
     expect(secondaryEconSpy).not.toHaveBeenCalled();
+    expect(outcome.message).toContain("Secondary repair skipped for time: engineering (redesign)");
     expect(outcome.message).toContain("Secondary survival skipped for time: business");
+  });
+
+  it("flags repairSkippedForTime as redesignPath when budget runs out after redesign before redesignPath", async () => {
+    let currentTime = 0;
+    let secondaryBeamCalls = 0;
+
+    const outcome = freshOutcome("physics", ["engineering"]);
+    await exploreCandidates(outcome, {
+      parsedIdea: idea,
+      client: makeClient({
+        engineeringCandidates: [
+          { title: "Overloaded bracket", rationale: "Exceeds single-lever recovery.", beam: BEAM_OVERLOADED },
+        ],
+      }),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: variationLabs({
+        runBeamBending: async (args: Record<string, number>) => {
+          secondaryBeamCalls += 1;
+          // First 5 calls are runVariations; 6th+ call is inside runRedesign.
+          // Exceed budget during runRedesign so redesign finishes with kept: undefined
+          // and runRedesignPath is skipped for time.
+          if (secondaryBeamCalls >= 6) {
+            currentTime = 350_000;
+          }
+          return beamLab(args);
+        },
+      }),
+      now: () => currentTime,
+    });
+
+    const [engineering] = outcome.labResults.explorer!.secondarySurvival!;
+    expect(engineering.domain).toBe("engineering");
+    expect(engineering.variation).toBeDefined();
+    expect(engineering.variation!.broke.length).toBeGreaterThan(0);
+    expect(engineering.redesign).toBeDefined();
+    expect(engineering.redesign!.kept).toBeUndefined();
+    expect(engineering.redesignPath).toBeUndefined();
+    expect(engineering.skippedForTime).toBeUndefined();
+    expect(engineering.repairSkippedForTime).toBe("redesignPath");
+    expect(outcome.message).toContain("Secondary repair skipped for time: engineering (redesignPath)");
   });
 
   it("marks all secondary disciplines skippedForTime when the budget is already exhausted before the secondary pass", async () => {
@@ -648,6 +893,12 @@ describe("persisting subsystem variation and secondarySurvival in SQLite", () =>
               candidateId: "business-r0c1",
               candidateTitle: "Hosted service",
               skippedForTime: true,
+            },
+            {
+              domain: "math",
+              candidateId: "math-r0c1",
+              candidateTitle: "Solver check",
+              repairSkippedForTime: "redesign",
             },
           ],
         },
