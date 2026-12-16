@@ -1,0 +1,269 @@
+# Forge security review
+
+Branch `lily/team-1804353db-5`. Started 2026-12-16. Status: **recon complete. No
+fixes made yet.** The findings below are provisional. Each one gets reproduction
+steps, a fix, and a `security-*.test.ts` in a later item.
+
+## Scope
+
+In scope, from the local checkout only:
+
+| Area | Files |
+| --- | --- |
+| Electron hardening: main window, PDF window, research browser | `apps/desktop-main/src/main.ts`, `ipc.ts` (`renderPdf`), `research-browser.ts` |
+| IPC input validation: 79 channels (78 in `ipc.ts`, 1 in `main.ts`) | `apps/desktop-main/src/ipc.ts`, `main.ts`, `preload.cts` |
+| Path traversal and file writes | `forge-app:` / `forge-media:` protocols in `main.ts`; every `fs.write*` / `copyFileSync` in `ipc.ts` |
+| Command execution | `spawnSync("openscad")`, research-browser `spawn`, `nanoBananaImage.ts`, `claude-signin.ts`, `codex.ts`, `labs/gpu-runtime.ts`, `labs/lab-runner.ts`, `shell.openExternal` |
+| Secrets and redaction | `apps/desktop-main/src/env.ts`, `db.ts` (`simulation_providers`), `apps/web/src/shims/electron.ts` |
+| Auto-update | `apps/desktop-main/src/updates.ts` |
+| Web adapter | `apps/web/src/server.ts` |
+| Dependencies | `npm audit` compared with the `SECURITY.md` advisories table |
+
+Out of scope: the renderer's React code, except where it is the attacker's
+foothold; Python lab scripts; packaging and signing; the `site/` folder.
+
+## Method
+
+- **Threat model.** There are three attackers:
+  1. **Compromised renderer.** This is script running in the main window, for
+     example XSS from LLM output, research-page text, or an imported idea. It
+     can call every `window.forge.*` function with any arguments. The question
+     for each case is what it can reach beyond the sandbox: file writes, process
+     execution, or secrets.
+  2. **Hostile web content in the research browser.** Navigation, popups,
+     permissions, downloads.
+  3. **Another local process or user** reaching the `apps/web` adapter on
+     loopback.
+- **Recon.** I found handlers with `grep -nE "ipcMain\.(handle|on|once|handleOnce)\("`
+  and process launches with `grep -E "\b(spawn|spawnSync|exec|execFile)\("`. I
+  traced `fs.write*`, `copyFileSync`, `openExternal` and `showItemInFolder` call
+  sites by hand. I diffed the `preload.cts` invoke channels against the
+  registered handlers.
+- **Verification (later items).** Each High or Medium finding will be fixed in
+  code, with a jest test at `apps/desktop-main/src/__tests__/security-*.test.ts`.
+  The test sends the attack payload through the real handler and asserts that it
+  is rejected. No existing test will be weakened, skipped or deleted.
+- **Gates.** `npm run typecheck`, `npm test` and `npm run build` must pass on
+  Node 22. Note: this shell currently has Node **v20.18.2**, so the gate needs
+  Node 22 selected before the fix items.
+
+## Attack surface
+
+### Windows and web contents
+
+| Surface | Where | webPreferences / controls | Notes |
+| --- | --- | --- | --- |
+| Main window | `main.ts:142` | `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `allowRunningInsecureContent: false`, preload `preload.cjs` | Permission requests are all denied. `setWindowOpenHandler` denies and opens http(s) links externally. `will-navigate` is always prevented. `will-attach-webview` is prevented. DevTools only in dev. Loads `forge-app://renderer/index.html` (CSP meta in `index.html`). In dev it loads `VITE_DEV_SERVER_URL`, restricted to loopback http(s). |
+| PDF window | `ipc.ts:819` (`renderPdf`) | `sandbox`, `contextIsolation`, `nodeIntegration: false`, `webSecurity`. No preload. | Hidden. `data:` URL with a strict CSP (`default-src 'none'`). Window-open is denied and navigation is prevented. The HTML is built from report data run through `escapeHtml`. |
+| Research browser: bar | `research-browser.ts:150` | `sandbox`, `contextIsolation`, `nodeIntegration: false` | `data:` page. Main only listens for `#skip-N` fragment changes. `executeJavaScript` is called with `JSON.stringify` values. |
+| Research browser: page | `research-browser.ts:151` | `partition: "persist:research"`, `sandbox`, `contextIsolation`, `nodeIntegration: false` | Loads arbitrary public web pages. Window-open is denied, permissions are denied, downloads are cancelled. `will-navigate` is limited to `isPublicWebAddress`. No `will-redirect` guard (to check). |
+| Research browser: headless Chrome (web adapter / no Electron) | `research-browser.ts:308` | `spawn(executable, ["--headless=new", "--remote-debugging-pipe", "--user-data-dir=<userData>/research-browser", ...])` | The executable comes from `findInstalledBrowser()`, a fixed list of paths. CDP runs over a pipe, not a TCP port. |
+
+### Custom protocols
+
+| Scheme | Where | Root | Containment |
+| --- | --- | --- | --- |
+| `forge-app:` (privileged: standard, secure, fetch) | `main.ts:345` | `<appPath>/apps/desktop-renderer/dist` | `decodeURIComponent(pathname)` → `path.resolve` → `isPathWithin` + `isFile`. No realpath. The root is inside the read-only app bundle. |
+| `forge-media:` | `main.ts:367` | `<userData>/media` | Strips the `forge-media://` prefix, decodes, resolves, then checks `isPathWithin` both lexically and on the realpath. |
+
+### Preload bridge (`window.forge`)
+
+`preload.cts` exposes 78 invoke wrappers. It also exposes `ping`, `platform`,
+and 4 listeners: `shell:command`, `shell:focus`, `analysis:status` and
+`gpu:progress`. The main process pushes 4 channels: `analysis:status`,
+`gpu:progress`, `shell:command` and `shell:focus`. Every function passes its
+arguments through unchanged, so all validation must happen in main. The
+renderer's TypeScript types are not a boundary. One handler, `idea:parse-freetext`,
+is registered but not exposed in preload. It is still reachable through the web
+adapter's generic `/api/ipc/:name`.
+
+### IPC channels (79)
+
+Columns: **Args** are the renderer-controlled inputs. **Effect** is what main
+does with them. **Risk** is the initial triage: `FS-W` file write, `FS-R` file
+read, `EXEC` process, `NET` outbound request, `SECRET` credential touch, `DB`
+SQLite only (parameterised). Line numbers are for `ipc.ts` unless noted.
+
+| # | Channel | Line | Args | Effect | Risk |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `shell:set-theme` | main.ts:339 | `theme: unknown` | Allow-listed to light/dark/system; writes the shell state file | FS-W (fixed name) |
+| 2 | `project:list` | 1555 | none | List projects | DB |
+| 3 | `project:create` | 1559 | `name` | Insert | DB |
+| 4 | `project:delete` | 1563 | `projectId` | Delete | DB |
+| 5 | `project:rename` | 1570 | `projectId, name` | Update | DB |
+| 6 | `run:record` | 1577 | `projectId, status` | Insert | DB |
+| 7 | `draft:get` | 1584 | `projectId` | Read | DB |
+| 8 | `draft:save` | 1591 | `projectId, draft` | Upsert | DB |
+| 9 | `idea:parse-freetext` | 1598 | `freetext` | LLM call (not in preload) | NET |
+| 10 | `parsed:get` | 1663 | `projectId` | Read | DB |
+| 11 | `parsed:save` | 1670 | `projectId, parsed` | Upsert | DB |
+| 12 | `settings:get` | 1677 | `projectId` | Read | DB |
+| 13 | `settings:accept-disclaimer` | 1684 | `projectId` | Update | DB |
+| 14 | `research:test` | 1935 | `query` | Web research run | NET |
+| 15 | `research:open` | 1957 | none | Shows the research browser | none |
+| 16 | `research:browser` | 1960 | none | Browser kind | none |
+| 17 | `labs:probe` | 1962 | none | Probes lab runtimes (python) | EXEC (fixed) |
+| 18 | `gpu:detect` | 1973 | none | Runs `gpu_detect.py` | EXEC (fixed) |
+| 19 | `gpu:install` | 1987 | `options.packs[]` | `uv` installs packs | EXEC, NET |
+| 20 | `gpu:cancel` | 2020 | none | Abort | none |
+| 21 | `gpu:weights-status` | 2025 | none | Stat weights | FS-R |
+| 22 | `gpu:download-weights` | 2035 | none | Download weights | NET, FS-W |
+| 23 | `gpu:remove` | 2063 | none | Deletes the managed runtime | FS-W (rm) |
+| 24 | `app:check-update` | 2070 | none | GitHub releases GET | NET |
+| 25 | `config:get` | 2074 | none | Returns config with `redactConfigSecrets` | SECRET |
+| 26 | `config:save` | 2080 | `config: AppConfig` | `normalizeConfig(mergeConfigSecrets)` → `saveConfig`. Includes **`nanoBananaBin`** (an executable path) and base URLs | SECRET, EXEC (indirect) |
+| 27 | `codex:status` | 2115 | none | Status | none |
+| 28 | `setup:detect` | 2118 | none | Detects CLIs | EXEC (fixed) |
+| 29 | `claude:status` | 2126 | none | Status | none |
+| 30 | `setup:connect` | 2130 | `payload: unknown` | Stores a provider and key | SECRET |
+| 31 | `codex:login` | 2170 | none | `shell.openExternal(login.authUrl)` (URL from the codex subprocess, scheme unchecked) | EXEC (openExternal) |
+| 32 | `codex:logout` | 2182 | none | Logout | none |
+| 33 | `simulation-providers:list` | 2189 | none | `redactSimulationProvider` | SECRET |
+| 34 | `simulation-providers:save` | 2193 | `{id,name,baseUrl,apiKey}` | `normalizeHttpUrl`, key `protectLocalSecret` | SECRET, DB |
+| 35 | `simulation-providers:delete` | 2216 | `{id}` | Delete | DB |
+| 36 | `simulation:check-external` | 2225 | `{providerId}` | GET to the stored provider with its key | NET, SECRET |
+| 37 | `dialog:pick-export-destination` | 2251 | `{format}` | Native dialog; returns the chosen path to the renderer | none (but see #78) |
+| 38 | `report:list-bundles` | 2277 | `projectId` | Read | DB |
+| 39 | `openai:list-models` | 2284 | none | GET api.openai.com with the key | NET, SECRET |
+| 40 | `local:list-models` | 2335 | `rawBaseUrl` | Main-process GET to any http(s) URL | NET (SSRF) |
+| 41 | `system:get-openscad` | 2370 | none | `spawnSync("openscad", ["--version"])` | EXEC (PATH lookup) |
+| 42 | `system:get-gpu-info` | 2374 | none | `app.getGPUInfo` | none |
+| 43 | `analysis:latest` | 2380 | `projectId` | Read | DB |
+| 44 | `analysis:list` | 2387 | `projectId` | Read | DB |
+| 45 | `analysis:get` | 2394 | `jobId` | Read | DB |
+| 46 | `analysis:cancel` | 2401 | `jobId` | Abort | none |
+| 47 | `evidence:list` | 2428 | `projectId` | Read | DB |
+| 48 | `report:latest` | 2435 | `projectId` | Read | DB |
+| 49 | `report:by-job` | 2442 | `jobId` | Read | DB |
+| 50 | `media:list` | 2449 | `jobId` | Read | DB |
+| 51 | `media:list-by-project` | 2456 | `projectId` | Read | DB |
+| 52 | `media:load-model` | 2463 | `{filePath}` | Reads a `.obj`/`.stl` if `resolved.startsWith(userData)` | FS-R |
+| 53 | `media:generate-image` | 2494 | `{projectId,jobId,prompt,label}` | Writes `media/concept-${jobId}-…`; may spawn `nanoBananaBin` | FS-W, EXEC, NET |
+| 54 | `media:save-video` | 2515 | `{projectId,jobId,label,mime,data}` | Writes renderer bytes to `media/simulation-${jobId}-….webm`, no size cap | FS-W |
+| 55 | `simulation:generate-infographic` | 2554 | `{projectId,jobId,label}` | Writes `media/simulation-infographic-${jobId}-….svg` | FS-W |
+| 56 | `simulation:export-bom` | 2566 | `{projectId,jobId,format}` | Writes `exports/bom-${jobId}-….csv/json` | FS-W |
+| 57 | `simulation:generate-build-plan` | 2611 | `{projectId,jobId}` | LLM build plan | NET, DB |
+| 58 | `cad:generate-blueprint` | 3550 | `{projectId,jobId,label}` | Writes `media/blueprint-${jobId}-….svg` | FS-W |
+| 59 | `cad:export-stl` | 3821 | `{projectId,jobId,forceOpenScad}` | Writes `exports/prototype-${jobId}.scad/.stl`; `spawnSync("openscad", ["-o", stl, scad])` on LLM-generated SCAD | FS-W, EXEC |
+| 60 | `cad:generate-preview` | 3882 | `{projectId,jobId,label}` | OpenSCAD render to media (`spawnSync` at 3632) | FS-W, EXEC |
+| 61 | `cad:check-trellis` | 3898 | none | GET to the trellis URL | NET |
+| 62 | `cad:check-trellis-auth` | 3951 | none | GET with the HF token | NET, SECRET |
+| 63 | `cad:generate-trellis` | 3998 | `{projectId,jobId,mediaId,label}` | Writes the mesh and preview (base64 from the server) | FS-W, NET |
+| 64 | `analysis:export-pdf` | 4018 | `jobId` | Writes `Documents/Forge/<sanitised title>….pdf` | FS-W |
+| 65 | `shell:show-export` | 4055 | `filePath` | `showItemInFolder`, limited to `Documents/Forge` and `userData/exports` | FS (reveal) |
+| 66 | `report:export-exec-pdf` | 4071 | `jobId` | Writes `exports/executive/executive-${jobId}.pdf` (after the job lookup) | FS-W |
+| 67 | `report:export-exec-reel` | 4083 | `jobId` | Writes a zip (report lookup first; uses `report.projectId`) | FS-W |
+| 68 | `roadmap:generate-sop` | 4124 | `{projectId,jobId,label,summary,deliverable}` | LLM SOP | NET, DB |
+| 69 | `report:generate-assumption-map` | 4228 | `{projectId,jobId}` | LLM | NET, DB |
+| 70 | `experiments:list` | 4308 | `{projectId,jobId}` | Read | DB |
+| 71 | `experiments:save` | 4319 | experiment fields | Upsert | DB |
+| 72 | `decisions:list` | 4358 | `{projectId,jobId}` | Read | DB |
+| 73 | `decisions:add` | 4369 | decision fields | Insert | DB |
+| 74 | `report:export-pitch-pack` | 4396 | `jobId` | Writes `exports/pitch-pack/pitch-pack-${jobId}.pdf` | FS-W |
+| 75 | `report:export-compliance-pack` | 4408 | `{projectId,jobId}` | Writes a zip (report lookup first) | FS-W |
+| 76 | `report:export-rfq-pack` | 4420 | `{projectId,jobId,costOverrides}` | Writes a zip | FS-W |
+| 77 | `report:export-bundle` | 4435 | `{projectId,jobId,format,destination,includePdf}` | Writes a zip or folder to the **renderer-supplied `destination`**; `projectId` goes into the file name | FS-W |
+| 78 | `analysis:start` | 4462 | `projectId \| {projectId,forceReparse}` | Runs the pipeline (LLM, research browser, labs, optional auto-export) | NET, EXEC, FS-W |
+| 79 | `simulation:run` | 4588 | `{projectId}` | Simulation | NET, DB |
+
+No handler checks `event.senderFrame` or the sender's URL.
+
+### Process execution and external launches
+
+| Call site | Command | Who controls it |
+| --- | --- | --- |
+| `ipc.ts:673`, `3632`, `3864` | `spawnSync("openscad", …)` | Fixed name, found on `PATH`. The arguments are app paths that include `jobId`. The SCAD source can be LLM-generated (`generateScadWithAI`). |
+| `research-browser.ts:308` | `spawn(<installed Chrome>, fixed flags)` | The executable comes from a fixed candidate list. |
+| `integrations/nanoBananaImage.ts:26` | `spawn(config.nanoBananaBin ?? "nano-banana", [prompt, …, "--api-key", key])` | **`nanoBananaBin` can be set by the renderer through `config:save`.** `prompt` can be set through `media:generate-image`. |
+| `integrations/claude-signin.ts:32`, `:81` | `spawnSync(which/where, [cmd])`, `spawn("meridian")` | Fixed |
+| `integrations/codex.ts:123`, `:133` | `spawn(executable, ["app-server", …])`, `execFile` | The executable is found by detection |
+| `labs/lab-runner.ts:251` | `spawn(python, [runner])` | The managed runtime's python |
+| `labs/gpu-runtime.ts:169…498` | `uv`, `tar`, `powershell Expand-Archive '<archivePath>'` | App-controlled paths (the PowerShell string is interpolated) |
+| `main.ts:72` | `shell.openExternal` | Only http(s), from window-open, navigation and the menu |
+| `ipc.ts:2174` | `shell.openExternal(login.authUrl)` | The URL comes from the codex subprocess; scheme unchecked |
+| `ipc.ts:4067` | `shell.showItemInFolder` | Limited to export roots |
+
+### File writes and copies
+
+All writes are in `ipc.ts` unless noted. Paths are built with `path.join(<root>, \`…${jobId}…\`)`,
+which normalises `..` and so does **not** contain traversal.
+
+| Line | Root | Name pattern | Lookup gate before the write |
+| --- | --- | --- | --- |
+| 1253, 1322 | `exports/…` | compliance or RFQ zip | Report by `jobId` |
+| 1396–1414, 1451 | **renderer `destination`** or `exports/bundles` | `bundle-${projectId}-…` | Report by `jobId` (`projectId` unchecked) |
+| 1483, 1499, 1519, 1538 | `media/` | `concept-${jobId}-…` | **None** (falls back to the latest report by project) |
+| 2541 | `media/` | `simulation-${jobId}-….webm` with renderer bytes | **None** |
+| 2589, 2605 | `exports/` | `bom-${jobId}-…` | Falls back to the latest report by project |
+| 3593, 3810 | `media/` | `blueprint-` / `simulation-infographic-${jobId}-…` | To check |
+| 3626, 3857, 3878 | `exports/` | `prototype-${jobId}.scad/.stl` | **None** |
+| 3748, 3768 | `media/` | trellis mesh and preview | To check |
+| 4044 | `Documents/Forge` | Sanitised title | Job lookup |
+| 4079, 4404 | `exports/executive`, `exports/pitch-pack` | `…-${jobId}.pdf` | The PDF builder throws on an unknown job |
+| 4120 | `exports/executive-reel` | Uses `report.projectId` | Report lookup |
+| `env.ts:166` | userData | `config.json` (0600, atomic rename) | n/a |
+| `shell.ts:58` | userData | shell state | n/a |
+| `userdata-migration.ts:87`, `:170` | userData | Copies from the pre-rename directory | n/a |
+
+### Secrets
+
+| Store | Protection | Exposure to the renderer |
+| --- | --- | --- |
+| `config.json` (`SECRET_FIELDS`: anthropic, openai, omniroute, search, gemini, patent, simulation, trellis key and HF token) | `safeStorage` (`enc:` prefix) when available; file mode 0600, directory 0700 | `config:get` and `config:save` return `SECRET_PLACEHOLDER`. The placeholder round-trips through `mergeConfigSecrets`. A key is dropped when its address changes (`staleKeyForChangedAddress`). |
+| `simulation_providers.api_key` (SQLite) | `protectLocalSecret` | `redactSimulationProvider` |
+| Web adapter | `safeStorage` shim: `isEncryptionAvailable() → false`, so **keys are stored in plaintext** | `/api/download?path=<userData>/config.json` is served to any authenticated session |
+| Process arguments | The Gemini key is passed as `--api-key <key>` on the nano-banana command line | Visible in the process list to other local users |
+
+### Auto-update (`updates.ts`)
+
+This is a notify-only check: one anonymous GET to
+`api.github.com/repos/<owner>/<repo>/releases/latest`, with owner and repo taken
+from `package.json`. It is opt-in (`checkForUpdates`), has a 6-second timeout,
+and returns `url` only when it starts with `https://github.com/`. Nothing is
+downloaded or executed, so there is no signature-verification surface.
+
+### Web adapter (`apps/web/src/server.ts`)
+
+| Route | Auth | Notes |
+| --- | --- | --- |
+| `onRequest` hook | Host header must be a loopback name; security headers are set | It refuses to start unless `HOST` is loopback. Routes are classified by the matched pattern, so an encoded path cannot slip past. |
+| `GET /api/session` | Launch key (`x-forge-launch`, from the URL fragment) or an existing cookie | Sets an `HttpOnly; SameSite=Strict` cookie and returns the CSRF token |
+| `POST /api/ipc/:name` | Cookie + exact `Origin` + `application/json` + CSRF header | Generic dispatcher to **every** registered handler, including `idea:parse-freetext`. Body limit 50 MB. |
+| `GET /api/events` | Cookie + `Sec-Fetch-Site: same-origin` | SSE broadcast to all clients |
+| `GET /api/health` | Cookie + CSRF | |
+| `GET /media/*`, `GET /media-abs?path=` | Cookie + `Sec-Fetch-Site: same-origin` | realpath containment to `MEDIA_ROOT` |
+| `GET /api/download?path=&name=` | Cookie + CSRF | Roots: **userData, temp, downloads**. realpath containment. Serves `config.json` and `forge.db`. |
+| Static and not-found | none | Renderer SPA only; `/api*` and `/media*` fall through to a 404 |
+
+### Dependencies (`npm audit`, 2026-12-16, Node v20.18.2)
+
+`{"low":0,"moderate":30,"high":1,"critical":0,"total":31}`. The high is
+`electron <=42.11.15`, which covers 8 advisories, including `openExternal`
+permission attribution and SameSite cookies on windows opened from links. The
+installed version is `^41.10.7`. The moderates are in the jest and
+electron-builder tooling chain, plus `glob`, `minimatch`, `semver` (ReDoS) and
+`temp`. `SECURITY.md` still says "30 advisories (1 high, 29 moderate)" and lists
+only one Electron advisory, so it no longer matches.
+
+## Findings
+
+Preliminary triage from recon. Severity is provisional until each finding is
+reproduced by its `security-*.test.ts`. "Open" means it is scheduled for a later
+item of this review. No code has been changed in this item.
+
+| ID | Severity | Area | Title | Status |
+| --- | --- | --- | --- | --- |
+| SR-01 | Critical | IPC / command execution | Renderer can choose the spawned executable: `config:save` accepts `nanoBananaBin`, and `media:generate-image` spawns it with a renderer-chosen first argument (`prompt`). Combined with SR-03 (attacker bytes written via `media:save-video`), this is a plausible sandbox-escape-to-RCE chain. | Open (fix in a later item) |
+| SR-02 | High | IPC / file write | `report:export-bundle` writes a zip, or creates a folder with `report.json`, `report.pdf` and copied media, at any renderer-supplied `destination`. Nothing ties it to the path the user picked in `dialog:pick-export-destination`. `projectId` also goes into the bundle file name unsanitised. | Open (fix in a later item) |
+| SR-03 | High | IPC / path traversal | `jobId` (and `projectId`) are put into output file names without sanitising, and `path.join` resolves `..`. This lets a caller write outside `media/` and `exports/`. Worst case: `media:save-video` writes renderer-controlled bytes with no size limit and no job lookup. Also affected: `media:generate-image`, `simulation:export-bom`, `cad:export-stl` (`.scad`/`.stl`), `cad:generate-blueprint`, `simulation:generate-infographic`. | Open (fix in a later item) |
+| SR-04 | Medium | Web adapter / secrets | The web build stores API keys in plaintext (the `safeStorage` shim cannot encrypt), and `/api/download` serves `userData/config.json` and `forge.db`. Any script with a session, such as renderer XSS, can read every key. | Open (fix in a later item) |
+| SR-05 | Medium | IPC / file read | `media:load-model` checks containment with `startsWith(userData)`. That matches sibling directories (`<userData>-x/…`) and does not resolve symlinks, so any `.obj` or ASCII `.stl` outside app data is readable. | Open (fix in a later item) |
+| SR-06 | Medium | Dependencies | `SECURITY.md`'s advisories table does not match `npm audit` (31 vs 30; Electron has 8 advisories, 1 listed; new `semver`, `glob` and `minimatch` entries). Electron 41 is inside the high advisory range. | Open (fix in a later item) |
+| SR-07 | Low | IPC / network | `local:list-models` lets the renderer make main-process GETs to any http(s) URL, which bypasses the renderer CSP `connect-src`. The response status and the presence of model lists are reflected back (SSRF oracle). | Open (to be triaged) |
+| SR-08 | Low | Command execution | `codex:login` passes `login.authUrl` from a subprocess to `shell.openExternal` without the http(s) check that `main.ts` applies. | Open (to be triaged) |
+| SR-09 | Low | Secrets | The Gemini API key is passed on the nano-banana command line (`--api-key`), where other local users can see it in the process list. | Open (to be triaged) |
+| SR-10 | Low | Command execution | `openscad` is resolved from `PATH` and runs LLM-generated SCAD. The SCAD can `include`/`import` local files into the output STL. There is no shell. | Open (to be triaged) |
+| SR-11 | Low | File write | `simulation:export-bom` CSV does not neutralise formula cells (`=`, `+`, `-`, `@`) from model-generated material names. | Open (to be triaged) |
+| SR-12 | Low | Electron hardening | No IPC handler checks `event.senderFrame` origin. This is defence in depth: today only the main window has the preload. | Open (to be triaged) |
+| SR-13 | Info | IPC | `idea:parse-freetext` is registered but not exposed in preload. It is dead surface on desktop and live on the web adapter. | Open (to be triaged) |
+| SR-14 | Info | Electron hardening | Main, PDF and research-browser contents are all sandboxed with context isolation, no node integration, denied permissions and window-open, and guarded navigation. `forge-media:` checks realpath containment. Auto-update is notify-only with an https://github.com URL pin. No issue found. | Accepted (positive control) |
