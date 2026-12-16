@@ -95,6 +95,8 @@ export type Delta = {
 
 export type VariationOutcome = {
   condition: Condition;
+  /** Which subsystem this was measured on, when more than one was. */
+  subsystem?: string;
   /** What the tool returned at this operating point. */
   measured: Record<string, number | string>;
   deltas: Delta[];
@@ -126,7 +128,7 @@ export type VariationReport = {
   /** The figures that came through every condition without breaking. */
   survived: string[];
   /** The figures that broke under at least one condition, and which. */
-  broke: { label: string; underConditions: string[] }[];
+  broke: { label: string; underConditions: string[]; subsystem?: string }[];
   /**
    * Every subsystem of the candidate that was measured, not just the first.
    *
@@ -399,14 +401,22 @@ export const runVariations = async (args: {
   const finish = (report: VariationReport): VariationReport => {
     const everyLabel = new Map<string, Set<string>>();
     const brokeUnder = new Map<string, string[]>();
+    // Which subsystem a broken figure belongs to, so a reader does not have to
+    // parse it back out of the label.
+    const brokeOn = new Map<string, string>();
     for (const outcome of report.outcomes) {
       for (const delta of outcome.deltas) {
         if (!everyLabel.has(delta.label)) everyLabel.set(delta.label, new Set());
         everyLabel.get(delta.label)!.add(outcome.condition.key);
+        if (delta.broke === true && outcome.subsystem) brokeOn.set(delta.label, outcome.subsystem);
         if (delta.broke === true) brokeUnder.set(delta.label, [...(brokeUnder.get(delta.label) ?? []), outcome.condition.label]);
       }
     }
-    report.broke = [...brokeUnder.entries()].map(([label, underConditions]) => ({ label, underConditions }));
+    report.broke = [...brokeUnder.entries()].map(([label, underConditions]) => ({
+      label,
+      underConditions,
+      ...(brokeOn.has(label) ? { subsystem: brokeOn.get(label)! } : {}),
+    }));
     report.survived = [...everyLabel.keys()].filter((label) => !brokeUnder.has(label));
     return report;
   };
@@ -466,6 +476,7 @@ export const runVariations = async (args: {
           qualify
             ? {
                 ...outcome,
+                subsystem: entry.key,
                 condition: {
                   ...outcome.condition,
                   key: `${entry.key}:${outcome.condition.key}`,
