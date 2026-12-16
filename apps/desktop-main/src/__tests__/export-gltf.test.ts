@@ -103,8 +103,28 @@ const readIndices = (bin: Uint8Array, doc: GltfDoc, accessorIndex: number) => {
   return out;
 };
 
+type Shape = "box" | "plate" | "cylinder" | "sphere";
+
+/**
+ * Absolute vertex / index counts each primitive must export (mesh.ts geometry,
+ * flat-shaded, vertices shared only where position and normal both match):
+ * - box, plate: 6 faces x 4 corners = 24 vertices; 12 triangles = 36 indices
+ * - cylinder (32 segments): 2 caps x (32 rim + 1 centre) + 32 side quads x 4 = 194;
+ *   32 x (2 cap + 2 side) triangles = 128 = 384 indices
+ * - sphere (12 x 24 UV): 24 x 10 band quads x 4 + 2 x 24 pole triangles x 3 = 1104;
+ *   24 x 10 x 2 + 2 x 24 = 528 triangles = 1584 indices
+ */
+const EXPECTED_COUNTS: Record<Shape, { vertices: number; indices: number }> = {
+  box: { vertices: 24, indices: 36 },
+  plate: { vertices: 24, indices: 36 },
+  cylinder: { vertices: 194, indices: 384 },
+  sphere: { vertices: 1104, indices: 1584 },
+};
+
+const shapeOf = (summary: CadSummary): Shape => summary.primitive ?? "box";
+
 /** Validate a glTF document against its binary buffer; return [x, y, z] extents in metres. */
-const checkDocument = (doc: GltfDoc, bin: Uint8Array) => {
+const checkDocument = (doc: GltfDoc, bin: Uint8Array, shape: Shape) => {
   expect(doc.asset.version).toBe("2.0");
   expect(doc.scenes).toHaveLength(1);
   expect(doc.scene).toBe(0);
@@ -162,6 +182,16 @@ const checkDocument = (doc: GltfDoc, bin: Uint8Array) => {
   expect(indices.type).toBe("SCALAR");
   expect([5121, 5123, 5125]).toContain(indices.componentType);
   expect(indices.count % 3).toBe(0);
+
+  // absolute counts for this primitive, and views sized exactly to their accessors
+  expect(position.count).toBe(EXPECTED_COUNTS[shape].vertices);
+  expect(normal.count).toBe(EXPECTED_COUNTS[shape].vertices);
+  expect(indices.count).toBe(EXPECTED_COUNTS[shape].indices);
+  expect(doc.bufferViews[position.bufferView].byteLength).toBe(position.count * 3 * 4);
+  expect(doc.bufferViews[normal.bufferView].byteLength).toBe(normal.count * 3 * 4);
+  expect(doc.bufferViews[indices.bufferView].byteLength).toBe(
+    indices.count * COMPONENT_BYTES[indices.componentType]
+  );
   expect(doc.bufferViews[position.bufferView].target).toBe(ARRAY_BUFFER);
   expect(doc.bufferViews[normal.bufferView].target).toBe(ARRAY_BUFFER);
   expect(doc.bufferViews[indices.bufferView].target).toBe(ELEMENT_ARRAY_BUFFER);
@@ -226,7 +256,7 @@ describe("GLB export reads back as a valid glTF 2.0 binary", () => {
   it.each(cases)("$label", ({ cad: summary, extentsM }) => {
     const { doc, bin } = readGlb(buildGlb(summary));
     expect(doc.buffers[0].uri).toBeUndefined();
-    const extents = checkDocument(doc, bin);
+    const extents = checkDocument(doc, bin, shapeOf(summary));
     for (let k = 0; k < 3; k += 1) expect(extents[k]).toBeCloseTo(extentsM[k], 6);
   });
 });
@@ -237,7 +267,7 @@ describe(".gltf export reads back and agrees with the GLB", () => {
     expect(typeof text).toBe("string");
     const doc = JSON.parse(text) as GltfDoc;
     const bytes = decodeDataUri(doc.buffers[0].uri);
-    const extents = checkDocument(doc, bytes);
+    const extents = checkDocument(doc, bytes, shapeOf(summary));
     for (let k = 0; k < 3; k += 1) expect(extents[k]).toBeCloseTo(extentsM[k], 6);
 
     // the data URI decodes to exactly the GLB BIN chunk, and the JSON otherwise matches
@@ -251,9 +281,9 @@ describe(".gltf export reads back and agrees with the GLB", () => {
 describe("node and mesh are named from the design title", () => {
   const names = (summary: CadSummary, title?: string) => {
     const glb = readGlb(buildGlb(summary, title));
-    checkDocument(glb.doc, glb.bin);
+    checkDocument(glb.doc, glb.bin, shapeOf(summary));
     const gltf = JSON.parse(buildGltf(summary, title)) as GltfDoc;
-    checkDocument(gltf, decodeDataUri(gltf.buffers[0].uri));
+    checkDocument(gltf, decodeDataUri(gltf.buffers[0].uri), shapeOf(summary));
     return {
       glb: [glb.doc.nodes[0].name, glb.doc.meshes[0].name],
       gltf: [gltf.nodes[0].name, gltf.meshes[0].name],
