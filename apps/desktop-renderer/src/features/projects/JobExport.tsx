@@ -1,5 +1,15 @@
 import React from "react";
 import {
+  SAMPLE_SHARE_EXACT_LABEL,
+  formatAxisHeadline,
+  formatCornerFactors,
+  formatFactor,
+  formatMarginNumber,
+  formatMarginStopReason,
+  formatSharePct,
+  isStoppedEarly,
+} from "./marginFormat";
+import {
   formatSecondaryDisciplineStatus,
   formatStopReason,
   formatSubsystemLabel,
@@ -33,6 +43,8 @@ type JobRecord = {
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -41,6 +53,8 @@ type JobExportProps = {
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -289,6 +303,173 @@ export const formatRedesignPathMarkdown = (
   return lines.join("\n");
 };
 
+export const formatMarginMarkdown = (
+  margin?: ForgeMarginReport,
+  stressMix?: ForgeStressMixReport
+): string => {
+  if (!margin && !stressMix) return "";
+
+  const lines: string[] = [
+    "",
+    "## Margins and combined stress mix",
+    "",
+    "Note: margins, pairwise combined faults, worst-case corners, and sampled combinations are computational predictions from the lab tools, not tested physical builds.",
+    "",
+  ];
+
+  const candidateTitle = margin?.candidateTitle || stressMix?.candidateTitle;
+  if (candidateTitle) {
+    lines.push(`Candidate: ${candidateTitle}`, "");
+  }
+
+  if (margin) {
+    lines.push("### Breaking points by axis");
+    if (margin.error) {
+      lines.push(`Status: not measured (${margin.error})`);
+    } else if (margin.noAxes || margin.stoppedBecause === "no-axes") {
+      lines.push(
+        margin.noAxes
+          ? `Status: not run (no sweepable axis in ${margin.noAxes.domain}: ${margin.noAxes.why})`
+          : "Status: not run (no sweepable operating axis)."
+      );
+    } else if (!margin.attempted) {
+      lines.push(
+        isStoppedEarly(margin.stoppedBecause)
+          ? `Status: not run (${formatMarginStopReason(margin.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "Status: not run."
+      );
+    } else if (margin.margins.length === 0) {
+      lines.push("- None");
+    } else {
+      for (const item of margin.margins) {
+        const sub = formatSubsystemLabel(item.subsystem);
+        const headline = formatAxisHeadline(item);
+        const extras: string[] = [];
+        if (item.headroomPct !== undefined && item.flipFactor !== undefined && !item.noLine && !item.error) {
+          extras.push(`${formatMarginNumber(item.headroomPct)}% headroom`);
+        }
+        if (item.flipVerdict && item.flipFactor !== undefined) {
+          extras.push(`verdict ${item.nominalVerdict} -> ${item.flipVerdict}`);
+        } else if (!item.noLine && !item.error) {
+          extras.push(`nominal verdict: ${item.nominalVerdict}`);
+        }
+        if (item.nominalValue !== undefined && item.flipValue !== undefined && item.flipFactor !== undefined) {
+          extras.push(`${formatMarginNumber(item.nominalValue)} -> ${formatMarginNumber(item.flipValue)}`);
+        }
+        extras.push(`${item.labCalls} lab ${item.labCalls === 1 ? "call" : "calls"}`);
+        lines.push(`- [${sub}] ${item.label} (${item.variable}): ${headline} (${extras.join("; ")})`);
+      }
+    }
+
+    if (margin.notReached && margin.notReached.length > 0) {
+      lines.push(
+        `- Not reached (${formatMarginStopReason(margin.stoppedBecause)}): ${margin.notReached.join(", ")}.`
+      );
+    } else if (isStoppedEarly(margin.stoppedBecause)) {
+      lines.push(
+        `- Stopped early (${formatMarginStopReason(margin.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
+      );
+    }
+    lines.push("");
+
+    if (margin.combined.length > 0) {
+      lines.push("### Pairwise combined faults");
+      for (const pair of margin.combined) {
+        const status =
+          pair.verdict === "not-run" || pair.error
+            ? "not run"
+            : pair.failedTogether
+              ? "fails together"
+              : "holds together";
+        const pct = Math.round(pair.fractionOfEachMargin * 100);
+        const factorText = pair.factors.map((f) => `${formatFactor(f)}×`).join(", ");
+        const detail = pair.error ? `${pair.note} (${pair.error})` : pair.note;
+        lines.push(
+          `- ${pair.label} — ${status} at ${pct}% of each margin (${factorText}; verdict: ${pair.verdict}). ${detail}`
+        );
+      }
+      lines.push("");
+    }
+  }
+
+  if (stressMix) {
+    lines.push("### Combined stress mix");
+    if (stressMix.error) {
+      lines.push(`Status: not measured (${stressMix.error})`);
+    } else if (stressMix.noAxes || stressMix.stoppedBecause === "no-axes") {
+      lines.push(
+        stressMix.noAxes
+          ? `Status: not run (no sweepable axis in ${stressMix.noAxes.domain}: ${stressMix.noAxes.why})`
+          : "Status: not run (no sweepable operating axis)."
+      );
+    } else if (!stressMix.attempted) {
+      lines.push(
+        isStoppedEarly(stressMix.stoppedBecause)
+          ? `Status: not run (${formatMarginStopReason(stressMix.stoppedBecause)}; unmeasured checks are not a pass).`
+          : "Status: not run."
+      );
+    } else if (stressMix.subsystems.length === 0) {
+      lines.push("- None");
+    } else {
+      for (const sub of stressMix.subsystems) {
+        const subLabel = sub.label || formatSubsystemLabel(sub.subsystem);
+        lines.push(`#### ${subLabel}`);
+        if (sub.noLine) {
+          lines.push(`- No pass/fail line: ${sub.noLine} (no line drawn is not a pass)`);
+          continue;
+        }
+        if (sub.error) {
+          lines.push(`- Not measured: ${sub.error}`);
+          continue;
+        }
+        if (sub.axes.length > 0) {
+          const ranges = sub.axes
+            .map(
+              (axis) =>
+                `${axis.label} (${formatFactor(axis.minFactor)}× to ${formatFactor(axis.maxFactor)}×, worst ${formatFactor(axis.worstFactor)}×)`
+            )
+            .join("; ");
+          lines.push(`- Stressor ranges (nominal ${sub.nominalVerdict}): ${ranges}`);
+        }
+        if (sub.corner) {
+          const cornerStatus = sub.corner.error
+            ? `not run (${sub.corner.error})`
+            : sub.corner.held
+              ? `holds (${sub.corner.verdict})`
+              : `breaks (${sub.corner.verdict})`;
+          lines.push(
+            `- Worst-case corner verdict: ${cornerStatus} at [${formatCornerFactors(sub.corner.factors)}]${sub.corner.note ? `. ${sub.corner.note}` : ""}`
+          );
+        }
+        if (sub.sample) {
+          const sampleLabel = sub.sample.label || SAMPLE_SHARE_EXACT_LABEL;
+          if (sub.sample.trials === 0) {
+            lines.push(`- ${sampleLabel}: not run (0 sampled trials completed; not a pass)`);
+          } else {
+            const notRunText = sub.sample.notRun ? `, ${sub.sample.notRun} not run` : "";
+            lines.push(
+              `- ${sampleLabel}: ${formatSharePct(sub.sample.share)} (${sub.sample.held}/${sub.sample.trials} held, ${sub.sample.broke} broke${notRunText}; 95% Wilson interval ${formatSharePct(sub.sample.wilsonLow)} to ${formatSharePct(sub.sample.wilsonHigh)}; seed ${sub.sample.seed})`
+            );
+          }
+        }
+      }
+    }
+
+    if (stressMix.notReached && stressMix.notReached.length > 0) {
+      lines.push(
+        `- Not reached (${formatMarginStopReason(stressMix.stoppedBecause)}): ${stressMix.notReached.join(", ")}.`
+      );
+    } else if (isStoppedEarly(stressMix.stoppedBecause)) {
+      lines.push(
+        `- Stopped early (${formatMarginStopReason(stressMix.stoppedBecause)}): stopped before every check finished; unmeasured checks are not a pass.`
+      );
+    }
+    lines.push("");
+  }
+
+  return lines.join("\n");
+};
+
 export const formatSecondarySurvivalMarkdown = (explorer?: ForgeExplorerReport): string => {
   const statuses = formatSecondaryDisciplineStatus(explorer);
   if (statuses.length === 0) return "";
@@ -317,6 +498,10 @@ export const formatSecondarySurvivalMarkdown = (explorer?: ForgeExplorerReport):
       const label = item.status === "skipped-for-time" ? "skipped for time" : "never stressed";
       lines.push(`Status: ${label} (${item.detail}). Untested is not survival.`);
     }
+    if (item.survival?.margin || item.survival?.stressMix) {
+      const subMargin = formatMarginMarkdown(item.survival.margin, item.survival.stressMix);
+      if (subMargin) lines.push(subMargin);
+    }
     lines.push("");
   }
 
@@ -328,12 +513,16 @@ export const formatJobMarkdown = (
   variation?: ForgeVariationReport,
   redesign?: ForgeRedesignReport,
   redesignPath?: ForgeRedesignPath,
-  explorer?: ForgeExplorerReport
+  explorer?: ForgeExplorerReport,
+  margin?: ForgeMarginReport,
+  stressMix?: ForgeStressMixReport
 ): string => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
   const resolvedRedesign = redesign ?? job.redesign ?? resolvedExplorer?.redesign;
   const resolvedRedesignPath = redesignPath ?? job.redesignPath ?? resolvedExplorer?.redesignPath;
+  const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
+  const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
   const lines: string[] = [
     `# Run ${job.id}`,
     "",
@@ -385,6 +574,11 @@ export const formatJobMarkdown = (
     lines.push(redesignPathSection);
   }
 
+  const marginSection = formatMarginMarkdown(resolvedMargin, resolvedStressMix);
+  if (marginSection) {
+    lines.push(marginSection);
+  }
+
   const secondarySection = formatSecondarySurvivalMarkdown(resolvedExplorer);
   if (secondarySection) {
     lines.push(secondarySection);
@@ -393,11 +587,13 @@ export const formatJobMarkdown = (
   return lines.join("\n");
 };
 
-export const JobExport = ({ job, variation, redesign, redesignPath, explorer }: JobExportProps) => {
+export const JobExport = ({ job, variation, redesign, redesignPath, margin, stressMix, explorer }: JobExportProps) => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
   const resolvedRedesign = redesign ?? job.redesign ?? resolvedExplorer?.redesign;
   const resolvedRedesignPath = redesignPath ?? job.redesignPath ?? resolvedExplorer?.redesignPath;
+  const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
+  const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
 
   const handleExportJson = () => {
     const filename = `run-${job.id}.json`;
@@ -406,6 +602,8 @@ export const JobExport = ({ job, variation, redesign, redesignPath, explorer }: 
       ...(resolvedVariation ? { variation: resolvedVariation } : {}),
       ...(resolvedRedesign ? { redesign: resolvedRedesign } : {}),
       ...(resolvedRedesignPath ? { redesignPath: resolvedRedesignPath } : {}),
+      ...(resolvedMargin ? { margin: resolvedMargin } : {}),
+      ...(resolvedStressMix ? { stressMix: resolvedStressMix } : {}),
       ...(resolvedExplorer?.secondarySurvival
         ? { secondarySurvival: resolvedExplorer.secondarySurvival }
         : {}),
@@ -422,7 +620,9 @@ export const JobExport = ({ job, variation, redesign, redesignPath, explorer }: 
         resolvedVariation,
         resolvedRedesign,
         resolvedRedesignPath,
-        resolvedExplorer
+        resolvedExplorer,
+        resolvedMargin,
+        resolvedStressMix
       ),
       "text/markdown;charset=utf-8"
     );

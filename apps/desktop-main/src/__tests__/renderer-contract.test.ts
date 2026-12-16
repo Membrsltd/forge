@@ -7,9 +7,10 @@ const GLOBAL_DTS = resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "global
 const VARIATION_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "variation.ts");
 const REDESIGN_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "redesign.ts");
 const REDESIGN_PATH_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "redesign-path.ts");
+const MARGIN_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "margin.ts");
 const DB_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "db.ts");
 
-const ALL_FILES = [GLOBAL_DTS, VARIATION_TS, REDESIGN_TS, REDESIGN_PATH_TS, DB_TS];
+const ALL_FILES = [GLOBAL_DTS, VARIATION_TS, REDESIGN_TS, REDESIGN_PATH_TS, MARGIN_TS, DB_TS];
 
 const COMPILER_OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2022,
@@ -69,6 +70,18 @@ const createContractProgram = (overrides?: Record<string, string>): ContractCont
 };
 
 const findDeclaredType = (ctx: ContractContext, filePath: string, name: string): ts.Type => {
+  const matched = tryFindDeclaredType(ctx, filePath, name);
+  if (!matched) {
+    throw new Error(`Declared type "${name}" not found in ${filePath}`);
+  }
+  return matched;
+};
+
+const tryFindDeclaredType = (
+  ctx: ContractContext,
+  filePath: string,
+  name: string
+): ts.Type | undefined => {
   const sourceFile = ctx.program.getSourceFile(filePath);
   if (!sourceFile) {
     throw new Error(`Source file not found in program: ${filePath}`);
@@ -87,10 +100,7 @@ const findDeclaredType = (ctx: ContractContext, filePath: string, name: string):
   };
 
   visit(sourceFile);
-  if (!matched) {
-    throw new Error(`Declared type "${name}" not found in ${filePath}`);
-  }
-  return ctx.checker.getTypeAtLocation(matched);
+  return matched ? ctx.checker.getTypeAtLocation(matched) : undefined;
 };
 
 const stripNullish = (type: ts.Type): ts.Type => {
@@ -135,6 +145,173 @@ const isPlainObjectType = (checker: ts.TypeChecker, type: ts.Type): boolean =>
   !checker.isArrayType(type) &&
   !checker.isTupleType(type) &&
   checker.getPropertiesOfType(type).length > 0;
+
+const extractLiteralUnion = (checker: ts.TypeChecker, type: ts.Type): string[] | null => {
+  const nonNullish = type.isUnion()
+    ? type.types.filter((member) => (member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0)
+    : [type];
+  if (nonNullish.length === 0) return null;
+  const allLiterals = nonNullish.every(
+    (member) =>
+      (member.flags &
+        (ts.TypeFlags.StringLiteral |
+          ts.TypeFlags.NumberLiteral |
+          ts.TypeFlags.BooleanLiteral)) !==
+      0
+  );
+  if (!allLiterals) return null;
+  return nonNullish.map((member) => checker.typeToString(member)).sort();
+};
+
+/**
+ * Bidirectional strict contract check for Milestone 9 types:
+ * verifies matching fields in both directions, matching optionality, and
+ * matching literal unions / scalar types across nested objects and arrays.
+ */
+const checkStrictContract = (
+  checker: ts.TypeChecker,
+  rendererType: ts.Type,
+  mainType: ts.Type,
+  path: string,
+  rendererLabel: string,
+  mainLabel: string,
+  allowedOmissions: ReadonlySet<string> = new Set(),
+  visited = new Set<string>()
+): string[] => {
+  const r = stripNullish(rendererType);
+  const m = stripNullish(mainType);
+
+  const rId = (r as unknown as { id?: number }).id;
+  const mId = (m as unknown as { id?: number }).id;
+  const visitKey = rId !== undefined && mId !== undefined ? `${rId}:${mId}` : undefined;
+  if (visitKey) {
+    if (visited.has(visitKey)) return [];
+    visited.add(visitKey);
+  }
+
+  try {
+    if (checker.isArrayType(r) || checker.isArrayType(m)) {
+      if (!checker.isArrayType(r) || !checker.isArrayType(m)) {
+        return [
+          `${path}: array mismatch (${rendererLabel}=${checker.typeToString(r)}, ${mainLabel}=${checker.typeToString(m)})`,
+        ];
+      }
+      return checkStrictContract(
+        checker,
+        getArrayElementType(checker, r),
+        getArrayElementType(checker, m),
+        `${path}[]`,
+        rendererLabel,
+        mainLabel,
+        allowedOmissions,
+        visited
+      );
+    }
+
+    if (isPlainObjectType(checker, r) || isPlainObjectType(checker, m)) {
+      if (!isPlainObjectType(checker, r) || !isPlainObjectType(checker, m)) {
+        return [
+          `${path}: object mismatch (${rendererLabel}=${checker.typeToString(r)}, ${mainLabel}=${checker.typeToString(m)})`,
+        ];
+      }
+
+      const errors: string[] = [];
+      const rProps = new Map(checker.getPropertiesOfType(r).map((p) => [p.getName(), p]));
+      const mProps = new Map(checker.getPropertiesOfType(m).map((p) => [p.getName(), p]));
+
+      for (const [propName, rProp] of rProps) {
+        const propPath = `${path}.${propName}`;
+        const mProp = mProps.get(propName);
+        if (!mProp) {
+          if (!allowedOmissions.has(propPath)) {
+            errors.push(`${propPath}: declared in ${rendererLabel} but missing from ${mainLabel}`);
+          }
+          continue;
+        }
+
+        const rOptional = (rProp.flags & ts.SymbolFlags.Optional) !== 0;
+        const mOptional = (mProp.flags & ts.SymbolFlags.Optional) !== 0;
+        const rPropType = checker.getTypeOfSymbol(rProp);
+        const mPropType = checker.getTypeOfSymbol(mProp);
+
+        if (rOptional !== mOptional) {
+          errors.push(
+            `${propPath}: optionality mismatch (${rendererLabel}=${rOptional ? "optional" : "required"}, ${mainLabel}=${mOptional ? "optional" : "required"})`
+          );
+        } else if (includesUndefined(rPropType) !== includesUndefined(mPropType)) {
+          errors.push(
+            `${propPath}: undefined union mismatch (${rendererLabel}=${checker.typeToString(rPropType)}, ${mainLabel}=${checker.typeToString(mPropType)})`
+          );
+        }
+
+        errors.push(
+          ...checkStrictContract(
+            checker,
+            rPropType,
+            mPropType,
+            propPath,
+            rendererLabel,
+            mainLabel,
+            allowedOmissions,
+            visited
+          )
+        );
+      }
+
+      for (const [propName] of mProps) {
+        const propPath = `${path}.${propName}`;
+        if (!rProps.has(propName) && !allowedOmissions.has(propPath)) {
+          errors.push(`${propPath}: declared in ${mainLabel} but missing from ${rendererLabel}`);
+        }
+      }
+
+      return errors;
+    }
+
+    const rIndex = checker.getIndexTypeOfType(r, ts.IndexKind.String);
+    const mIndex = checker.getIndexTypeOfType(m, ts.IndexKind.String);
+    if (rIndex || mIndex) {
+      if (!rIndex || !mIndex) {
+        return [
+          `${path}: index signature mismatch (${rendererLabel}=${checker.typeToString(r)}, ${mainLabel}=${checker.typeToString(m)})`,
+        ];
+      }
+      return checkStrictContract(
+        checker,
+        rIndex,
+        mIndex,
+        `${path}[string]`,
+        rendererLabel,
+        mainLabel,
+        allowedOmissions,
+        visited
+      );
+    }
+
+    const rLiterals = extractLiteralUnion(checker, r);
+    const mLiterals = extractLiteralUnion(checker, m);
+    if (rLiterals || mLiterals) {
+      if (!rLiterals || !mLiterals || rLiterals.join("|") !== mLiterals.join("|")) {
+        return [
+          `${path}: union mismatch (${rendererLabel}=${checker.typeToString(r)}, ${mainLabel}=${checker.typeToString(m)})`,
+        ];
+      }
+      return [];
+    }
+
+    if (checker.typeToString(r) !== checker.typeToString(m)) {
+      return [
+        `${path}: type mismatch (${rendererLabel}=${checker.typeToString(r)}, ${mainLabel}=${checker.typeToString(m)})`,
+      ];
+    }
+
+    return [];
+  } finally {
+    if (visitKey) {
+      visited.delete(visitKey);
+    }
+  }
+};
 
 /**
  * `labs/variation.ts:VariationReport` and `labs/redesign.ts:RedesignReport` both
@@ -559,6 +736,10 @@ describe("renderer-main TypeScript contract guard", () => {
           "ForgeExplorerReport.secondarySurvival[].variation.domain",
           "ForgeExplorerReport.secondarySurvival[].redesign.domain",
         ]);
+        const dbSecondaryElem = getArrayElementType(checker, checker.getTypeOfSymbol(mProp));
+        if (!dbSecondaryElem.getProperty("stressMix")) {
+          omissions.add("ForgeExplorerReport.secondarySurvival[].stressMix");
+        }
         expect(
           checkContract(
             checker,
@@ -961,6 +1142,8 @@ describe("renderer-main TypeScript contract guard", () => {
           new Set([
             "ForgeSecondarySurvival.variation.domain",
             "ForgeSecondarySurvival.redesign.domain",
+            "ForgeSecondarySurvival.margin",
+            "ForgeSecondarySurvival.stressMix",
           ])
         )
       ).toEqual([]);
@@ -1064,6 +1247,386 @@ describe("renderer-main TypeScript contract guard", () => {
         "m7:db.secondarySurvival[]"
       );
       expect(secondaryErrors).toEqual([expect.stringContaining("ForgeSecondarySurvival.survivedAll")]);
+    });
+  });
+
+  describe("margin types (Milestone 9)", () => {
+    it("ForgeMarginReport and sub-types strictly match db.ts StoredMarginReport (fields, optionality, unions)", () => {
+      const dbStoredMargin = findDeclaredType(ctx, DB_TS, "StoredMarginReport");
+      const rendererMargin = findDeclaredType(ctx, GLOBAL_DTS, "ForgeMarginReport");
+      expect(
+        checkStrictContract(
+          checker,
+          rendererMargin,
+          dbStoredMargin,
+          "ForgeMarginReport",
+          "global.d.ts:ForgeMarginReport",
+          "db.ts:StoredMarginReport"
+        )
+      ).toEqual([]);
+
+      const rendererAxis = findDeclaredType(ctx, GLOBAL_DTS, "ForgeMarginAxisResult");
+      const dbAxis = getArrayElementType(checker, getPropType(checker, dbStoredMargin, "margins"));
+      expect(
+        checkStrictContract(
+          checker,
+          rendererAxis,
+          dbAxis,
+          "ForgeMarginAxisResult",
+          "global.d.ts:ForgeMarginAxisResult",
+          'db.ts:StoredMarginReport["margins"][]'
+        )
+      ).toEqual([]);
+
+      const rendererCombined = findDeclaredType(ctx, GLOBAL_DTS, "ForgeMarginCombinedFault");
+      const dbCombined = getArrayElementType(checker, getPropType(checker, dbStoredMargin, "combined"));
+      expect(
+        checkStrictContract(
+          checker,
+          rendererCombined,
+          dbCombined,
+          "ForgeMarginCombinedFault",
+          "global.d.ts:ForgeMarginCombinedFault",
+          'db.ts:StoredMarginReport["combined"][]'
+        )
+      ).toEqual([]);
+    });
+
+    it("ForgeMarginReport matches labs/margin.ts:MarginReport (with only domain omitted as in db.ts)", () => {
+      const mainMargin = findDeclaredType(ctx, MARGIN_TS, "MarginReport");
+      const rendererMargin = findDeclaredType(ctx, GLOBAL_DTS, "ForgeMarginReport");
+      expect(
+        checkStrictContract(
+          checker,
+          rendererMargin,
+          mainMargin,
+          "ForgeMarginReport",
+          "global.d.ts:ForgeMarginReport",
+          "labs/margin.ts:MarginReport",
+          new Set(["ForgeMarginReport.domain"])
+        )
+      ).toEqual([]);
+    });
+
+    it("ForgeExplorerReport.margin and ForgeSecondarySurvival.margin are optional and strictly match db.ts", () => {
+      const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
+      const rExplorerMargin = explorerType.getProperty("margin");
+      const dbExplorerMargin = stripNullish(dbExplorerType).getProperty("margin");
+      expect(rExplorerMargin).toBeDefined();
+      expect(dbExplorerMargin).toBeDefined();
+      expect((rExplorerMargin!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect((dbExplorerMargin!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rExplorerMargin!),
+          checker.getTypeOfSymbol(dbExplorerMargin!),
+          "ForgeExplorerReport.margin",
+          "global.d.ts:ForgeExplorerReport.margin",
+          'db.ts:LabResults["explorer"]["margin"]'
+        )
+      ).toEqual([]);
+
+      const secondaryType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
+      const dbSecondaryEntry = findDeclaredType(ctx, DB_TS, "SecondarySurvivalEntry");
+      const rSecMargin = secondaryType.getProperty("margin");
+      const dbSecMargin = dbSecondaryEntry.getProperty("margin");
+      expect(rSecMargin).toBeDefined();
+      expect(dbSecMargin).toBeDefined();
+      expect((rSecMargin!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect((dbSecMargin!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rSecMargin!),
+          checker.getTypeOfSymbol(dbSecMargin!),
+          "ForgeSecondarySurvival.margin",
+          "global.d.ts:ForgeSecondarySurvival.margin",
+          'db.ts:SecondarySurvivalEntry["margin"]'
+        )
+      ).toEqual([]);
+    });
+
+    it("strict margin check catches field, optionality, and union drift", () => {
+      const driftedGlobal = `
+        export {};
+        declare global {
+          interface ForgeMarginAxisResult {
+            axis: string;
+            label: string;
+            subsystem: string;
+            variable: string;
+            direction: string;
+            basis: string;
+            nominalVerdict: string;
+            nominalValue?: number;
+            flipFactor?: number;
+            flipValue?: number;
+            flipVerdict?: string;
+            headroomPct?: number;
+            searchedTo?: number;
+            labCalls: number;
+            noLine?: string;
+            error?: string;
+          }
+          interface ForgeMarginCombinedFault {
+            axes: string[];
+            label: string;
+            fractionOfEachMargin: number;
+            factors: number[];
+            verdict: string;
+            failedTogether: boolean;
+            note: string;
+            error?: string;
+          }
+          interface ForgeMarginReport {
+            candidateId: string;
+            candidateTitle: string;
+            attempted: boolean;
+            margins: ForgeMarginAxisResult[];
+            combined: ForgeMarginCombinedFault[];
+            stoppedBecause: "complete" | "budget" | "cancelled";
+            notReached: string[];
+            noAxes?: { domain: string; why: string };
+            error?: string;
+          }
+        }
+      `;
+      const driftedCtx = createContractProgram({ [GLOBAL_DTS]: driftedGlobal });
+      const errors = checkStrictContract(
+        driftedCtx.checker,
+        findDeclaredType(driftedCtx, GLOBAL_DTS, "ForgeMarginReport"),
+        findDeclaredType(driftedCtx, DB_TS, "StoredMarginReport"),
+        "ForgeMarginReport",
+        "synthetic:ForgeMarginReport",
+        "db.ts:StoredMarginReport"
+      );
+      expect(errors).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("ForgeMarginReport.margins[].direction: union mismatch"),
+          expect.stringContaining("ForgeMarginReport.stoppedBecause: union mismatch"),
+          expect.stringContaining("ForgeMarginReport.notReached: optionality mismatch"),
+        ])
+      );
+    });
+  });
+
+  describe("stressMix types (Milestone 9)", () => {
+    const dbExplorerObj = stripNullish(dbExplorerType);
+    const dbStressMixProp = dbExplorerObj.getProperty("stressMix");
+
+    it("declares ForgeStressMixReport and optional stressMix on explorer and secondary survival", () => {
+      const stressMixType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeStressMixReport");
+      expect(stressMixType.getProperty("subsystems")).toBeDefined();
+      expect(stressMixType.getProperty("stoppedBecause")).toBeDefined();
+
+      const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
+      const explorerStressMix = explorerType.getProperty("stressMix");
+      expect(explorerStressMix).toBeDefined();
+      expect((explorerStressMix!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      const secondaryType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
+      const secondaryStressMix = secondaryType.getProperty("stressMix");
+      expect(secondaryStressMix).toBeDefined();
+      expect((secondaryStressMix!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+    });
+
+    it("strictly matches db.ts:StoredStressMixReport when db.ts declares stressMix", () => {
+      if (!dbStressMixProp) {
+        return;
+      }
+
+      const rendererStressMix = findDeclaredType(ctx, GLOBAL_DTS, "ForgeStressMixReport");
+      const dbStoredStressMix = tryFindDeclaredType(ctx, DB_TS, "StoredStressMixReport");
+      if (dbStoredStressMix) {
+        expect(
+          checkStrictContract(
+            checker,
+            rendererStressMix,
+            dbStoredStressMix,
+            "ForgeStressMixReport",
+            "global.d.ts:ForgeStressMixReport",
+            "db.ts:StoredStressMixReport"
+          )
+        ).toEqual([]);
+      }
+
+      const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
+      const rExplorerStressMix = explorerType.getProperty("stressMix")!;
+      expect((dbStressMixProp.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rExplorerStressMix),
+          checker.getTypeOfSymbol(dbStressMixProp),
+          "ForgeExplorerReport.stressMix",
+          "global.d.ts:ForgeExplorerReport.stressMix",
+          'db.ts:LabResults["explorer"]["stressMix"]'
+        )
+      ).toEqual([]);
+
+      const dbSecondaryEntry = findDeclaredType(ctx, DB_TS, "SecondarySurvivalEntry");
+      const dbSecStressMix = dbSecondaryEntry.getProperty("stressMix");
+      expect(dbSecStressMix).toBeDefined();
+      const secondaryType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeSecondarySurvival");
+      const rSecStressMix = secondaryType.getProperty("stressMix")!;
+      expect((dbSecStressMix!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rSecStressMix),
+          checker.getTypeOfSymbol(dbSecStressMix!),
+          "ForgeSecondarySurvival.stressMix",
+          "global.d.ts:ForgeSecondarySurvival.stressMix",
+          'db.ts:SecondarySurvivalEntry["stressMix"]'
+        )
+      ).toEqual([]);
+    });
+
+    it("passes strict comparison against a synthetic post-merge db.ts declaring StoredStressMixReport and stressMix", () => {
+      const dbSource = readFileSync(DB_TS, "utf8");
+      const postMergeDb = dbSource
+        .replace(
+          "export type SecondarySurvivalEntry = {",
+          `export type StoredStressMixReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: {
+    subsystem: string;
+    label: string;
+    nominalVerdict: string;
+    axes: {
+      axis: string;
+      label: string;
+      variable: string;
+      direction: "up" | "down";
+      minFactor: number;
+      maxFactor: number;
+      worstFactor: number;
+      basis: string;
+    }[];
+    corner?: {
+      factors: Record<string, number>;
+      verdict: string;
+      held: boolean;
+      note?: string;
+      error?: string;
+    };
+    sample?: {
+      seed: number;
+      trials: number;
+      held: number;
+      broke: number;
+      notRun?: number;
+      share: number;
+      wilsonLow: number;
+      wilsonHigh: number;
+      label: string;
+    };
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
+export type SecondarySurvivalEntry = {`
+        )
+        .replace(
+          "  margin?: StoredMarginReport;\n  /**",
+          "  margin?: StoredMarginReport;\n  stressMix?: StoredStressMixReport;\n  /**"
+        )
+        .replace(
+          "    margin?: StoredMarginReport;\n    /**",
+          "    margin?: StoredMarginReport;\n    stressMix?: StoredStressMixReport;\n    /**"
+        );
+
+      const postMergeCtx = createContractProgram({ [DB_TS]: postMergeDb });
+      const pmChecker = postMergeCtx.checker;
+      const pmStored = findDeclaredType(postMergeCtx, DB_TS, "StoredStressMixReport");
+      const pmRenderer = findDeclaredType(postMergeCtx, GLOBAL_DTS, "ForgeStressMixReport");
+
+      expect(
+        checkStrictContract(
+          pmChecker,
+          pmRenderer,
+          pmStored,
+          "ForgeStressMixReport",
+          "global.d.ts:ForgeStressMixReport",
+          "postMergeDb.ts:StoredStressMixReport"
+        )
+      ).toEqual([]);
+
+      const pmExplorer = getPropType(pmChecker, findDeclaredType(postMergeCtx, DB_TS, "LabResults"), "explorer");
+      const pmDbStressMix = stripNullish(pmExplorer).getProperty("stressMix")!;
+      const pmRExplorer = findDeclaredType(postMergeCtx, GLOBAL_DTS, "ForgeExplorerReport").getProperty("stressMix")!;
+      expect(
+        checkStrictContract(
+          pmChecker,
+          pmChecker.getTypeOfSymbol(pmRExplorer),
+          pmChecker.getTypeOfSymbol(pmDbStressMix),
+          "ForgeExplorerReport.stressMix",
+          "global.d.ts:ForgeExplorerReport.stressMix",
+          'postMergeDb.ts:LabResults["explorer"]["stressMix"]'
+        )
+      ).toEqual([]);
+
+      const pmDbSecondary = findDeclaredType(postMergeCtx, DB_TS, "SecondarySurvivalEntry").getProperty("stressMix")!;
+      const pmRSecondary = findDeclaredType(postMergeCtx, GLOBAL_DTS, "ForgeSecondarySurvival").getProperty("stressMix")!;
+      expect(
+        checkStrictContract(
+          pmChecker,
+          pmChecker.getTypeOfSymbol(pmRSecondary),
+          pmChecker.getTypeOfSymbol(pmDbSecondary),
+          "ForgeSecondarySurvival.stressMix",
+          "global.d.ts:ForgeSecondarySurvival.stressMix",
+          'postMergeDb.ts:SecondarySurvivalEntry["stressMix"]'
+        )
+      ).toEqual([]);
+    });
+  });
+
+  describe("margin and stress-mix exports", () => {
+    const renderer = (...file: string[]) =>
+      readFileSync(resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+
+    it("includes the margin and stress-mix section in JobExport, JobExportPdf, and renderTextPdf", () => {
+      const mdExport = renderer("JobExport.tsx");
+      const pdfExport = renderer("JobExportPdf.tsx");
+      const textPdf = renderer("renderTextPdf.ts");
+      const marginFormat = renderer("marginFormat.ts");
+
+      expect(mdExport).toMatch(/## Margins and combined stress mix/);
+      expect(mdExport).toMatch(/formatMarginMarkdown/);
+      expect(mdExport).toMatch(/Worst-case corner verdict/);
+      expect(mdExport).toMatch(/Wilson interval/);
+      expect(mdExport).toMatch(/SAMPLE_SHARE_EXACT_LABEL/);
+
+      expect(pdfExport).toMatch(/formatMarginPdfSection/);
+      expect(pdfExport).toMatch(/buildMarginPdfBlocks/);
+      expect(textPdf).toMatch(/buildMarginPdfBlocks/);
+      expect(textPdf).toMatch(/formatMarginTextLines/);
+
+      expect(marginFormat).toMatch(/Margins and combined stress mix/);
+      expect(marginFormat).toMatch(/share of sampled combinations within these ranges/);
+      expect(marginFormat).toMatch(/Wilson interval/);
+      expect(marginFormat).toMatch(/worst-case corner/i);
+    });
+
+    it("mounts MarginPanel in SurvivalPanel, CandidateTree (primary and secondary), and ProjectDetails", () => {
+      const survival = renderer("SurvivalPanel.tsx");
+      const tree = renderer("CandidateTree.tsx");
+      const details = renderer("ProjectDetails.tsx");
+
+      expect(survival).toMatch(/<MarginPanel\b/);
+      expect((tree.match(/<MarginPanel\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
+      expect(details).toMatch(/<MarginPanel\b/);
+      expect(details).toMatch(/margin=\{selectedJobExplorer\?\.margin\}/);
+      expect(details).toMatch(/stressMix=\{selectedJobExplorer\?\.stressMix\}/);
     });
   });
 });

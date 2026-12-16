@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import "./project-details.css";
 import { JobExport } from "./JobExport";
 import { JobExportPdf } from "./JobExportPdf";
-import { extractJobExplorer } from "./redesignFormat";
+import { MarginPanel } from "./MarginPanel";
+import { extractJobExplorer, formatSubsystemLabel } from "./redesignFormat";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
 import { FuiOverlay } from "../common/FuiOverlay";
@@ -6072,6 +6073,32 @@ export const ProjectDetails = ({
                 )}
               </div>
             </div>
+            {(() => {
+              const explorer = report.payload.labResults?.explorer;
+              if (!explorer) return null;
+              const secondaryWithMargin = (explorer.secondarySurvival ?? []).filter(
+                (entry) => entry.margin || entry.stressMix
+              );
+              if (!explorer.margin && !explorer.stressMix && secondaryWithMargin.length === 0) {
+                return null;
+              }
+              return (
+                <>
+                  {(explorer.margin || explorer.stressMix) && (
+                    <MarginPanel margin={explorer.margin} stressMix={explorer.stressMix} />
+                  )}
+                  {secondaryWithMargin.map((entry) => (
+                    <div key={entry.domain} style={{ marginTop: 12 }}>
+                      <h4 className="review__sub">
+                        {formatSubsystemLabel(entry.domain)}
+                        {entry.candidateTitle ? ` — ${entry.candidateTitle}` : ""}
+                      </h4>
+                      <MarginPanel margin={entry.margin} stressMix={entry.stressMix} />
+                    </div>
+                  ))}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -6266,6 +6293,8 @@ export const ProjectDetails = ({
                   variation={selectedJobExplorer?.variation}
                   redesign={selectedJobExplorer?.redesign}
                   redesignPath={selectedJobExplorer?.redesignPath}
+                  margin={selectedJobExplorer?.margin}
+                  stressMix={selectedJobExplorer?.stressMix}
                   explorer={selectedJobExplorer ?? undefined}
                 />
                 <JobExport
@@ -6273,6 +6302,8 @@ export const ProjectDetails = ({
                   variation={selectedJobExplorer?.variation}
                   redesign={selectedJobExplorer?.redesign}
                   redesignPath={selectedJobExplorer?.redesignPath}
+                  margin={selectedJobExplorer?.margin}
+                  stressMix={selectedJobExplorer?.stressMix}
                   explorer={selectedJobExplorer ?? undefined}
                 />
               </div>

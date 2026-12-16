@@ -21,13 +21,14 @@
 
 import { SurvivalPanel } from "./SurvivalPanel.js";
 import { RedesignPanel } from "./RedesignPanel.js";
+import { MarginPanel } from "./MarginPanel.js";
 import {
   formatSecondaryDisciplineStatus,
   formatSubsystemLabel,
   type SecondaryDisciplineStatus,
 } from "./redesignFormat.js";
 
-export { SurvivalPanel, RedesignPanel };
+export { SurvivalPanel, RedesignPanel, MarginPanel };
 
 /** How complete the testing was, as a word and a colour. */
 const coverageBadge = (tested: ForgeCandidateCoverage | undefined) => {
@@ -231,6 +232,9 @@ const SecondarySurvivalSection = ({ statuses }: { statuses: SecondaryDisciplineS
                 )}
               </>
             )}
+            {(item.survival?.margin || item.survival?.stressMix) && (
+              <MarginPanel margin={item.survival.margin} stressMix={item.survival.stressMix} />
+            )}
           </li>
         ))}
       </ul>
@@ -324,6 +328,9 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
           untested={explorer.variation?.untested}
         />
       )}
+      {(explorer.margin || explorer.stressMix) && (
+        <MarginPanel margin={explorer.margin} stressMix={explorer.stressMix} />
+      )}
       <SecondarySurvivalSection statuses={secondaryStatuses} />
     </>
   );
@@ -344,16 +351,22 @@ export const BuildRouteView = ({
   variation,
   redesign,
   redesignPath,
+  margin,
+  stressMix,
 }: {
   route: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
   variation?: ForgeVariationReport;
   redesign?: ForgeRedesignReport;
   redesignPath?: ForgeRedesignPath;
+  margin?: ForgeMarginReport;
+  stressMix?: ForgeStressMixReport;
 }) => {
   const variationReport = variation ?? explorer?.variation;
   const redesignReport = redesign ?? explorer?.redesign;
   const redesignPathReport = redesignPath ?? explorer?.redesignPath;
+  const marginReport = margin ?? explorer?.margin;
+  const stressMixReport = stressMix ?? explorer?.stressMix;
   const secondaryStatuses = formatSecondaryDisciplineStatus(explorer);
 
   if (route.error) {
@@ -370,6 +383,9 @@ export const BuildRouteView = ({
             breaks={variationReport?.broke}
             untested={variationReport?.untested}
           />
+        )}
+        {(marginReport || stressMixReport) && (
+          <MarginPanel margin={marginReport} stressMix={stressMixReport} />
         )}
         <SecondarySurvivalSection statuses={secondaryStatuses} />
       </>
@@ -434,6 +450,9 @@ export const BuildRouteView = ({
           breaks={variationReport?.broke}
           untested={variationReport?.untested}
         />
+      )}
+      {(marginReport || stressMixReport) && (
+        <MarginPanel margin={marginReport} stressMix={stressMixReport} />
       )}
       <SecondarySurvivalSection statuses={secondaryStatuses} />
     </>

@@ -1,3 +1,5 @@
+import { formatMarginTextLines } from "./marginFormat";
+
 export type PdfBlock = {
   kind: "title" | "heading" | "subheading" | "body" | "bullet";
   text: string;
@@ -43,6 +45,10 @@ const normalizePdfAscii = (input: string): string => {
     .replace(/\u00a3/g, "GBP ")
     .replace(/\u20ac/g, "EUR ")
     .replace(/\u00d7/g, "x")
+    .replace(/\u00b1/g, "+/-")
+    .replace(/\u2264/g, "<=")
+    .replace(/\u2265/g, ">=")
+    .replace(/\u03a9/g, "ohm")
     .replace(/\u2212/g, "-")
     .replace(/\u2022/g, "-")
     .replace(/[\r\t]+/g, " ");
@@ -167,6 +173,26 @@ const renderPageStream = (lines: PositionedLine[], pageIndex: number, totalPages
   ops.push(`(${escapePdfLiteral(footer)}) Tj`);
   ops.push("ET");
   return `${ops.join("\n")}\n`;
+};
+
+export const buildMarginPdfBlocks = (
+  margin?: ForgeMarginReport,
+  stressMix?: ForgeStressMixReport
+): PdfBlock[] => {
+  const lines = formatMarginTextLines(margin, stressMix);
+  if (lines.length === 0) return [];
+  return lines.map((line, index) => {
+    if (index === 0) {
+      return { kind: "heading", text: line };
+    }
+    if (/^  (?:- |\d+\. )/.test(line)) {
+      return { kind: "bullet", text: line.trim() };
+    }
+    if (/^[A-Za-z][^:]*:$/.test(line.trim())) {
+      return { kind: "subheading", text: line.trim() };
+    }
+    return { kind: "body", text: line };
+  });
 };
 
 export const buildPdfFromBlocks = (blocks: PdfBlock[]): Uint8Array => {
