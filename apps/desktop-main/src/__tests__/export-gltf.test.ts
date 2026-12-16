@@ -212,6 +212,23 @@ const checkDocument = (doc: GltfDoc, bin: Uint8Array, shape: Shape) => {
     expect(i).toBeLessThan(position.count);
   }
 
+  // every triangle's right-hand winding agrees with the NORMAL stored at each of its corners
+  for (let t = 0; t < indexValues.length; t += 3) {
+    const [ia, ib, ic] = indexValues.slice(t, t + 3);
+    const [a, b, c] = [positions[ia], positions[ib], positions[ic]];
+    const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const face = [
+      ab[1] * ac[2] - ab[2] * ac[1],
+      ab[2] * ac[0] - ab[0] * ac[2],
+      ab[0] * ac[1] - ab[1] * ac[0],
+    ];
+    for (const corner of [ia, ib, ic]) {
+      const n = normals[corner];
+      expect(face[0] * n[0] + face[1] * n[1] + face[2] * n[2]).toBeGreaterThan(0);
+    }
+  }
+
   // NORMAL and indices min/max are present and are the true bounds of the stored values
   expect(normal.min).toEqual([0, 1, 2].map((k) => Math.min(...normals.map((n) => n[k]))));
   expect(normal.max).toEqual([0, 1, 2].map((k) => Math.max(...normals.map((n) => n[k]))));
