@@ -562,6 +562,19 @@ const runSurvivalChain = async (args: {
   const messages: string[] = [];
   let budgetExhausted = false;
   let repairSkippedForTime: "redesign" | "redesignPath" | undefined;
+  /*
+   * What stopped the chain, kept as the FIRST cause rather than the latest.
+   *
+   * Reading the signal at the moment a later stage is skipped blames a
+   * cancellation that merely arrived after the budget had already run out --
+   * and the budget is what actually cost the stage. runStressMix keeps the
+   * first cause at every one of its own gates; this is the same rule.
+   */
+  let stopCause: "budget" | "cancelled" | undefined = args.signal?.aborted ? "cancelled" : undefined;
+  const noteStop = (cause: "budget" | "cancelled"): void => {
+    if (stopCause === undefined) stopCause = cause;
+    if (cause === "budget") budgetExhausted = true;
+  };
 
   const variation = await runVariations({
     candidate: args.candidate,
@@ -584,7 +597,7 @@ const runSurvivalChain = async (args: {
 
   if (variation.broke.length > 0 && !args.signal?.aborted) {
     if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
-      budgetExhausted = true;
+      noteStop("budget");
       repairSkippedForTime = "redesign";
     } else {
       const redesignReport = await runRedesign({
@@ -604,7 +617,7 @@ const runSurvivalChain = async (args: {
       if (!redesignReport.kept && !redesignReport.noLever && !args.signal?.aborted) {
         const remaining = args.remainingBudgetMs?.();
         if (remaining !== undefined && remaining <= 0) {
-          budgetExhausted = true;
+          noteStop("budget");
           repairSkippedForTime = "redesignPath";
         } else {
           const pathReport = await runRedesignPath({
@@ -621,9 +634,8 @@ const runSurvivalChain = async (args: {
           if (pathReport.attempted) {
             messages.push(describeRedesignPath(pathReport));
           }
-          if (pathReport.stoppedBecause === "budget") {
-            budgetExhausted = true;
-          }
+          if (pathReport.stoppedBecause === "budget") noteStop("budget");
+          if (pathReport.stoppedBecause === "cancelled") noteStop("cancelled");
         }
       }
     }
@@ -637,20 +649,11 @@ const runSurvivalChain = async (args: {
   let margin: StoredMarginReport | undefined;
   /** The same report, unstripped, for the stage that reuses its ranges. */
   let marginMeasured: MarginReport | undefined;
+  if (args.signal?.aborted) noteStop("cancelled");
   if (!args.signal?.aborted && !budgetExhausted) {
     const remaining = args.remainingBudgetMs?.();
-    /*
-     * The clock running out AT this gate is the budget being exhausted, and it
-     * has to be recorded as such. Reading it only as "do not start" left both
-     * this stage and the one after it absent from the record with nothing
-     * saying why -- the sibling of the case the branch below fixes.
-     */
-    if (remaining !== undefined && remaining <= 0) {
-      budgetExhausted = true;
-      messages.push(
-        `The margins of "${args.candidate.title}" were not measured: the exploration budget ran out before the sweep could start.`
-      );
-    }
+    // The clock running out AT this gate is the budget being exhausted.
+    if (remaining !== undefined && remaining <= 0) noteStop("budget");
     if (remaining === undefined || remaining > 0) {
       const marginReport = await runMargin({
         candidate: args.candidate,
@@ -665,8 +668,23 @@ const runSurvivalChain = async (args: {
       if (marginReport.attempted || marginReport.noAxes) {
         messages.push(describeMargin(marginReport));
       }
-      if (marginReport.stoppedBecause === "budget") budgetExhausted = true;
+      if (marginReport.stoppedBecause === "budget") noteStop("budget");
+      if (marginReport.stoppedBecause === "cancelled") noteStop("cancelled");
     }
+  }
+  /*
+   * A stage that did not run says so, wherever the clock stopped it.
+   *
+   * This sits outside the guard above on purpose: the budget can be gone
+   * before this stage is reached -- at the redesign gate, at the redesign-path
+   * gate, or inside the path itself -- and the sentence has to be pushed from
+   * somewhere those cases also reach.
+   */
+  if (margin === undefined && stopCause !== undefined) {
+    messages.push(
+      `The margins of "${args.candidate.title}" were not measured: the ` +
+        `${stopCause === "cancelled" ? "run was cancelled" : "exploration budget ran out"} before the sweep could start.`
+    );
   }
 
   /*
@@ -700,21 +718,13 @@ const runSurvivalChain = async (args: {
   });
 
   if (budgetExhausted || args.signal?.aborted) {
-    stressMix = stressMixNotRun(args.signal?.aborted === true);
-    messages.push(describeStressMix(stressMix));
-  } else if (margin === undefined) {
     /*
-     * No margins, no ranges to combine within, and the run was neither out of
-     * budget nor cancelled -- so say that, rather than leaving the field out.
+     * The first cause, not the latest: a budget that ran out and was then
+     * followed by a cancellation is still the budget's doing, and reading the
+     * signal here blamed the abort for a stage the clock had already cost.
      */
-    stressMix = {
-      candidateId: args.candidate.id,
-      candidateTitle: args.candidate.title,
-      attempted: false,
-      subsystems: [],
-      stoppedBecause: "no-axes",
-      notReached: ["every subsystem: the margins this stage needs were never measured"],
-    };
+    if (args.signal?.aborted) noteStop("cancelled");
+    stressMix = stressMixNotRun(stopCause === "cancelled");
     messages.push(describeStressMix(stressMix));
   } else {
     const remaining = args.remainingBudgetMs?.();
