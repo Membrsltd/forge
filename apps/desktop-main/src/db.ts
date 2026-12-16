@@ -722,6 +722,8 @@ export type LabResults = {
       notModelled: { key: string; label: string; why: string }[];
       survived: string[];
       broke: { label: string; underConditions: string[] }[];
+      /** Each subsystem measured, so a reader can see what was covered. */
+      subsystems?: { key: string; label: string; measured: number; error?: string }[];
       error?: string;
     };
     /**

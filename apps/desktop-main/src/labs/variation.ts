@@ -127,6 +127,15 @@ export type VariationReport = {
   survived: string[];
   /** The figures that broke under at least one condition, and which. */
   broke: { label: string; underConditions: string[] }[];
+  /**
+   * Every subsystem of the candidate that was measured, not just the first.
+   *
+   * A candidate can describe a beam and a heat path and a supply at once. Each
+   * is a separate thing to measure, and each either got measured or did not,
+   * so the report says which rather than leaving the reader to infer it from
+   * whichever figures happen to appear.
+   */
+  subsystems?: { key: string; label: string; measured: number; error?: string }[];
   error?: string;
 };
 
@@ -192,12 +201,26 @@ const BEAM_WATCHED: Watched[] = [
   },
 ];
 
-const COLUMN_WATCHED: Watched[] = [
+/**
+ * The column's figures, given what the design says it carries.
+ *
+ * The lab returns the Euler critical load and nothing to compare it with, so
+ * this figure had no pass/fail line -- its own standard text said exactly why.
+ * A proposal that states the axial load supplies the missing half: a column
+ * whose critical load has fallen to or below what it actually carries has
+ * buckled, which is physics and not a threshold chosen here. Without a stated
+ * load there is still no line.
+ */
+const columnWatched = (axialLoadKN: number | undefined): Watched[] => [
   {
     key: "eulerCriticalLoadKN",
     label: "Euler critical buckling load",
     read: (reply) => num(reply.euler_critical_load_kN),
-    standard: "no pass/fail line: the lab is not told the actual axial load to compare it with",
+    standard:
+      axialLoadKN !== undefined
+        ? `the design states the column carries ${axialLoadKN} kN`
+        : "no pass/fail line: the lab is not told the actual axial load to compare it with",
+    ...(axialLoadKN !== undefined ? { broke: (_baseline: number, varied: number) => varied <= axialLoadKN } : {}),
   },
 ];
 
@@ -388,11 +411,85 @@ export const runVariations = async (args: {
     return report;
   };
 
+  /*
+   * Every subsystem is measured, not just the first that matches.
+   *
+   * Each branch below used to end in `return finish(base)`, so a candidate
+   * describing both a beam and a heat path had only its beam measured and the
+   * rest silently dropped -- the report looked complete because nothing said
+   * otherwise. Each branch now hands its result to this accumulator and falls
+   * through to the next.
+   */
+  type Subsystem = {
+    key: string;
+    label: string;
+    baseline: Record<string, number | string>;
+    outcomes: VariationOutcome[];
+    error?: string;
+  };
+  const subsystems: Subsystem[] = [];
+
+  /** Takes what the branch just measured and clears the slate for the next. */
+  const takeSubsystem = (key: string, label: string, error?: string): void => {
+    subsystems.push({ key, label, baseline: base.baseline, outcomes: [...base.outcomes], error });
+    base.baseline = {};
+    base.outcomes = [];
+  };
+
+  /*
+   * Figures are named for their subsystem only when more than one was
+   * measured. With a single subsystem there is nothing to disambiguate, so the
+   * output stays exactly as it was; with two, "safety factor" alone would be
+   * ambiguous and the condition keys would collide outright.
+   */
+  const mergeSubsystems = (): VariationReport => {
+    const measured = subsystems.filter((entry) => entry.outcomes.length > 0);
+    const qualify = measured.length > 1;
+    const merged: VariationReport = {
+      ...base,
+      baseline: {},
+      outcomes: [],
+      subsystems: subsystems.map(({ key, label, outcomes, error }) => ({
+        key,
+        label,
+        measured: outcomes.length,
+        ...(error ? { error } : {}),
+      })),
+    };
+
+    for (const entry of subsystems) {
+      for (const [field, value] of Object.entries(entry.baseline)) {
+        merged.baseline[qualify ? `${entry.key}.${field}` : field] = value;
+      }
+      for (const outcome of entry.outcomes) {
+        merged.outcomes.push(
+          qualify
+            ? {
+                ...outcome,
+                condition: {
+                  ...outcome.condition,
+                  key: `${entry.key}:${outcome.condition.key}`,
+                  label: `${outcome.condition.label} (${entry.label})`,
+                },
+                deltas: outcome.deltas.map((delta) => ({ ...delta, label: `${delta.label} (${entry.label})` })),
+              }
+            : outcome
+        );
+      }
+    }
+
+    // Nothing measured anywhere: the subsystems' own reasons are the report's.
+    const errors = subsystems.map((entry) => entry.error).filter((entry): entry is string => Boolean(entry));
+    if (merged.outcomes.length === 0 && errors.length > 0) merged.error = errors.join(" ");
+    return finish(merged);
+  };
+
   try {
     if (domain === "engineering" && args.inputs.beam) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
       const beam = args.inputs.beam as Record<string, unknown>;
       const baseReply = (await labs.runBeamBending(beam as Record<string, number>, options)) as Record<string, unknown>;
-      if (baseReply.error) return { ...base, error: `The beam lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      if (baseReply.error) return `The beam lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = {
         safetyFactor: num(baseReply.safety_factor) ?? 0,
         stressMPa: num(baseReply.max_bending_stress_MPa) ?? 0,
@@ -497,13 +594,18 @@ export const runVariations = async (args: {
           })
         );
       }
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("beam", "beam bending", subsystemError);
     }
 
     if (domain === "engineering" && args.inputs.column) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
       const column = args.inputs.column as Record<string, unknown>;
+      const axialLoadKN = num(column.axial_load_kN ?? column.axialLoadKN);
+      const COLUMN_WATCHED = columnWatched(axialLoadKN);
       const baseReply = (await labs.runColumnBuckling(column, options)) as Record<string, unknown>;
-      if (baseReply.error) return { ...base, error: `The column lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      if (baseReply.error) return `The column lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = { eulerCriticalLoadKN: num(baseReply.euler_critical_load_kN) ?? 0 };
       base.outcomes.push(
         await measureAt({
@@ -518,16 +620,19 @@ export const runVariations = async (args: {
           baseReply,
         })
       );
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("column", "column buckling", subsystemError);
     }
 
     if (domain === "engineering" && args.inputs.conduction) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
       // Temperature is genuinely an input here -- Fourier's law takes the
       // temperature difference across the wall -- so unlike every other
       // domain, this one can really be measured hot.
       const conduction = args.inputs.conduction as Record<string, unknown>;
       const baseReply = (await labs.runHeatConduction(conduction as Record<string, number>, options)) as Record<string, unknown>;
-      if (baseReply.error) return { ...base, error: `The heat lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      if (baseReply.error) return `The heat lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = { heatFlowW: num(baseReply.heat_flow_W) ?? 0 };
       base.notModelled = [];
       for (const [key, factor, label] of [
@@ -549,10 +654,13 @@ export const runVariations = async (args: {
           })
         );
       }
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("conduction", "heat path", subsystemError);
     }
 
     if (domain === "business" && args.inputs.unitEconomics) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
       /*
        * The physical axes do not all exist for a business model, and pretending
        * otherwise would be the fiction this module is built to avoid. There is
@@ -564,7 +672,7 @@ export const runVariations = async (args: {
        */
       const economics = args.inputs.unitEconomics as { arpuPerMonth: number; grossMarginPct: number; churnPerMonth: number; cac: number };
       const baseReply = (await labs.runUnitEconomics(economics, options)) as Record<string, unknown>;
-      if (baseReply.error) return { ...base, error: `The unit-economics lab rejected the candidate's own figures: ${String(baseReply.error)}.` };
+      if (baseReply.error) return `The unit-economics lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = {
         ltv: num(baseReply.ltv) ?? 0,
         ltvToCac: num(baseReply.ltv_to_cac) ?? 0,
@@ -666,10 +774,13 @@ export const runVariations = async (args: {
           })
         );
       }
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("unitEconomics", "unit economics", subsystemError);
     }
 
     if (domain === "circuit" && Array.isArray(args.inputs.netlist)) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
       const netlist = args.inputs.netlist as CircuitComponent[];
       /*
        * The solver reports voltages and currents and draws no line of its own,
@@ -804,13 +915,18 @@ export const runVariations = async (args: {
           })
         );
       }
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("circuit", "circuit", subsystemError);
     }
 
     if ((domain === "drug" || domain === "biology") && args.candidate.smiles) {
+      // Captured at the guard: the closure below cannot carry the narrowing.
+      const smiles = args.candidate.smiles;
+      const subsystemError = await (async (): Promise<string | undefined> => {
       const receptor = String(args.inputs.receptor_key ?? args.inputs.receptorKey ?? "");
-      if (!receptor) return { ...base, error: "No receptor was recorded for this candidate, so there is nothing to re-dock against." };
-      const baseDock = await labs.runDock(args.candidate.smiles, receptor, options);
+      if (!receptor) return "No receptor was recorded for this candidate, so there is nothing to re-dock against.";
+      const baseDock = await labs.runDock(smiles, receptor, options);
       base.baseline = { bestAffinityKcalPerMol: baseDock.bestAffinity, exhaustiveness: baseDock.exhaustiveness };
       /*
        * Not a bare repeat. The lab pins Vina's seed at 42
@@ -847,8 +963,13 @@ export const runVariations = async (args: {
           baseReply: { bestAffinity: baseDock.bestAffinity },
         })
       );
-      return finish(base);
+        return undefined;
+      })();
+      takeSubsystem("docking", "docking", subsystemError);
     }
+
+    // At least one subsystem matched, whether or not its lab answered.
+    if (subsystems.length > 0) return mergeSubsystems();
 
     return {
       ...base,
