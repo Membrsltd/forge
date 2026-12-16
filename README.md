@@ -64,6 +64,8 @@ nothing has ever been measured on them.
 | ![The eleven stages of an analysis, six done and real-world simulations in progress](docs/screenshots/analysis.png) | ![ClinicalTrials.gov, Open Targets and UniProt results for the migraine run](docs/screenshots/data-sources.png) |
 | Eleven stages, each shown as it runs. This one took about ten minutes. | Live public data: ClinicalTrials.gov, Open Targets, UniProt, openFDA, Europe PMC. |
 
+**How much room before it breaks (`labs/margin.ts`, `labs/stress-mix.ts`).** For each measured subsystem of a winning candidate (on the repaired design when a repair was kept), Forge sweeps individual operating axes to find the breaking point where that subsystem's own lab verdict flips and tests pairwise combined faults within the same subsystem (`labs/margin.ts`), and runs a worst-case corner plus a seeded, reproducible sample of combined conditions (`labs/stress-mix.ts`, persisted as `stressMix` and shown in the app and exports) inside the shared budget with a Wilson 95% interval labelled *"share of sampled combinations within these ranges"* (explicitly not a real-world failure rate).
+
 > **What to trust in a numerical test, and what not to.** The Monte Carlo runs
 > 20,000 trials over a model the AI writes for your specific idea: it chooses
 > the uncertain variables, their plausible ranges and the formulas connecting

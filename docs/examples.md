@@ -176,6 +176,34 @@ aluminium sensor mast** (`beam`) paired with a **12 V-to-5 V telemetry divider**
 
 ---
 
+## Margin to breaking point and combined faults
+
+Variation checks whether a design holds at fixed test points; `runMargin` (`apps/desktop-main/src/labs/margin.ts`) sweeps each operating axis until that subsystem's own lab verdict flips, and then tests pairwise combined faults within the same subsystem.
+
+### Worked beam example — load margin against closed form
+
+- **Nominal design**: 2 m span, 0.05 m × 0.10 m rectangular section, 250 MPa yield strength, carrying **17,000 N/m**. The beam lab computes a nominal safety factor of **2.451** and rates it **safe** (the `safe` threshold is 2.0).
+- **Analytic breaking point**: `2.45098 / 2 = 1.22549×` nominal load.
+- **Measured flip**: `runMargin` brackets the flip with 1 coarse step (`1.25×`) and narrows it with 5 bisection steps to 1% tolerance (**6 lab calls** total), reporting `flipFactor: 1.226563` (**1.2266×**, `flipValue: 20,851.571` N/m, **22.66% headroom**), where the beam lab's verdict turns from **safe** to **marginal**.
+
+### Worked business example — unit-economics margin and combined CAC + churn
+
+- **Nominal design**: ARPU 50/month, 80% gross margin, 5%/month churn, CAC 200 → LTV 800, **LTV/CAC = 4.0**, payback **5 months** (**healthy**; the economics lab requires `LTV ≥ 3 × CAC` and `payback ≤ 18` months).
+- **Single-axis breaking points**: either CAC or monthly churn can worsen by **4/3** (`1.3333×`) before `LTV/CAC` drops below 3.0. Bisection (`7` lab calls per axis) reports each axis flipping at `1.335938` (about **1.336×**, `267.19` CAC or `0.0668`/month churn, **33.59% headroom**), where the verdict turns from **healthy** to **risky**.
+- **Combined CAC + churn case**: loading both `cac` and `churn` at half of each axis's own measured headroom (`1.167969×`, about **1.168×** each):
+  - **CAC alone at 1.168×**: `LTV/CAC = 3.42` (**healthy**).
+  - **Churn alone at 1.168×**: `LTV/CAC = 3.42` (**healthy**).
+  - **CAC + churn together at 1.168× each**: `LTV/CAC = 2.93` (**risky**, `failedTogether: true`). Two individually survivable faults prove unsurvivable together.
+
+### Combined-condition stress mix (worst-case corner + seeded sample)
+
+After single-axis margins, `labs/stress-mix.ts` runs on the repaired winning candidate inside the shared wall-clock budget and persists `stressMix` (not `variation.combined`) for each measured subsystem (primary and secondary), shown in the app and exports:
+
+- **Worst-case corner**: sets every stressor to its worst value at once and evaluates the subsystem with its own lab.
+- **Seeded, reproducible sample**: draws a deterministic, seeded sample of combined conditions across the operating ranges and reports a **Wilson 95% interval** labelled **"share of sampled combinations within these ranges"** — explicitly a summary of the sampled combinations, not a real-world failure rate.
+
+---
+
 ## Reproducing these
 
 Each example was run on the exact app you can download:
