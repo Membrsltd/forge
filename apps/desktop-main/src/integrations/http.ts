@@ -85,8 +85,9 @@ export const readJson = async <T = unknown>(response: Response, service: string)
   }
 };
 
+// 529 is Anthropic's "overloaded": temporary, like 503, so it is retried too.
 const defaultRetryStatus = (status: number) =>
-  [408, 409, 425, 429, 500, 502, 503, 504].includes(status);
+  [408, 409, 425, 429, 500, 502, 503, 504, 529].includes(status);
 
 export const requestWithRetry = async (
   url: string,

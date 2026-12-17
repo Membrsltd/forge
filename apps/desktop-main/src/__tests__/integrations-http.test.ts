@@ -137,6 +137,17 @@ const stallAfterHeaders = (call: Call) => {
   return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
 };
 
+/**
+ * Well past every retry, backoff and timeout any client here uses: fetch has
+ * been called no more times. A client that ended the call on cancel but kept
+ * retrying in the background would fail this.
+ */
+const staysAt = async (count: number) => {
+  await jest.advanceTimersByTimeAsync(400_000);
+  expect(calls).toHaveLength(count);
+  expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(count);
+};
+
 const headerOf = (call: Call, name: string) => new Headers(call.init.headers).get(name);
 
 beforeEach(() => {
@@ -311,6 +322,16 @@ describe.each(PROVIDERS)("$name", (p) => {
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(200);
     expect(calls).toHaveLength(1);
+    await staysAt(1);
+  });
+
+  it("retries a 529 (overloaded) after backing off, then answers", async () => {
+    respond(json({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, 529), json(p.reply("Back again.")));
+    const result = await settle(ask(p), 100);
+    expect(result.error).toBeUndefined();
+    expect(result.value).toBe("Back again.");
+    expect(calls).toHaveLength(2);
+    expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(600);
   });
 
   it("names the status when 429 lasts through every retry", async () => {
@@ -350,6 +371,7 @@ describe.each(PROVIDERS)("$name", (p) => {
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(200);
     expect(calls).toHaveLength(1);
+    await staysAt(1);
   });
 
   it("stops at once when cancelled while waiting to retry", async () => {
@@ -362,6 +384,7 @@ describe.each(PROVIDERS)("$name", (p) => {
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(100);
     expect(calls).toHaveLength(1);
+    await staysAt(1);
   });
 
   it("never returns a key in an error, even when the server echoes it back", async () => {
@@ -521,6 +544,7 @@ describe("patent search", () => {
     respond(stallAfterHeaders);
     let result = await settle(client().search("x"), 500, 300_000);
     expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(3); // after its retries
     calls = [];
     const controller = new AbortController();
     const pending = client().search("x", { signal: controller.signal });
@@ -530,6 +554,15 @@ describe("patent search", () => {
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(200);
     expect(calls).toHaveLength(1);
+    await staysAt(1);
+  });
+
+  it("names the status when 429 lasts through every retry, without the key", async () => {
+    respond(json({ error: `rate limited for key ${KEYS.patent}` }, 429));
+    const result = await settle(client().search("x"), 250);
+    expect(errorText(result.error)).toMatch(/Patent search error: 429/);
+    expect(leaks(errorText(result.error))).toEqual([]);
+    expect(calls).toHaveLength(3);
   });
 
   it("with research off, finds nothing and sends nothing", async () => {
@@ -552,6 +585,7 @@ describe("patent search", () => {
     result = await settle(pending);
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(calls).toHaveLength(1);
+    await staysAt(1);
   });
 });
 
@@ -640,6 +674,7 @@ describe("external simulation engine", () => {
     respond(stallAfterHeaders);
     let result = await settle(runExternalSimulation({ idea }, config), 100, 120_000);
     expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(3); // after its retries
     calls = [];
     const controller = new AbortController();
     const pending = runExternalSimulation({ idea }, { ...config, timeoutMs: 60_000, signal: controller.signal });
@@ -649,6 +684,7 @@ describe("external simulation engine", () => {
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(200);
     expect(calls).toHaveLength(1);
+    await staysAt(1);
   });
 
   it("times out and stops when cancelled", async () => {
@@ -662,6 +698,31 @@ describe("external simulation engine", () => {
     controller.abort();
     result = await settle(pending);
     expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(calls).toHaveLength(1);
+    await staysAt(1);
+  });
+
+  it("unknown host: fails as a network error after its retries, with no key in it", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      calls.push({ url: String(input), init, at: Date.now() });
+      throw new TypeError("fetch failed: getaddrinfo ENOTFOUND sim.example.test");
+    });
+    const result = await settle(runExternalSimulation({ idea }, config), 100);
+    expect(result.error).toMatchObject({ name: "NetworkError" });
+    expect(errorText(result.error)).toMatch(/Network error: fetch failed: getaddrinfo ENOTFOUND/);
+    expect(leaks(errorText(result.error))).toEqual([]);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("the health check gives up on an engine that never answers, after its time limit, with no key in the error", async () => {
+    respond(hang);
+    const result = await settle(checkExternalSimulation(config), 50);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(errorText(result.error)).toMatch(/timed out after 2000ms/);
+    expect(result.elapsed).toBeGreaterThanOrEqual(2_000);
+    expect(result.elapsed).toBeLessThan(2_500);
+    expect(leaks(errorText(result.error))).toEqual([]);
+    expect(calls).toHaveLength(1); // the health check does not retry
   });
 
   it("the health check reports up or down without the key in what it returns", async () => {
@@ -761,6 +822,18 @@ describe("OpenAI images", () => {
     const result = await settle(pending, 50, 120_000);
     expect(result.error).toMatchObject({ name: "AbortError" });
     expect(result.elapsed).toBeLessThan(200);
+    expect(calls).toHaveLength(responders.length); // the request, and the download if it got that far
+    await staysAt(responders.length);
+  });
+
+  it.each([
+    ["an empty body", ""],
+    ["cut-off JSON", '{"data": [{"b64_js'],
+  ])("names the service when the image reply is %s", async (_label, body) => {
+    respond(text(body, 200, { "Content-Type": "application/json" }));
+    const result = await settle(images().generateImage("x"));
+    expect(result.value).toBeUndefined();
+    expect(errorText(result.error)).toMatch(/OpenAI sent a reply that could not be read: (it was empty|it is not valid JSON)/);
   });
 
   it("fails clearly when there is no image, or the download fails", async () => {
@@ -1653,5 +1726,42 @@ describe("a request refused outright", () => {
     const patent = await settle(createPatentSearchClient({ apiKey: KEYS.patent, baseUrl: "https://patents.example.test" }).search("x"), 250);
     expect(patent.error).toMatchObject({ name: "NetworkError" });
     expect(leaks(errorText(patent.error))).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* requestWithRetry: a reply body that ignores the cancel signal              */
+/* ------------------------------------------------------------------------ */
+
+describe("requestWithRetry with a reply body that ignores the cancel signal", () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+  // Headers and part of the body arrive, then nothing; the body never errors,
+  // so only requestWithRetry's own limit and cancel can end the wait.
+  const deafBody = () =>
+    new Response(new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode('{"partial": ')) }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  it("times out after the limit, and not before, on each try", async () => {
+    respond(deafBody);
+    const result = await settle(requestWithRetry("https://api.example.test/x", {}, { timeoutMs: 2_000, retries: 1, backoffMs: 600 }), 50, 120_000);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(2);
+    expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(2_000 + 600);
+    expect(result.elapsed).toBeGreaterThanOrEqual(4_000 + 600);
+    expect(result.elapsed).toBeLessThan(4_000 + 600 * 1.25 + 500);
+  });
+
+  it("stops at once when cancelled, and sends nothing more", async () => {
+    respond(deafBody);
+    const controller = new AbortController();
+    const pending = requestWithRetry("https://api.example.test/x", {}, { timeoutMs: 60_000, signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(100);
+    controller.abort();
+    const result = await settle(pending, 50, 120_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
+    await staysAt(1);
   });
 });

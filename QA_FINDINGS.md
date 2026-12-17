@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (264 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (275 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1028,8 +1028,10 @@ written to the console is checked for each test key.
 - each provider sends one request to the right address with the key in the
   right header, and returns the reply's text;
 - 401 and 403 fail at once, without a retry, naming the status;
-- 429 and 5xx are retried, waiting 600 ms and then 1,200 ms or more (plus
-  jitter), and the last failure names the status;
+- 408, 409, 425, 429, 500, 502, 503 and 504 are retried, waiting 600 ms and then
+  1,200 ms or more (plus jitter), and the last failure names the status. 529
+  was not retried until QA-043. (This line said "429 and 5xx", which was
+  broader than the list; corrected after the review of 59a8ac5.)
 - a server that never answers times out on each attempt and fails with
   "Request timed out after …ms" after the retries;
 - a cancel during a request stops it at once and sends nothing more;
@@ -1457,4 +1459,58 @@ it.
   with no key in it" (each provider and patent search, with a mocked fetch that
   rejects with ENOTFOUND). Both fail when the network error quotes the request
   headers, and when a network failure is not retried.
+
+### Corrections (review of 59a8ac5)
+
+- **E-30 said a cancel "sends nothing more, checked on the fetch mock
+  itself".** Only the simulation engine's test waited long enough to catch a
+  request sent after the cancel. The provider, patent search and image cancel
+  tests counted calls as soon as the call ended, and the image tests did not
+  count them at all. A broken copy of http.ts whose call still ended on cancel,
+  but which sent the request again a second later, passed all of them.
+- **Fix to the tests:** each cancel test now ends with `staysAt(n)`. It moves
+  the clock 400 seconds, well past every retry, backoff and timeout, and checks
+  fetch was called only for the requests made before the cancel. These are each
+  provider's three cancel tests, patent search's two, the simulation engine's
+  three, OpenAI images' three, and requestWithRetry's. Against the broken copy,
+  21 of them failed ("Expected length: 1, Received length: 2"); restored, they
+  pass.
+- **"429 and 5xx are retried" was broader than the code.** The list is 408,
+  409, 425, 429, 500, 502, 503 and 504. The line above and E-29 now say so, and
+  529 is added (QA-043).
+
+### QA-043: Anthropic's 529 "overloaded" was not retried
+
+- **Severity:** low. Anthropic answers 529 when it is briefly overloaded. The
+  stage failed at once instead of waiting and asking again, as it does for 503.
+- **Status:** fixed.
+- **Fix:** 529 joins the statuses `requestWithRetry` retries by default.
+- **Regression test:** "retries a 529 (overloaded) after backing off, then
+  answers" (each provider). It failed for all four providers before the fix.
+
+### Tests added (review of 59a8ac5)
+
+These cover code that was already right. Each passed at once and was shown to
+fail by breaking that code (then restoring it):
+
+- **Stalls retried before giving up:** patent search's and the simulation
+  engine's "times out a reply whose body stalls after the headers, and stops
+  when cancelled during it" now check 3 tries. With a body stall not retried,
+  both fail.
+- **Patent search 429:** "names the status when 429 lasts through every retry,
+  without the key". With 429 not retried, it fails.
+- **OpenAI images:** "names the service when the image reply is %s" (an empty
+  body, cut-off JSON). With `readJson` replaced by `response.json()`, both
+  fail, along with the HTML test.
+- **Simulation engine, unknown host:** "unknown host: fails as a network error
+  after its retries, with no key in it". With network failures not retried, it
+  fails.
+- **Simulation health check:** "the health check gives up on an engine that
+  never answers, after its time limit, with no key in the error" checks the
+  time is between 2,000 and 2,500 ms and that there is one request. With the
+  health check retrying, it fails.
+- **A reply body that ignores the cancel signal, through requestWithRetry:**
+  "times out after the limit, and not before, on each try" and "stops at once
+  when cancelled, and sends nothing more". The race in `readWhole` that ends
+  the wait was the one guard no test needed; with it removed, both fail.
 
