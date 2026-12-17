@@ -66,25 +66,13 @@
 
 /* ------------------------------------------- 2. Summary cards and tabs */
 
-.report__broadcast { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.report__broadcast-card {
-  display: grid;
-  gap: 4px;
-  align-content: start;
-  min-width: 0;
-  padding: 16px 18px;
-  border: 1px solid var(--color-stroke-subtle);
-  border-left: 3px solid var(--color-stroke-strong);
-  border-radius: 12px;
-  background: var(--color-surface-1);
-}
-.report__broadcast-card span { font-size: 0.8125rem; color: var(--color-ink-lo); }
-.report__broadcast-card strong { font-size: 1rem; font-weight: 600; line-height: 1.4; color: var(--color-ink-hi); }
-.report__broadcast-card em { font-style: normal; font-size: 0.8125rem; color: var(--color-ink-dim); }
-.report__broadcast-card--go { border-left-color: var(--color-good); }
-.report__broadcast-card--hold,
-.report__broadcast-card--risk { border-left-color: var(--color-warn); }
-.report__broadcast-card--no { border-left-color: var(--color-bad); }
+/* The summary itself is the shared SummaryCard; these place the folds below it. */
+.report__tools { margin-top: var(--space-xs); }
+
+/* Overview: one column of folds. A two-column grid made each row as tall as
+   its taller panel, so opening one fold left blank space beside it. */
+.report__stack { display: grid; gap: var(--space-sm); }
+.report__section .fold__body > :first-child { margin-top: 0; }
 
 .report__tabs { margin: 4px 0 0; }
 
@@ -273,7 +261,6 @@
 @media (max-width: 1020px) {
   .report__grid,
   .report__scorecard { grid-template-columns: minmax(0, 1fr); }
-  .report__broadcast { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 700px) {

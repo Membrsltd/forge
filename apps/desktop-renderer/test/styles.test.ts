@@ -22,6 +22,7 @@ const NEW_SHEETS = [
   "features/common/summary-card.css",
   "features/projects/project-result.css",
   "features/projects/candidate-tree.css",
+  "features/report/report-viewer.css",
 ];
 
 describe("shared component styles", () => {
