@@ -36,6 +36,7 @@ import {
   type TimeEstimate,
   type TypedConstraints,
 } from "./constraints.js";
+import { extractJsonObject as parseJsonLoose, round2, type LabChatClient } from "../helpers.js";
 
 export type {
   ConstraintViolation,
@@ -45,7 +46,7 @@ export type {
   TypedConstraints,
 } from "./constraints.js";
 
-type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
+type LLMClient = LabChatClient;
 
 /** One measurement from this run, in a form a reader can check. */
 export type Measurement = {
@@ -229,7 +230,6 @@ export const availableMeasurements = (realNumbers: Record<string, unknown>): Mea
   return out.sort((a, b) => a.key.localeCompare(b.key));
 };
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 const SELF_ASSESSMENT_KEYS = [
   "affordable",
@@ -493,11 +493,6 @@ export const groundRoute = (args: {
   };
 };
 
-const parseJsonLoose = <T>(reply: string): T => {
-  const match = reply.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("No JSON in reply");
-  return JSON.parse(match[0]) as T;
-};
 
 /**
  * Ask for a build route for the winning candidate, then ground it.

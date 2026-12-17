@@ -16,6 +16,8 @@ import { createAnalysisAgents } from "./analysis-agents.js";
 import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
 import { loadConfig } from "./env.js";
 import { effectiveResearchMode } from "./research.js";
+import { clampScore } from "./helpers.js";
+import { inferPrimitive, parseDimensions } from "./cad-shape.js";
 
 export type AnalysisStage = {
   id: string;
@@ -576,67 +578,6 @@ const userSafeError = (message: string) => {
   return message.replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim();
 };
 
-const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
-
-const inferPrimitive = (parsed: ParsedIdeaInput | null) => {
-  if (!parsed) {
-    return "box";
-  }
-  const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
-    .join(" ")
-    .toLowerCase();
-  if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
-    return "cylinder";
-  }
-  if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
-    return "sphere";
-  }
-  if (/(panel|plate|sheet|screen|slab)/.test(text)) {
-    return "plate";
-  }
-  return "box";
-};
-
-const parseDimensions = (parsed: ParsedIdeaInput | null) => {
-  const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
-  if (!parsed) {
-    return fallback;
-  }
-  const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
-  const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
-  const values: number[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text))) {
-    const raw = Number.parseFloat(match[1]);
-    const unit = match[2].toLowerCase();
-    if (Number.isNaN(raw)) {
-      continue;
-    }
-    const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
-    values.push(raw * scale);
-  }
-  if (values.length === 0) {
-    return fallback;
-  }
-  const clamp = (value: number) =>
-    Math.max(20, Math.min(500, Math.round(value)));
-  if (values.length === 1) {
-    const size = clamp(values[0]);
-    return { width: size, height: size, depth: size, unit: "mm" };
-  }
-  if (values.length === 2) {
-    const width = clamp(values[0]);
-    const height = clamp(values[1]);
-    const depth = clamp((width + height) / 2);
-    return { width, height, depth, unit: "mm" };
-  }
-  return {
-    width: clamp(values[0]),
-    height: clamp(values[1]),
-    depth: clamp(values[2]),
-    unit: "mm",
-  };
-};
 
 const scenarioRan = (simulation: SimulationSummary | null): boolean =>
   Boolean(simulation) && (simulation as { engine?: string }).engine !== "disabled";

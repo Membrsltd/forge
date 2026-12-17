@@ -1,62 +1,9 @@
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { loadConfig } from "./env.js";
 import type { CadSummary, ParsedIdeaInput } from "./db.js";
+import { inferPrimitive, parseDimensions } from "./cad-shape.js";
 
 type CadProvider = "primitive" | "text-to-cad" | "trellis-2" | "disabled";
-
-const inferPrimitive = (parsed: ParsedIdeaInput) => {
-  const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
-    .join(" ")
-    .toLowerCase();
-  if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
-    return "cylinder";
-  }
-  if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
-    return "sphere";
-  }
-  if (/(panel|plate|sheet|screen|slab)/.test(text)) {
-    return "plate";
-  }
-  return "box";
-};
-
-const parseDimensions = (parsed: ParsedIdeaInput) => {
-  const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
-  const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
-  const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
-  const values: number[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(text))) {
-    const raw = Number.parseFloat(match[1]);
-    const unit = match[2].toLowerCase();
-    if (Number.isNaN(raw)) {
-      continue;
-    }
-    const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
-    values.push(raw * scale);
-  }
-  if (values.length === 0) {
-    return fallback;
-  }
-  const clamp = (value: number) =>
-    Math.max(20, Math.min(500, Math.round(value)));
-  if (values.length === 1) {
-    const size = clamp(values[0]);
-    return { width: size, height: size, depth: size, unit: "mm" };
-  }
-  if (values.length === 2) {
-    const width = clamp(values[0]);
-    const height = clamp(values[1]);
-    const depth = clamp((width + height) / 2);
-    return { width, height, depth, unit: "mm" };
-  }
-  return {
-    width: clamp(values[0]),
-    height: clamp(values[1]),
-    depth: clamp(values[2]),
-    unit: "mm",
-  };
-};
 
 const buildPrimitiveCad = (parsed: ParsedIdeaInput): CadSummary => {
   const primitive = inferPrimitive(parsed);

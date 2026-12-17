@@ -26,6 +26,7 @@ import type { DraftRecord, ParsedIdeaInput } from "./db.js";
 import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { parseJsonFromResponse } from "./helpers.js";
 
 /**
  * POLICY. Temperature for the stages whose output is numbers.
@@ -380,15 +381,6 @@ const fetchEvidence = async (
   return client.search(summary, { signal });
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const buildMockEvidenceHits = (parsedIdea: ParsedIdeaInput): EvidenceHit[] => {
   const base = parsedIdea.title || parsedIdea.summary || "Concept";

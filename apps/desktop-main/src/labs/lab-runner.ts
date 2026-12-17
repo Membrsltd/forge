@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const getModuleDir = (): string => {
   try {
     // eslint-disable-next-line no-new-func
-    const meta: any = new Function("return import.meta")();
+    const meta = new Function("return import.meta")() as { url?: unknown } | undefined;
     if (meta?.url) return dirname(fileURLToPath(String(meta.url)));
   } catch {
     // Jest/CommonJS: fall back to process.cwd().
@@ -205,6 +205,9 @@ export const guessPython = (configuredPath?: string): string => {
   return onWindows ? "python" : "python3";
 };
 
+/** Electron adds resourcesPath to process; plain Node (tests, the CLI) does not. */
+type ElectronProcess = { resourcesPath?: string };
+
 /** Where the bundled runner and receptors live, in dev and in packaged app. */
 /**
  * Every place the science tools might live, in priority order. Exported so a
@@ -216,8 +219,8 @@ export const findLabRunnerCandidates = (overrideRoot?: string): string[] =>
     overrideRoot,
     process.env.FORGE_LAB_ROOT,
     // Packaged: files are extracted next to the asar with the same tree
-    (process as any).resourcesPath
-      ? join((process as any).resourcesPath, "app.asar.unpacked", "tools", "lab-runner")
+    (process as ElectronProcess).resourcesPath
+      ? join((process as ElectronProcess).resourcesPath!, "app.asar.unpacked", "tools", "lab-runner")
       : undefined,
     // Dev: this file lives at apps/desktop-main/dist or /src; walk up
     resolve(MODULE_DIR, "..", "..", "..", "..", "tools", "lab-runner"),
@@ -693,7 +696,12 @@ const runOneShot = async (
 export const runMathSolve = (args: { equation: string; unknown?: string; numericOnly?: boolean }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("math_solve", { equation: args.equation, unknown: args.unknown ?? "x", numeric_only: args.numericOnly ?? false }, options);
 
-export const runMathCalc = (args: { operation: "integrate" | "differentiate" | "limit" | "simplify"; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+/** One root from the math lab: a numeric value when it has one, else the exact form. */
+export type MathSolution = { numeric?: unknown; exact?: unknown };
+export type MathCalcOperation = "integrate" | "differentiate" | "limit" | "simplify";
+export type StatsPowerKind = "t_test" | "proportion";
+
+export const runMathCalc = (args: { operation: MathCalcOperation; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("math_calc", { operation: args.operation, expression: args.expression, variable: args.variable ?? "x", point: args.point }, options);
 
 export type MathConjectureResult = {
@@ -766,7 +774,7 @@ export const runMathDiscover = (
 ) =>
   runOneShot("math_discover", { x: args.x, y: args.y, forms: args.forms }, options) as Promise<MathDiscoverResult>;
 
-export const runStatsPower = (args: { kind: "t_test" | "proportion"; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+export const runStatsPower = (args: { kind: StatsPowerKind; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("stats_power", { kind: args.kind, effect_size: args.effectSize, p1: args.p1, p2: args.p2, alpha: args.alpha, power: args.power }, options);
 
 export const runMarketSize = (args: {
@@ -920,13 +928,31 @@ export type NgspiceResult = {
  * which is nearly everything proposed at the feasibility stage. ngspice stays
  * available for real semiconductor device models.
  */
+export type CircuitNodeSummary = {
+  // AC analysis (circuit_dynamic.py, ac summary)
+  max_dB?: number;
+  min_dB?: number;
+  dB_at_f_start?: number;
+  dB_at_f_stop?: number;
+  /** Present only when the response crosses -3 dB. */
+  minus_3dB?: { frequency_Hz?: number; [key: string]: unknown };
+  shape?: string;
+  // Transient analysis (circuit_dynamic.py, tran summary)
+  max?: number;
+  min?: number;
+  final?: number;
+  mean?: number;
+  peak_to_peak?: number;
+  settling_time_s?: number;
+};
+
 export type DynamicCircuitResult = {
   analysis: "ac" | "tran";
   backend: "forge-mna";
   frequencies_Hz?: number[];
   time_s?: number[];
   nodes: Record<string, number[] | { magnitude: number[]; dB: number[]; phase_deg: number[] }>;
-  summary: Record<string, Record<string, any>>;
+  summary: Record<string, CircuitNodeSummary>;
   method?: string;
   points: number;
 };

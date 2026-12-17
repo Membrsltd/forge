@@ -27,6 +27,8 @@ import type {
   LabFdaInfo,
   LabProteinInfo,
   LabScholarPaper,
+  LabMarketSize,
+  LabUnitEconomics,
 } from "../db.js";
 import { fetchChemblBioactivity, fetchClinicalTrials, fetchDiseaseTargets } from "./biomed.js";
 import {
@@ -54,10 +56,23 @@ import {
   runPhysicsCheck,
   runStatsPower,
   runUnitEconomics,
+  type MathCalcOperation,
+  type MathSolution,
+  type StatsPowerKind,
   type TargetSite,
 } from "./lab-runner.js";
+import { extractJsonObject as parseJson, type LabChatClient } from "../helpers.js";
 
-type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
+type LLMClient = LabChatClient;
+
+/** One object the router model filled in: shape unknown until each field is read. */
+type RouterItem = Record<string, unknown>;
+type LabRange = { low: number; likely: number; high: number };
+/** The router's market inputs; each range is passed to the lab as given. */
+type RouterMarketInput = {
+  population?: LabRange; addressable_share?: LabRange; spend_per_user_per_year?: LabRange;
+  sam_share?: LabRange; som_share?: LabRange; currency?: unknown;
+};
 
 /**
  * Every tool and database this stage reaches for outside itself.
@@ -126,11 +141,6 @@ export const realLabTools: LabTools = {
   fetchScholarlyPapers,
 };
 
-const parseJson = <T>(reply: string): T => {
-  const match = reply.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("No JSON in reply");
-  return JSON.parse(match[0]) as T;
-};
 
 const matchReceptors = (disease: string, targets: TargetSite[]): TargetSite[] => {
   const lower = ` ${disease.toLowerCase()} `;
@@ -258,9 +268,9 @@ ${receptorList || "(none bundled)"}
 Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","domain3"], "data": { ...schema for PRIMARY ... }, "secondary_data": { "domain2": { ...schema... }, "domain3": { ...schema... } }}. Omit secondary_* fields if there is no clear secondary. Always fill in CONCRETE values, never placeholders.`;
 
   let domain: LabResults["domain"] = "general";
-  let primaryData: Record<string, any> = {};
+  let primaryData: RouterItem = {};
   let secondaryDomains: NonNullable<LabResults["domain"]>[] = [];
-  let secondaryData: Record<string, Record<string, any>> = {};
+  let secondaryData: Record<string, RouterItem> = {};
   let routingProblem: string | undefined;
   try {
     const reply = await inputs.client.chat(
@@ -270,7 +280,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       ],
       { signal: inputs.signal, maxTokens: 7000 }
     );
-    const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: Record<string, any>; secondary_data?: Record<string, Record<string, any>> }>(String(reply));
+    const parsed = parseJson<{ domain?: string; secondary_domains?: string[]; data?: RouterItem; secondary_data?: Record<string, RouterItem> }>(String(reply));
     if (ALLOWED_DOMAINS.includes(String(parsed.domain) as NonNullable<LabResults["domain"]>)) domain = parsed.domain as LabResults["domain"];
     primaryData = parsed.data ?? {};
     secondaryDomains = pickSecondaryDomains(domain, parsed.secondary_domains);
@@ -330,7 +340,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
    */
   const runDomainLabs = async (
     activeDomain: NonNullable<LabResults["domain"]>,
-    data: Record<string, any>
+    data: RouterItem
   ): Promise<void> => {
     // ------------------------------------------------- DRUG DOMAIN
     if (activeDomain === "drug" || (activeDomain === "general" && foundCompounds.length > 0)) {
@@ -533,7 +543,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
 
     // ------------------------------------------------- BUSINESS DOMAIN
     if (activeDomain === "business") {
-      const marketInput = data.market as any;
+      const marketInput = data.market as RouterMarketInput | undefined;
       if (marketInput?.population && marketInput?.addressable_share && marketInput?.spend_per_user_per_year && marketInput?.sam_share && marketInput?.som_share && probe.canBusiness) {
         try {
           const market = await runMarketSize({
@@ -546,14 +556,14 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
           results.marketSize = {
             currency: String(market.currency), trials: Number(market.trials),
-            tam: market.tam as any, sam: market.sam as any, som: market.som as any,
+            tam: market.tam as LabMarketSize["tam"], sam: market.sam as LabMarketSize["sam"], som: market.som as LabMarketSize["som"],
           };
           results.ran.market = true;
         } catch (error) {
           results.skipped!.push(`Market size: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      const econInput = data.unit_economics as any;
+      const econInput = data.unit_economics as Record<string, unknown> | undefined;
       if (econInput?.arpu_per_month && econInput?.gross_margin_pct && econInput?.churn_per_month != null && econInput?.cac != null && probe.canBusiness) {
         try {
           const econ = await runUnitEconomics({
@@ -568,7 +578,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
             monthlyContributionMargin: Number(econ.monthly_contribution_margin),
             expectedLifetimeMonths: Number(econ.expected_lifetime_months),
             ltv: Number(econ.ltv), ltvToCac: econ.ltv_to_cac == null ? undefined : Number(econ.ltv_to_cac),
-            paybackMonths: Number(econ.payback_months), verdict: String(econ.verdict) as any,
+            paybackMonths: Number(econ.payback_months), verdict: String(econ.verdict) as LabUnitEconomics["verdict"],
           };
           results.ran.unitEconomics = true;
         } catch (error) {
@@ -596,21 +606,21 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     // ------------------------------------------------- MATH / STATISTICS DOMAIN
     if (activeDomain === "math" && probe.canMath) {
       results.mathResults = [];
-      for (const raw of (Array.isArray(data.solve) ? data.solve : []).slice(0, 3) as any[]) {
+      for (const raw of (Array.isArray(data.solve) ? data.solve : []).slice(0, 3) as RouterItem[]) {
         try {
           const out = await runMathSolve({ equation: String(raw.equation ?? ""), unknown: String(raw.unknown ?? "x") }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          const solutions = (out.solutions as any[] ?? []).map((item) => item.numeric != null ? Number(item.numeric).toPrecision(5) : String(item.exact));
+          const solutions = (out.solutions as MathSolution[] | undefined ?? []).map((item) => item.numeric != null ? Number(item.numeric).toPrecision(5) : String(item.exact));
           results.mathResults.push({ kind: "solve", description: String(raw.description ?? raw.equation ?? ""), input: `${raw.equation} = 0, for ${raw.unknown ?? "x"}`, output: solutions.join(", "), details: out });
           results.ran.math = true;
         } catch (error) {
           results.skipped!.push(`Math solve: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      for (const raw of (Array.isArray(data.calc) ? data.calc : []).slice(0, 3) as any[]) {
+      for (const raw of (Array.isArray(data.calc) ? data.calc : []).slice(0, 3) as RouterItem[]) {
         try {
           const out = await runMathCalc({
-            operation: raw.operation as any, expression: String(raw.expression ?? ""),
-            variable: String(raw.variable ?? "x"), point: raw.point as any,
+            operation: raw.operation as MathCalcOperation, expression: String(raw.expression ?? ""),
+            variable: String(raw.variable ?? "x"), point: raw.point as string | undefined,
           }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
           results.mathResults.push({ kind: "calc", description: String(raw.description ?? raw.expression ?? ""), input: `${raw.operation} of ${raw.expression}`, output: String(out.result_exact), details: out });
           results.ran.math = true;
@@ -618,10 +628,10 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           results.skipped!.push(`Math calc: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      for (const raw of (Array.isArray(data.power) ? data.power : []).slice(0, 2) as any[]) {
+      for (const raw of (Array.isArray(data.power) ? data.power : []).slice(0, 2) as RouterItem[]) {
         try {
           const out = await runStatsPower({
-            kind: raw.kind as any, effectSize: raw.effect_size == null ? undefined : Number(raw.effect_size),
+            kind: raw.kind as StatsPowerKind, effectSize: raw.effect_size == null ? undefined : Number(raw.effect_size),
             p1: raw.p1 == null ? undefined : Number(raw.p1), p2: raw.p2 == null ? undefined : Number(raw.p2),
             alpha: raw.alpha == null ? undefined : Number(raw.alpha), power: raw.power == null ? undefined : Number(raw.power),
           }, { pythonPath: inputs.pythonPath, signal: inputs.signal });
@@ -636,7 +646,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     // ------------------------------------------------- ENGINEERING DOMAIN
     if (activeDomain === "engineering" && probe.canEngineering) {
       results.engineeringChecks = [];
-      for (const raw of (Array.isArray(data.beams) ? data.beams : []).slice(0, 2) as any[]) {
+      for (const raw of (Array.isArray(data.beams) ? data.beams : []).slice(0, 2) as RouterItem[]) {
         try {
           const out = await runBeamBending({
             length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
@@ -660,7 +670,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           results.skipped!.push(`Beam bending: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      for (const raw of (Array.isArray(data.columns) ? data.columns : []).slice(0, 2) as any[]) {
+      for (const raw of (Array.isArray(data.columns) ? data.columns : []).slice(0, 2) as RouterItem[]) {
         try {
           const out = await runColumnBuckling({
             length_m: Number(raw.length_m), width_m: Number(raw.width_m), height_m: Number(raw.height_m),
@@ -678,7 +688,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           results.skipped!.push(`Column buckling: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
-      for (const raw of (Array.isArray(data.heat) ? data.heat : []).slice(0, 2) as any[]) {
+      for (const raw of (Array.isArray(data.heat) ? data.heat : []).slice(0, 2) as RouterItem[]) {
         try {
           const out = await runHeatConduction({
             thermal_conductivity_W_per_mK: Number(raw.thermal_conductivity_W_per_mK),
@@ -707,7 +717,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     // conclusion by other means, but it reached it without ever looking at the
     // chemistry.
     if (activeDomain === "chemistry") {
-      const compounds = (Array.isArray(data.compounds) ? data.compounds : []).slice(0, 4) as any[];
+      const compounds = (Array.isArray(data.compounds) ? data.compounds : []).slice(0, 4) as (RouterItem | null | undefined)[];
       for (const raw of compounds) {
         const smiles = String(raw?.smiles ?? "").trim();
         const name = String(raw?.name ?? "").trim() || "unnamed compound";
@@ -718,14 +728,14 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
         }
         try {
           const info = await runCheminfo(smiles, { pythonPath: inputs.pythonPath, signal: inputs.signal });
-          results.compounds.push({ name, smiles, cheminfo: info } as any);
+          results.compounds.push({ name, smiles, cheminfo: info });
           results.ran.cheminfo = true;
         } catch (error) {
           results.skipped!.push(`Cheminfo for ${name}: ${error instanceof Error ? error.message.slice(0, 120) : "failed"}`);
         }
       }
 
-      const materialNames = (Array.isArray(data.materials) ? data.materials : []).slice(0, 4) as any[];
+      const materialNames = (Array.isArray(data.materials) ? data.materials : []).slice(0, 4) as unknown[];
       if (materialNames.length) {
         results.materials = [];
         for (const entry of materialNames) {

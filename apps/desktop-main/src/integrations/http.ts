@@ -1,3 +1,4 @@
+import { delay } from "../helpers.js";
 type RetryOptions = {
   retries?: number;
   timeoutMs?: number;
@@ -7,7 +8,6 @@ type RetryOptions = {
   signal?: AbortSignal;
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const defaultRetryStatus = (status: number) =>
   [408, 409, 425, 429, 500, 502, 503, 504].includes(status);

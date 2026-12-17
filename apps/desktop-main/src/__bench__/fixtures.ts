@@ -10,18 +10,11 @@
 import type { ParsedIdeaInput } from "../db.js";
 import type { ExplorerCandidate, ExplorerLabs } from "../labs/explorer.js";
 import type { VariationLabs } from "../labs/variation.js";
+import { makeRandom } from "../labs/stress-mix.js";
 
 /** mulberry32: tiny, fast and fully deterministic. */
-export const makeRandom = (seed: number) => {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-};
+// Same generator the stress mix samples with; one definition, re-exported for the bench.
+export { makeRandom };
 
 const hashString = (text: string): number => {
   let hash = 2166136261;
@@ -55,7 +48,8 @@ export const MATERIALS: Record<string, { E: number; yieldPa: number; density: nu
 };
 const MATERIAL_NAMES = Object.keys(MATERIALS);
 
-const num = (args: Record<string, unknown>, ...keys: string[]): number | undefined => {
+/** The first of `keys` in `args` that is a finite number. */
+const firstFiniteArg = (args: Record<string, unknown>, ...keys: string[]): number | undefined => {
   for (const key of keys) {
     const value = Number(args[key]);
     if (args[key] !== undefined && Number.isFinite(value)) return value;
@@ -64,12 +58,12 @@ const num = (args: Record<string, unknown>, ...keys: string[]): number | undefin
 };
 
 const beamLab = (args: Record<string, unknown>) => {
-  const L = num(args, "length_m", "span_m") ?? 0;
-  const b = num(args, "width_m") ?? 0;
-  const h = num(args, "height_m") ?? 0;
-  const w = num(args, "load_N_per_m") ?? 0;
-  const E = num(args, "youngs_modulus_Pa", "youngsModulusPa") ?? 200e9;
-  const yieldPa = num(args, "yield_strength_Pa", "yieldStrengthPa") ?? 250e6;
+  const L = firstFiniteArg(args, "length_m", "span_m") ?? 0;
+  const b = firstFiniteArg(args, "width_m") ?? 0;
+  const h = firstFiniteArg(args, "height_m") ?? 0;
+  const w = firstFiniteArg(args, "load_N_per_m") ?? 0;
+  const E = firstFiniteArg(args, "youngs_modulus_Pa", "youngsModulusPa") ?? 200e9;
+  const yieldPa = firstFiniteArg(args, "yield_strength_Pa", "yieldStrengthPa") ?? 250e6;
   if (!(L > 0 && b > 0 && h > 0 && w > 0)) return { error: "dimensions must be positive" };
   const I = (b * h ** 3) / 12;
   const sigma = ((w * L * L) / 8) * (h / 2) / I;
@@ -84,21 +78,21 @@ const beamLab = (args: Record<string, unknown>) => {
 };
 
 const columnLab = (args: Record<string, unknown>) => {
-  const L = num(args, "length_m") ?? 0;
-  const E = num(args, "youngs_modulus_Pa", "youngsModulusPa") ?? 200e9;
-  const given = num(args, "second_moment_m4");
-  const b = num(args, "width_m") ?? 0;
-  const h = num(args, "height_m") ?? 0;
+  const L = firstFiniteArg(args, "length_m") ?? 0;
+  const E = firstFiniteArg(args, "youngs_modulus_Pa", "youngsModulusPa") ?? 200e9;
+  const given = firstFiniteArg(args, "second_moment_m4");
+  const b = firstFiniteArg(args, "width_m") ?? 0;
+  const h = firstFiniteArg(args, "height_m") ?? 0;
   const I = given ?? Math.min((b * h ** 3) / 12, (h * b ** 3) / 12);
   if (!(L > 0 && I > 0)) return { error: "length_m must be positive" };
   return { euler_critical_load_kN: (Math.PI ** 2 * E * I) / (L * L) / 1000, length_m: L };
 };
 
 const heatLab = (args: Record<string, unknown>) => {
-  const k = num(args, "thermal_conductivity_W_per_mK", "thermalConductivityWPerMK") ?? 0;
-  const a = num(args, "area_m2") ?? 0;
-  const t = num(args, "thickness_m") ?? 0;
-  const dT = num(args, "delta_T_K") ?? 0;
+  const k = firstFiniteArg(args, "thermal_conductivity_W_per_mK", "thermalConductivityWPerMK") ?? 0;
+  const a = firstFiniteArg(args, "area_m2") ?? 0;
+  const t = firstFiniteArg(args, "thickness_m") ?? 0;
+  const dT = firstFiniteArg(args, "delta_T_K") ?? 0;
   if (!(k > 0 && a > 0 && t > 0)) return { error: "thermal_conductivity, area and thickness must be positive" };
   return { heat_flow_W: (k * a * dT) / t };
 };

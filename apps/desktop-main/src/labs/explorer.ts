@@ -32,9 +32,21 @@ import {
   runUnitEconomics,
   runUniprotSequence,
   type TargetSite,
+  type MathSolution,
 } from "./lab-runner.js";
+import { clampScore, extractJsonObject as parseJsonLoose, type LabChatClient } from "../helpers.js";
 
-type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
+type LLMClient = LabChatClient;
+
+/**
+ * One candidate exactly as the model wrote it. Left untyped on purpose: each
+ * domain reads its own nested fields (market.population, beam.length_m,
+ * netlist, ...) defensively with `?.` and String()/Number(), and a per-domain
+ * schema would be a design change, not a tidy-up. This alias is the one place
+ * the explorer's model payload is `any`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ModelProposal = Record<string, any>;
 
 /**
  * Everything the explorer reaches for outside itself: the Python labs and the
@@ -195,13 +207,7 @@ export type ExplorerReport = {
   }[];
 };
 
-const parseJsonLoose = <T>(reply: string): T => {
-  const match = reply.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("No JSON in reply");
-  return JSON.parse(match[0]) as T;
-};
 
-const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 
 const idOf = (round: number, index: number) => `r${round}c${index + 1}`;
 
@@ -396,7 +402,7 @@ const raceAbort = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => 
 };
 
 const runLabsForCandidate = async (
-  candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
+  candidate: { data: ModelProposal; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
   options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
 ): Promise<{ real: Record<string, unknown>; failures: string[]; aborted?: boolean }> => {
   const real: Record<string, unknown> = {};
@@ -660,8 +666,8 @@ const runLabsForCandidate = async (
             somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
             currency: String(market.currency ?? "GBP"),
           }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.somMedian = (out.som as any)?.median;
-          real.tamMedian = (out.tam as any)?.median;
+          real.somMedian = (out.som as { median?: unknown } | undefined)?.median;
+          real.tamMedian = (out.tam as { median?: unknown } | undefined)?.median;
           real.currency = out.currency;
         } catch (error) {
           if (error instanceof ExplorerAbortedError) throw error;
@@ -690,7 +696,7 @@ const runLabsForCandidate = async (
       if (solve?.equation) {
         try {
           const out = await runMathSolve({ equation: String(solve.equation), unknown: String(solve.unknown ?? "x") }, { pythonPath: options.pythonPath, signal: options.signal });
-          const solutions = (out.solutions as any[]) ?? [];
+          const solutions = (out.solutions as MathSolution[] | undefined) ?? [];
           real.solved = solutions.length > 0;
           real.solutions = solutions.map((item) => item.numeric ?? item.exact);
         } catch (error) {
@@ -1342,8 +1348,8 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
    * flushing logs in deterministic proposal order.
    */
   const measureBatch = async (
-    proposals: any[],
-    evaluate: (proposal: any, index: number) => Promise<{ candidate: ExplorerCandidate; logLine: string } | null>
+    proposals: ModelProposal[],
+    evaluate: (proposal: ModelProposal, index: number) => Promise<{ candidate: ExplorerCandidate; logLine: string } | null>
   ): Promise<ExplorerCandidate[]> => {
     const results: Array<{ candidate: ExplorerCandidate; logLine: string } | null | undefined> = new Array(proposals.length);
     let nextIndex = 0;
@@ -1427,7 +1433,7 @@ You may propose molecules that do not exist yet, and you should when an existing
         : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: ${seed.unscored ? formatScoreTag(seed) : `scored ${seed.score}/100`}, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).${diversityGuidance}`;
       const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${args.schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
 
-      let proposals: any[] = [];
+      let proposals: ModelProposal[] = [];
       try {
         const reply = await raceAbort(
           inputs.client!.chat(
@@ -1439,7 +1445,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           ),
           inputs.signal
         );
-        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        const parsed = parseJsonLoose<{ candidates?: ModelProposal[] }>(String(reply));
         proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
       } catch (error) {
         if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
@@ -1581,7 +1587,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           .join("\n");
       const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
 
-      let proposals: any[] = [];
+      let proposals: ModelProposal[] = [];
       try {
         const reply = await raceAbort(
           inputs.client.chat(
@@ -1593,7 +1599,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           ),
           inputs.signal
         );
-        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        const parsed = parseJsonLoose<{ candidates?: ModelProposal[] }>(String(reply));
         proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
       } catch (error) {
         if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { app } from "electron";
 import { protectLocalSecret, revealLocalSecret } from "./env.js";
 import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
+import { buildAttemptSignature } from "./helpers.js";
 
 export type DraftInput = {
   title: string;
@@ -2296,10 +2297,6 @@ export const listExportBundles = (
   }));
 };
 
-const buildAttemptSignature = (label: string, approach: string) => {
-  const normalized = `${label}::${approach}`.toLowerCase().trim();
-  return crypto.createHash("sha256").update(normalized).digest("hex");
-};
 
 export const listSimulationAttempts = (
   db: Database.Database,

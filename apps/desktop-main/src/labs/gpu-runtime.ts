@@ -323,7 +323,7 @@ const downloadUv = async (userDataPath: string, signal?: AbortSignal): Promise<s
     async () => {
       const response = await fetch(url, { signal, redirect: "follow" });
       if (!response.ok || !response.body) throw new Error(`Downloading uv failed: HTTP ${response.status}`);
-      await pipeline(response.body as any, createWriteStream(archivePath));
+      await pipeline(response.body, createWriteStream(archivePath));
     },
     { tries: 3, signal }
   );

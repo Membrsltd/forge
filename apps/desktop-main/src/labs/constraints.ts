@@ -15,6 +15,8 @@
 //    `walkable-with-gaps`, or `blocked`), name the blocking constraint, and
 //    produce the cheapest step order that respects the limits.
 
+import { round2 } from "../helpers.js";
+
 export type ConstraintKind = "money" | "time" | "equipment" | "skills" | "jurisdiction";
 
 export type Currency = "USD" | "GBP" | "EUR";
@@ -137,7 +139,6 @@ const SCALE_WORDS: Record<string, number> = {
   million: 1_000_000,
 };
 
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 const parseWordNumber = (phrase: string): number | null => {
   const tokens = phrase

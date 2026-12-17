@@ -1,8 +1,8 @@
 import { createOpenAIClient, testOpenAIConnection } from "./integrations/openai.js";
 import { createLLMClient, resolveLlm, testLLMConnection, type LLMProvider } from "./integrations/llm.js";
 import { runExternalSimulation } from "./integrations/simulationExternal.js";
-import crypto from "node:crypto";
 import type { ParsedIdeaInput, SimulationSummary } from "./db.js";
+import { buildAttemptSignature, delay, parseJsonFromResponse } from "./helpers.js";
 
 export type SimulationEngineId = "auto" | "openai" | "mock" | "external" | "disabled";
 export type SimulationProfile =
@@ -77,7 +77,6 @@ const isTimeoutError = (error: unknown) => {
   return name === "TimeoutError" || message.toLowerCase().includes("timed out");
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const isNetworkError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -93,15 +92,6 @@ const isNetworkError = (error: unknown) => {
   );
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const extractFindings = (text: string) => {
   const lines = text
@@ -157,10 +147,6 @@ const buildFallbackSimulation = (response: string): SimulationSummary => {
   };
 };
 
-const buildAttemptSignature = (label: string, approach: string) => {
-  const normalized = `${label}::${approach}`.toLowerCase().trim();
-  return crypto.createHash("sha256").update(normalized).digest("hex");
-};
 
 const runSimulationWithLLM = async (
   parsed: ParsedIdeaInput,

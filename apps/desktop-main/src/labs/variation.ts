@@ -41,6 +41,7 @@ import {
   type CircuitComponent,
 } from "./lab-runner.js";
 import type { LabResults } from "../db.js";
+import { num } from "../helpers.js";
 
 /**
  * The lab tools this module needs, injectable the same way the explorer's are,
@@ -148,10 +149,6 @@ export type VariationReport = {
   error?: string;
 };
 
-const num = (value: unknown): number | undefined => {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
 
 const changePct = (baseline: number, varied: number): number => {
   if (baseline === 0) return varied === 0 ? 0 : Infinity;

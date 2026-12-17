@@ -12,6 +12,7 @@ import {
   type MarginResult,
   type VerdictReader,
 } from "./margin.js";
+import { tidy } from "../helpers.js";
 
 /**
  * Everything going wrong at once, and how often that matters.
@@ -53,7 +54,6 @@ export const SHARE_LABEL = "share of sampled combinations within these ranges";
 /** 95%, two-sided. */
 const Z = 1.96;
 
-const tidy = (value: number): number => Number(value.toFixed(6));
 
 const SUBSYSTEM_LABELS: Record<string, string> = {
   beam: "beam bending",

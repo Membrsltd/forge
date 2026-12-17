@@ -14,6 +14,11 @@ type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<s
 
 const defaultFetch: FetchLike = fetch as unknown as FetchLike;
 
+/** One row of a World Bank indicator series; null value means no figure that year. */
+type WorldBankRow = { value?: unknown; date?: unknown; country?: { value?: unknown }; indicator?: { value?: unknown } } | null;
+/** The fields of an EDGAR full-text search hit's _source that are read. */
+type SecEdgarSource = { display_names?: unknown[]; ciks?: unknown[]; file_date?: unknown; root_forms?: unknown };
+
 // -------------------------------------------------------- UniProt
 
 export type UniProtTarget = {
@@ -43,15 +48,15 @@ export const fetchUniProtTarget = async (
       if (!record) return null;
       const accession = String(record.primaryAccession ?? "");
       if (!accession) return null;
-      const name = String(((record.proteinDescription as any)?.recommendedName?.fullName?.value) ?? "");
-      const gene = ((record.genes as any)?.[0]?.geneName?.value) as string | undefined;
+      const name = String(((record.proteinDescription as { recommendedName?: { fullName?: { value?: unknown } } } | undefined)?.recommendedName?.fullName?.value) ?? "");
+      const gene = ((record.genes as { geneName?: { value?: string } }[] | undefined)?.[0]?.geneName?.value);
       return {
         accession,
         id: String(record.uniProtkbId ?? accession),
         name: name.slice(0, 200),
         geneSymbol: gene,
-        organism: ((record.organism as any)?.scientificName) as string | undefined,
-        length: (record.sequence as any)?.length as number | undefined,
+        organism: ((record.organism as { scientificName?: string } | undefined)?.scientificName),
+        length: (record.sequence as { length?: number } | undefined)?.length,
         url: `https://www.uniprot.org/uniprotkb/${accession}`,
       };
     },
@@ -196,11 +201,11 @@ export const fetchScholarlyPapers = async (
       if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { message?: { items?: Record<string, unknown>[] } };
       return (body.message?.items ?? []).map((item) => {
-        const authors = ((item.author as any[]) ?? [])
+        const authors = ((item.author as { given?: unknown; family?: unknown; name?: unknown }[] | undefined) ?? [])
           .map((person) => [person?.given, person?.family].filter(Boolean).join(" "))
           .filter(Boolean)
           .slice(0, 3);
-        const year = Number(((item.issued as any)?.["date-parts"]?.[0]?.[0]));
+        const year = Number(((item.issued as { "date-parts"?: unknown[][] } | undefined)?.["date-parts"]?.[0]?.[0]));
         return {
           title: String(((item.title as string[]) ?? [])[0] ?? "").slice(0, 240),
           authors,
@@ -280,7 +285,7 @@ export const fetchWorldBankIndicator = async (
       const body = (await response.json()) as unknown;
       if (!Array.isArray(body) || body.length < 2 || !Array.isArray(body[1])) return null;
       // Latest non-null value
-      for (const row of (body[1] as any[])) {
+      for (const row of (body[1] as WorldBankRow[])) {
         if (row?.value != null) {
           return {
             country: String(row.country?.value ?? country),
@@ -337,11 +342,11 @@ export const fetchSecEdgar = async (
       const seenCompany = new Set<string>();
       const hits: SecEdgarHit[] = [];
       for (const hit of rawHits) {
-        const source = (hit._source ?? {}) as Record<string, any>;
+        const source = (hit._source ?? {}) as SecEdgarSource;
         const companyName = String((source.display_names ?? ["?"])[0]).slice(0, 120);
         if (seenCompany.has(companyName)) continue;
         seenCompany.add(companyName);
-        const cik = source.ciks ? String((source.ciks as string[])[0]) : undefined;
+        const cik = source.ciks ? String(source.ciks[0]) : undefined;
         const fileDate = String(source.file_date ?? "");
         const forms: string[] = Array.isArray(source.root_forms) ? source.root_forms : [];
         const [accessionAndFile] = String(hit._id ?? "").split(":");

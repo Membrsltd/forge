@@ -226,7 +226,8 @@ const evaluate = (node: Node, scope: Record<string, number>): number => {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const text = (value: unknown, limit: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
-const num = (value: unknown) => (typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, "")));
+/** A number from model output, ignoring thousands separators. Unlike helpers.num, NaN is passed through. */
+const numIgnoringCommas = (value: unknown) => (typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, "")));
 
 /** Cleans up a model written by the AI and throws a plain-English Error if it cannot be run. */
 /**
@@ -264,7 +265,7 @@ export const normaliseModel = (raw: unknown): SimModel => {
   const inputs: SimInput[] = [];
   for (const item of list(source.inputs)) {
     const name = text(item.name, 40);
-    const values = [num(item.low), num(item.likely), num(item.high)];
+    const values = [numIgnoringCommas(item.low), numIgnoringCommas(item.likely), numIgnoringCommas(item.high)];
     if (!NAME.test(name) || taken.has(name.toLowerCase()) || values.some((value) => !Number.isFinite(value))) continue;
     const [low, , high] = [...values].sort((a, b) => a - b);
     const likely = Math.min(Math.max(values[1], low), high);
@@ -293,7 +294,7 @@ export const normaliseModel = (raw: unknown): SimModel => {
   for (const item of list(source.requirements)) {
     const output = text(item.output, 40);
     const op = text(item.op, 2) === "<=" || text(item.op, 2) === "<" ? "<=" : ">=";
-    const target = num(item.target);
+    const target = numIgnoringCommas(item.target);
     // Not skipped. A dropped target is one fewer thing the idea has to meet,
     // so the joint pass rate rises and the report flatters the idea. Raising it
     // sends the model back to fix its own reference.
