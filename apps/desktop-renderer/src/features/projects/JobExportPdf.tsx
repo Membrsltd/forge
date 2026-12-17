@@ -20,6 +20,7 @@ import {
 } from "./redesignFormat";
 import { buildMarginPdfBlocks, buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
 import { formatMarginTextLines } from "./marginFormat";
+import { formatHardeningTextLines } from "./hardeningFormat";
 
 export type PdfJobRecord = {
   id: string;
@@ -39,6 +40,7 @@ export type PdfJobRecord = {
   redesignPath?: ForgeRedesignPath;
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
+  hardening?: ForgeHardeningReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -50,6 +52,7 @@ type JobExportPdfProps = {
   redesignPath?: ForgeRedesignPath;
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
+  hardening?: ForgeHardeningReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -293,6 +296,13 @@ export const formatMarginPdfSection = (
   return lines.length > 0 ? lines.join("\n") : null;
 };
 
+export const formatHardeningPdfSection = (
+  hardening?: ForgeHardeningReport
+): string | null => {
+  const lines = formatHardeningTextLines(hardening);
+  return lines.length > 0 ? lines.join("\n") : null;
+};
+
 export const formatSecondarySurvivalPdfSection = (
   explorer?: ForgeExplorerReport
 ): string | null => {
@@ -331,6 +341,12 @@ export const formatSecondarySurvivalPdfSection = (
         lines.push(line.startsWith("  ") ? line : `  - ${line}`);
       }
     }
+    if (item.survival?.hardening) {
+      const hardeningLines = formatHardeningTextLines(item.survival.hardening);
+      for (const line of hardeningLines.slice(1)) {
+        lines.push(line.startsWith("  ") ? line : `  - ${line}`);
+      }
+    }
   }
 
   return lines.join("\n");
@@ -360,6 +376,7 @@ export const buildJobPdfBytes = ({
   redesignPath,
   margin,
   stressMix,
+  hardening,
   explorer,
 }: {
   jobId: string;
@@ -369,6 +386,7 @@ export const buildJobPdfBytes = ({
   redesignPath?: ForgeRedesignPath;
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
+  hardening?: ForgeHardeningReport;
   explorer?: ForgeExplorerReport;
 }): Uint8Array => {
   const resolvedExplorer = explorer ?? job?.explorer;
@@ -377,6 +395,7 @@ export const buildJobPdfBytes = ({
   const resolvedRedesignPath = redesignPath ?? job?.redesignPath ?? resolvedExplorer?.redesignPath;
   const resolvedMargin = margin ?? job?.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job?.stressMix ?? resolvedExplorer?.stressMix;
+  const resolvedHardening = hardening ?? job?.hardening ?? resolvedExplorer?.hardening;
 
   const blocks: PdfBlock[] = [
     { kind: "title", text: `Forge Run ${jobId.slice(0, 8)}` },
@@ -424,6 +443,7 @@ export const buildJobPdfBytes = ({
     formatRedesignPathPdfSection(resolvedRedesignPath, resolvedVariation?.broke)
   );
   blocks.push(...buildMarginPdfBlocks(resolvedMargin, resolvedStressMix));
+  pushSectionBlocks(blocks, formatHardeningPdfSection(resolvedHardening));
   pushSectionBlocks(blocks, formatSecondarySurvivalPdfSection(resolvedExplorer));
 
   return buildPdfFromBlocks(blocks);
@@ -437,6 +457,7 @@ export const JobExportPdf = ({
   redesignPath,
   margin,
   stressMix,
+  hardening,
   explorer,
 }: JobExportPdfProps) => {
   const [isExporting, setIsExporting] = useState(false);
@@ -459,6 +480,7 @@ export const JobExportPdf = ({
         redesignPath ?? resolvedJob?.redesignPath ?? resolvedExplorer?.redesignPath;
       let resolvedMargin = margin ?? resolvedJob?.margin ?? resolvedExplorer?.margin;
       let resolvedStressMix = stressMix ?? resolvedJob?.stressMix ?? resolvedExplorer?.stressMix;
+      let resolvedHardening = hardening ?? resolvedJob?.hardening ?? resolvedExplorer?.hardening;
 
       if (
         (!resolvedExplorer ||
@@ -466,7 +488,8 @@ export const JobExportPdf = ({
           !resolvedRedesign ||
           !resolvedRedesignPath ||
           !resolvedMargin ||
-          !resolvedStressMix) &&
+          !resolvedStressMix ||
+          !resolvedHardening) &&
         window.forge?.getReportByJob
       ) {
         const report = await window.forge.getReportByJob(jobId).catch(() => null);
@@ -478,6 +501,7 @@ export const JobExportPdf = ({
           resolvedRedesignPath = resolvedRedesignPath ?? fetchedExplorer.redesignPath;
           resolvedMargin = resolvedMargin ?? fetchedExplorer.margin;
           resolvedStressMix = resolvedStressMix ?? fetchedExplorer.stressMix;
+          resolvedHardening = resolvedHardening ?? fetchedExplorer.hardening;
         }
       }
 
@@ -489,6 +513,7 @@ export const JobExportPdf = ({
         redesignPath: resolvedRedesignPath,
         margin: resolvedMargin,
         stressMix: resolvedStressMix,
+        hardening: resolvedHardening,
         explorer: resolvedExplorer,
       });
       const filename = `run-${jobId}.pdf`;

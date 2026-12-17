@@ -1,4 +1,5 @@
 import React from "react";
+import { formatHardeningTextLines } from "./hardeningFormat";
 import {
   SAMPLE_SHARE_EXACT_LABEL,
   formatAxisHeadline,
@@ -45,6 +46,7 @@ type JobRecord = {
   redesignPath?: ForgeRedesignPath;
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
+  hardening?: ForgeHardeningReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -55,6 +57,7 @@ type JobExportProps = {
   redesignPath?: ForgeRedesignPath;
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
+  hardening?: ForgeHardeningReport;
   explorer?: ForgeExplorerReport;
 };
 
@@ -471,6 +474,23 @@ export const formatMarginMarkdown = (
   return lines.join("\n");
 };
 
+export const formatHardeningMarkdown = (hardening?: ForgeHardeningReport): string => {
+  const textLines = formatHardeningTextLines(hardening);
+  if (textLines.length === 0) return "";
+  const lines: string[] = ["", `## ${textLines[0]}`, ""];
+  for (const line of textLines.slice(1)) {
+    if (line.startsWith("  - ")) {
+      lines.push(`- ${line.slice(4)}`);
+    } else if (/^[A-Za-z][^:]*:$/.test(line.trim())) {
+      lines.push("", `### ${line.trim().slice(0, -1)}`);
+    } else {
+      lines.push(line);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+};
+
 export const formatSecondarySurvivalMarkdown = (explorer?: ForgeExplorerReport): string => {
   const statuses = formatSecondaryDisciplineStatus(explorer);
   if (statuses.length === 0) return "";
@@ -503,6 +523,10 @@ export const formatSecondarySurvivalMarkdown = (explorer?: ForgeExplorerReport):
       const subMargin = formatMarginMarkdown(item.survival.margin, item.survival.stressMix);
       if (subMargin) lines.push(subMargin);
     }
+    if (item.survival?.hardening) {
+      const subHardening = formatHardeningMarkdown(item.survival.hardening);
+      if (subHardening) lines.push(subHardening);
+    }
     lines.push("");
   }
 
@@ -516,7 +540,8 @@ export const formatJobMarkdown = (
   redesignPath?: ForgeRedesignPath,
   explorer?: ForgeExplorerReport,
   margin?: ForgeMarginReport,
-  stressMix?: ForgeStressMixReport
+  stressMix?: ForgeStressMixReport,
+  hardening?: ForgeHardeningReport
 ): string => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
@@ -524,6 +549,7 @@ export const formatJobMarkdown = (
   const resolvedRedesignPath = redesignPath ?? job.redesignPath ?? resolvedExplorer?.redesignPath;
   const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
+  const resolvedHardening = hardening ?? job.hardening ?? resolvedExplorer?.hardening;
   const lines: string[] = [
     `# Run ${job.id}`,
     "",
@@ -580,6 +606,11 @@ export const formatJobMarkdown = (
     lines.push(marginSection);
   }
 
+  const hardeningSection = formatHardeningMarkdown(resolvedHardening);
+  if (hardeningSection) {
+    lines.push(hardeningSection);
+  }
+
   const secondarySection = formatSecondarySurvivalMarkdown(resolvedExplorer);
   if (secondarySection) {
     lines.push(secondarySection);
@@ -588,13 +619,14 @@ export const formatJobMarkdown = (
   return lines.join("\n");
 };
 
-export const JobExport = ({ job, variation, redesign, redesignPath, margin, stressMix, explorer }: JobExportProps) => {
+export const JobExport = ({ job, variation, redesign, redesignPath, margin, stressMix, hardening, explorer }: JobExportProps) => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
   const resolvedRedesign = redesign ?? job.redesign ?? resolvedExplorer?.redesign;
   const resolvedRedesignPath = redesignPath ?? job.redesignPath ?? resolvedExplorer?.redesignPath;
   const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
+  const resolvedHardening = hardening ?? job.hardening ?? resolvedExplorer?.hardening;
 
   const handleExportJson = () => {
     const filename = `run-${job.id}.json`;
@@ -605,6 +637,7 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
       ...(resolvedRedesignPath ? { redesignPath: resolvedRedesignPath } : {}),
       ...(resolvedMargin ? { margin: resolvedMargin } : {}),
       ...(resolvedStressMix ? { stressMix: resolvedStressMix } : {}),
+      ...(resolvedHardening ? { hardening: resolvedHardening } : {}),
       ...(resolvedExplorer?.secondarySurvival
         ? { secondarySurvival: resolvedExplorer.secondarySurvival }
         : {}),
@@ -623,7 +656,8 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
         resolvedRedesignPath,
         resolvedExplorer,
         resolvedMargin,
-        resolvedStressMix
+        resolvedStressMix,
+        resolvedHardening
       ),
       "text/markdown;charset=utf-8"
     );

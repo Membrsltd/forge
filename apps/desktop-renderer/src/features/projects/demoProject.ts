@@ -324,6 +324,136 @@ export const demoStressMixReport: ForgeStressMixReport = {
   stoppedBecause: "complete",
 };
 
+export const demoHardeningReport: ForgeHardeningReport = {
+  candidateId: "demo-biz-1",
+  candidateTitle: "Clinic subscription tier — £45/mo cold-chain monitoring",
+  attempted: true,
+  subsystems: [
+    {
+      subsystem: "unitEconomics",
+      label: "Unit economics",
+      trigger: "Worst-case corner broke (verdict: risky; corner.held is false).",
+      beforeCorner: {
+        factors: { cac: 1.5, churn: 1.6 },
+        verdict: "risky",
+        held: false,
+        note: "At +50% acquisition cost and +60% churn simultaneously, LTV/CAC drops to 2.60x (< 3.0x healthy line).",
+      },
+      beforeSample: {
+        seed: 20260901,
+        trials: 64,
+        held: 49,
+        broke: 15,
+        share: 0.765625,
+        wilsonLow: 0.6487,
+        wilsonHigh: 0.8525,
+        label: "share of sampled combinations within these ranges",
+      },
+      afterCorner: {
+        factors: { cac: 1.5, churn: 1.6 },
+        verdict: "healthy",
+        held: true,
+        note: "At +50% acquisition cost and +60% churn simultaneously, LTV/CAC rises to 3.18x (>= 3.0x healthy line).",
+      },
+      afterSample: {
+        seed: 20260901,
+        trials: 64,
+        held: 62,
+        broke: 2,
+        share: 0.96875,
+        wilsonLow: 0.893,
+        wilsonHigh: 0.9914,
+        label: "share of sampled combinations within these ranges",
+      },
+      attempts: [
+        {
+          lever: "trim-cac",
+          label: "Reduce clinic onboarding CAC by 10%",
+          variable: "unitEconomics.cac",
+          from: 360,
+          to: 324,
+          corner: {
+            factors: { cac: 1.5, churn: 1.6 },
+            verdict: "risky",
+            held: false,
+            note: "Worst-case corner remains risky (LTV/CAC 2.89x < 3.0x).",
+          },
+          sample: {
+            seed: 20260901,
+            trials: 64,
+            held: 53,
+            broke: 11,
+            share: 0.828125,
+            wilsonLow: 0.7179,
+            wilsonHigh: 0.9012,
+            label: "share of sampled combinations within these ranges",
+          },
+          verdict: "rejected",
+          reason:
+            "Worst-case corner still breaks and 95% Wilson intervals overlap — not shown to help.",
+          intervalsOverlap: true,
+          labCalls: 65,
+        },
+        {
+          lever: "raise-monthly-price",
+          label: "Raise clinic subscription price from £45/mo to £55/mo",
+          variable: "unitEconomics.pricePerMonth",
+          from: 45,
+          to: 55,
+          corner: {
+            factors: { cac: 1.5, churn: 1.6 },
+            verdict: "healthy",
+            held: true,
+            note: "At +50% acquisition cost and +60% churn simultaneously, LTV/CAC rises to 3.18x (>= 3.0x healthy line).",
+          },
+          sample: {
+            seed: 20260901,
+            trials: 64,
+            held: 62,
+            broke: 2,
+            share: 0.96875,
+            wilsonLow: 0.893,
+            wilsonHigh: 0.9914,
+            label: "share of sampled combinations within these ranges",
+          },
+          verdict: "kept",
+          reason:
+            "Worst-case corner flipped from risky to healthy and 95% Wilson intervals separated (computational prediction, not a tested build).",
+          intervalsOverlap: false,
+          labCalls: 65,
+        },
+      ],
+      kept: {
+        lever: "raise-monthly-price",
+        label: "Raise clinic subscription price from £45/mo to £55/mo",
+        variable: "unitEconomics.pricePerMonth",
+        from: 45,
+        to: 55,
+        corner: {
+          factors: { cac: 1.5, churn: 1.6 },
+          verdict: "healthy",
+          held: true,
+          note: "At +50% acquisition cost and +60% churn simultaneously, LTV/CAC rises to 3.18x (>= 3.0x healthy line).",
+        },
+        sample: {
+          seed: 20260901,
+          trials: 64,
+          held: 62,
+          broke: 2,
+          share: 0.96875,
+          wilsonLow: 0.893,
+          wilsonHigh: 0.9914,
+          label: "share of sampled combinations within these ranges",
+        },
+        reason:
+          "Worst-case corner flipped from risky to healthy and 95% Wilson intervals separated (computational prediction, not a tested build).",
+      },
+      labCalls: 130,
+    },
+  ],
+  stoppedBecause: "complete",
+};
+
 export const demoExplorerReport: ForgeExplorerReport = {
   rounds: 1,
   attempted: 1,
@@ -346,6 +476,7 @@ export const demoExplorerReport: ForgeExplorerReport = {
   redesignPath: demoRedesignPath,
   margin: demoMarginReport,
   stressMix: demoStressMixReport,
+  hardening: demoHardeningReport,
 };
 
 export const demoWholeDeviceVariationReport: ForgeVariationReport = {
