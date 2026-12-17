@@ -13,6 +13,7 @@ import { WorkshopSectionNav, type WorkshopSection } from "./workshop/WorkshopSec
 import { StressAndRepairs } from "./workshop/StressAndRepairs";
 import { revealSection } from "./workshop/revealSection";
 import { EXPORT_MESSAGES } from "./workshop/workshopWording";
+import { CONCEPT_NEEDS_KEY } from "./workshop/ConceptError";
 import { MODEL_MESSAGES, MODEL_STEPS, modelPhase } from "./workshop/modelConversion";
 import { ModelConversionDialog } from "./workshop/ModelConversionDialog";
 import { WorkshopPanel } from "./workshop/WorkshopPanel";
@@ -932,7 +933,7 @@ export const ProjectDetails = ({
   };
   const handleGenerateSop = async (detail: RoadmapDetail) => {
     if (!report || !window.forge?.generateRoadmapSop) {
-      notify("SOP generator unavailable.");
+      notify("The step-by-step guide isn't available.");
       return;
     }
     setSopGenerating(true);
@@ -946,7 +947,7 @@ export const ProjectDetails = ({
       });
       updateRoadmapMeta(detail.title, { sop: result });
     } catch {
-      notify("Unable to generate SOP.");
+      notify("Couldn't write the step-by-step guide.");
     } finally {
       setSopGenerating(false);
     }
@@ -1390,7 +1391,7 @@ export const ProjectDetails = ({
     let cancelled = false;
     const loadParsed = async () => {
       if (!window.forge?.getParsedIdea) {
-        setParsedError("Parsed idea API unavailable.");
+        setParsedError("The idea brief isn't available here.");
         setParsedLoading(false);
         return;
       }
@@ -1403,7 +1404,7 @@ export const ProjectDetails = ({
         }
       } catch {
         if (!cancelled) {
-          setParsedError("Unable to load parsed idea.");
+          setParsedError("Couldn't load the idea brief.");
         }
       } finally {
         if (!cancelled) {
@@ -1478,7 +1479,7 @@ export const ProjectDetails = ({
 
     const loadJobs = async () => {
       if (!window.forge?.listJobs) {
-        setJobsError("Run history API unavailable.");
+        setJobsError("Run history isn't available here.");
         setJobsLoading(false);
         return;
       }
@@ -1521,7 +1522,7 @@ export const ProjectDetails = ({
       return;
     }
     if (!window.forge?.listReportMedia) {
-      setConceptError("Media API unavailable.");
+      setConceptError("Concept images aren't available here.");
       setConceptLoading(false);
       return;
     }
@@ -1602,7 +1603,7 @@ export const ProjectDetails = ({
               ? "No concept images yet. Use “Generate 3 concept images” to create them."
               : imageProvider === "local-sd-webui"
                 ? "Start your local Stable Diffusion server (Automatic1111) to generate concept renders."
-                : "Add OpenAI API key to generate concept renders."
+                : CONCEPT_NEEDS_KEY
           );
         }
       } catch {
@@ -1645,14 +1646,14 @@ export const ProjectDetails = ({
 
   const handleRegenerateConcepts = async () => {
     if (!report || !window.forge?.generateReportImage) {
-      setConceptError("Image generation API unavailable.");
+      setConceptError("Making concept images isn't available here.");
       return;
     }
     if (!imageProviderReady) {
       setConceptError(
         imageProvider === "local-sd-webui"
           ? "Start your local Stable Diffusion server (Automatic1111) to generate concept renders."
-          : "Add OpenAI API key to generate concept renders."
+          : CONCEPT_NEEDS_KEY
       );
       return;
     }
@@ -1708,7 +1709,7 @@ export const ProjectDetails = ({
 
     const loadEvidence = async () => {
       if (!window.forge?.listEvidence) {
-        setEvidenceError("Evidence API unavailable.");
+        setEvidenceError("Evidence isn't available here.");
         setEvidenceLoading(false);
         return;
       }
@@ -1820,7 +1821,7 @@ export const ProjectDetails = ({
 
     const loadReport = async () => {
       if (!window.forge?.getLatestReport) {
-        setReportError("Report API unavailable.");
+        setReportError("The report isn't available here.");
         setReportLoading(false);
         return;
       }
@@ -1919,7 +1920,7 @@ export const ProjectDetails = ({
 
   const handleViewLogs = async (job: JobSummary) => {
     if (!window.forge?.getJob) {
-      setJobsError("Run details API unavailable.");
+      setJobsError("Run details aren't available here.");
       return;
     }
 
@@ -2519,9 +2520,9 @@ export const ProjectDetails = ({
     setExecutiveReelExporting(true);
     try {
       const filePath = await window.forge.exportExecutiveReel(report.jobId);
-      notify(`Executive reel saved to: ${filePath}`);
+      notify(`Executive brief saved to: ${filePath}`);
     } catch {
-      notify("Unable to export executive reel.");
+      notify("Couldn't save the executive brief.");
     } finally {
       setExecutiveReelExporting(false);
     }
@@ -3184,7 +3185,7 @@ export const ProjectDetails = ({
             </div>
           ) : (
             <p className="details__muted">
-              No parsed idea stored yet. Run the wizard to generate one.
+              The idea brief hasn't been read yet. Start an analysis to read it.
             </p>
           )}
         </Details>
@@ -3254,7 +3255,7 @@ export const ProjectDetails = ({
               className="ghost exec-hud__action"
               onClick={() => setHudMode(false)}
             >
-              Hide HUD
+              Hide status bar
             </button>
             <button
               type="button"

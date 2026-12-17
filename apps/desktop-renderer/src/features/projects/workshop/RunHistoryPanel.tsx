@@ -49,7 +49,7 @@ export const RunHistoryPanel = ({
             setJobsError(null);
             void (async () => {
               if (!window.forge?.listJobs) {
-                setJobsError("Run history API unavailable.");
+                setJobsError("Run history isn't available here.");
                 setJobsLoading(false);
                 return;
               }

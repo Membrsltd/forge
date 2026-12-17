@@ -45,7 +45,7 @@ export const EvidencePanel = ({
             setEvidenceError(null);
             void (async () => {
               if (!window.forge?.listEvidence) {
-                setEvidenceError("Evidence API unavailable.");
+                setEvidenceError("Evidence isn't available here.");
                 setEvidenceLoading(false);
                 return;
               }

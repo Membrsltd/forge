@@ -48,7 +48,7 @@ export const LatestReportPanel = ({
               setReportError(null);
               void (async () => {
                 if (!window.forge?.getLatestReport) {
-                  setReportError("Report API unavailable.");
+                  setReportError("The report isn't available here.");
                   setReportLoading(false);
                   return;
                 }
@@ -141,7 +141,7 @@ export const LatestReportPanel = ({
                       </p>
                     )}
                     {report.payload.cad.outputs.length === 0 ? (
-                      <span className="details__empty">No CAD outputs yet</span>
+                      <span className="details__empty" title="No CAD outputs yet">No 3D model files yet</span>
                     ) : (
                       <ul>
                         {report.payload.cad.outputs.map((item, index) => (
@@ -156,7 +156,7 @@ export const LatestReportPanel = ({
                     ) : null}
                   </div>
                 ) : (
-                  <span className="details__empty">No CAD summary yet</span>
+                  <span className="details__empty" title="No CAD summary yet">No 3D model summary yet</span>
                 )}
               </div>
               <div>

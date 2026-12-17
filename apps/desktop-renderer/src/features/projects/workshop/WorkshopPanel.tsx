@@ -3,6 +3,7 @@ import { ModelReadyNote } from "./ModelReadyNote";
 import { ModelMessage } from "./modelConversion";
 import { AiStatusTile } from "./AiStatusTile";
 import { BuildPackMessage } from "./BuildPackMessage";
+import { ConceptError } from "./ConceptError";
 import { Details } from "../../common/Details";
 import { InfinityLoader } from "../../common/InfinityLoader";
 import type { ApiConfig, ConceptImage, EvidenceSnapshot, JobSummary, ParsedIdea, Project, ReportSnapshot } from "../ProjectDetails";
@@ -531,7 +532,7 @@ export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navi
                   )}
                 </div>
               ) : conceptError ? (
-                <p className="details__error">{conceptError}</p>
+                <ConceptError message={conceptError} />
               ) : (
                 <p className="details__muted">Concept image not available yet.</p>
               )}
