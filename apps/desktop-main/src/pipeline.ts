@@ -532,8 +532,16 @@ const runStages = async (
       for (const item of prompts) {
         try {
           await execution.generateReportImage(item.prompt, item.label);
-        } catch {
-          // Ignore image failures so simulation can still complete.
+        } catch (error) {
+          // An image failure must not fail the simulation, so carry on -- but
+          // leave the reason in the job log, which used to show a clean run
+          // with no images and no word why. A cancelled run stops here; the
+          // next cancellation check reports it as cancelled, not as N failed
+          // images.
+          if (execution.isCancelled?.() || execution.abortSignal?.aborted) break;
+          const message = error instanceof Error ? error.message.slice(0, 200) : "unknown error";
+          const imageLog = createLog("simulation", "warning", `Report image "${item.label}" was not generated: ${message}`);
+          emit(execution, execution.appendJobLog(imageLog), imageLog);
         }
       }
     }

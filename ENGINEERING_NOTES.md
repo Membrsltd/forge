@@ -412,8 +412,9 @@ of it with identical output.
 
 ## Error handling
 
-An audit of `labs/lab-runner.ts`, `labs/explorer.ts`, `labs/variation.ts` and
-`labs/stress-mix.ts` for fragile error paths: swallowed errors, unguarded
+Two passes. The first (fixes 1–4) audited `labs/lab-runner.ts`,
+`labs/explorer.ts`, `labs/variation.ts` and `labs/stress-mix.ts` for fragile
+error paths: swallowed errors, unguarded
 `JSON.parse`, a throwing lab aborting a whole run, unchecked inputs and
 missing abort handling. Each fix was test-first: the test was written and run
 red against the unchanged code, then the fix turned it green. Line numbers
@@ -439,7 +440,7 @@ before calling it.
 | Where | What | Why not changed |
 |---|---|---|
 | `lab-runner.ts:267`–`268` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
-| `stress-mix.ts:533` | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so. |
+| `stress-mix.ts:533` | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
 | `lab-runner.ts:454` | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
 | `lab-runner.ts:407` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
 | `explorer.ts:371` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
@@ -449,3 +450,62 @@ Unchecked inputs: none found with a realistic failure, but this was not
 tested input by input, so it is not a claim that none exist. Unguarded
 `JSON.parse`: none. `runPython` already guards its own parse, and the
 core-characterization tests pin the broken-JSON and no-JSON replies.
+
+### Second pass: bare catches and swallowed errors in the remaining files
+
+The second pass covered `labs/gpu-runtime.ts`, `labs/agent.ts`,
+`labs/biomed.ts`, `labs/external-data.ts`, `labs/stress-mix.ts` and
+`pipeline.ts`. Every `catch` in them was listed and read:
+
+```
+$ grep -nE "catch\s*(\(|\{)|\.catch\(" labs/gpu-runtime.ts labs/agent.ts labs/biomed.ts labs/external-data.ts labs/stress-mix.ts pipeline.ts
+```
+
+That gave 7 in gpu-runtime, 23 in agent, 1 each in biomed and external-data, 3 in stress-mix
+and 4 in pipeline. There were no `.catch(` calls. Line numbers below are
+before the fix ("was") and after it.
+
+Each fix had the same constraint: a swallowed error that hid a failure now
+carries a typed reason through a shape the code already had, and **no value
+returned for an input that succeeds changes**. Concretely, the fetchers
+still return null or `[]` exactly when they did before. `readRuntimeState`
+still returns null for every bad state file, and stress-mix keeps its existing
+sentence word for word. The pipeline stage and the job still complete.
+
+#### Fixed
+
+| # | Swallowed error | Where (was → now) | Fix | Tests |
+|---|---|---|---|---|
+| 5 | **biomed.ts.** `safe()` was a bare `catch {}` returning the "no data" value, and `if (!response.ok) return null`. A network failure, an HTTP error and a non-JSON reply all looked exactly like "this compound has no ChEMBL record". | `biomed.ts:24` (`safe`) → removed. Every request now goes through `guardedRequest` (`labs/source-failure.ts:46`); non-2xx replies at `biomed.ts:58, 73, 132, 200, 219` | A new `SourceFailure` type, `{ source, kind: "network" \| "http" \| "parse", status?, message }`. Every fetcher takes an optional `onFailure`. A non-2xx reply throws `HttpStatusError` inside the guard, whose fallback is the same value the old `return null` / `return []` gave. A request stopped by its own signal is not reported. | `biomed-error-handling.test.ts` (14): network, HTTP and parse failures for ChEMBL, ClinicalTrials.gov and Open Targets; "keeps the compound when only the activity request fails, and says why it has no activities"; guards: success returns the same record, a stopped request, no usable term, a search with no hits |
+| 6 | **external-data.ts.** Same `safe()` and `!response.ok` pattern across UniProt, openFDA (label and adverse events), CrossRef, arXiv, World Bank, SEC EDGAR, GitHub and Europe PMC. Also, a failed openFDA total-count request silently became `totalReports: 0`. | `external-data.ts:18` (`safe`) → removed; non-2xx at `:40, 100, 125, 173, 202, 256, 311, 361, 399`; total count at `:132` | Same as 5. The total-count failure is reported, not thrown, so the reaction counts are kept and the total stays 0 as before. | `external-data-error-handling.test.ts` (25): network, HTTP and parse failures for each of the 7 fetchers (`describe.each`); "reports a failed openFDA total-count request and keeps the count at 0, as before"; "keeps an openFDA label when only the adverse-event request fails, and says which one failed"; guards: a World Bank code that is never sent, a UniProt success |
+| 7 | **agent.ts, data sources.** Every database call sat in a `try` that wrote the reason to `labResults.skipped`, but those catches could never fire, because of 5 and 6. A ChEMBL outage left no trace. World Bank, SEC EDGAR, GitHub and Europe PMC were not wrapped at all. | 12 fetcher calls, `agent.ts:352`–`794`; `sourceFailed` at `:305` | Each call passes `onFailure: sourceFailed`. That writes `describeSourceFailure(...)` into `skipped`, the field the report already reads, once per distinct reason. | `agent-error-handling.test.ts`: "records each failed source in skipped with the reason"; "records sources the agent calls outside any try block"; "records the same failure once, not once per request"; guard: "adds nothing to skipped" |
+| 8 | **agent.ts, the domain router.** A reply with no JSON, or a router call that threw (rate limit, network), fell through a bare `catch {}` into "general" mode. Every domain lab was then skipped with nothing said. | `agent.ts:275` → `:277`; recorded at `:296` | The message is kept, and `skipped` gets "Domain routing failed (…), so only the general checks ran." A run stopped by its signal is not recorded as a routing failure. | "records a reply with no JSON in it"; "records a router call that failed outright" |
+| 9 | **gpu-runtime.ts.** `readRuntimeState` was one bare `catch { return null }`. "Never installed", "state file unreadable", "state file corrupt" and "interpreter deleted since" were all the same null, so Settings showed an installed runtime as absent. | `gpu-runtime.ts:222` → `:230`–`259` | A new type, `RuntimeStateProblem { kind: "unreadable" \| "corrupt" \| "stale", path, message }`, passed through an optional `onProblem`. A missing file (ENOENT) is not a problem. Callers: `ipc.ts` `gpu:detect` adds `stateProblem` to its reply only when there is one; `main.ts` logs it at startup. The renderer does not show it yet. | `gpu-runtime-error-handling.test.ts` (8): not JSON, no interpreter path, JSON `null`, deleted interpreter, unreadable (EISDIR); guards: no file, a good file, no options |
+| 10 | **stress-mix.ts, the trial loop.** A refused trial was counted in `notRun` and its error dropped, so "The lab refused all N sampled combinations" never said why. | `stress-mix.ts:533` → `:539`; message at `:559` | The first refusal's message (cut to 140 characters, as the corner's is) is kept. Only the all-refused `error` carries it: " The lab said: …." is appended, and the existing sentence is unchanged. | `stress-mix-error-handling.test.ts`: "says why the lab refused, in the record and in the text"; "gives the first refusal's message when the messages differ"; "cuts a very long lab message to the same 140 characters the corner uses"; guard: "is reported exactly as before: counts only, no reason field" |
+| 11 | **pipeline.ts, report images.** Each concept render sat in a bare `catch {}`. The job log, which the user and the export read, showed a clean run with no images and no reason. | `pipeline.ts:535` | Each failed image adds one `warning` entry to the job log: `Report image "<label>" was not generated: <reason>`. The stage and the job still complete. A cancelled run stops the loop without a warning, and the next cancellation check reports it as cancelled, as before. | `pipeline-image-error-handling.test.ts`: "logs one warning per failed image, with its label and reason, and still completes"; "logs only the images that failed"; guards: "logs nothing extra when every image is generated", "does not log a cancelled render as a failed image" |
+
+**Red and green.** All 61 new tests were run against the unchanged code
+(commit `946476f`, copied out with `git archive`).
+
+- **Red:** 46 failed and 15 passed. The 15 that passed are the guards, which
+  pin behaviour that must not change.
+- **Every red was an assertion failure** (`toEqual`, `toHaveLength`, `toBe`,
+  `toContain`), with no compile errors. The tests pass options as a
+  variable, or `as never`, so that they compile against the old signatures.
+- **Green:** 61 of 61 on the fixed code.
+- **core-characterization** passes, and `git diff` shows no change to it.
+
+#### Found in the second pass and left as they are
+
+| Where (now) | What | Why not changed |
+|---|---|---|
+| `stress-mix.ts:539` (partial refusals) | When only some trials are refused, the sample still has counts and no reason. | Pinned: `d.stressMix.labThrowsMidway` has `notRun: 3` and no reason field, compared with `toEqual`. Fix 10 covers the all-refused case, which no pin reaches. |
+| `gpu-runtime.ts:284` (was 249) | `runtimeDiskUsage`: an unreadable directory counts as 0 bytes. | The result is a byte count for the Settings pane, with nowhere to put a reason. The root's existence is checked first, so this only undercounts a subfolder. |
+| `gpu-runtime.ts:300` (was 265) | A file vanishing mid-walk is skipped. | Deliberate and commented. |
+| `gpu-runtime.ts:584` (was 549) | Unparseable verify output does not fail the install. | Deliberate and commented. The `RuntimeVerificationError` checks are rethrown, and `gpu-runtime.test.ts` pins that. |
+| `gpu-runtime.ts:508` (was 473) | A failed model pack is reported through progress. For RFdiffusion, the progress detail is a fixed sentence rather than the error. | Not swallowed: the user is told it failed and why it often does. Changing the sentence would change user-visible text. |
+| `gpu-runtime.ts:152`, `:555` (was 520) | `withRetries`, and PyTorch import during verification. | Both rethrow. |
+| `agent.ts`, the 23 other `catch (error)` blocks | Each lab call's failure. | Already written to `skipped`, with the message. |
+| `stress-mix.ts:444`, `:489` | The nominal read and the corner. | Already recorded as `entry.error` and `corner.error`. |
+| `pipeline.ts:295`, `:1126` (was 1118), `:1142` (was 1134) | Stage failure, bundle export, whole run. | Each already writes a log entry with the message. |
+| `explorer.ts:502`–`642` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |

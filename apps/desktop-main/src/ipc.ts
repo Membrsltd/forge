@@ -80,7 +80,7 @@ import {
   probeLabs,
   registerManagedPython,
 } from "./labs/lab-runner.js";
-import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
+import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage, type RuntimeStateProblem } from "./labs/gpu-runtime.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
@@ -1974,9 +1974,12 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const config = loadConfig();
     try {
       const report = await detectGpu({ pythonPath: config.pythonPath });
-      const state = await readRuntimeState(app.getPath("userData"));
+      // A state file that is there but unusable still reads as "no runtime";
+      // stateProblem says why, and is only present when there is one.
+      let stateProblem: RuntimeStateProblem | undefined;
+      const state = await readRuntimeState(app.getPath("userData"), { onProblem: (problem) => { stateProblem = problem; } });
       const diskBytes = await runtimeDiskUsage(app.getPath("userData"));
-      return { report, state, diskBytes };
+      return { report, state, diskBytes, ...(stateProblem ? { stateProblem } : {}) };
     } catch (error) {
       return { error: error instanceof Error ? error.message : "GPU detection failed", state: null, diskBytes: 0 };
     }

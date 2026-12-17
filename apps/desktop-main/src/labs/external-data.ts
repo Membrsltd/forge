@@ -8,17 +8,11 @@
 //
 // Only short named terms leave the computer.
 
+import { guardedRequest, HttpStatusError, type OnSourceFailure } from "./source-failure.js";
+
 type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>;
 
 const defaultFetch: FetchLike = fetch as unknown as FetchLike;
-
-const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
-  try {
-    return await fn();
-  } catch {
-    return fallback;
-  }
-};
 
 // -------------------------------------------------------- UniProt
 
@@ -34,15 +28,16 @@ export type UniProtTarget = {
 
 export const fetchUniProtTarget = async (
   query: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<UniProtTarget | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   // Prefer reviewed (SwissProt) human entries; fall back to any.
   const url = `https://rest.uniprot.org/uniprotkb/search?query=${encodeURIComponent(query)}+AND+reviewed:true&format=json&size=1&fields=accession,id,protein_name,gene_names,organism_name,length`;
-  return await safe(
+  return await guardedRequest(
+    "UniProt",
     async () => {
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { results?: Record<string, unknown>[] };
       const record = body.results?.[0];
       if (!record) return null;
@@ -60,7 +55,8 @@ export const fetchUniProtTarget = async (
         url: `https://www.uniprot.org/uniprotkb/${accession}`,
       };
     },
-    null
+    null,
+    options
   );
 };
 
@@ -88,7 +84,7 @@ export type OpenFdaSummary = {
 
 export const fetchOpenFda = async (
   compoundName: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<OpenFdaSummary | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const name = compoundName.trim().toLowerCase().replace(/[^a-z0-9 ]/g, "").slice(0, 60);
@@ -96,11 +92,12 @@ export const fetchOpenFda = async (
   const encoded = encodeURIComponent(name);
 
   const [label, adverse] = await Promise.all([
-    safe(
+    guardedRequest(
+      "openFDA",
       async () => {
         const url = `https://api.fda.gov/drug/label.json?search=openfda.generic_name:${encoded}&limit=1`;
         const response = await fetchImpl(url, { signal: options?.signal });
-        if (!response.ok) return null;
+        if (!response.ok) throw new HttpStatusError(response.status);
         const body = (await response.json()) as { results?: Record<string, unknown>[] };
         const record = body.results?.[0];
         if (!record) return null;
@@ -117,21 +114,30 @@ export const fetchOpenFda = async (
           url: `https://www.accessdata.fda.gov/scripts/cder/daf/index.cfm?event=basicSearch.process&search_term=${encoded}`,
         } as OpenFdaLabel;
       },
-      null
+      null,
+      options
     ),
-    safe(
+    guardedRequest(
+      "openFDA",
       async () => {
         const url = `https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&count=patient.reaction.reactionmeddrapt.exact&limit=10`;
         const response = await fetchImpl(url, { signal: options?.signal });
-        if (!response.ok) return null;
+        if (!response.ok) throw new HttpStatusError(response.status);
         const body = (await response.json()) as { results?: { term: string; count: number }[]; meta?: { results?: { total?: number } } };
         const totalResponse = await fetchImpl(`https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&limit=1`, { signal: options?.signal });
+        // The reaction counts above are still worth keeping when only the
+        // total fails, so this one is reported rather than thrown; the total
+        // stays 0 exactly as before.
+        if (!totalResponse.ok && !options?.signal?.aborted) {
+          options?.onFailure?.({ source: "openFDA", kind: "http", status: totalResponse.status, message: `HTTP ${totalResponse.status}` });
+        }
         const totalBody = totalResponse.ok ? ((await totalResponse.json()) as { meta?: { results?: { total?: number } } }) : undefined;
         const total = Number(totalBody?.meta?.results?.total ?? 0);
         const top = (body.results ?? []).map((row) => ({ term: String(row.term).slice(0, 80), count: Number(row.count) })).slice(0, 8);
         return { totalReports: total, topReactions: top, queryUrl: `https://fis.fda.gov/extensions/FPD-QDE-FAERS/FPD-QDE-FAERS.html` } as OpenFdaAdverseEvents;
       },
-      null
+      null,
+      options
     ),
   ]);
 
@@ -154,16 +160,17 @@ export type ScholarPaper = {
 
 export const fetchScholarlyPapers = async (
   query: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure; limit?: number }
 ): Promise<ScholarPaper[]> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const limit = Math.min(Math.max(options?.limit ?? 4, 1), 10);
 
-  const crossref = await safe(
+  const crossref = await guardedRequest(
+    "CrossRef",
     async () => {
       const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${limit}&select=DOI,title,author,issued,container-title,is-referenced-by-count`;
       const response = await fetchImpl(url, { signal: options?.signal, headers: { "User-Agent": "Forge (polite)" } });
-      if (!response.ok) return [];
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { message?: { items?: Record<string, unknown>[] } };
       return (body.message?.items ?? []).map((item) => {
         const authors = ((item.author as any[]) ?? [])
@@ -183,14 +190,16 @@ export const fetchScholarlyPapers = async (
         };
       }).filter((paper) => paper.title);
     },
-    [] as ScholarPaper[]
+    [] as ScholarPaper[],
+    options
   );
 
-  const arxiv = await safe(
+  const arxiv = await guardedRequest(
+    "arXiv",
     async () => {
       const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&max_results=${limit}&sortBy=relevance`;
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return [];
+      if (!response.ok) throw new HttpStatusError(response.status);
       const text = await response.text();
       // arXiv returns Atom XML; a light regex is fine for the small subset we need.
       const entries = text.split("<entry>").slice(1);
@@ -204,7 +213,8 @@ export const fetchScholarlyPapers = async (
       }
       return papers;
     },
-    [] as ScholarPaper[]
+    [] as ScholarPaper[],
+    options
   );
 
   // Interleave CrossRef and arXiv so neither dominates
@@ -232,17 +242,18 @@ export type WorldBankIndicator = {
 export const fetchWorldBankIndicator = async (
   countryIso3: string,
   indicatorId: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<WorldBankIndicator | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const country = countryIso3.trim().toUpperCase().slice(0, 3);
   const indicator = indicatorId.trim().toUpperCase().slice(0, 30);
   if (!/^[A-Z]{2,3}$/.test(country) || !/^[A-Z0-9.]+$/.test(indicator)) return null;
   const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&per_page=5`;
-  return await safe(
+  return await guardedRequest(
+    "World Bank",
     async () => {
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as unknown;
       if (!Array.isArray(body) || body.length < 2 || !Array.isArray(body[1])) return null;
       // Latest non-null value
@@ -260,7 +271,8 @@ export const fetchWorldBankIndicator = async (
       }
       return null;
     },
-    null
+    null,
+    options
   );
 };
 
@@ -282,20 +294,21 @@ export type SecEdgarSummary = {
 
 export const fetchSecEdgar = async (
   query: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure; limit?: number }
 ): Promise<SecEdgarSummary | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const quoted = `"${query.trim().replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 60)}"`;
   const limit = Math.min(Math.max(options?.limit ?? 6, 1), 15);
   const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}`;
-  return await safe(
+  return await guardedRequest(
+    "SEC EDGAR",
     async () => {
       const response = await fetchImpl(url, {
         signal: options?.signal,
         // SEC requires a descriptive, non-identifying User-Agent for programmatic use.
         headers: { "User-Agent": "Forge research tool" },
       });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { hits?: { total?: { value?: number }; hits?: { _source?: Record<string, unknown>; _id?: string }[] } };
       const rawHits = body.hits?.hits ?? [];
       const seenCompany = new Set<string>();
@@ -319,7 +332,8 @@ export const fetchSecEdgar = async (
       }
       return { totalMatches: Number(body.hits?.total?.value ?? 0), hits, queryUrl: `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}` };
     },
-    null
+    null,
+    options
   );
 };
 
@@ -335,15 +349,16 @@ export type GithubRepo = {
 
 export const fetchGithubRepos = async (
   query: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure; limit?: number }
 ): Promise<{ total: number; repos: GithubRepo[] } | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
   const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=${limit}`;
-  return await safe(
+  return await guardedRequest(
+    "GitHub",
     async () => {
       const response = await fetchImpl(url, { signal: options?.signal, headers: { Accept: "application/vnd.github+json", "User-Agent": "Forge research tool" } });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { total_count?: number; items?: Record<string, unknown>[] };
       const repos: GithubRepo[] = (body.items ?? []).map((item) => ({
         fullName: String(item.full_name),
@@ -354,7 +369,8 @@ export const fetchGithubRepos = async (
       }));
       return { total: Number(body.total_count ?? 0), repos };
     },
-    null
+    null,
+    options
   );
 };
 
@@ -371,15 +387,16 @@ export type EuropePmcHit = {
 
 export const fetchEuropePmc = async (
   query: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure; limit?: number }
 ): Promise<{ total: number; hits: EuropePmcHit[] } | null> => {
   const fetchImpl = options?.fetchImpl ?? defaultFetch;
   const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&resultType=lite&pageSize=${limit}&format=json`;
-  return await safe(
+  return await guardedRequest(
+    "Europe PMC",
     async () => {
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { hitCount?: number; resultList?: { result?: Record<string, unknown>[] } };
       const hits: EuropePmcHit[] = ((body.resultList?.result) ?? []).map((item) => {
         const pmid = item.pmid as string | undefined;
@@ -397,6 +414,7 @@ export const fetchEuropePmc = async (
       }).filter((hit) => hit.title);
       return { total: Number(body.hitCount ?? 0), hits };
     },
-    null
+    null,
+    options
   );
 };

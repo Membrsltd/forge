@@ -509,6 +509,12 @@ export const runStressMix = async (args: {
     let broke = 0;
     let notRun = 0;
     let ran = 0;
+    /*
+     * The first refusal's own message. Only the all-refused error below
+     * carries it: a sample with some refusals keeps its record exactly as it
+     * was (counts, no reason field), because that record is pinned.
+     */
+    let firstRefusal: string | undefined;
 
     for (let trial = 0; trial < trials; trial += 1) {
       if (args.signal?.aborted) {
@@ -530,8 +536,9 @@ export const runStressMix = async (args: {
         if ("skipped" in measured) notRun += 1;
         else if (measured.held) held += 1;
         else broke += 1;
-      } catch {
+      } catch (error) {
         notRun += 1;
+        firstRefusal ??= error instanceof Error ? error.message.slice(0, 140) : "failed";
       }
     }
 
@@ -547,7 +554,9 @@ export const runStressMix = async (args: {
      */
     const judged = held + broke;
     if (ran > 0 && judged === 0) {
-      entry.error = `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.`;
+      entry.error =
+        `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.` +
+        (firstRefusal ? ` The lab said: ${firstRefusal}.` : "");
     }
 
     if (ran > 0 && judged > 0) {

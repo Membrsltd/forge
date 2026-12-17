@@ -15,6 +15,7 @@
 //               UniProt and Open Targets.
 //   software, general — general research (CrossRef, arXiv) only.
 
+import { describeSourceFailure, type SourceFailure } from "./source-failure.js";
 import type { CompoundCheck } from "../compound-check.js";
 import { describeBuildRoute } from "./build-route.js";
 import type { ParsedIdeaInput } from "../db.js";
@@ -259,6 +260,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
   let primaryData: Record<string, any> = {};
   let secondaryDomains: NonNullable<LabResults["domain"]>[] = [];
   let secondaryData: Record<string, Record<string, any>> = {};
+  let routingProblem: string | undefined;
   try {
     const reply = await inputs.client.chat(
       [
@@ -272,8 +274,11 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     primaryData = parsed.data ?? {};
     secondaryDomains = pickSecondaryDomains(domain, parsed.secondary_domains);
     secondaryData = parsed.secondary_data ?? {};
-  } catch {
-    // The AI did not return parseable JSON; carry on in "general" mode.
+  } catch (error) {
+    // The AI did not return parseable JSON, or the call itself failed; carry
+    // on in "general" mode, but say so (below) instead of running fewer labs
+    // with no explanation. A stopped run is not a routing failure.
+    if (!inputs.signal?.aborted) routingProblem = error instanceof Error ? error.message.slice(0, 160) : "failed";
   }
 
   const results: LabResults = {
@@ -287,6 +292,19 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
     },
     skipped: [],
     compounds: [],
+  };
+  if (routingProblem) {
+    results.skipped!.push(`Domain routing failed (${routingProblem}), so only the general checks ran.`);
+  }
+  /**
+   * Why a public database returned nothing. The fetchers return null both for
+   * "no record" and for a failed request; this is how the second reaches the
+   * report. One note per distinct reason: the World Bank is asked twice, and
+   * one outage is one line.
+   */
+  const sourceFailed = (failure: SourceFailure) => {
+    const note = describeSourceFailure(failure);
+    if (!results.skipped!.includes(note)) results.skipped!.push(note);
   };
 
   /**
@@ -331,7 +349,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
           }
         }
         try {
-          const chembl = await fetchChemblBioactivity(found.name, { signal: inputs.signal });
+          const chembl = await fetchChemblBioactivity(found.name, { signal: inputs.signal, onFailure: sourceFailed });
           if (chembl) {
             compound.chembl = {
               chemblId: chembl.chemblId,
@@ -372,7 +390,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       results.fda = [];
       for (const found of foundCompounds) {
         try {
-          const info = await fetchOpenFda(found.name, { signal: inputs.signal });
+          const info = await fetchOpenFda(found.name, { signal: inputs.signal, onFailure: sourceFailed });
           if (info) {
             results.fda.push({
               brandName: info.label?.brandName,
@@ -394,7 +412,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       try {
         const terms = foundCompounds[0] ? [foundCompounds[0].name] : [];
         if (disease) terms.push(disease);
-        const trials = await fetchClinicalTrials(terms, { signal: inputs.signal, limit: 6 });
+        const trials = await fetchClinicalTrials(terms, { signal: inputs.signal, onFailure: sourceFailed, limit: 6 });
         if (trials) {
           results.clinicalTrials = { queryTerms: terms, totalCount: trials.totalCount, queryUrl: trials.queryUrl, trials: trials.trials };
           results.ran.trials = true;
@@ -404,7 +422,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       }
       if (disease) {
         try {
-          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
+          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal, onFailure: sourceFailed });
           if (ot) {
             results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
             results.ran.targets = true;
@@ -417,7 +435,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
         const target = targets.find((item) => item.key === receptorKey);
         if (target?.uniprot) {
           try {
-            const protein = await fetchUniProtTarget(target.uniprot, { signal: inputs.signal });
+            const protein = await fetchUniProtTarget(target.uniprot, { signal: inputs.signal, onFailure: sourceFailed });
             if (protein) {
               results.proteins = [{ accession: protein.accession, id: protein.id, name: protein.name, geneSymbol: protein.geneSymbol, organism: protein.organism, length: protein.length, url: protein.url }];
               results.ran.protein = true;
@@ -485,7 +503,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       const query = String(data.protein_query ?? "").trim().slice(0, 80);
       if (query) {
         try {
-          const protein = await fetchUniProtTarget(query, { signal: inputs.signal });
+          const protein = await fetchUniProtTarget(query, { signal: inputs.signal, onFailure: sourceFailed });
           if (protein) {
             results.proteins = [{ accession: protein.accession, id: protein.id, name: protein.name, geneSymbol: protein.geneSymbol, organism: protein.organism, length: protein.length, url: protein.url }];
             results.ran.protein = true;
@@ -496,7 +514,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       }
       if (disease) {
         try {
-          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal });
+          const ot = await fetchDiseaseTargets(disease, { signal: inputs.signal, onFailure: sourceFailed });
           if (ot) {
             results.diseaseTargets = { diseaseName: ot.name, efoId: ot.efoId, url: ot.url, targetCount: ot.targetCount, topTargets: ot.topTargets };
             results.ran.targets = true;
@@ -555,16 +573,16 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
       if (/^[A-Z]{3}$/.test(country)) {
         results.worldBank = [];
         for (const indicator of ["SP.POP.TOTL", "NY.GDP.PCAP.CD"]) {
-          const hit = await fetchWorldBankIndicator(country, indicator, { signal: inputs.signal });
+          const hit = await fetchWorldBankIndicator(country, indicator, { signal: inputs.signal, onFailure: sourceFailed });
           if (hit) { results.worldBank.push(hit); results.ran.worldBank = true; }
         }
         if (results.worldBank.length === 0) delete results.worldBank;
       }
       const term = String(data.competitors_search_term ?? inputs.parsedIdea.title.split(/\s+/).slice(0, 4).join(" ")).trim();
       if (term) {
-        const sec = await fetchSecEdgar(term, { signal: inputs.signal, limit: 6 });
+        const sec = await fetchSecEdgar(term, { signal: inputs.signal, onFailure: sourceFailed, limit: 6 });
         if (sec) { results.secEdgar = sec; results.ran.secEdgar = true; }
-        const github = await fetchGithubRepos(term, { signal: inputs.signal, limit: 5 });
+        const github = await fetchGithubRepos(term, { signal: inputs.signal, onFailure: sourceFailed, limit: 5 });
         if (github) { results.githubRepos = github; results.ran.github = true; }
       }
     }
@@ -764,7 +782,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
   if (domain !== "business" && domain !== "math" && domain !== "engineering") {
     const term = [inputs.parsedIdea.title.split(/\s+/).slice(0, 5).join(" "), results.disease].filter(Boolean).join(" ").trim();
     if (term) {
-      const pmc = await fetchEuropePmc(term, { signal: inputs.signal, limit: 4 });
+      const pmc = await fetchEuropePmc(term, { signal: inputs.signal, onFailure: sourceFailed, limit: 4 });
       if (pmc && pmc.hits.length > 0) { results.europePmc = pmc; results.ran.europePmc = true; }
     }
   }
@@ -773,7 +791,7 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
   try {
     const queryWords = [inputs.parsedIdea.title.split(/\s+/).slice(0, 6).join(" "), results.disease].filter(Boolean).join(" ").slice(0, 120);
     if (queryWords) {
-      const papers = await fetchScholarlyPapers(queryWords, { signal: inputs.signal, limit: 4 });
+      const papers = await fetchScholarlyPapers(queryWords, { signal: inputs.signal, onFailure: sourceFailed, limit: 4 });
       if (papers.length > 0) {
         results.papers = papers.map((paper) => ({ title: paper.title, authors: paper.authors, year: paper.year, venue: paper.venue, url: paper.url, citationCount: paper.citationCount, source: paper.source }));
         results.ran.papers = true;

@@ -414,7 +414,9 @@ app.whenReady().then(() => {
   // Pick up a GPU runtime the user provisioned in an earlier session, so the
   // deep-learning labs are available immediately rather than after a visit to
   // Settings. Failure here is harmless: the classical labs do not need it.
-  void readRuntimeState(app.getPath("userData"))
+  void readRuntimeState(app.getPath("userData"), {
+    onProblem: (problem) => console.warn(`GPU runtime state ignored (${problem.kind}): ${problem.message}`),
+  })
     .then((state) => registerManagedPython(state?.pythonPath ?? null))
     .catch(() => registerManagedPython(null));
 
