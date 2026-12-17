@@ -1159,6 +1159,19 @@ declare global {
       }>;
     };
   }
+
+  /**
+   * The IPC channel behind each CAD export on window.forge, as handled in
+   * ipc.ts and exposed by preload.cts. web-shim.ts is typechecked against it;
+   * export-ipc-contract.test.ts checks all four files agree.
+   */
+  interface ForgeCadExportChannels {
+    exportPrototypeStl: "cad:export-stl";
+    exportGltf: "cad:export-gltf";
+    exportBlueprintSvg: "cad:export-blueprint-svg";
+    exportBlueprintPdf: "cad:export-blueprint-pdf";
+    exportAnimation: "cad:export-animation";
+  }
 }
 
 declare global {

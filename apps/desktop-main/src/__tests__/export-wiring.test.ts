@@ -87,11 +87,15 @@ describe("preload, types, web build and report viewer", () => {
 
   it.each(EXPORTS)("the web shim builds $kind in the browser and downloads it", ({ method, kind, channel }) => {
     const body = methodBody(shim, method);
-    expect(body).toContain(`exportInBrowser("${kind}", payload)`);
-    expect(body).not.toContain(channel); // no server round trip for the file itself
+    // named by its desktop channel, which maps to this build kind...
+    expect(body).toContain(`exportInBrowser("${channel}", payload)`);
+    expect(shim).toContain(`"${channel}": "${kind}",`);
+    // ...but the file is not fetched from the server: the method makes no IPC call itself
+    expect(body).not.toMatch(/\binvoke\(/);
     expect(shim).toMatch(/import \{[^}]*\bbuildExportFiles\b[^}]*\} from "[./]+desktop-main\/src\/exports\/bundle(\.js)?";/);
     const helper = shim.slice(shim.indexOf("const exportInBrowser"), shim.indexOf("const exportInBrowser") + 1200);
     expect(helper).toContain('invoke("cad:export-source", payload)');
+    expect(helper.match(/\binvoke\(/g)).toHaveLength(1); // only the report data comes from the server
     expect(helper).toContain("buildExportFiles(");
     expect(helper).toContain("new Blob(");
   });

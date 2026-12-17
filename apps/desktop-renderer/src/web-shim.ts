@@ -177,8 +177,21 @@ const installed = (() => {
   // CAD exports (glTF, blueprint SVG/PDF, animation) are built here in the
   // browser from the report's export source with the same pure builders the
   // desktop app uses, then downloaded; no server-side file or printToPDF.
+  // Each is named by the desktop IPC channel it stands in for, but that
+  // channel is never called: only cad:export-source goes to the server.
   // Returns the downloaded file names keyed like the desktop's saved paths.
-  const exportInBrowser = async (kind: ExportKind, payload: unknown) => {
+  const BROWSER_CAD_EXPORTS = {
+    "cad:export-gltf": "gltf",
+    "cad:export-blueprint-svg": "blueprint-svg",
+    "cad:export-blueprint-pdf": "blueprint-pdf",
+    "cad:export-animation": "animation",
+  } as const satisfies Record<
+    ForgeCadExportChannels[Exclude<keyof ForgeCadExportChannels, "exportPrototypeStl">],
+    ExportKind
+  >;
+
+  const exportInBrowser = async (channel: keyof typeof BROWSER_CAD_EXPORTS, payload: unknown) => {
+    const kind = BROWSER_CAD_EXPORTS[channel];
     const source: ExportSource = await invoke("cad:export-source", payload);
     const jobId = String((payload as { jobId?: unknown } | null)?.jobId ?? "");
     const files = buildExportFiles(kind, source, jobId);
@@ -380,10 +393,10 @@ const installed = (() => {
       if (stlPath) await downloadFromServer(stlPath);
       return result;
     },
-    exportGltf: (payload: unknown) => exportInBrowser("gltf", payload),
-    exportBlueprintSvg: (payload: unknown) => exportInBrowser("blueprint-svg", payload),
-    exportBlueprintPdf: (payload: unknown) => exportInBrowser("blueprint-pdf", payload),
-    exportAnimation: (payload: unknown) => exportInBrowser("animation", payload),
+    exportGltf: (payload: unknown) => exportInBrowser("cad:export-gltf", payload),
+    exportBlueprintSvg: (payload: unknown) => exportInBrowser("cad:export-blueprint-svg", payload),
+    exportBlueprintPdf: (payload: unknown) => exportInBrowser("cad:export-blueprint-pdf", payload),
+    exportAnimation: (payload: unknown) => exportInBrowser("cad:export-animation", payload),
     generateTrellisMesh: (payload: unknown) => invoke("cad:generate-trellis", payload),
 
     // Video upload
