@@ -264,3 +264,29 @@ describe("the summary shows every sub-score and flags the weakest", () => {
     expect(list[1]!.text).toBe("Scorecard");
   });
 });
+
+describe("the summary's first fold keeps what the card trimmed", () => {
+  const fold = (r: ReportViewerReport) => {
+    const card = findAll(view(r, "overview"), (x) => hasClass(x, "summary-card"))[0]!;
+    return { card, fold: findAll(card, (x) => x.tag === "details")[0]! };
+  };
+  const fiveRisks = {
+    ...report,
+    payload: { ...report.payload, risks: [...report.payload.risks, "Solar panel theft at rural clinics.", "Logger battery life under a year."] },
+  } as ReportViewerReport;
+
+  it("counts every risk flagged, not just the three it lists", () => {
+    expect(text(fold(report).fold)).toContain("Risks flagged: 3");
+    expect(text(fold(fiveRisks).fold)).toContain("Risks flagged: 5");
+  });
+
+  it("gives the evidence credibility, whatever its tier", () => {
+    expect(text(fold(report).fold)).toContain("Evidence credibility: medium (64/100)");
+  });
+
+  it("keeps both behind the fold, so the card stays short", () => {
+    const { card } = fold(report);
+    expect(visibleText(card)).not.toContain("Risks flagged");
+    expect(visibleText(card)).not.toContain("Evidence credibility");
+  });
+});

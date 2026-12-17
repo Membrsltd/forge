@@ -1338,6 +1338,16 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 {renderList(topRisks, "No major risks flagged.")}
               </>
             )}
+            {/* Trimmed from the card above to keep it short; kept here. */}
+            <p className="report__muted">
+              Risks flagged: {report.payload.risks.length}
+              {evidenceCredibility && (
+                <>
+                  <br />
+                  Evidence credibility: {evidenceCredibility.tier} ({evidenceCredibility.score}/100)
+                </>
+              )}
+            </p>
           </Details>
         </SummaryCard>
       )}
