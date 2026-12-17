@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CandidateTree, BuildRouteView } from "./CandidateTree.js";
+import { PRINT_LABEL, printPage } from "../common/print";
+import { isWebMode } from "../../web-helpers";
 import { runFinishedAt } from "../../lib/reports";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
@@ -300,6 +302,7 @@ export const ProjectResult = ({
   const confidence = confidenceBand(payload.decision?.confidence);
   const rationale = payload.scorecard?.rationale ?? {};
   const mode = payload.analysisMode;
+  const web = isWebMode();
   const sources = payload.evidence?.highlights ?? [];
   const sourceCount = payload.evidence?.count ?? 0;
   // When the critical review left objections standing, the next step is to settle them, not to start building.
@@ -382,10 +385,23 @@ export const ProjectResult = ({
           </p>
         </div>
         <div className="result__actions">
-          <button type="button" className="btn btn--secondary" onClick={() => void exportPdf()} disabled={exporting}>
-            <Icon name="file" size={16} />
-            {exporting ? "Creating PDF…" : "Export PDF"}
-          </button>
+          {web ? (
+            // The browser build has no PDF engine; its print window saves a PDF (UX-20).
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={() => printPage()}
+              title="Opens the print window; choose Save as PDF there"
+            >
+              <Icon name="file" size={16} />
+              {PRINT_LABEL}
+            </button>
+          ) : (
+            <button type="button" className="btn btn--secondary" onClick={() => void exportPdf()} disabled={exporting}>
+              <Icon name="file" size={16} />
+              {exporting ? "Creating PDF…" : "Export PDF"}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn--ghost"
@@ -556,8 +572,9 @@ export const ProjectResult = ({
               <p className="notice">
                 <Icon name="info" size={16} />
                 <span>
-                  {assumedTargets.length} of {tests.requirements.length} targets use a threshold the app chose. Check
-                  those first.
+                  {mode === "demo"
+                    ? "These are sample targets from demo mode, not taken from your description. Connect an AI to check your own limits."
+                    : `${assumedTargets.length} of ${tests.requirements.length} targets use a threshold the app chose. Check those first.`}
                 </span>
               </p>
             )}
@@ -598,8 +615,18 @@ export const ProjectResult = ({
                 return (
                   <div className="assumed">
                     <p className="assumed__head">
-                      {assumed.length} of {(tests.requirements ?? []).length} targets use a threshold the app chose,
-                      because the idea does not give one. These are the figures to check first.
+                      {mode === "demo" ? (
+                        // Demo targets are built-in samples, whatever the brief says (UX-10).
+                        <>
+                          {assumed.length} of {(tests.requirements ?? []).length} are sample targets from demo mode, not
+                          taken from your description. Connect an AI to check your own limits.
+                        </>
+                      ) : (
+                        <>
+                          {assumed.length} of {(tests.requirements ?? []).length} targets use a threshold the app chose,
+                          because the idea does not give one. These are the figures to check first.
+                        </>
+                      )}
                     </p>
                     <ul className="assumed__list">
                       {assumed.map((requirement: any, index: number) => (
@@ -1462,6 +1489,7 @@ export const ProjectResult = ({
               <dd>
                 Level {payload.technical.trlLevel} of 9
                 {TRL_MEANING[payload.technical.trlLevel] ? ` — ${TRL_MEANING[payload.technical.trlLevel]}` : ""}
+                <small className="facts__note">The scale runs from 1 (an idea on paper) to 9 (proven in real use).</small>
               </dd>
             </dl>
             <Details

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./analysis-progress.css";
+import { appendLogEntry, skipReason } from "./runLog";
 import { latestReportForJob } from "../../lib/reports";
 import { SimulationVisual } from "./SimulationVisual";
 import { InfinityLoader } from "../common/InfinityLoader";
@@ -534,7 +535,7 @@ export const AnalysisProgress = ({
           setStageStates(normalizeStages(data.stages, activeStages));
           const nextLog = data.log;
           if (nextLog) {
-            setLogEntries((prev) => [...prev, nextLog]);
+            setLogEntries((prev) => appendLogEntry(prev, nextLog));
           }
           if (data.jobStatus === "cancelled") {
             setCanceling(false);
@@ -1352,6 +1353,9 @@ export const AnalysisProgress = ({
                       </small>
                     </span>
                     <span className="run__stage-state">{STAGE_STATE_LABEL[state] ?? state}</span>
+                    {state === "skipped" && skipReason(logEntries, stage.id) && (
+                      <small className="run__stage-reason">{skipReason(logEntries, stage.id)}</small>
+                    )}
                   </li>
                 );
               })}

@@ -8,7 +8,8 @@ import { SummaryCard } from "../common/SummaryCard";
 import { resolveVerdict } from "../../lib/verdict";
 import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
-import { mediaUrl } from "../../web-helpers";
+import { isWebMode, mediaUrl } from "../../web-helpers";
+import { PRINT_LABEL, printPage } from "../common/print";
 import { notify } from "../../lib/toast";
 import { exportReportData } from "./reportData";
 
@@ -492,6 +493,15 @@ export const ReportViewer = ({
   const [exportingExecutive, setExportingExecutive] = useState(false);
   const [exportingExecutiveReel, setExportingExecutiveReel] = useState(false);
   const [executiveMode, setExecutiveMode] = useState(!initialDetail);
+  // Opened from the Exports tab, which points to the one bundle control (UX-24).
+  const [moreExportsOpen, setMoreExportsOpen] = useState(false);
+  const showBundleOptions = () => {
+    setExecutiveMode(false);
+    setMoreExportsOpen(true);
+    window.requestAnimationFrame(() =>
+      document.querySelector(".report__more-exports")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  };
   const [hudMode, setHudMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
@@ -1197,7 +1207,7 @@ export const ReportViewer = ({
       const filePath = await window.forge.exportJobPdf(report.jobId);
       notify(`PDF saved to ${filePath}`);
     } catch {
-      notify("Unable to export PDF.");
+      notify("Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON) under Export.");
     } finally {
       setExporting(false);
     }
@@ -1367,9 +1377,22 @@ export const ReportViewer = ({
       {/* One place to export: Export PDF and the folder up front, every other
           format in "More exports" (hidden while showing highlights, as before). */}
       <div className="report__export" role="group" aria-label="Export">
-        <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
-          {exporting ? "Exporting..." : "Export PDF"}
-        </button>
+        {isWebMode() ? (
+          // The browser build has no PDF engine; its print window saves a PDF.
+          <button
+            type="button"
+            className="primary"
+            onClick={() => printPage()}
+            disabled={!report}
+            title="Opens the print window; choose Save as PDF there"
+          >
+            {PRINT_LABEL}
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
+            {exporting ? "Exporting..." : "Export PDF"}
+          </button>
+        )}
         <button
           type="button"
           className="ghost"
@@ -1384,11 +1407,15 @@ export const ReportViewer = ({
         >
           Data (JSON)
         </button>
-        <button type="button" className="ghost" onClick={handlePickDestination}>
-          Choose export folder
-        </button>
+        {/* A folder on this computer: only the desktop app can choose one (UX-24). */}
+        {!isWebMode() && (
+          <button type="button" className="ghost" onClick={handlePickDestination}>
+            Choose export folder
+          </button>
+        )}
         <Details
           className="report__advanced-action report__more-exports"
+          defaultOpen={moreExportsOpen}
           label="More exports"
           hint="Other PDFs, packs and bundles"
         >
@@ -2912,7 +2939,22 @@ export const ReportViewer = ({
                   <p className="report__muted">Destination: {bundleDestination}</p>
                 )}
                 {bundleEntries.length === 0 ? (
-                  <p className="report__muted">No bundles exported yet.</p>
+                  isWebMode() ? (
+                    // A bundle holds PDFs from the desktop app's PDF engine.
+                    <p className="report__muted">
+                      No bundles exported yet. Bundles hold PDFs, which only the desktop app can make. In the browser,
+                      use Print / Save as PDF or Data (JSON) at the top of the report.
+                    </p>
+                  ) : (
+                    <div className="report__tool-row">
+                      <p className="report__muted">
+                        No bundles exported yet. The bundle options are under More exports, at the top of the report.
+                      </p>
+                      <button type="button" className="ghost" onClick={showBundleOptions}>
+                        Show bundle options
+                      </button>
+                    </div>
+                  )
                 ) : (
                   <div className="report__bundle-list">
                     {bundleEntries.map((bundle) => (

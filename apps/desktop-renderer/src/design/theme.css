@@ -761,6 +761,14 @@ body {
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin: 8px 0 0; font-size: 0.875rem; }
 .facts dt { color: var(--color-ink-dim); }
 .facts dd { margin: 0; color: var(--color-ink-hi); }
+/* A one-line explanation under a fact, such as what a scale means (UX-18). */
+.facts__note {
+  display: block;
+  margin-top: var(--space-2xs);
+  color: var(--color-ink-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+}
 
 .pricing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pricing__card {
@@ -928,6 +936,14 @@ body {
   border-radius: 9px;
 }
 .run__stage--running { background: var(--color-surface-2); }
+/* Why a step was skipped (UX-08), on its own line under the step. */
+.run__stage-reason {
+  grid-column: 2 / -1;
+  margin-top: calc(var(--space-xs) * -1);
+  color: var(--color-ink-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+}
 .run__stage-icon {
   display: grid;
   place-items: center;
@@ -1555,4 +1571,18 @@ html[data-window="inactive"] .sidebar > * { opacity: 0.72; }
 /* "Reduce transparency" in the system's accessibility settings. */
 @media (prefers-reduced-transparency: reduce) {
   * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}
+
+/* Printing a page from the browser build (UX-20): the page only, without the
+   app around it, flowing onto as many sheets as it needs. */
+@media print {
+  .sidebar,
+  .toaster,
+  .shell__skip,
+  .back-link,
+  .shell__mobile-bar,
+  .result__actions,
+  .shell__main .btn { display: none !important; }
+  .shell { display: block; height: auto; }
+  .shell__main { overflow: visible; height: auto; }
 }
