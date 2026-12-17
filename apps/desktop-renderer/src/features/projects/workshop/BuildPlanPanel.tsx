@@ -42,7 +42,7 @@ export type BuildPlanPanelProps = {
     riskCount: number;
     riskTone: "high" | "medium" | "low";
     verdictLabel: string;
-    readinessItems: { label: string; ready: boolean; weight: number; }[];
+    readinessItems: { label: string; term?: string; ready: boolean; weight: number; }[];
     readinessScore: number;
     readinessStyle: React.CSSProperties;
     readinessTone: "ready" | "steady" | "blocked";
@@ -196,7 +196,7 @@ export const BuildPlanPanel = ({ plan, glance, roadmap, ledger, decisionLog, ass
               {readinessItems.map((item) => (
                 <div key={item.label} className="details__check-item">
                   <span className={`details__check-dot ${item.ready ? "is-ready" : "is-pending"}`} />
-                  <span>{item.label}</span>
+                  <span title={item.term}>{item.label}</span>
                 </div>
               ))}
             </div>

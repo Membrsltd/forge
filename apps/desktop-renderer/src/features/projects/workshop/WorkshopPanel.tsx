@@ -1,6 +1,8 @@
 import React from "react";
 import { ModelReadyNote } from "./ModelReadyNote";
 import { ModelMessage } from "./modelConversion";
+import { AiStatusTile } from "./AiStatusTile";
+import { BuildPackMessage } from "./BuildPackMessage";
 import { Details } from "../../common/Details";
 import { InfinityLoader } from "../../common/InfinityLoader";
 import type { ApiConfig, ConceptImage, EvidenceSnapshot, JobSummary, ParsedIdea, Project, ReportSnapshot } from "../ProjectDetails";
@@ -445,9 +447,7 @@ export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navi
                 </em>
               </div>
             </div>
-            {buildPackMessage && (
-              <div className="details__build-message">{buildPackMessage}</div>
-            )}
+            {buildPackMessage && <BuildPackMessage message={buildPackMessage} />}
           </div>
           </Details>
           <div className="details__concept">
@@ -677,26 +677,13 @@ export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navi
             </button>
           </div>
         </div>
-        <div className={`details__snapshot ${aiReady ? "is-ready" : "is-alert"}`}>
-          <span>AI settings</span>
-          <strong>
-            {configLoading ? "..." : config.useMockAgents ? "Mock" : aiReady ? "Linked" : "Offline"}
-          </strong>
-          <em>
-            {config.useMockAgents
-              ? "Offline mock agents enabled"
-              : aiReady
-                ? `${aiProviderLabel} ready`
-                : configLoading
-                  ? "Loading settings"
-                  : "Open Settings to connect an AI"}
-          </em>
-          <div className="details__snapshot-actions">
-            <button type="button" className="ghost" onClick={() => scrollToSection("section-config")}>
-              View
-            </button>
-          </div>
-        </div>
+        <AiStatusTile
+          config={config}
+          configLoading={configLoading}
+          aiReady={aiReady}
+          aiProviderLabel={aiProviderLabel}
+          onView={() => scrollToSection("section-config")}
+        />
       </div>
     </div>
 );

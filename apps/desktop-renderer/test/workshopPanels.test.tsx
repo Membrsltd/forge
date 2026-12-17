@@ -479,3 +479,139 @@ describe("the page's smaller cleanups", () => {
     expect(source).not.toMatch(/import \{ JobExport(Pdf)? \}/);
   });
 });
+
+// ------------------------------------------------ export messages, readiness, AI tile
+
+type Wording = {
+  EXPORT_MESSAGES: {
+    partsListSaved: (path: string) => string;
+    partsListUnavailable: string;
+    quotePackSaved: (path: string) => string;
+    quotePackUnavailable: string;
+    businessPackSaved: string;
+  };
+};
+const wording = () =>
+  existsSync(join(__dirname, "..", "src", "features", "projects", "workshop", "workshopWording.ts"))
+    ? (require("../src/features/projects/workshop/workshopWording") as Wording)
+    : undefined;
+const EXPORT_JARGON = /\bBOM\b|\bRFQ\b/;
+
+describe("the export messages, in plain words", () => {
+  it("words each message plainly", () => {
+    const mod = wording();
+    expect(mod).toBeDefined();
+    const m = mod!.EXPORT_MESSAGES;
+    expect(m.partsListSaved("/p/bom.csv")).toBe("Parts list saved: /p/bom.csv");
+    expect(m.partsListUnavailable).toBe("Parts list export isn't available.");
+    expect(m.quotePackSaved("/p/rfq.zip")).toBe("Supplier quote pack saved: /p/rfq.zip");
+    expect(m.quotePackUnavailable).toBe("Supplier quote pack export isn't available.");
+    expect(m.businessPackSaved).toBe("Business pack saved (build roadmap, supplier quote pack, compliance).");
+  });
+
+  it.each([
+    ["Parts list saved: /p/parts.csv", /\bBOM\b/],
+    ["Parts list export isn't available.", /\bBOM\b/],
+    ["Supplier quote pack saved: /p/quotes.zip", /\bRFQ\b/],
+    ["Supplier quote pack export isn't available.", /\bRFQ\b/],
+    ["Business pack saved (build roadmap, supplier quote pack, compliance).", /\bRFQ\b/],
+  ])("shows %s with the technical name in a tooltip", (message, term) => {
+    const BuildPackMessage = load<React.FC<{ message: string }>>("BuildPackMessage", "BuildPackMessage");
+    expect(BuildPackMessage).toBeDefined();
+    const box = render(React.createElement(BuildPackMessage!, { message }));
+    expect(visibleText(box)).toContain(message);
+    expect(visibleText(box)).not.toMatch(EXPORT_JARGON);
+    expect(titled(box, term).length).toBe(1);
+  });
+
+  it("leaves no old export wording in the page's sources", () => {
+    const source = readFileSync(join(__dirname, "..", "src", "features", "projects", "ProjectDetails.tsx"), "utf8");
+    for (const old of ["BOM export unavailable", "BOM exported:", "RFQ pack export unavailable", "RFQ pack exported:", "Business pack exported (build roadmap, RFQ, compliance)"]) {
+      expect({ old, found: source.includes(old) }).toEqual({ old, found: false });
+    }
+  });
+});
+
+describe("the build plan's readiness list, in plain words", () => {
+  const page = workshop(withTools);
+  const checklist = () => findAll(byId(page, "section-build-mode")!, (x) => hasClass(x, "details__check-item"));
+  const labelled = (label: string) =>
+    checklist().flatMap((item) => findAll(item, (x) => x.tag === "span" && text(x) === label))[0];
+
+  it.each([
+    ["Idea brief read", /parsed/i],
+    ["3D model files", /\bCAD\b/],
+  ])("says %s, with the technical name in a tooltip", (label, term) => {
+    const span = labelled(label);
+    expect(span).toBeDefined();
+    expect(span!.attrs.title ?? "").toMatch(term);
+  });
+
+  it("drops Idea parsed and CAD outputs from the labels", () => {
+    const labels = checklist().map(text);
+    expect(labels).not.toContain("Idea parsed");
+    expect(labels).not.toContain("CAD outputs");
+    expect(labels).toHaveLength(10);
+  });
+});
+
+describe("the AI status tile, in plain words", () => {
+  type TileProps = {
+    config: { useMockAgents?: boolean };
+    configLoading: boolean;
+    aiReady: boolean;
+    aiProviderLabel: string;
+    onView: () => void;
+  };
+  const tile = (props: Partial<TileProps>) => {
+    const AiStatusTile = load<React.FC<TileProps>>("AiStatusTile", "AiStatusTile");
+    expect(AiStatusTile).toBeDefined();
+    return render(
+      React.createElement(AiStatusTile!, {
+        config: {},
+        configLoading: false,
+        aiReady: true,
+        aiProviderLabel: "Anthropic API",
+        onView: noop,
+        ...props,
+      }),
+    );
+  };
+
+  it("says Anthropic connected, with the old wording in a tooltip", () => {
+    const box = tile({});
+    expect(visibleText(box)).toContain("Anthropic connected");
+    expect(visibleText(box)).not.toMatch(/\bAPI\b/);
+    expect(titled(box, /Anthropic API ready/).length).toBe(1);
+  });
+
+  it.each([
+    ["OpenAI API", "OpenAI connected"],
+    ["Codex", "ChatGPT connected"],
+    ["Meridian", "Meridian connected"],
+  ])("says %s plainly", (provider, expected) => {
+    const box = tile({ aiProviderLabel: provider });
+    expect(visibleText(box)).toContain(expected);
+    expect(visibleText(box)).not.toMatch(/\bAPI\b/);
+  });
+
+  it("says Demo mode (sample results) in demo mode, with the old wording in a tooltip", () => {
+    const box = tile({ config: { useMockAgents: true }, aiProviderLabel: "Offline demo" });
+    expect(visibleText(box)).toContain("Demo mode (sample results)");
+    expect(visibleText(box)).not.toMatch(/\bmock\b/i);
+    expect(titled(box, /Offline mock agents enabled/).length).toBe(1);
+  });
+
+  it("still says what to do when no AI is connected, and still offers View", () => {
+    const box = tile({ aiReady: false, aiProviderLabel: "OpenAI API" });
+    expect(visibleText(box)).toContain("Open Settings to connect an AI");
+    expect(findAll(box, (x) => x.tag === "button").map(text)).toEqual(["View"]);
+  });
+
+  it("is what the workshop shows", () => {
+    const source = readFileSync(join(__dirname, "..", "src", "features", "projects", "workshop", "WorkshopPanel.tsx"), "utf8");
+    expect(source).toMatch(/<AiStatusTile\b/);
+    expect(source).toMatch(/<BuildPackMessage\b/);
+    expect(source).not.toMatch(/Offline mock agents enabled/);
+  });
+});

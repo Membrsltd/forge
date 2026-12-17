@@ -12,6 +12,7 @@ import { WorkshopSummary } from "./workshop/WorkshopSummary";
 import { WorkshopSectionNav, type WorkshopSection } from "./workshop/WorkshopSectionNav";
 import { StressAndRepairs } from "./workshop/StressAndRepairs";
 import { revealSection } from "./workshop/revealSection";
+import { EXPORT_MESSAGES } from "./workshop/workshopWording";
 import { MODEL_MESSAGES, MODEL_STEPS, modelPhase } from "./workshop/modelConversion";
 import { ModelConversionDialog } from "./workshop/ModelConversionDialog";
 import { WorkshopPanel } from "./workshop/WorkshopPanel";
@@ -1178,7 +1179,7 @@ export const ProjectDetails = ({
     return new Set(sorted.slice(0, Math.min(2, sorted.length)).map((item) => item.index));
   })();
   const readinessItems = [
-    { label: "Idea parsed", ready: Boolean(parsedIdea), weight: 10 },
+    { label: "Idea brief read", term: "Idea parsed", ready: Boolean(parsedIdea), weight: 10 },
     { label: "Evidence captured", ready: evidenceReady, weight: 10 },
     {
       label: "Evidence credibility",
@@ -1193,7 +1194,8 @@ export const ProjectDetails = ({
       weight: 10,
     },
     {
-      label: "CAD outputs",
+      label: "3D model files",
+      term: "CAD outputs",
       ready: Boolean(report?.payload.cad?.outputs?.length),
       weight: 10,
     },
@@ -2554,7 +2556,7 @@ export const ProjectDetails = ({
 
   const handleExportBom = async (format: "csv" | "json") => {
     if (!report || !window.forge?.exportSimulationBom) {
-      setBuildPackMessage("BOM export unavailable.");
+      setBuildPackMessage(EXPORT_MESSAGES.partsListUnavailable);
       return;
     }
     setBuildPackMessage(null);
@@ -2565,7 +2567,7 @@ export const ProjectDetails = ({
         jobId: report.jobId,
         format,
       });
-      setBuildPackMessage(`BOM exported: ${filePath}`);
+      setBuildPackMessage(EXPORT_MESSAGES.partsListSaved(filePath));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to export BOM.";
       setBuildPackMessage(message);
@@ -2783,7 +2785,7 @@ export const ProjectDetails = ({
 
   const handleExportRfqPack = async () => {
     if (!report || !window.forge?.exportRfqPack) {
-      setBuildPackMessage("RFQ pack export unavailable.");
+      setBuildPackMessage(EXPORT_MESSAGES.quotePackUnavailable);
       return;
     }
     setRfqExporting(true);
@@ -2794,7 +2796,7 @@ export const ProjectDetails = ({
         jobId: report.jobId,
         costOverrides: bomCosts,
       });
-      setBuildPackMessage(`RFQ pack exported: ${filePath}`);
+      setBuildPackMessage(EXPORT_MESSAGES.quotePackSaved(filePath));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unable to export RFQ pack.";
       setBuildPackMessage(message);
@@ -2841,7 +2843,7 @@ export const ProjectDetails = ({
           jobId: report.jobId,
         });
       }
-      setBuildPackMessage("Business pack exported (build roadmap, RFQ, compliance).");
+      setBuildPackMessage(EXPORT_MESSAGES.businessPackSaved);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Business pack generation failed.";
