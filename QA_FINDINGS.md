@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (251 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (264 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1428,3 +1428,33 @@ These passed at once. Each was shown to bite by breaking the code it guards
   429 tests: 12 in all.
 - "stops at once when cancelled during the download" and "… during the
   download's body". With the cancel signal left off the download, both fail.
+
+### Tests added (review of b23e326)
+
+The review found two rows saying a little more than their tests checked. Tests
+were added to make both true. The code was already right, so each test passed
+at once; each was shown to fail by breaking the code it guards, then restoring
+it.
+
+- **E-30, the simulation engine cancelled before its reply:** "stops at once
+  when cancelled before the reply arrives, and sends nothing more" checks the
+  call ends within 200 ms, then advances 180 seconds and checks fetch was
+  called once. It fails:
+  - when the cancel is retried like a network failure (the call never ends);
+  - when the cancel is not passed on to the request;
+  - when one more request is sent a second after the cancel ("Expected number
+    of calls: 1, Received: 2").
+- **J-38, a lab lookup that stalls partway through its reply:** "gives up on a
+  reply that stalls partway through after the time limit, and not before"
+  (each lookup) uses a body that ignores the request's signal. It checks the
+  lookup finds nothing, takes at least `LAB_LOOKUP_TIMEOUT_MS`, and takes at
+  most that per request plus a second. It fails with the limit cut to a tenth
+  (lower bound), and with the body read outside the limit (never settles).
+- **A request refused outright:** "connection refused on a closed port on
+  127.0.0.1: fails as a network error, after its retries, with no key in it"
+  (real fetch: OmniRoute, patent search, the simulation engine; 9 attempts) and
+  "unknown host: fails as a network error naming the cause, after its retries,
+  with no key in it" (each provider and patent search, with a mocked fetch that
+  rejects with ENOTFOUND). Both fail when the network error quotes the request
+  headers, and when a network failure is not retried.
+

@@ -599,6 +599,21 @@ describe("external simulation engine", () => {
     expect(result.value).toMatchObject({ summary: "External simulation response received.", confidence: 0 });
   });
 
+  it("stops at once when cancelled before the reply arrives, and sends nothing more", async () => {
+    respond(hang);
+    const controller = new AbortController();
+    const pending = runExternalSimulation({ idea }, { ...config, timeoutMs: 60_000, signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(calls).toHaveLength(1);
+    controller.abort();
+    const result = await settle(pending, 50, 120_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
+    // Well past every backoff and timeout: still only the one request.
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("retries 429, and names the status when it lasts through every retry", async () => {
     respond(json({}, 429), json({ simulation: { summary: "Works", confidence: 50 } }));
     let result = await settle(runExternalSimulation({ idea }, config));
@@ -1138,6 +1153,23 @@ describe.each(LAB_CASES)("$name (labs)", (lab) => {
     expect(calls.length).toBe(sent);
   });
 
+  it("gives up on a reply that stalls partway through after the time limit, and not before", async () => {
+    // Headers and part of the body arrive, then nothing; this body ignores the
+    // request's signal, so only the lookup's own limit can end the wait.
+    respond(() =>
+      new Response(
+        new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(new TextEncoder().encode('{"results": [')) }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const result = await settle(lab.call(), 250);
+    expect(result.value).toEqual(lab.nothing);
+    expect(calls.length).toBeGreaterThan(0);
+    // The first request alone waits out the whole limit; the rest at most one each.
+    expect(result.elapsed).toBeGreaterThanOrEqual(LAB_LOOKUP_TIMEOUT_MS);
+    expect(result.elapsed).toBeLessThan(LAB_LOOKUP_TIMEOUT_MS * calls.length + 1000);
+  });
+
   it("gives up on a server that never answers, or stalls partway through its reply", async () => {
     respond(hang);
     let result = await settle(lab.call(), 500);
@@ -1563,4 +1595,63 @@ describe("a real server on 127.0.0.1 that sends headers and then stops", () => {
     expect(error?.name).toBe("AbortError");
     expect(Date.now() - started).toBeLessThan(3000);
   }, 10_000);
+});
+
+/* ------------------------------------------------------------------------ */
+/* A request refused outright: connection refused, unknown host               */
+/* ------------------------------------------------------------------------ */
+
+describe("a request refused outright", () => {
+  it("connection refused on a closed port on 127.0.0.1: fails as a network error, after its retries, with no key in it", async () => {
+    fetchMock.mockRestore(); // the real (guarded) fetch
+    const net = await import("node:net");
+    const port = await new Promise<number>((resolve) => {
+      const probe = net.createServer().listen(0, "127.0.0.1", () => {
+        const { port: free } = probe.address() as import("node:net").AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
+    const base = `http://127.0.0.1:${port}`;
+    const attempts: string[] = [];
+    const real = globalThis.fetch;
+    jest.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      attempts.push(String(input));
+      return real(input, init);
+    });
+
+    const omni = createLLMClient({ provider: "omniroute", apiKey: KEYS.omniroute, baseUrl: `${base}/v1`, model: "auto" });
+    const chatError = await omni.chat([{ role: "user", content: "hi" }]).then(() => null, (e: Error) => e);
+    const patentError = await createPatentSearchClient({ apiKey: KEYS.patent, baseUrl: base })
+      .search("solar bike lock")
+      .then(() => null, (e: Error) => e);
+    const simError = await runExternalSimulation({ idea: { title: "Lock", summary: "A lock", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] } as never }, { baseUrl: base, apiKey: KEYS.simulation, timeoutMs: 2000 })
+      .then(() => null, (e: Error) => e);
+
+    for (const error of [chatError, patentError, simError]) {
+      expect(error).toMatchObject({ name: "NetworkError" });
+      expect(errorText(error)).toMatch(/Network error/);
+      expect(leaks(errorText(error))).toEqual([]);
+    }
+    expect(attempts).toHaveLength(9); // three tries each
+  }, 30_000);
+
+  it("unknown host: fails as a network error naming the cause, after its retries, with no key in it", async () => {
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      calls.push({ url: String(input), init, at: Date.now() });
+      throw new TypeError("fetch failed: getaddrinfo ENOTFOUND api.example.test");
+    });
+    for (const p of PROVIDERS) {
+      calls = [];
+      const result = await settle(ask({ ...p, baseUrl: p.baseUrl ?? undefined }), 250);
+      expect(result.error).toMatchObject({ name: "NetworkError" });
+      expect(errorText(result.error)).toMatch(/Network error: fetch failed: getaddrinfo ENOTFOUND/);
+      expect(leaks(errorText(result.error))).toEqual([]);
+      expect(calls).toHaveLength(3);
+    }
+    calls = [];
+    const patent = await settle(createPatentSearchClient({ apiKey: KEYS.patent, baseUrl: "https://patents.example.test" }).search("x"), 250);
+    expect(patent.error).toMatchObject({ name: "NetworkError" });
+    expect(leaks(errorText(patent.error))).toEqual([]);
+  });
 });
