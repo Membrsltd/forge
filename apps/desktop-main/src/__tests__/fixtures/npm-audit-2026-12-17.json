@@ -120,18 +120,12 @@
         "@jest/transform",
         "glob"
       ],
-      "effects": [
-        "@jest/core"
-      ],
+      "effects": [],
       "range": "*",
       "nodes": [
         "node_modules/@jest/reporters"
       ],
-      "fixAvailable": {
-        "name": "jest",
-        "version": "25.0.0",
-        "isSemVerMajor": true
-      }
+      "fixAvailable": true
     },
     "@jest/transform": {
       "name": "@jest/transform",
@@ -640,6 +634,7 @@
         "jest-snapshot"
       ],
       "effects": [
+        "@jest/core",
         "jest-circus",
         "jest-runner"
       ],
@@ -881,7 +876,7 @@
       ],
       "fixAvailable": {
         "name": "ts-jest",
-        "version": "25.5.1",
+        "version": "27.0.3",
         "isSemVerMajor": true
       }
     }

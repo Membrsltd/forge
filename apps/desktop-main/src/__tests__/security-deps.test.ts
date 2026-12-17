@@ -3,8 +3,9 @@
  *
  * `npm audit` needs the npm registry, and its answer changes as advisories are
  * published, so the test reads a saved copy of its JSON output
- * (fixtures/npm-audit-2026-12-17.json, unedited). Rerun `npm audit --json`,
- * replace the fixture and update SECURITY.md together.
+ * (fixtures/npm-audit-2026-12-17.json, unedited), and of `npm audit --omit=dev
+ * --json` (fixtures/npm-audit-omit-dev-2026-12-17.json), which says what ships.
+ * Rerun both, replace the fixtures and update SECURITY.md together.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,9 +14,20 @@ const repoRoot = path.resolve(__dirname, "..", "..", "..", "..");
 type Via = string | { url: string; severity: string };
 type Audit = {
   metadata: { vulnerabilities: Record<string, number> };
-  vulnerabilities: Record<string, { severity: string; isDirect: boolean; range: string; via: Via[] }>;
+  vulnerabilities: Record<string, { severity: string; isDirect: boolean; range: string; via: Via[]; fixAvailable: unknown }>;
 };
 const audit = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "npm-audit-2026-12-17.json"), "utf8")) as Audit;
+const prodAudit = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "npm-audit-omit-dev-2026-12-17.json"), "utf8")) as Audit;
+/** Electron is a devDependency to npm, but it is the runtime electron-builder packages into the app. */
+const RUNTIME_DEV_DEPENDENCIES = new Set(["electron"]);
+const fixText = (fix: unknown) =>
+  fix === true
+    ? "`npm audit fix`"
+    : fix === false
+      ? "none"
+      : `\`${(fix as { name: string; version: string }).name}@${(fix as { version: string }).version}\``;
+/** The cells after the range: via | npm's fix | ships | status. */
+const cellsOf = (rest: string) => rest.split(" | ").map((cell) => cell.trim());
 const security = fs.readFileSync(path.join(repoRoot, "SECURITY.md"), "utf8");
 const advisories = security.slice(security.indexOf("## Known advisories"), security.indexOf("## Reporting a vulnerability"));
 const rows = new Map(
@@ -43,6 +55,26 @@ describe("SECURITY.md matches npm audit (SR-06)", () => {
         expect(rows.get(name)?.rest).toContain(`[${via.url.split("/").pop()}](${via.url}) (${via.severity})`);
       }
     }
+  });
+
+  it("gives npm's proposed fix in every row", () => {
+    for (const [name, v] of Object.entries(audit.vulnerabilities)) {
+      const fixCell = cellsOf(rows.get(name)?.rest ?? "")[1] ?? "";
+      expect({ name, fix: fixCell.includes(fixText(v.fixAvailable)) }).toEqual({ name, fix: true });
+    }
+  });
+
+  it("marks a row runtime-shipped exactly when npm audit --omit=dev lists it, or it is the Electron runtime", () => {
+    const shipped = new Set([...Object.keys(prodAudit.vulnerabilities), ...RUNTIME_DEV_DEPENDENCIES]);
+    for (const name of rows.keys()) {
+      const ships = cellsOf(rows.get(name)?.rest ?? "")[2] ?? "";
+      expect({ name, ships: ships.split(" ")[0] }).toEqual({ name, ships: shipped.has(name) ? "runtime-shipped" : "build-only" });
+    }
+  });
+
+  it("states the --omit=dev totals", () => {
+    const { total } = prodAudit.metadata.vulnerabilities;
+    expect(advisories.replace(/\s+/g, " ")).toContain(`\`npm audit --omit=dev\` reports ${total}`);
   });
 
   it("gives every row a status", () => {

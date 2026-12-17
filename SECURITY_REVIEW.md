@@ -773,10 +773,14 @@ Rerun later the same day, `npm audit` gave the same 31 packages, severities
 and ranges, but npm's proposed fix changed for two: `ts-jest` (now 25.5.1,
 was 27.0.3) and `@jest/reporters` (now `jest@25.0.0`, breaking, was
 `npm audit fix`). The table and the saved JSON were regenerated from that run.
-The `@jest/reporters` answer is not stable: three back-to-back runs on the same
-lockfile proposed `jest@25.0.0`, `npm audit fix`, then `jest@25.0.0` again, so
-that cell lists both. Severity, range and advisories, which the test checks, do
-not change between runs.
+npm's proposed fix is not stable for three packages: across 12 runs of
+`npm audit --json` on 2026-12-17, on the same lockfile, `@jest/reporters`,
+`babel-jest` and `ts-jest` each got two different answers, so those cells list
+both. The package list, totals, severities, ranges and advisories were the same
+on every run. The table also has a Ships column: runtime-shipped for `semver`
+(the copies under `fastify` and `node-abi`, the only package
+`npm audit --omit=dev` reports) and for `electron` (a devDependency to npm, but
+electron-builder packages it as the app's runtime); build-only for the other 29.
 
 | Advisory | Reaches Forge? |
 | --- | --- |
@@ -793,12 +797,16 @@ not change between runs.
 | **SR-76** | Medium | Electron 41.10.7 is inside `electron <42.11.16` (GHSA-jr5w-w6x2-84p9); the research browser uses the affected trust store | Electron 42.11.16 or later | Open (a major runtime upgrade installed from the network, outside a local-only review) |
 | **SR-77** | Low | The 30 moderates: tooling, plus `semver` in `fastify` and `node-abi` | None needed | Accepted |
 
-**Red/green.** `security-deps.test.ts` has 36 tests and reads the saved
-`npm audit --json` output. On the committed `SECURITY.md` 35 failed: the totals,
+**Red/green.** `security-deps.test.ts` has 39 tests and reads the saved
+`npm audit --json` and `npm audit --omit=dev --json` output. On the committed `SECURITY.md` 35 failed: the totals,
 the package list, the 31 per-package rows, the advisory links, and the
 installed-Electron control (no Electron row to name SR-76). The one that
 passed, "gives every row a status", passed only because there were no rows
-to check. After the new table, all 36 pass. The Electron control pins
+to check. After the new table, all 36 pass. Three tests added on 2026-12-17
+check npm's proposed fix and the Ships column in every row and the
+`--omit=dev` total; against the previous table (no Ships column, and `ts-jest`
+giving only 25.5.1 while that run's fixture says 27.0.3) the first two failed,
+and after the regenerated table all 39 pass. The Electron control pins
 41.10.7, so an Electron upgrade fails it until SR-76 and the table are
 updated with a new audit.
 
