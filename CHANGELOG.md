@@ -11,8 +11,15 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
-- **Make the winner sturdier (Milestone 10).**
-  - **Hardening pass (`labs/harden.ts`):**
+- **Make the winner sturdier (Milestone 10) — the app half only, so far.**
+  - **In this release:** the hardening panel, formatter, text/markdown/PDF
+    export sections, the `ForgeHardening*` contract types and the matching
+    `StoredHardening*` types in `db.ts`.
+  - **Not in this release:** `apps/desktop-main/src/labs/harden.ts`. The engine
+    does not exist yet, so nothing writes a `hardening` record and the panel
+    shows this only for the bundled demo project. The description below is what
+    the pass is specified to do once it is built, not what this version does.
+  - **Hardening pass (`labs/harden.ts`, specified, not yet built):**
     - *What it does:* Runs when a measured subsystem's worst-case corner breaks (`corner.held` is `false` with a real lab). Tries one controllable design lever at a time on the repaired winning candidate and re-runs the stress-mix corner and a paired-seed sample over the same operating ranges. Keeps a change only if it passes the keep rule — either flipping the worst-case corner to held or producing non-overlapping Wilson 95% confidence intervals in the right direction — and persists the result as `hardening`, shown in the app and exports.
     - *What it does not do:* It does not re-measure operating ranges, does not report a real-world failure rate, and any kept changes are computational predictions rather than tested builds.
 - **Combined-condition stress mix (Milestone 9).**

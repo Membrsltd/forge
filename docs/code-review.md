@@ -438,10 +438,19 @@ seeded reproducible sample with Wilson 95% interval labelled `"share of sampled
 combinations within these ranges"` and explicitly not a real-world failure rate,
 `stressMix` persistence, and app/export display) are implemented.
 
-**Milestone 10 status:** Hardening (`apps/desktop-main/src/labs/harden.ts`,
-Milestone 10: triggered when a measured subsystem's worst-case corner breaks with
+**Milestone 10 status: half landed.** The hardening pass is specified as:
+triggered when a measured subsystem's worst-case corner breaks with
 `corner.held` false and a real lab, testing one lever at a time with a paired
 seed over the same ranges, keeping changes only on a corner flip or
 non-overlapping Wilson 95% intervals, persisting as `hardening`, and displaying
 in the app and exports as computational predictions rather than tested builds
-with no re-measured ranges or real-world failure rate) is implemented.
+with no re-measured ranges or real-world failure rate.
+
+What is actually in the repository is the **renderer half only**:
+`HardeningPanel.tsx`, `hardeningFormat.ts`, the text/markdown/PDF export
+sections, the `ForgeHardening*` contract types and the matching
+`StoredHardening*` types in `db.ts`. **`apps/desktop-main/src/labs/harden.ts`
+does not exist**, so nothing writes a `hardening` record and the panel has
+nothing to show outside the demo fixture. Until that engine lands, every
+sentence about what hardening measures describes intended behaviour, not
+behaviour this repository has.
