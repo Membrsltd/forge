@@ -793,6 +793,81 @@ export type StoredStressMixReport = {
   error?: string;
 };
 
+/**
+ * The hardening attempt on one lever, mirroring `ForgeHardeningAttempt`.
+ *
+ * `from`/`to` are `number | string` because a lever may swap a material as
+ * well as move a figure.
+ */
+export type StoredHardeningAttempt = {
+  lever: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  corner?: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  verdict: "kept" | "rejected" | "not-run";
+  reason: string;
+  intervalsOverlap?: boolean;
+  labCalls?: number;
+  note?: string;
+  error?: string;
+};
+
+/** The change that was kept, mirroring `ForgeHardeningKept`. */
+export type StoredHardeningKept = {
+  lever: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  corner: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  reason: string;
+};
+
+/** Why a subsystem or a whole report had no lever to try. */
+export type StoredHardeningNoLever = {
+  domain: string;
+  why: string;
+};
+
+/** One subsystem's hardening pass, mirroring `ForgeHardeningSubsystem`. */
+export type StoredHardeningSubsystem = {
+  subsystem: string;
+  label: string;
+  trigger: string;
+  beforeCorner: StoredStressMixCorner;
+  beforeSample?: StoredStressMixSample;
+  afterCorner?: StoredStressMixCorner;
+  afterSample?: StoredStressMixSample;
+  attempts: StoredHardeningAttempt[];
+  kept?: StoredHardeningKept;
+  labCalls: number;
+  noLever?: StoredHardeningNoLever;
+  error?: string;
+};
+
+/**
+ * The hardening report, mirroring `ForgeHardeningReport` field for field.
+ *
+ * The renderer declares and displays these; the engine (`labs/harden.ts`) is
+ * not in this branch yet, so nothing writes one. The types are carried so the
+ * contract guard compares a real pair rather than reporting drift, and so the
+ * field cannot be renamed on one side only.
+ */
+export type StoredHardeningReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: StoredHardeningSubsystem[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "nothing-to-harden" | "no-lever";
+  notReached?: string[];
+  noLever?: StoredHardeningNoLever;
+  error?: string;
+};
+
 export type SecondarySurvivalEntry = {
   domain: string;
   candidateId: string;
@@ -802,6 +877,7 @@ export type SecondarySurvivalEntry = {
   redesignPath?: StoredRedesignPathReport;
   margin?: StoredMarginReport;
   stressMix?: StoredStressMixReport;
+  hardening?: StoredHardeningReport;
   /**
    * True when this secondary discipline was never stressed. Absent when it
    * ran; skipped must never read as survived.
@@ -949,6 +1025,13 @@ export type LabResults = {
     margin?: StoredMarginReport;
     /** The corner where every axis is at its worst, and a seeded sample. */
     stressMix?: StoredStressMixReport;
+    /**
+     * What one lever at a time did to a worst-case corner that broke.
+     *
+     * The renderer declares and shows this; `labs/harden.ts` is not in this
+     * branch, so nothing writes one yet.
+     */
+    hardening?: StoredHardeningReport;
     /**
      * Set when the winning candidate was never stressed at all, with the
      * reason. Without it the whole primary chain was simply absent from the
