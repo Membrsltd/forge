@@ -1448,6 +1448,64 @@ declare global {
     error?: string;
   }
 
+  interface ForgeHardeningNoLever {
+    domain: string;
+    why: string;
+  }
+
+  interface ForgeHardeningAttempt {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    corner?: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    verdict: "kept" | "rejected" | "not-run";
+    reason: string;
+    intervalsOverlap?: boolean;
+    labCalls?: number;
+    note?: string;
+    error?: string;
+  }
+
+  interface ForgeHardeningKept {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    corner: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    reason: string;
+  }
+
+  interface ForgeHardeningSubsystem {
+    subsystem: string;
+    label: string;
+    trigger: string;
+    beforeCorner: ForgeStressMixCorner;
+    beforeSample?: ForgeStressMixSample;
+    afterCorner?: ForgeStressMixCorner;
+    afterSample?: ForgeStressMixSample;
+    attempts: ForgeHardeningAttempt[];
+    kept?: ForgeHardeningKept;
+    labCalls: number;
+    noLever?: ForgeHardeningNoLever;
+    error?: string;
+  }
+
+  interface ForgeHardeningReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    subsystems: ForgeHardeningSubsystem[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "nothing-to-harden" | "no-lever";
+    notReached?: string[];
+    noLever?: ForgeHardeningNoLever;
+    error?: string;
+  }
+
   interface ForgeSecondarySurvival {
     domain: string;
     candidateId?: string;
@@ -1457,6 +1515,7 @@ declare global {
     redesignPath?: ForgeRedesignPath;
     margin?: ForgeMarginReport;
     stressMix?: ForgeStressMixReport;
+    hardening?: ForgeHardeningReport;
     /**
      * True when this discipline was never stressed. `skippedBecause` says
      * which of the two causes it was; without it the panel reported the budget
@@ -1486,6 +1545,7 @@ declare global {
     redesignPath?: ForgeRedesignPath;
     margin?: ForgeMarginReport;
     stressMix?: ForgeStressMixReport;
+    hardening?: ForgeHardeningReport;
     stoppedEarly?: {
       reason: "budget" | "cancelled";
       elapsedMs: number;

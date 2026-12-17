@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import "./project-details.css";
 import { JobExport } from "./JobExport";
 import { JobExportPdf } from "./JobExportPdf";
+import { HardeningPanel } from "./HardeningPanel";
 import { MarginPanel } from "./MarginPanel";
 import { extractJobExplorer, formatSubsystemLabel } from "./redesignFormat";
 import { InfinityLoader } from "../common/InfinityLoader";
@@ -6077,9 +6078,14 @@ export const ProjectDetails = ({
               const explorer = report.payload.labResults?.explorer;
               if (!explorer) return null;
               const secondaryWithMargin = (explorer.secondarySurvival ?? []).filter(
-                (entry) => entry.margin || entry.stressMix
+                (entry) => entry.margin || entry.stressMix || entry.hardening
               );
-              if (!explorer.margin && !explorer.stressMix && secondaryWithMargin.length === 0) {
+              if (
+                !explorer.margin &&
+                !explorer.stressMix &&
+                !explorer.hardening &&
+                secondaryWithMargin.length === 0
+              ) {
                 return null;
               }
               return (
@@ -6087,6 +6093,7 @@ export const ProjectDetails = ({
                   {(explorer.margin || explorer.stressMix) && (
                     <MarginPanel margin={explorer.margin} stressMix={explorer.stressMix} />
                   )}
+                  {explorer.hardening && <HardeningPanel hardening={explorer.hardening} />}
                   {secondaryWithMargin.map((entry) => (
                     <div key={entry.domain} style={{ marginTop: 12 }}>
                       <h4 className="review__sub">
@@ -6094,6 +6101,7 @@ export const ProjectDetails = ({
                         {entry.candidateTitle ? ` — ${entry.candidateTitle}` : ""}
                       </h4>
                       <MarginPanel margin={entry.margin} stressMix={entry.stressMix} />
+                      {entry.hardening && <HardeningPanel hardening={entry.hardening} />}
                     </div>
                   ))}
                 </>
@@ -6295,6 +6303,7 @@ export const ProjectDetails = ({
                   redesignPath={selectedJobExplorer?.redesignPath}
                   margin={selectedJobExplorer?.margin}
                   stressMix={selectedJobExplorer?.stressMix}
+                  hardening={selectedJobExplorer?.hardening}
                   explorer={selectedJobExplorer ?? undefined}
                 />
                 <JobExport
@@ -6304,6 +6313,7 @@ export const ProjectDetails = ({
                   redesignPath={selectedJobExplorer?.redesignPath}
                   margin={selectedJobExplorer?.margin}
                   stressMix={selectedJobExplorer?.stressMix}
+                  hardening={selectedJobExplorer?.hardening}
                   explorer={selectedJobExplorer ?? undefined}
                 />
               </div>
