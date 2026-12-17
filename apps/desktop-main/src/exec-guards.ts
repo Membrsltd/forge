@@ -58,14 +58,22 @@ const scadCode = (source: string) => {
 };
 
 /**
- * Statements that make OpenSCAD read another file: `include <…>` and `use <…>`
- * load source, `import()` loads STL/OFF/AMF/3MF/DXF/SVG geometry, and
- * `surface()` loads a height map from any text file of numbers or a PNG. The
- * app's own models never need them, and in source chosen by a compromised
- * renderer (through the parsed idea or its own LLM address) they read local
- * files into an STL the renderer can then load (SR-58).
+ * Ways OpenSCAD source makes OpenSCAD read another file (SR-10):
+ * - `include <…>` and `use <…>`. The lexer accepts any whitespace or `>`
+ *   between the keyword and `<` (`include></etc/passwd>`).
+ * - `import()` and every `import_…()` variant (`import_stl`, `import_off`,
+ *   `import_dxf`) load geometry.
+ * - `surface()` loads a height map from a text file of numbers or a PNG.
+ * - `dxf_dim()`, `dxf_cross()` and any other `dxf_…` read DXF files.
+ * - A `file =` argument, as in `linear_extrude(file = …)` and
+ *   `rotate_extrude(file = …)`, reads a DXF file.
+ * The app's own models never need any of them. In source chosen by a
+ * compromised renderer (through the parsed idea or its own LLM address) they
+ * read local files into an STL the renderer can then load. This is a deny-list
+ * of OpenSCAD's file-reading forms; a new OpenSCAD release that adds one needs
+ * an entry here.
  */
-const FILE_READING = /\b(include|use)\s*<|\b(import|surface)\b/;
+const FILE_READING = /\b(include|use)[\s>]*<|\bimport\w*\b|\bsurface\b|\bdxf_\w+|\bfile\s*=/;
 
 /** Returns `source` if OpenSCAD may run it; throws ExecInputError otherwise. */
 export const checkScadSource = (source: string) => {
@@ -136,8 +144,12 @@ const CLI_OPTION_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
 export const cliOptionValue = (value: unknown, fallback: string) =>
   typeof value === "string" && CLI_OPTION_VALUE.test(value) ? value : fallback;
 
-/** A PowerShell single-quoted string: the only special character is ', written twice. */
-export const powershellLiteral = (value: string) => `'${value.replace(/'/g, "''")}'`;
+/**
+ * A PowerShell single-quoted string. PowerShell treats ' and the curly single
+ * quotes U+2018, U+2019, U+201A and U+201B alike: any of them ends the string,
+ * and two in a row inside it stand for one. So each is written twice (SR-29).
+ */
+export const powershellLiteral = (value: string) => `'${value.replace(/['\u2018-\u201B]/g, "$&$&")}'`;
 
 /**
  * Arguments for `powershell` to unpack a zip. Paths are single-quoted literals
@@ -153,10 +165,15 @@ export const powershellExpandArchiveArgs = (archivePath: string, destinationPath
 // ---------------------------------------------------------------------------
 // Environment
 
-/** Adds `flag` to a NODE_OPTIONS value once; leaves it as is when already there (SR-61). */
+/**
+ * Adds `flag` to a NODE_OPTIONS value once (SR-61). The existing text is kept
+ * exactly as it was, quoting and spacing included: when the flag is already one
+ * of its words it is returned unchanged, otherwise the flag is appended.
+ */
 export const withNodeOption = (current: string | undefined, flag: string) => {
-  const parts = (current ?? "").split(/\s+/).filter(Boolean);
-  return parts.includes(flag) ? parts.join(" ") : [...parts, flag].join(" ");
+  const text = current ?? "";
+  if (text.split(/\s+/).includes(flag)) return text;
+  return text.trim() ? `${text} ${flag}` : flag;
 };
 
 // ---------------------------------------------------------------------------

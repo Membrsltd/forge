@@ -190,6 +190,19 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     ["include <>", "include </etc/passwd>\ncube(1);"],
     ["use <>", "use <../../../../home/someone/notes.scad>\ncube(1);"],
     ["include after a comment", "/* bracket */ include<~/.bashrc>"],
+    // OpenSCAD's lexer allows any whitespace or ">" between include/use and "<".
+    ["include with > before <", "include></etc/passwd>\ncube(1);"],
+    ["use with >> before <", "use>></tmp/x.scad>\ncube(1);"],
+    ["include with tab and > before <", "include\t> </etc/passwd>\ncube(1);"],
+    // Every import variant, with or without spaces before "(".
+    ["import_stl()", 'import_stl("/home/someone/secret.stl");'],
+    ["import_off()", 'import_off ("/home/someone/secret.off");'],
+    ["import_dxf()", 'import_dxf("/home/someone/secret.dxf");'],
+    // dxf_ functions and the file= argument of the extrusions read DXF files.
+    ["dxf_dim()", 'x = dxf_dim(file = "/home/someone/secret.dxf", name = "a");\ncube(x);'],
+    ["dxf_cross()", 'x = dxf_cross(file="/home/someone/secret.dxf");\ncube(1);'],
+    ["linear_extrude(file=)", 'linear_extrude(height = 1, file = "/home/someone/secret.dxf");'],
+    ["rotate_extrude(file=)", 'rotate_extrude(file="/home/someone/secret.dxf");'],
   ];
   for (const [name, source] of FILE_READS) {
     it(`cad:export-stl does not run renderer-chosen source with ${name}`, async () => {
@@ -199,7 +212,7 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
       const runs = openscadRuns();
       // OpenSCAD still runs, on the app's own fallback shape instead.
       expect(runs.length).toBe(1);
-      expect(runs[0].scad).not.toMatch(/\b(import|surface)\b|\b(include|use)\s*</);
+      expect(runs[0].scad).not.toMatch(/\b(import\w*|surface|dxf_\w+)\b|\b(include|use)[\s>]*<|\bfile\s*=/);
       expect(runs[0].scad).toMatch(/^(cube|cylinder|sphere)\(/);
     });
   }
@@ -230,6 +243,8 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
       "  cube([width, depth, height]);",
       "  translate([5, 5, -1]) cylinder(h = height + 2, r = 3, $fn = 32);",
       '  translate([0, 0, height - 1]) linear_extrude(1) text("use < 5 kg", size = 3);',
+      "  profile = 2; // a name that ends in \"file\", and a comment: file = x.dxf, include> <",
+      "  rotate_extrude(angle = 90, $fn = 24) translate([profile, 0]) square(1);",
       "}",
     ].join("\n");
     setScad(ordinary);
@@ -348,6 +363,37 @@ describe("PowerShell Expand-Archive quoting (SR-29)", () => {
     expect(quotedStrings).toHaveLength(2);
   });
 
+  // PowerShell also ends a single-quoted string at U+2018, U+2019, U+201A and U+201B.
+  for (const quote of ["\u2018", "\u2019", "\u201A", "\u201B"]) {
+    it(`doubles the curly single quote U+${quote.charCodeAt(0).toString(16).toUpperCase()} too`, () => {
+      const { powershellExpandArchiveArgs } = guards();
+      const archive = `C:\\Users\\O${quote}Brien\\uv.zip`;
+      const dest = `C:\\x${quote}; Remove-Item -Recurse -Force $HOME; ${quote}`;
+      const command: string = powershellExpandArchiveArgs(archive, dest)[2];
+      expect(command).toBe(
+        `Expand-Archive -LiteralPath 'C:\\Users\\O${quote}${quote}Brien\\uv.zip' ` +
+          `-DestinationPath 'C:\\x${quote}${quote}; Remove-Item -Recurse -Force $HOME; ${quote}${quote}' -Force`
+      );
+      // Read as PowerShell does: any of the five quote characters opens or closes
+      // a string, and two in a row inside one are a literal quote.
+      const SQ = /['\u2018-\u201B]/;
+      const strings: string[] = [];
+      let i = 0;
+      while (i < command.length) {
+        if (!SQ.test(command[i])) { i += 1; continue; }
+        let text = "";
+        i += 1;
+        while (i < command.length) {
+          if (SQ.test(command[i]) && SQ.test(command[i + 1] ?? "")) { text += command[i]; i += 2; }
+          else if (SQ.test(command[i])) { i += 1; break; }
+          else { text += command[i]; i += 1; }
+        }
+        strings.push(text);
+      }
+      expect(strings).toEqual([archive, dest]);
+    });
+  }
+
   it("gpu-runtime.ts builds its PowerShell command with that helper", () => {
     const source = fs.readFileSync(path.join(__dirname, "..", "labs", "gpu-runtime.ts"), "utf8");
     expect(source).toContain("powershellExpandArchiveArgs(");
@@ -365,6 +411,26 @@ describe("NODE_OPTIONS does not grow with every settings read (SR-61)", () => {
     expect(options.match(/--dns-result-order=ipv4first/g)).toHaveLength(1);
     expect(options).toContain("--max-old-space-size=4096");
     await call("config:save", { ...(await call("config:get")), forceIpv4: false });
+  });
+
+  it("keeps the original NODE_OPTIONS text exactly and only appends the flag", async () => {
+    const original = '--require "/opt/my  dir/hook.js"   --max-old-space-size=4096';
+    process.env.NODE_OPTIONS = original;
+    await call("config:save", { ...(await call("config:get")), forceIpv4: true });
+    await call("config:get");
+    expect(process.env.NODE_OPTIONS).toBe(`${original} --dns-result-order=ipv4first`);
+    await call("config:save", { ...(await call("config:get")), forceIpv4: false });
+  });
+
+  it("withNodeOption leaves the text unchanged when the flag is there, and sets it when empty", () => {
+    const { withNodeOption } = guards();
+    const flag = "--dns-result-order=ipv4first";
+    const already = `--require "/opt/my  dir/hook.js"  ${flag}`;
+    expect(withNodeOption(already, flag)).toBe(already);
+    expect(withNodeOption(undefined, flag)).toBe(flag);
+    expect(withNodeOption("", flag)).toBe(flag);
+    // A longer flag that only starts with the same text is not the flag.
+    expect(withNodeOption("--dns-result-order=ipv4firstx", flag)).toBe(`--dns-result-order=ipv4firstx ${flag}`);
   });
 });
 
