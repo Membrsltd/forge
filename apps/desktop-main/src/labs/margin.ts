@@ -437,7 +437,19 @@ export const axesFor = (domain: string | undefined, inputs: Record<string, unkno
   if (!limit) return base;
   const specs = DYNAMICS_AXES[String(block.kind)]?.[limit.figure]?.[limit.op] ?? [];
   const dynamic = specs
-    .filter((spec) => num(block[spec.field]) !== undefined)
+    /*
+     * A multiplier cannot move zero, and the dynamics lab accepts zero for
+     * several of these: an ideal cell with no internal resistance, a body
+     * released from rest, an undamped mount. Sweeping one spent a dozen real
+     * lab calls re-measuring the identical design and then reported that it
+     * "still meets at 4x", which is a claim about a measurement nobody made.
+     * The other domains' axes never needed this, because their labs require a
+     * positive value for every field they expose.
+     */
+    .filter((spec) => {
+      const value = num(block[spec.field]);
+      return value !== undefined && value !== 0;
+    })
     .map<MarginAxis>((spec) => ({
       key: `dynamics-${spec.field.replace(/_/g, "-")}`,
       label: spec.label,

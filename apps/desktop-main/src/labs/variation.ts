@@ -119,6 +119,11 @@ export type VariationOutcome = {
    */
   verdict: "holds" | "degrades" | "breaks" | "not-run";
   note?: string;
+  /**
+   * Figures the lab measured at nominal but could not measure here, so they
+   * are neither held nor broken at this condition.
+   */
+  unjudged?: string[];
 };
 
 /** A condition this domain's tools cannot represent at all. */
@@ -414,7 +419,24 @@ const dynamicsWatched = (block: Record<string, unknown>): Watched[] => {
  * physical statement -- a Celsius value is an offset scale, so only a
  * difference in kelvin means anything.
  */
+/**
+ * Conditions whose inputs are the block itself are dropped before anyone runs
+ * them: a multiplier cannot move a field that is zero or absent, and the lab
+ * accepts zero for an ideal cell's internal resistance, a body released from
+ * rest and an undamped mount. Running one re-measures the identical design and
+ * reports it as having held a condition it was never put under.
+ *
+ * A shift still counts, because adding ten kelvin to an ambient of zero does
+ * move it.
+ */
 const dynamicsConditions = (
+  block: Record<string, unknown>
+): { condition: Condition; inputs: Record<string, unknown> }[] =>
+  dynamicsConditionsFor(block).filter(
+    (entry) => JSON.stringify(entry.inputs) !== JSON.stringify(block)
+  );
+
+const dynamicsConditionsFor = (
   block: Record<string, unknown>
 ): { condition: Condition; inputs: Record<string, unknown> }[] => {
   const kind = String(block.kind) as DynamicsKind;
@@ -592,9 +614,20 @@ const measureAt = async (args: {
 
   const deltas: Delta[] = [];
   const measured: Record<string, number | string> = {};
+  /*
+   * Figures the lab produced at nominal but could not produce here -- a
+   * settling time whose band is never reached once the damping is cut, a
+   * runtime that outlasts the window. Dropping the delta is right, because
+   * there is no number to compare, but dropping it silently left the condition
+   * reading as though everything held, and the figure went on to appear under
+   * "survived every condition tried". Unjudged is its own answer and has to be
+   * said out loud.
+   */
+  const unjudged: string[] = [];
   for (const watch of args.watched) {
     const varied = watch.read(reply);
     const baseline = watch.read(args.baseReply);
+    if (baseline !== undefined && varied === undefined) unjudged.push(watch.label);
     if (varied === undefined || baseline === undefined) continue;
     measured[watch.key] = varied;
     deltas.push({
@@ -611,15 +644,22 @@ const measureAt = async (args: {
   if (typeof reply.verdict === "string") measured.verdict = reply.verdict;
 
   const broke = deltas.some((delta) => delta.broke === true);
+  const unjudgedNote = unjudged.length
+    ? `The lab gave no value, and so no verdict, for ${unjudged.join("; ")} at this operating point${
+        typeof reply.verdict_reason === "string" ? `: ${String(reply.verdict_reason).slice(0, 160)}` : "."
+      }`
+    : undefined;
   // "Degrades" needs a line too, and 10% is this module's own, not a lab's, so
   // it is stated as such in the text rather than presented as a finding.
   const degrades = deltas.some((delta) => Math.abs(delta.changePct) >= 10);
+  const note = [args.note, unjudgedNote].filter(Boolean).join(" ") || undefined;
   return {
     condition: args.condition,
     measured,
     deltas,
     verdict: broke ? "breaks" : degrades ? "degrades" : "holds",
-    note: args.note,
+    ...(note ? { note } : {}),
+    ...(unjudged.length ? { unjudged } : {}),
   };
 };
 
@@ -674,7 +714,17 @@ export const runVariations = async (args: {
       underConditions,
       ...(brokeOn.has(label) ? { subsystem: brokeOn.get(label)! } : {}),
     }));
-    report.survived = [...everyLabel.keys()].filter((label) => !brokeUnder.has(label));
+    /*
+     * A figure that could not be judged at some condition has not survived
+     * every condition tried -- nobody looked. It is left out of both lists.
+     */
+    const unjudgedSomewhere = new Set<string>();
+    for (const outcome of report.outcomes) {
+      for (const label of outcome.unjudged ?? []) unjudgedSomewhere.add(label);
+    }
+    report.survived = [...everyLabel.keys()].filter(
+      (label) => !brokeUnder.has(label) && !unjudgedSomewhere.has(label)
+    );
     return report;
   };
 
@@ -759,6 +809,11 @@ export const runVariations = async (args: {
                   label: `${outcome.condition.label} (${entry.label})`,
                 },
                 deltas: outcome.deltas.map((delta) => ({ ...delta, label: `${delta.label} (${entry.label})` })),
+                // Qualified alongside the deltas, or "survived" would not
+                // recognise the figure it is meant to hold back.
+                ...(outcome.unjudged
+                  ? { unjudged: outcome.unjudged.map((label) => `${label} (${entry.label})`) }
+                  : {}),
               }
             : attributeAlone
               ? { ...outcome, subsystem: entry.key }

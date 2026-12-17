@@ -85,6 +85,17 @@ export type RedesignPathReport = {
   /** Figures still breaking when the chain stopped, and under what. */
   stillBreaking: BrokenFigure[];
   /** Why it stopped: it ran out of road, of depth, of time, or it succeeded. */
+  /*
+   * "stalled" means changes were tried and none survived more conditions.
+   *
+   * It is also what a run with no lever at all reports, which is a different
+   * claim: nothing was tried. The honest value would be a sixth, "no-lever",
+   * but this field is mirrored in db.ts and assigned in analysis-agents.ts,
+   * and both are owned elsewhere. Until then the distinction is carried by
+   * `attempted` (false), by `noLever`, and by describeRedesignPath, which says
+   * no chain was attempted rather than that one stalled. A reader of the
+   * field alone cannot tell the two apart.
+   */
   stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
   /** The changes tried at the step that stalled, so a reader can see what failed. */
   stalledAttempts?: RedesignAttempt[];
@@ -97,12 +108,13 @@ const breaksIn = (report: RedesignBaseline): number =>
 
 const availableLeverKeysFor = (
   domain: LabResults["domain"],
-  baseline: RedesignBaseline
+  baseline: RedesignBaseline,
+  inputs: Record<string, unknown>
 ): string[] => {
   const keys: string[] = [];
   const seen = new Set<string>();
   const addKeys = (subsystem?: string) => {
-    for (const key of leverKeysFor(domain, subsystem)) {
+    for (const key of leverKeysFor(domain, subsystem, inputs)) {
       if (!seen.has(key)) {
         seen.add(key);
         keys.push(key);
@@ -130,7 +142,7 @@ const availableLeverKeysFor = (
     return keys;
   }
 
-  return leverKeysFor(domain);
+  return leverKeysFor(domain, undefined, inputs);
 };
 
 export const runRedesignPath = async (args: {
@@ -174,7 +186,7 @@ export const runRedesignPath = async (args: {
   // say which part or domain and why, the same refusal runRedesign gives,
   // before checking broke.length === 0 so a break-less baseline on a
   // lever-less domain reports the same refusal as before.
-  const initialLeverKeys = availableLeverKeysFor(domain, args.baseline);
+  const initialLeverKeys = availableLeverKeysFor(domain, args.baseline, args.inputs);
   if (initialLeverKeys.length === 0) {
     const probe = await runRedesign({ candidate: args.candidate, inputs: args.inputs, baseline: args.baseline, labs });
     return { ...base, noLever: probe.noLever, stoppedBecause: "stalled" };
@@ -204,7 +216,7 @@ export const runRedesignPath = async (args: {
       break;
     }
 
-    const currentLeverKeys = availableLeverKeysFor(domain, current);
+    const currentLeverKeys = availableLeverKeysFor(domain, current, args.inputs);
     if (currentLeverKeys.length === 0) {
       const probe = await runRedesign({
         candidate: args.candidate,

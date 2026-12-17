@@ -228,6 +228,17 @@ type LeverResolution =
   | { ok: false; from?: number | string; note: string };
 
 type InternalLever = DesignLever & {
+  /**
+   * For a dynamics lever: the one kind of run it belongs to.
+   *
+   * `apply` already declines a kind it does not match, but a declined lever
+   * still reaches the caller as a lever that exists, and harden recorded each
+   * one as a not-run attempt -- so a dropped sensor pod was offered more
+   * cooling, a stiffer spring and a bigger cell before concluding that no
+   * change was shown to help. A lever for another kind is not a lever this
+   * proposal has.
+   */
+  forKind?: string;
   resolve?: (args: {
     inputs: Record<string, unknown>;
     labs: VariationLabs;
@@ -523,6 +534,7 @@ const LEVERS: Record<string, InternalLever[]> = {
   dynamics: [
     {
       key: "more-cooling",
+      forKind: "lumped_thermal",
       label: `${MAX_DYNAMICS_CHANGE_PCT}% more cooling conductance`,
       variable: "dynamics.conductance_W_per_K",
       rationale:
@@ -533,6 +545,7 @@ const LEVERS: Record<string, InternalLever[]> = {
     },
     {
       key: "more-thermal-mass",
+      forKind: "lumped_thermal",
       label: `${MAX_DYNAMICS_CHANGE_PCT}% more thermal mass`,
       variable: "dynamics.heat_capacity_J_per_K",
       rationale:
@@ -543,6 +556,7 @@ const LEVERS: Record<string, InternalLever[]> = {
     },
     {
       key: "stiffer-spring",
+      forKind: "spring_mass_damper",
       label: `${MAX_DYNAMICS_CHANGE_PCT}% stiffer spring`,
       variable: "dynamics.stiffness_N_per_m",
       rationale:
@@ -553,6 +567,7 @@ const LEVERS: Record<string, InternalLever[]> = {
     },
     {
       key: "more-damping",
+      forKind: "spring_mass_damper",
       label: `${MAX_DYNAMICS_CHANGE_PCT}% more damping`,
       variable: "dynamics.damping_N_s_per_m",
       rationale:
@@ -563,6 +578,7 @@ const LEVERS: Record<string, InternalLever[]> = {
     },
     {
       key: "bigger-cell",
+      forKind: "battery_discharge",
       label: `${MAX_DYNAMICS_CHANGE_PCT}% more cell capacity`,
       variable: "dynamics.capacity_Ah",
       rationale:
@@ -692,10 +708,41 @@ const SUBSYSTEM_TO_VARIATION_DOMAIN: Record<string, LabResults["domain"]> = {
   biology: "biology",
 };
 
-const leversForKey = (key: string | undefined): InternalLever[] => {
+const leversForKey = (key: string | undefined, inputs?: Record<string, unknown>): InternalLever[] => {
   if (!key) return [];
   const bucket = SUBSYSTEM_TO_LEVER_KEY[key] ?? key;
-  return LEVERS[bucket] ?? [];
+  const levers = LEVERS[bucket] ?? [];
+  if (!levers.some((lever) => lever.forKind)) return levers;
+  /*
+   * Without the proposal we cannot tell which kind this is, so every lever
+   * stays: a caller asking "what levers exist for dynamics at all?" gets the
+   * whole list, and runRedesign's `apply` still declines the wrong kind.
+   */
+  if (!inputs) return levers;
+  const kind = dynamicsKindOf(inputs);
+  if (!kind) return levers;
+  return levers.filter((lever) => !lever.forKind || lever.forKind === kind);
+};
+
+/** The kind of run in a proposal's dynamics block, if it has one. */
+const dynamicsKindOf = (inputs: Record<string, unknown>): string | undefined => {
+  const block = inputs.dynamics;
+  if (!block || typeof block !== "object" || Array.isArray(block)) return undefined;
+  const kind = (block as Record<string, unknown>).kind;
+  return typeof kind === "string" && kind.trim().length > 0 ? kind.trim() : undefined;
+};
+
+/**
+ * Why a dynamics proposal has no lever, in plain words about the kind in
+ * front of us rather than about physics in general.
+ */
+const dynamicsNoLeverWhyFor = (inputs?: Record<string, unknown>): string | undefined => {
+  const kind = inputs ? dynamicsKindOf(inputs) : undefined;
+  if (kind === "motion") {
+    return "A thrown or dropped body has no design variable here to move: the mass, the drop height and the release speed are what the proposal asks of it, not choices this software may change, and the drag terms describe a shape it cannot redesign.";
+  }
+  if (!kind) return undefined;
+  return `Nothing in the ${kind} run is a design variable this software can change and re-measure.`;
 };
 
 /**
@@ -1020,9 +1067,13 @@ export const isImprovement = (args: {
  * `subsystem` is supplied and non-empty, it selects the part's levers rather
  * than `domain`.
  */
-export const leverKeysFor = (domain: string | undefined, subsystem?: string): string[] => {
+export const leverKeysFor = (
+  domain: string | undefined,
+  subsystem?: string,
+  inputs?: Record<string, unknown>
+): string[] => {
   const key = typeof subsystem === "string" && subsystem.trim().length > 0 ? subsystem.trim() : domain;
-  return leversForKey(key).map((lever) => lever.key);
+  return leversForKey(key, inputs).map((lever) => lever.key);
 };
 
 /**
@@ -1037,9 +1088,13 @@ export const leverKeysFor = (domain: string | undefined, subsystem?: string): st
  * table resolved against the labs is `runRedesign`'s business, and a caller
  * that only applies `apply` gets the bounded arithmetic levers.
  */
-export const leversFor = (domain: string | undefined, subsystem?: string): DesignLever[] => {
+export const leversFor = (
+  domain: string | undefined,
+  subsystem?: string,
+  inputs?: Record<string, unknown>
+): DesignLever[] => {
   const key = typeof subsystem === "string" && subsystem.trim().length > 0 ? subsystem.trim() : domain;
-  return leversForKey(key).map(({ key: leverKey, label, variable, rationale, targets, apply }) => ({
+  return leversForKey(key, inputs).map(({ key: leverKey, label, variable, rationale, targets, apply }) => ({
     key: leverKey,
     label,
     variable,
@@ -1108,7 +1163,7 @@ export const runRedesign = async (args: {
   // produce an "improvement" with no problem behind it.
   const broken = brokenLabels(args.baseline);
   if (broken.size === 0) {
-    if (attributedOutcomes.length > 0 && attributedOutcomes.every((sub) => leversForKey(sub).length === 0)) {
+    if (attributedOutcomes.length > 0 && attributedOutcomes.every((sub) => leversForKey(sub, args.inputs).length === 0)) {
       const joined = attributedOutcomes.join(", ");
       return {
         ...base,
@@ -1140,7 +1195,7 @@ export const runRedesign = async (args: {
     const rawSubsystem =
       typeof entry.subsystem === "string" && entry.subsystem.trim().length > 0 ? entry.subsystem.trim() : undefined;
     const lookupKey = rawSubsystem ?? (domain ? String(domain) : undefined);
-    const partLevers = leversForKey(lookupKey);
+    const partLevers = leversForKey(lookupKey, args.inputs);
     if (partLevers.length === 0) {
       const partName = lookupKey ?? "unknown";
       if (!seenUnrepairable.has(partName)) {
@@ -1166,7 +1221,7 @@ export const runRedesign = async (args: {
     const parts = unrepairableParts.length > 0 ? unrepairableParts : [String(domain ?? "unknown")];
     const joined = parts.join(", ");
     const why = hasAttributedBreak
-      ? parts.map(subsystemNoLeverWhyFor).join(" ")
+      ? parts.map((part) => (part === "dynamics" ? dynamicsNoLeverWhyFor(args.inputs) ?? subsystemNoLeverWhyFor(part) : subsystemNoLeverWhyFor(part))).join(" ")
       : NO_LEVER[joined] ?? "No design levers are defined for this domain.";
     return {
       ...base,

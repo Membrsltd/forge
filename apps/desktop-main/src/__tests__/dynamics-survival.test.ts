@@ -1,9 +1,9 @@
-import { runVariations, realVariationLabs, type VariationLabs } from "../labs/variation.js";
+import { runVariations, realVariationLabs, describeVariation, type VariationLabs } from "../labs/variation.js";
 import { runMargin, axesFor, verdictReaderFor, type MarginAxis } from "../labs/margin.js";
 import { runStressMix } from "../labs/stress-mix.js";
-import { runHarden } from "../labs/harden.js";
-import { leversFor, runRedesign } from "../labs/redesign.js";
-import { runRedesignPath } from "../labs/redesign-path.js";
+import { runHarden, describeHarden } from "../labs/harden.js";
+import { leversFor, runRedesign, describeRedesign } from "../labs/redesign.js";
+import { runRedesignPath, describeRedesignPath } from "../labs/redesign-path.js";
 import { describeMargin } from "../labs/margin.js";
 import type { DynamicsArgs, DynamicsResult } from "../labs/lab-runner.js";
 
@@ -829,5 +829,221 @@ describe("the gaps a review found", () => {
     const text = describeMargin(margin);
     expect(text).toContain(`${Math.abs(down!.headroomPct ?? 0)}% under`);
     expect(text).not.toMatch(/-\d+(\.\d+)?% over/);
+  });
+});
+
+describe("the gaps the second review found", () => {
+  const MOTION_BREAKABLE = {
+    kind: "motion",
+    mass_kg: 2,
+    initial_height_m: 20,
+    initial_speed_m_s: 0,
+    launch_angle_deg: 0,
+    drag_coefficient: 0,
+    area_m2: 0.01,
+    fluid_density_kg_m3: 0,
+    duration_s: 10,
+    limit: { figure: "impact_speed_m_s", op: "<=", value: 20.5 },
+  };
+
+  it("R2-a: gives a motion candidate an honest no-lever reason instead of silence", async () => {
+    /*
+     * Attributing a dynamics-only break (the F1 fix) sent this case down the
+     * attributed-subsystem path, where the five dynamics levers all belong to
+     * other kinds. runRedesign answered with `error`, and analysis-agents only
+     * prints a line when there are attempts or a noLever -- so the user was
+     * told nothing at all. Before F1 they at least got a true sentence.
+     */
+    const labs = dynLabs();
+    const baseline = await runVariations({
+      candidate: { id: "m-1", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      labs,
+    });
+    expect(baseline.broke.length).toBeGreaterThan(0);
+
+    const redesign = await runRedesign({
+      candidate: { id: "m-1", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      baseline,
+      labs,
+    });
+    expect(redesign.noLever).toBeDefined();
+    expect(redesign.error).toBeUndefined();
+    expect(redesign.attempts).toHaveLength(0);
+    // Plain words about THIS kind, not a generic line about physics.
+    expect(redesign.noLever?.why).toMatch(/motion|drop|release|demand/i);
+    expect(describeRedesign(redesign)).toContain(redesign.noLever!.why);
+  });
+
+  it("R2-a: does not call a chain stalled when no step was ever tried", async () => {
+    const labs = dynLabs();
+    const baseline = await runVariations({
+      candidate: { id: "m-2", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      labs,
+    });
+    const path = await runRedesignPath({
+      candidate: { id: "m-2", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      baseline,
+      labs,
+    });
+    expect(path.steps).toHaveLength(0);
+    expect(path.noLever).toBeDefined();
+    /*
+     * "stalled" means tried and got nowhere, and nothing was tried here. The
+     * field itself still reads "stalled" because its six-value replacement
+     * would have to land in db.ts and analysis-agents.ts, which this change may
+     * not touch; what is pinned here is everything a reader actually sees.
+     */
+    expect(path.attempted).toBe(false);
+    expect(path.stalledAttempts ?? []).toHaveLength(0);
+    expect(describeRedesignPath(path)).toMatch(/no chain of changes was attempted/i);
+    expect(describeRedesignPath(path)).not.toMatch(/stalled/i);
+    expect(describeRedesignPath(path)).toContain(path.noLever!.why);
+  });
+
+  it("R2-a: offers a motion proposal no thermal, spring or battery lever", async () => {
+    /*
+     * harden.ts already has the right mechanism for a part with no lever; it
+     * was bypassed because leversFor(domain, "dynamics") returned all five
+     * levers regardless of kind, so a projectile was offered more cooling, a
+     * stiffer spring and a bigger cell, each recorded as a not-run attempt,
+     * and the run concluded "no change was shown to help".
+     */
+    const leversForKind = leversFor as (
+      domain?: string,
+      subsystem?: string,
+      inputs?: Record<string, unknown>
+    ) => unknown[];
+    expect(leversForKind("physics", "dynamics", { dynamics: MOTION_BREAKABLE })).toHaveLength(0);
+
+    const labs = dynLabs();
+    const baseline = await runVariations({
+      candidate: { id: "m-3", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      labs,
+    });
+    expect(baseline.broke.length).toBeGreaterThan(0);
+    const margin = await runMargin({
+      candidate: { id: "m-3", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      labs,
+    });
+    const stressMix = await runStressMix({
+      candidate: { id: "m-3", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      margin,
+      labs,
+    });
+    const hardening = await runHarden({
+      candidate: { id: "m-3", title: "Dropped sensor pod", domain: "physics" },
+      inputs: { dynamics: MOTION_BREAKABLE },
+      stressMix,
+      margin,
+      labs,
+    });
+
+    const named = hardening.subsystems.flatMap((entry) => entry.attempts.map((attempt) => attempt.variable));
+    for (const variable of named) {
+      expect(variable).not.toMatch(/conductance_W_per_K|heat_capacity_J_per_K|stiffness_N_per_m|damping_N_s_per_m|capacity_Ah/);
+    }
+    for (const entry of hardening.subsystems) {
+      if (entry.attempts.length === 0) expect(entry.noLever).toBeDefined();
+    }
+    expect(describeHarden(hardening)).not.toMatch(/no change was shown to help/i);
+  });
+
+  it("R2-b: treats a figure the lab could not judge at a varied condition as unjudged", async () => {
+    /*
+     * The F2 fix read only the nominal reply. When a figure is reached at
+     * nominal but a varied condition pushes it past its stopping event, the
+     * delta was dropped and nothing took its place -- so the condition read as
+     * holding and the figure appeared under "survived every condition tried".
+     * Loud and wrong became quiet and wrong.
+     */
+    const windowed = {
+      kind: "spring_mass_damper",
+      mass_kg: 2,
+      stiffness_N_per_m: 200,
+      damping_N_s_per_m: 4,
+      force_N: 10,
+      initial_displacement_m: 0,
+      duration_s: 5,
+      limit: { figure: "settling_time_s", op: "<=", value: 4.5 },
+    };
+    /*
+     * A lab that answers like the real one: settling time is reported only if
+     * the band is reached inside the window, and with no settling time there
+     * is nothing to judge the limit against.
+     */
+    const windowLab = (async (args: Record<string, unknown>) => {
+      const m = Number(args.mass_kg);
+      const k = Number(args.stiffness_N_per_m);
+      const c = Number(args.damping_N_s_per_m);
+      const duration = Number(args.duration_s);
+      const wn = Math.sqrt(k / m);
+      const zeta = c / (2 * Math.sqrt(k * m));
+      const settle = Math.log(50) / (zeta * wn);
+      const reached = settle <= duration;
+      return {
+        figures: {
+          peak_displacement_m: (Number(args.force_N) / k) * (1 + Math.exp(-Math.PI * zeta / Math.sqrt(1 - zeta ** 2))),
+          final_displacement_m: Number(args.force_N) / k,
+          settling_time_s: reached ? settle : null,
+          natural_frequency_hz: wn / (2 * Math.PI),
+          damping_ratio: zeta,
+        },
+        verdict: reached ? (settle <= 4.5 ? "meets" : "fails") : null,
+        verdict_reason: reached
+          ? `settling time ${settle.toFixed(3)} s against 4.5 s`
+          : `Limit target 'settling_time_s' was not reached within ${duration} s, so no verdict can be determined.`,
+      };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+    const report = await runVariations({
+      candidate: { id: "s-1", title: "Instrument mount", domain: "physics" },
+      inputs: { dynamics: windowed },
+      labs: dynLabs({ runDynamics: windowLab }),
+    });
+
+    // Nominal settles inside the window, so there is a real figure to lose.
+    expect(report.baseline.settling_time_s).toBeDefined();
+
+    const lighterDamping = report.outcomes.find((outcome) => outcome.condition.key === "dynamics-damping-70");
+    expect(lighterDamping).toBeDefined();
+    // Never a pass: not in survived, and the outcome says what happened.
+    expect(report.survived).not.toContain("settling time");
+    expect(lighterDamping!.note ?? "").toMatch(/settling time/i);
+    expect(lighterDamping!.note ?? "").toMatch(/no verdict|not reached|could not/i);
+    // And never silently a number.
+    for (const delta of lighterDamping!.deltas) expect(delta.key).not.toBe("settling_time_s");
+    expect(lighterDamping!.measured.settling_time_s).toBeUndefined();
+    expect(describeVariation(report)).not.toMatch(/Survived every condition tried:[^\n]*settling time/);
+  });
+
+  it("R2-c: offers no axis and no condition for an input that is zero", async () => {
+    /*
+     * A multiplier cannot move zero. The lab accepts internal_resistance_ohm
+     * 0, initial_speed_m_s 0 and damping 0, so the sweep spent real lab calls
+     * re-measuring an unchanged design and reported "still meets at 4x", and
+     * the variation engine reported a cold-resistance condition as held on a
+     * pack that has no internal resistance to raise.
+     */
+    const zeroR = { ...BATTERY, internal_resistance_ohm: 0 };
+    expect(Number(BATTERY.internal_resistance_ohm)).toBe(0); // the repo's own fixture
+
+    const axes = axesFor("physics", { dynamics: zeroR }) as MarginAxis[];
+    expect(axes.map((axis) => axis.variable)).not.toContain("dynamics.internal_resistance_ohm");
+    // The axes that can move are still offered.
+    expect(axes.length).toBeGreaterThan(0);
+
+    const report = await runVariations({
+      candidate: { id: "b-0", title: "Pack with ideal cells", domain: "physics" },
+      inputs: { dynamics: zeroR },
+      labs: dynLabs(),
+    });
+    expect(report.outcomes.map((outcome) => outcome.condition.key)).not.toContain("dynamics-resistance-cold");
   });
 });

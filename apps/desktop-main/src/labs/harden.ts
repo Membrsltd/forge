@@ -210,7 +210,7 @@ export const runHarden = async (args: {
   const leversByTrigger = new Map<string, DesignLever[]>(
     triggers.map((entry): [string, DesignLever[]] => [
       entry.subsystem,
-      leversFor(domain, entry.subsystem),
+      leversFor(domain, entry.subsystem, args.inputs),
     ])
   );
   if ([...leversByTrigger.values()].every((levers) => levers.length === 0)) {
