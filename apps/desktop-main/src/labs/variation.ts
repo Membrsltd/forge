@@ -129,6 +129,11 @@ export type VariationOutcome = {
    * break is real but carries no percentage.
    */
   brokeWithoutFigure?: string[];
+  /**
+   * Figures the lab passed where no comparison was possible. Recorded so a
+   * reader can tell a figure the lab met from one nobody judged.
+   */
+  heldWithoutFigure?: string[];
 };
 
 /** A condition this domain's tools cannot represent at all. */
@@ -639,6 +644,8 @@ const measureAt = async (args: {
    * said out loud.
    */
   const unjudged: string[] = [];
+  /** Figures this condition measured although the nominal run did not. */
+  const measuredHereButNotAtNominal: string[] = [];
   /*
    * Figures the lab ruled on where no comparison was possible, so the ruling
    * is all there is. They carry no delta -- there is no percentage to state --
@@ -646,12 +653,17 @@ const measureAt = async (args: {
    * list is what makes the repair engine run at all.
    */
   const brokeWithoutFigure: string[] = [];
+  /** Figures the lab passed where no comparison was possible. */
+  const heldWithoutFigure: string[] = [];
   const ruling = args.limit ? args.limit.ruling(reply) : null;
   for (const watch of args.watched) {
     const varied = watch.read(reply);
     const baseline = watch.read(args.baseReply);
     if (varied === undefined || baseline === undefined) {
-      if (varied !== undefined) measured[watch.key] = varied;
+      if (varied !== undefined) {
+        measured[watch.key] = varied;
+        measuredHereButNotAtNominal.push(watch.label);
+      }
       /*
        * One figure, one answer, whichever end is missing:
        *   the lab failed it      -> a break, named without a number
@@ -663,7 +675,13 @@ const measureAt = async (args: {
       if (args.limit && watch.key === args.limit.key && ruling === "fails") {
         brokeWithoutFigure.push(watch.label);
       } else if (args.limit && watch.key === args.limit.key && ruling === "meets") {
-        // Judged, and it held. Nothing is claimed about how far it moved.
+        /*
+         * Judged, and it held -- recorded, because saying nothing left the
+         * reader unable to tell "the lab met this" from "nobody looked", which
+         * is the very thing the notModelled line promises it can tell them.
+         * No percentage is claimed: there was nothing to compare.
+         */
+        heldWithoutFigure.push(watch.label);
       } else {
         unjudged.push(watch.label);
       }
@@ -684,20 +702,41 @@ const measureAt = async (args: {
   if (typeof reply.verdict === "string") measured.verdict = reply.verdict;
 
   const broke = deltas.some((delta) => delta.broke === true) || brokeWithoutFigure.length > 0;
+  const heldWithoutFigureNote = heldWithoutFigure.length
+    ? `The lab judged ${heldWithoutFigure.join("; ")} at this operating point and it held, with no percentage to state because the nominal run produced no value to compare.`
+    : undefined;
   const brokeWithoutFigureNote = brokeWithoutFigure.length
     ? `The lab called this run a failure on ${brokeWithoutFigure.join("; ")}, which the nominal run never reached, so there is a verdict but no percentage to compare${
         typeof reply.verdict_reason === "string" ? `: ${String(reply.verdict_reason).slice(0, 160)}` : "."
       }`
     : undefined;
-  const unjudgedNote = unjudged.length
-    ? `The lab gave no value, and so no verdict, for ${unjudged.join("; ")} at this operating point${
-        typeof reply.verdict_reason === "string" ? `: ${String(reply.verdict_reason).slice(0, 160)}` : "."
-      }`
-    : undefined;
+  /*
+   * Two different silences, and one sentence used to cover both.
+   *
+   * A figure can be missing here, or missing at nominal and present here --
+   * and the old wording ("the lab gave no value") was false in the second
+   * case, since the values sit in `measured` for this very outcome. It also
+   * appended the LIMIT figure's verdict_reason as evidence that there was no
+   * verdict, which is a ruling the lab did give, about a different figure.
+   */
+  const missingHere = unjudged.filter((label) => !measuredHereButNotAtNominal.includes(label));
+  const noBaseline = unjudged.filter((label) => measuredHereButNotAtNominal.includes(label));
+  const unjudgedNote = [
+    missingHere.length
+      ? `The lab produced no value, and so no verdict, for ${missingHere.join("; ")} at this operating point.`
+      : undefined,
+    noBaseline.length
+      ? `The nominal run produced no value for ${noBaseline.join("; ")}, so there is nothing here to compare against even though this condition measured them.`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
   // "Degrades" needs a line too, and 10% is this module's own, not a lab's, so
   // it is stated as such in the text rather than presented as a finding.
   const degrades = deltas.some((delta) => Math.abs(delta.changePct) >= 10);
-  const note = [args.note, brokeWithoutFigureNote, unjudgedNote].filter(Boolean).join(" ") || undefined;
+  const note = [args.note, brokeWithoutFigureNote, unjudgedNote || undefined, heldWithoutFigureNote]
+    .filter(Boolean)
+    .join(" ") || undefined;
   return {
     condition: args.condition,
     measured,
@@ -706,8 +745,72 @@ const measureAt = async (args: {
     ...(note ? { note } : {}),
     ...(unjudged.length ? { unjudged } : {}),
     ...(brokeWithoutFigure.length ? { brokeWithoutFigure } : {}),
+    ...(heldWithoutFigure.length ? { heldWithoutFigure } : {}),
   };
 };
+
+/**
+ * What the labs actually ruled about one figure across a whole run.
+ *
+ * This is the single answer to "did the lab rule on this label?", and every
+ * caller asks it rather than comparing verdicts itself.
+ *
+ * Four review rounds found the same defect in four places, because four call
+ * sites each decided for themselves what a missing figure meant: a figure
+ * nobody judged read as a pass, in `variation`'s nominal reply, then in its
+ * varied replies, then when the nominal run never reached it, and finally in
+ * `redesign`'s own "did this repair fix it?" comparison -- where a bigger cell
+ * pushed a runtime past the simulated window, the lab fell silent, and silence
+ * was counted as the break repaired.
+ *
+ *   broke        - some condition failed it, by the lab's own verdict.
+ *   unjudged     - some condition could not be judged, and none failed it.
+ *                  Not settled, and never a pass.
+ *   no-line      - measured everywhere, but the lab draws no pass/fail line.
+ *   held         - judged wherever it was measured, and it held.
+ *   not-measured - the run never mentions it.
+ *
+ * The order matters: a break outranks a silence, and a silence outranks
+ * anything that would read as settled.
+ */
+export type LabRuling = "broke" | "unjudged" | "no-line" | "held" | "not-measured";
+
+export const labRulingFor = (report: VariationReport, label: string): LabRuling => {
+  let sawUnjudged = false;
+  let sawNoLine = false;
+  let sawHeld = false;
+  for (const outcome of report.outcomes) {
+    if ((outcome.brokeWithoutFigure ?? []).includes(label)) return "broke";
+    for (const delta of outcome.deltas) {
+      if (delta.label !== label) continue;
+      if (delta.broke === true) return "broke";
+      if (delta.broke === null) sawNoLine = true;
+      else sawHeld = true;
+    }
+    if ((outcome.unjudged ?? []).includes(label)) sawUnjudged = true;
+    if ((outcome.heldWithoutFigure ?? []).includes(label)) sawHeld = true;
+  }
+  if (sawUnjudged) return "unjudged";
+  if (sawNoLine) return "no-line";
+  if (sawHeld) return "held";
+  return "not-measured";
+};
+
+/**
+ * Figures that broke before and are not demonstrably held now.
+ *
+ * "Not still broken" is not the same as "fixed": a figure the lab stopped
+ * ruling on is a break still open. Only `held` closes one.
+ */
+export const stillOpenAfter = (after: VariationReport, before: Iterable<string>): string[] =>
+  [...before].filter((label) => labRulingFor(after, label) !== "held");
+
+/** Of those, the ones nobody judged rather than the ones that still fail. */
+export const wentUnjudgedAfter = (after: VariationReport, before: Iterable<string>): string[] =>
+  [...before].filter((label) => {
+    const ruling = labRulingFor(after, label);
+    return ruling === "unjudged" || ruling === "not-measured";
+  });
 
 /**
  * Re-measure the winning candidate across a realistic spread of conditions.
@@ -873,6 +976,9 @@ export const runVariations = async (args: {
                   : {}),
                 ...(outcome.brokeWithoutFigure
                   ? { brokeWithoutFigure: outcome.brokeWithoutFigure.map((label) => `${label} (${entry.label})`) }
+                  : {}),
+                ...(outcome.heldWithoutFigure
+                  ? { heldWithoutFigure: outcome.heldWithoutFigure.map((label) => `${label} (${entry.label})`) }
                   : {}),
               }
             : attributeAlone

@@ -1,5 +1,5 @@
 import type { LabResults } from "../db.js";
-import { realVariationLabs, type VariationLabs } from "./variation.js";
+import { realVariationLabs, stillOpenAfter, type VariationLabs } from "./variation.js";
 import {
   runRedesign,
   leverKeysFor,
@@ -195,6 +195,8 @@ export const runRedesignPath = async (args: {
   if (args.baseline.broke.length === 0) return base;
 
   const report: RedesignPathReport = { ...base, attempted: true };
+  /** The figures the chain exists to close, by label, from before step one. */
+  const originallyBroken = args.baseline.broke.map((entry) => entry.label);
   let inputs = args.inputs;
   let current = args.baseline;
   const used: string[] = [];
@@ -284,9 +286,25 @@ export const runRedesignPath = async (args: {
     report.breaksAtEnd = breaksIn(after);
     report.stillBreaking = after.broke;
 
-    if (after.broke.length === 0) {
+    /*
+     * Saved means every figure that broke is now held by the labs' own
+     * verdict, not merely absent from the broke list: a figure the chain
+     * pushed out of the simulated window leaves that list too, and calling
+     * that "through every condition tried" was the same false claim
+     * runRedesign was making about a single step.
+     */
+    const openAfter = stillOpenAfter(after, originallyBroken);
+    if (after.broke.length === 0 && openAfter.length === 0) {
       report.saved = true;
       report.stoppedBecause = "saved";
+      break;
+    }
+    if (after.broke.length === 0 && openAfter.length > 0) {
+      report.stoppedBecause = "stalled";
+      report.noLever = {
+        domain: String(domain ?? "unknown"),
+        why: `The chain stopped with no verdict at all on ${openAfter.join(", ")}, which broke at the start, so nothing here shows it was repaired.`,
+      };
       break;
     }
     // Round again from here. The next step is judged against this state, not

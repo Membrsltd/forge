@@ -426,9 +426,24 @@ export const dynamicsNoLine = (inputs: Record<string, unknown>): string | undefi
    * which told the reader of a trajectory integration that "the units check
    * either balances or it does not". A true reason exists and this is it.
    */
-  const zeroed = byFigure[limit.op]!.filter((spec) => num(block[spec.field]) === 0).map((spec) => spec.label);
-  if (zeroed.length === byFigure[limit.op]!.length) {
-    return `Every input that moves ${limit.figure} in this ${kind} run is zero in the proposal (${zeroed.join(", ")}), and multiplying zero leaves it zero, so there is nothing to sweep towards a flip.`;
+  /*
+   * axesFor drops a field that is absent as well as one that is zero, and this
+   * reason counted only the zeros -- so one of each left the axis list empty
+   * with no reason to give, and the report fell back to the domain's own
+   * sentence about a units check. Both silences are counted here.
+   */
+  const unusable = byFigure[limit.op]!.filter((spec) => {
+    const value = num(block[spec.field]);
+    return value === undefined || value === 0;
+  });
+  if (unusable.length === byFigure[limit.op]!.length) {
+    const zeroed = unusable.filter((spec) => num(block[spec.field]) === 0).map((spec) => spec.label);
+    const absent = unusable.filter((spec) => num(block[spec.field]) === undefined).map((spec) => spec.label);
+    const parts = [
+      zeroed.length ? `${zeroed.join(", ")} ${zeroed.length === 1 ? "is" : "are"} zero` : undefined,
+      absent.length ? `${absent.join(", ")} ${absent.length === 1 ? "is" : "are"} not stated` : undefined,
+    ].filter(Boolean);
+    return `Every input that moves ${limit.figure} in this ${kind} run is out of reach of a multiplier (${parts.join("; ")}), so there is nothing to sweep towards a flip.`;
   }
   return undefined;
 };

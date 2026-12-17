@@ -1,8 +1,17 @@
-import { runVariations, realVariationLabs, describeVariation, type VariationLabs } from "../labs/variation.js";
+import {
+  runVariations,
+  realVariationLabs,
+  describeVariation,
+  labRulingFor,
+  type VariationLabs,
+  type VariationOutcome,
+  type VariationReport,
+  type Delta,
+} from "../labs/variation.js";
 import { runMargin, axesFor, verdictReaderFor, dynamicsNoLine, type MarginAxis } from "../labs/margin.js";
 import { runStressMix } from "../labs/stress-mix.js";
 import { runHarden, describeHarden } from "../labs/harden.js";
-import { leversFor, runRedesign, describeRedesign } from "../labs/redesign.js";
+import { leversFor, runRedesign, describeRedesign, dynamicsNoLeverWhyFor } from "../labs/redesign.js";
 import { runRedesignPath, describeRedesignPath } from "../labs/redesign-path.js";
 import { describeMargin } from "../labs/margin.js";
 import type { DynamicsArgs, DynamicsResult } from "../labs/lab-runner.js";
@@ -1400,5 +1409,421 @@ describe("the gaps the third review found", () => {
     expect(why).toBeDefined();
     expect(why!).toMatch(/no limit/i);
     expect(why!).not.toMatch(/units check/i);
+  });
+});
+
+describe("one answer to 'did the lab rule on this?', shared by every caller", () => {
+  /*
+   * Four review rounds found the same defect four times: a figure nobody
+   * judged read as a pass. Each round I fixed the site in front of me --
+   * variation's nominal side, then its varied side, then its unreached-nominal
+   * case -- and the round after found the identical comparison somewhere else.
+   * Round four found it in the one place that decides whether a repair worked:
+   * a bigger cell pushed the runtime past the simulated window, the lab
+   * stopped ruling on it, and `fixed` is computed as "broken minus still
+   * broken", so nobody-judged-it counted as fixed and the repair was KEPT.
+   *
+   * The rule belongs in one function, and every caller asks it rather than
+   * comparing verdicts itself.
+   */
+
+  const windowedPack = (capacityAh: number, durationS: number) => ({
+    kind: "battery_discharge",
+    capacity_Ah: capacityAh,
+    nominal_voltage_V: 12,
+    internal_resistance_ohm: 0.01,
+    load_W: 24,
+    cutoff_voltage_V: 10.8,
+    duration_s: durationS,
+    limit: { figure: "runtime_s", op: ">=", value: 14400 },
+  });
+
+  /** A pack lab with the real closed form, so the window really does bite. */
+  const packLab = () =>
+    (async (args: Record<string, unknown>) => {
+      const capacity = Number(args.capacity_Ah);
+      const voltage = Number(args.nominal_voltage_V);
+      const load = Number(args.load_W);
+      const duration = Number(args.duration_s);
+      const runtime = (capacity * voltage * 0.9 * 3600) / load;
+      const reached = runtime <= duration;
+      const limit = args.limit as { value: number } | undefined;
+      return {
+        figures: {
+          runtime_s: reached ? runtime : null,
+          energy_delivered_Wh: (Math.min(runtime, duration) * load) / 3600,
+          final_voltage_V: reached ? 10.8 : 11.4,
+        },
+        verdict: reached ? (runtime >= (limit?.value ?? 0) ? "meets" : "fails") : null,
+        verdict_reason: reached
+          ? `runtime_s = ${runtime.toFixed(2)} against the stated limit`
+          : `Limit target 'runtime_s' was not reached within ${duration} s, so no verdict can be determined.`,
+      };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+  it("G1: does not keep a repair whose figure stopped being judged", async () => {
+    /*
+     * 10 Ah at 24 W runs 13500 s, inside a 13800 s window, and fails a 14400 s
+     * floor -- a real break. 20% more capacity runs 16200 s, outside the
+     * window, so the lab rules on nothing. That is the break still open, not
+     * the break repaired.
+     */
+    const inputs = { dynamics: windowedPack(10, 13800) };
+    const labs = dynLabs({ runDynamics: packLab() });
+    const candidateP = { id: "p-1", title: "Sensor pack", domain: "physics" as const };
+
+    const baseline = await runVariations({ candidate: candidateP, inputs, labs });
+    expect(baseline.broke.map((entry) => entry.label)).toContain("runtime");
+
+    const redesign = await runRedesign({ candidate: candidateP, inputs, baseline, labs });
+    const bigger = redesign.attempts.find((attempt) => attempt.lever === "bigger-cell");
+    expect(bigger).toBeDefined();
+    expect(bigger!.fixed).not.toContain("runtime");
+    expect(bigger!.verdict).toBe("rejected");
+    expect(bigger!.note ?? "").toMatch(/no verdict|unjudged|could not judge|stopped ruling/i);
+    expect(redesign.kept).toBeUndefined();
+    expect(describeRedesign(redesign)).not.toMatch(/fixing runtime/);
+    expect(describeRedesign(redesign)).not.toMatch(/breaking conditions 1 → 0/);
+  });
+
+  it("G1: does not call a chain saved when the figure went unjudged", async () => {
+    const inputs = { dynamics: windowedPack(10, 13800) };
+    const labs = dynLabs({ runDynamics: packLab() });
+    const candidateP = { id: "p-2", title: "Sensor pack", domain: "physics" as const };
+    const baseline = await runVariations({ candidate: candidateP, inputs, labs });
+    const path = await runRedesignPath({ candidate: candidateP, inputs, baseline, labs });
+    expect(path.saved ?? false).toBe(false);
+    expect(describeRedesignPath(path)).not.toMatch(/to none/i);
+  });
+
+  /*
+   * The helper's own table: every state a label can be in, named once.
+   */
+  const outcome = (over: Partial<VariationOutcome>): VariationOutcome => ({
+    condition: { key: "c", label: "a condition", kind: "load", basis: "because" },
+    measured: {},
+    deltas: [],
+    verdict: "holds",
+    ...over,
+  });
+  const reportWith = (outcomes: VariationOutcome[]): VariationReport => ({
+    candidateId: "r",
+    candidateTitle: "r",
+    domain: "physics",
+    baseline: {},
+    outcomes,
+    notModelled: [],
+    survived: [],
+    broke: [],
+  });
+  const delta = (over: Partial<Delta> = {}): Delta => ({
+    key: "runtime_s",
+    label: "runtime",
+    baseline: 1,
+    varied: 1,
+    changePct: 0,
+    broke: false,
+    standard: "the lab's own line",
+    ...over,
+  });
+
+  const cases: { name: string; outcomes: VariationOutcome[]; expected: string }[] = [
+    { name: "never mentioned at all", outcomes: [outcome({})], expected: "not-measured" },
+    { name: "compared and held", outcomes: [outcome({ deltas: [delta()] })], expected: "held" },
+    { name: "compared and broke", outcomes: [outcome({ deltas: [delta({ broke: true })] })], expected: "broke" },
+    {
+      name: "no pass/fail line at all",
+      outcomes: [outcome({ deltas: [delta({ broke: null })] })],
+      expected: "no-line",
+    },
+    { name: "failed without a figure", outcomes: [outcome({ brokeWithoutFigure: ["runtime"] })], expected: "broke" },
+    { name: "held without a figure", outcomes: [outcome({ heldWithoutFigure: ["runtime"] })], expected: "held" },
+    { name: "unjudged", outcomes: [outcome({ unjudged: ["runtime"] })], expected: "unjudged" },
+    {
+      name: "held at one condition, unjudged at another",
+      outcomes: [outcome({ deltas: [delta()] }), outcome({ unjudged: ["runtime"] })],
+      expected: "unjudged",
+    },
+    {
+      name: "broke at one condition, unjudged at another",
+      outcomes: [outcome({ deltas: [delta({ broke: true })] }), outcome({ unjudged: ["runtime"] })],
+      expected: "broke",
+    },
+    {
+      name: "held without a figure at one, broke without one at another",
+      outcomes: [outcome({ heldWithoutFigure: ["runtime"] }), outcome({ brokeWithoutFigure: ["runtime"] })],
+      expected: "broke",
+    },
+  ];
+
+  for (const entry of cases) {
+    it(`helper: ${entry.name} -> ${entry.expected}`, () => {
+      expect(labRulingFor(reportWith(entry.outcomes), "runtime")).toBe(entry.expected);
+    });
+  }
+
+  it("helper: a break outranks silence, and silence is never a pass", () => {
+    // The ordering that matters: nothing may be reported as settled while any
+    // condition left it unjudged.
+    expect(labRulingFor(reportWith([outcome({ unjudged: ["runtime"] })]), "runtime")).not.toBe("held");
+    expect(labRulingFor(reportWith([outcome({})]), "runtime")).not.toBe("held");
+  });
+});
+
+describe("the gaps the fourth review found", () => {
+  const draggyDrop = (limitValue: number) => ({
+    kind: "motion",
+    mass_kg: 0.02,
+    initial_height_m: 100,
+    initial_speed_m_s: 0,
+    launch_angle_deg: 0,
+    drag_coefficient: 1.1,
+    area_m2: 0.03,
+    fluid_density_kg_m3: 1.225,
+    /*
+     * 31.5 s is between the two landing times the real lab gives for this
+     * body: 32.32 s at 0.02 kg and 30.84 s at 10% heavier. So the nominal run
+     * is still in the air when the window closes and the heavier one is
+     * already down, which is the asymmetry this pair of tests needs.
+     */
+    duration_s: 31.5,
+    limit: { figure: "impact_speed_m_s", op: "<=", value: limitValue },
+  });
+
+  /*
+   * A lab that lands only when the body is heavy enough to reach the ground
+   * inside the window, like the real one.
+   */
+  const dropLab = () =>
+    (async (args: Record<string, unknown>) => {
+      const mass = Number(args.mass_kg);
+      const height = Number(args.initial_height_m);
+      const duration = Number(args.duration_s);
+      const terminal = Math.sqrt((2 * mass * 9.81) / (Number(args.fluid_density_kg_m3) * Number(args.drag_coefficient) * Number(args.area_m2)));
+      const fall = height / terminal + terminal / 9.81;
+      const landed = fall <= duration;
+      const limit = args.limit as { value: number } | undefined;
+      return {
+        figures: {
+          flight_time_s: landed ? fall : null,
+          range_m: landed ? 0 : null,
+          max_height_m: height,
+          impact_speed_m_s: landed ? terminal : null,
+        },
+        verdict: landed ? (terminal <= (limit?.value ?? 0) ? "meets" : "fails") : null,
+        verdict_reason: landed
+          ? `impact_speed_m_s = ${terminal.toFixed(3)} against the stated limit`
+          : `Limit target 'impact_speed_m_s' was not reached within ${duration} s, so no verdict can be determined.`,
+      };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+  /*
+   * These two drive the real Python lab: the case only exists because the real
+   * integrator lands a slightly heavier body inside a window the nominal one
+   * overshoots, and a closed form of my own would be a different model.
+   */
+  it("G2: does not say the lab gave no value for figures it printed at that very condition", async () => {
+    const report = await runVariations({
+      candidate: { id: "d-1", title: "Dropped float", domain: "physics" },
+      inputs: { dynamics: draggyDrop(3.4) },
+      labs: realVariationLabs,
+    });
+    const landed = report.outcomes.find((entry) => entry.measured.impact_speed_m_s !== undefined);
+    expect(landed).toBeDefined();
+    const note = landed!.note ?? "";
+    // The figures are right there in `measured` for this outcome.
+    expect(landed!.measured.flight_time_s).toBeDefined();
+    expect(note).not.toMatch(/gave no value[^.]*flight time/i);
+    // And the limit figure's verdict is not evidence about other figures.
+    expect(note).not.toMatch(/meets limit|fails limit/);
+    if (note) expect(note).toMatch(/nominal run|no baseline|nothing to compare/i);
+  });
+
+  it("G2: never carries two contradictory sentences about the same run", async () => {
+    const report = await runVariations({
+      candidate: { id: "d-2", title: "Dropped float", domain: "physics" },
+      inputs: { dynamics: draggyDrop(3.2) },
+      labs: realVariationLabs,
+    });
+    for (const entry of report.outcomes) {
+      const note = entry.note ?? "";
+      if (note.includes("called this run a failure")) {
+        expect(note).not.toMatch(/gave no value, and so no verdict/i);
+      }
+    }
+  });
+
+  it("G3: says a figure was judged and held even when nothing could be compared", async () => {
+    /*
+     * The nominal run never reached runtime, the lab said "meets" at every
+     * varied condition, and the report mentioned it nowhere -- so a reader
+     * could not tell "judged and met" from "never judged", which is exactly
+     * what the notModelled line promises it can.
+     */
+    const report = await runVariations({
+      candidate: { id: "g3", title: "Long-lived pack", domain: "physics" },
+      inputs: {
+        dynamics: {
+          kind: "battery_discharge",
+          capacity_Ah: 10,
+          nominal_voltage_V: 12,
+          internal_resistance_ohm: 0.01,
+          load_W: 24,
+          cutoff_voltage_V: 10.8,
+          duration_s: 13000,
+          limit: { figure: "runtime_s", op: "<=", value: 20000 },
+        },
+      },
+      labs: dynLabs({
+        runDynamics: (async (args: Record<string, unknown>) => {
+          const runtime = (Number(args.capacity_Ah) * 12 * 0.9 * 3600) / Number(args.load_W);
+          const reached = runtime <= Number(args.duration_s);
+          return {
+            figures: {
+              runtime_s: reached ? runtime : null,
+              energy_delivered_Wh: 100,
+              final_voltage_V: 11.4,
+            },
+            verdict: reached ? "meets" : runtime <= 20000 ? "meets" : "fails",
+            verdict_reason: "the lab ruled on this run",
+          };
+        }) as unknown as NonNullable<VariationLabs["runDynamics"]>,
+      }),
+    });
+    const heldSomewhere = report.outcomes.some((entry) => (entry.heldWithoutFigure ?? []).includes("runtime"));
+    expect(heldSomewhere).toBe(true);
+    const text = describeVariation(report);
+    expect(text).toMatch(/runtime/);
+    expect(text).toMatch(/judged|held|met/i);
+    expect(report.broke.map((entry) => entry.label)).not.toContain("runtime");
+  });
+
+  it("G4: gives the dynamics reason when an axis field is absent, not only when it is zero", () => {
+    /*
+     * axesFor drops a field that is absent as well as one that is zero, but
+     * the reason only counted zeros, so a mix of the two fell through to the
+     * domain's units-check sentence.
+     */
+    const partial = {
+      kind: "motion",
+      mass_kg: 1,
+      initial_height_m: 0, // zero: a multiplier cannot move it
+      launch_angle_deg: 0,
+      drag_coefficient: 0,
+      area_m2: 0.01,
+      fluid_density_kg_m3: 0,
+      duration_s: 10,
+      // initial_speed_m_s is absent entirely: the other axis for this figure.
+      limit: { figure: "impact_speed_m_s", op: "<=", value: 20.5 },
+    };
+    expect(axesFor("physics", { dynamics: partial })).toHaveLength(0);
+    const why = dynamicsNoLine({ dynamics: partial });
+    expect(why).toBeDefined();
+    expect(why!).not.toMatch(/units check/i);
+    expect(why!).toMatch(/zero|absent|not stated|nothing to multiply/i);
+  });
+
+  it("G5: qualifies a figure-less break with its subsystem when another part is measured", async () => {
+    /*
+     * The unjudged labels are qualified alongside the deltas; its
+     * brokeWithoutFigure twin was not, and nothing caught that.
+     */
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.13, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: {
+        kind: "battery_discharge",
+        capacity_Ah: 10,
+        nominal_voltage_V: 12,
+        internal_resistance_ohm: 0.01,
+        load_W: 24,
+        cutoff_voltage_V: 10.8,
+        duration_s: 13800,
+        limit: { figure: "runtime_s", op: ">=", value: 14400 },
+      },
+    };
+    const report = await runVariations({
+      candidate: { id: "q-2", title: "Instrumented pack", domain: "engineering" },
+      inputs,
+      labs: dynLabs({
+        runBeamBending: beamLab(),
+        runDynamics: (async (args: Record<string, unknown>) => {
+          const runtime = (Number(args.capacity_Ah) * 12 * 0.9 * 3600) / Number(args.load_W);
+          const reached = runtime <= Number(args.duration_s);
+          return {
+            figures: { runtime_s: reached ? runtime : null, energy_delivered_Wh: 90, final_voltage_V: 11 },
+            verdict: reached ? (runtime >= 14400 ? "meets" : "fails") : null,
+            verdict_reason: "the lab ruled on this run",
+          };
+        }) as unknown as NonNullable<VariationLabs["runDynamics"]>,
+      }),
+    });
+    const figureLess = report.outcomes.flatMap((entry) => entry.brokeWithoutFigure ?? []);
+    expect(figureLess.length).toBeGreaterThan(0);
+    for (const label of figureLess) expect(label).toMatch(/\(dynamics \(battery_discharge\)\)$/);
+    for (const entry of report.broke) {
+      if (entry.label.startsWith("runtime")) expect(entry.subsystem).toBe("dynamics");
+    }
+  });
+
+  it("G1: a corner the lab could not judge is skipped, never counted as held", async () => {
+    /*
+     * harden holds no variation report, so it has no figure comparison of its
+     * own: its equivalent decision -- what an unreadable verdict at a corner
+     * means -- already routes through verdictReaderFor's noLine, and
+     * stress-mix reports such a corner as skipped. Pinned here rather than
+     * asserted, because "held" is the default a rank comparison would give.
+     */
+    const inputs = {
+      dynamics: {
+        kind: "battery_discharge",
+        capacity_Ah: 10,
+        nominal_voltage_V: 12,
+        internal_resistance_ohm: 0.01,
+        load_W: 24,
+        cutoff_voltage_V: 10.8,
+        duration_s: 13800,
+        limit: { figure: "runtime_s", op: ">=", value: 14400 },
+      },
+    };
+    /** Judged at nominal, silent as soon as anything moves. */
+    const fickle = (async (args: Record<string, unknown>) => {
+      const moved =
+        Number(args.capacity_Ah) !== 10 ||
+        Number(args.load_W) !== 24 ||
+        Number(args.internal_resistance_ohm) !== 0.01 ||
+        Number(args.nominal_voltage_V) !== 12 ||
+        Number(args.cutoff_voltage_V) !== 10.8;
+      const runtime = (Number(args.capacity_Ah) * 12 * 0.9 * 3600) / Number(args.load_W);
+      return {
+        figures: { runtime_s: moved ? null : runtime, energy_delivered_Wh: 90, final_voltage_V: 11 },
+        verdict: moved ? null : "meets",
+        verdict_reason: moved ? "the stopping event was not reached in the window" : "judged at nominal",
+      };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+    const labs = dynLabs({ runDynamics: fickle });
+    const candidateP = { id: "fk", title: "Fickle pack", domain: "physics" as const };
+
+    const margin = await runMargin({ candidate: candidateP, inputs, labs });
+    const stressMix = await runStressMix({ candidate: candidateP, inputs, margin, labs });
+    for (const entry of stressMix.subsystems) {
+      // Not judged is not held: it is either absent or explicitly skipped.
+      if (entry.corner) expect(entry.corner.held).not.toBe(true);
+    }
+    const hardening = await runHarden({ candidate: candidateP, inputs, stressMix, margin, labs });
+    for (const entry of hardening.subsystems) {
+      for (const attempt of entry.attempts) expect(attempt.verdict).not.toBe("kept");
+    }
+  });
+
+  it("G5: prefers the dynamics reason over the domain's when both exist", () => {
+    /*
+     * The fallback order was unobservable through the pipeline, so it is
+     * pinned directly: the kind in front of us beats a standing domain line.
+     */
+    const why = dynamicsNoLeverWhyFor({
+      dynamics: { kind: "motion", mass_kg: 1, initial_height_m: 10, duration_s: 5 },
+    });
+    expect(why).toBeDefined();
+    expect(why!).toMatch(/dropped|release|demand/i);
   });
 });

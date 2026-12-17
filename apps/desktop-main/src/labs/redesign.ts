@@ -3,6 +3,8 @@ import { runMaterialList } from "./lab-runner.js";
 import {
   runVariations,
   realVariationLabs,
+  labRulingFor,
+  wentUnjudgedAfter,
   type VariationLabs,
   type VariationReport,
 } from "./variation.js";
@@ -1388,7 +1390,18 @@ export const runRedesign = async (args: {
     const breaksBefore = breaksWithin(args.baseline, shared, useSubsystemPrefix);
     const breaksAfter = breaksWithin(after, shared, useSubsystemPrefix);
     const brokeAfter = brokenLabels(after);
-    const fixed = [...broken].filter((label) => !brokeAfter.has(label));
+    /*
+     * Only a figure the labs actually ruled on, and held, counts as fixed.
+     *
+     * This was `broken minus still broken`, so a figure the lab stopped ruling
+     * on -- a runtime pushed past the simulated window by the very change
+     * under test -- counted as repaired, and the attempt was KEPT with
+     * "breaking conditions 1 to 0, fixing runtime" written into the record.
+     * Nothing had been re-measured. `labRulingFor` is the one place that
+     * decides what the labs said, so this site no longer decides for itself.
+     */
+    const fixed = [...broken].filter((label) => labRulingFor(after, label) === "held");
+    const unresolved = wentUnjudgedAfter(after, broken);
     const degradations = nominalDegradations(args.baseline, after, broken);
     const regressed = [...new Set([...[...brokeAfter].filter((label) => !broken.has(label)), ...degradations.map((d) => d.label)])];
 
@@ -1399,7 +1412,14 @@ export const runRedesign = async (args: {
      * would be the most misleading thing this module could do.
      */
     const nominal = nominalVerdictFell(args.baseline, after);
-    const better = isImprovement({ breaksBefore, breaksAfter, regressed, nominalFell: nominal.fell });
+    /*
+     * A change that silences the lab is not an improvement. The breaking-count
+     * falls either way -- an unjudged condition is not a breaking condition --
+     * so the count alone cannot tell a repair from a blind spot.
+     */
+    const better =
+      unresolved.length === 0 &&
+      isImprovement({ breaksBefore, breaksAfter, regressed, nominalFell: nominal.fell });
     const degradationDetail = degradations
       .map((d) => `${d.label} worsened from ${tidy(d.before)} ${d.unit} to ${tidy(d.after)} ${d.unit} (+${d.increasePct}%, over this module's ${MAX_HELD_DEGRADATION_PCT}% degradation line; the beam lab draws no limit of its own)`)
       .join("; ");
@@ -1417,7 +1437,9 @@ export const runRedesign = async (args: {
       verdict: better ? "kept" : "rejected",
       note: better
         ? undefined
-        : nominal.fell
+        : unresolved.length > 0
+          ? `Rejected: after the change the labs gave no verdict at all on ${unresolved.join(", ")}, which broke before, so there is nothing to show it was repaired. A figure nobody judged is a break still open.`
+          : nominal.fell
           ? `Rejected: the changed design is worse where it started -- the lab's own verdict fell from "${nominal.from}" to "${nominal.to}" at the nominal operating point, so surviving the sweep means nothing.`
           : regressed.length > 0
             ? degradations.length > 0
