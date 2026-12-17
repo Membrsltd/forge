@@ -122,6 +122,9 @@ const EMPTY = page(`<p>No results.</p>`);
 const DDG_RESULTS = page(
   [
     `<a href="https://duckduckgo.com/settings">Settings for this search page</a>`,
+    // The engines' own links, worded like results: only the engine-host rule drops them.
+    result("https://duckduckgo.com/?q=bicycle+tyre+pressure+sensor+review", "More bicycle tyre pressure sensor results", "Search again for a bicycle tyre pressure sensor."),
+    result("https://www.bing.com/search?q=bicycle+tyre+pressure+sensor", "Bicycle tyre pressure sensor - Bing search", "Bicycle tyre pressure sensor results on Bing."),
     result(ddgLink("https://www.tyrewiz.example/sensor"), "Bicycle tyre pressure sensor review", "A tyre sensor for bicycle valves that reports pressure to a phone."),
     result(ddgLink("https://shop.example/valve-cap"), "Valve cap pressure sensor for bicycle tyres", "Pressure sensors that screw onto Presta valves."),
     result("https://unrelated.example/cake", "Lemon drizzle cake recipe for beginners", "Bake for forty minutes."),
@@ -223,6 +226,7 @@ describe("research browser: reading results (research-browser.ts)", () => {
     const { value } = await settle(browserSearch(QUERY));
     const urls = value!.hits.map((hit) => hit.url);
     expect(urls).not.toContain("https://duckduckgo.com/settings");
+    expect(urls.some((url) => /duckduckgo\.com|bing\.com/.test(url ?? ""))).toBe(false);
     expect(urls).not.toContain("http://192.168.1.20/admin");
     expect(urls).not.toContain("https://unrelated.example/cake");
     expect(urls).not.toContain("https://script.example/");
@@ -244,6 +248,15 @@ describe("research browser: reading results (research-browser.ts)", () => {
     expect(protocol.find((m) => m.method === "Network.setUserAgentOverride")?.params).toEqual({
       userAgent: "Mozilla/5.0 Chrome/126.0.0.0 Safari/537.36",
     });
+  });
+
+  it("an idle browser is still open at 59 seconds and closed at 60", async () => {
+    await settle(browserSearch(QUERY));
+    // settle stops within 100 ms of the search finishing, when the idle timer starts.
+    await jest.advanceTimersByTimeAsync(58_800);
+    expect(mockSpawned[0].child.killed).toBe(false);
+    await jest.advanceTimersByTimeAsync(1_200);
+    expect(mockSpawned[0].child.killed).toBe(true);
   });
 
   it("one browser serves the searches that follow, and it is closed after a minute idle", async () => {
@@ -307,6 +320,21 @@ describe("research browser: falling back from one engine to the next", () => {
     const { value } = await settle(browserSearch(QUERY));
     expect(value!.engines).toEqual(["Bing"]);
     expect(value!.hits.map((hit) => hit.url)).toEqual(["https://bing-strong.example/b"]);
+  });
+
+  it("every engine checking for a robot, and the second try at the first one gets through: its results are used, and it is no longer counted as blocked", async () => {
+    const ddgVisits = () => visited.filter((url) => engineOf(url) === "ddg").length;
+    pages = (url) => (engineOf(url) === "ddg" && ddgVisits() >= 2 ? DDG_RESULTS : CHALLENGE);
+    const { value } = await settle(browserSearch(QUERY));
+    expect(visited.map(engineOf)).toEqual(["ddg", "ddgSimple", "qwant", "brave", "mojeek", "bing", "ddg"]);
+    expect(value!.engines).toEqual(["DuckDuckGo"]);
+    expect(value!.blocked).toEqual(["DuckDuckGo (simple page)", "Qwant", "Brave Search", "Mojeek", "Bing"]);
+    expect(value!.hits.map((hit) => hit.url)).toEqual([
+      "https://www.tyrewiz.example/sensor",
+      "https://shop.example/valve-cap",
+      "https://forum.example/thread/9",
+      "https://wiki.example/TPMS",
+    ]);
   });
 
   it("every engine checking for a robot: tried once more, then reported as blocked by all six, with no hits", async () => {
@@ -384,6 +412,16 @@ describe("research browser: reading a page", () => {
     const { value } = await settle(browserReadPage(url));
     expect(value).toBe("");
     expect(visited).toEqual([]);
+  });
+
+  it.each([
+    // Each detector alone: the check's markup with ordinary words, then the check's words with no markup.
+    ["by its markup only (a reCAPTCHA box)", `<div class="g-recaptcha" data-sitekey="x"></div><p>Please complete the box below so that we can show you the article you asked for.</p>`],
+    ["by its words only", `<div class="notice"><p>Verify you are human by completing the action below before you continue to read.</p></div>`],
+  ])("a robot check recognised %s is read as nothing", async (_name, body) => {
+    pages = () => page(body);
+    const { value } = await settle(browserReadPage("https://blocked.example/article"));
+    expect(value).toBe("");
   });
 
   it("a page that is still a robot check after waiting is read as nothing", async () => {

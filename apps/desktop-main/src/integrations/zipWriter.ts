@@ -50,6 +50,15 @@ const crc32 = (data: Buffer) => {
 // always set.
 const UTF8_NAME_FLAG = 0x0800;
 
+// "Version made by": host 3 (Unix), spec 2.0. Info-ZIP's unzip on Debian and
+// Ubuntu ignores bit 11 for an archive made on MS-DOS (host 0, what this
+// said before) and converts its names through a code page, which garbled
+// them again ("résumé" as "r├йsum├й"). From a Unix host it keeps them.
+const VERSION_MADE_BY = (3 << 8) | 20;
+// A Unix host means unzip takes permissions from the upper 16 bits of the
+// external attributes: a regular file, rw-r--r--.
+const EXTERNAL_ATTRIBUTES = (0o100644 << 16) >>> 0;
+
 const writeUInt32LE = (value: number) => {
   const buf = Buffer.alloc(4);
   buf.writeUInt32LE(value >>> 0, 0);
@@ -112,7 +121,7 @@ export const createZipWriter = () => {
       const nameBuffer = Buffer.from(entry.name);
       const centralHeader = Buffer.concat([
         writeUInt32LE(0x02014b50),
-        writeUInt16LE(20),
+        writeUInt16LE(VERSION_MADE_BY),
         writeUInt16LE(20),
         writeUInt16LE(UTF8_NAME_FLAG),
         writeUInt16LE(0),
@@ -126,7 +135,7 @@ export const createZipWriter = () => {
         writeUInt16LE(0),
         writeUInt16LE(0),
         writeUInt16LE(0),
-        writeUInt32LE(0),
+        writeUInt32LE(EXTERNAL_ATTRIBUTES),
         writeUInt32LE(entry.offset),
         nameBuffer,
       ]);

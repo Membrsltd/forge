@@ -77,9 +77,11 @@ jest.mock("../integrations/codex.js", () => ({
   }),
 }));
 
+import childProcess from "node:child_process";
+import * as cadEngine from "../cad-engine.js";
 import { MAX_VIDEO_BYTES, registerIpcHandlers } from "../ipc.js";
 import { openWebLink, toWebUrl } from "../shell.js";
-import { createDatabase, createJob, createProject, getJob, listJobs, listProjects, saveReport, saveReportMedia } from "../db.js";
+import { createDatabase, createJob, createProject, getJob, getLatestReport, listJobs, listProjects, saveReport, saveReportMedia } from "../db.js";
 import type { ReportPayload } from "../db.js";
 
 let db: ReturnType<typeof createDatabase> | null = null;
@@ -1053,4 +1055,58 @@ describe("review of 553e422", () => {
     );
     expect(errors).toEqual([]);
   }, 120_000);
+});
+
+/* ------------------------------------------------------------------------ */
+/* Run simulation again: a cancel during the CAD summary                     */
+/* ------------------------------------------------------------------------ */
+
+describe("simulation:run (Run simulation again) cancelled while the CAD summary is built", () => {
+  it("ends cancelled: no report saved over the last one, the run recorded as cancelled", async () => {
+    // Nothing is started: the CAD summary waits for the cancel, and any
+    // program the job would run afterwards (OpenSCAD) is refused here.
+    const spawn = jest.spyOn(childProcess, "spawnSync").mockImplementation(
+      () => ({ pid: 0, status: 1, signal: null, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), error: new Error("not run in tests") }) as never
+    );
+    const cad = jest.spyOn(cadEngine, "buildCadSummary").mockImplementation(
+      (_parsed, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        })
+    );
+    try {
+      await invoke("config:save", { useMockAgents: true });
+      const project = (await invoke("project:create", "Kettle")) as { id: string };
+      await invoke("settings:accept-disclaimer", project.id);
+      await invoke("parsed:save", project.id, {
+        title: "Kettle",
+        summary: "A kettle that boils faster",
+        constraints: ["Under 2 kW"],
+        assumptions: ["Mains power"],
+        targetUsers: ["Home cooks"],
+        environment: ["Kitchen"],
+        risks: ["Scale build-up"],
+      });
+      const job = (await invoke("simulation:run", { projectId: project.id })) as { id: string };
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 400 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(done()).toBe(true);
+      };
+      await until(() => cad.mock.calls.length === 1); // the simulation is done; the CAD summary is being built
+      await expect(invoke("analysis:cancel", job.id)).resolves.not.toMatchObject({ status: "not-running" });
+      await until(() => getJob(db!, job.id)?.status !== "running");
+      // Let anything the job would still do after finishing run its course.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const after = getJob(db!, job.id)!;
+      expect(after.status).toBe("cancelled");
+      expect(after.stages.simulation).toBe("cancelled");
+      expect(getLatestReport(db!, project.id)).toBeNull();
+      expect(after.logs.map((log) => log.message)).toContain("Simulation cancelled.");
+      expect(after.logs.map((log) => log.message)).not.toContain("Simulation generated with Mock (offline).");
+    } finally {
+      cad.mockRestore();
+      spawn.mockRestore();
+    }
+  });
 });

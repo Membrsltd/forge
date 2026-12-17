@@ -369,6 +369,36 @@ describe("simulation failures", () => {
   });
 });
 
+describe("guarantee mode (keep searching until the target or the time budget)", () => {
+  const GUARANTEE = { ...AI, simulationGuaranteeMode: true, simulationViabilityThreshold: 85 };
+
+  it("a failed connection check does not stop the run: it retries during the simulation and reaches the target", async () => {
+    route = (url, body) => (isModels(url) ? new Response("upstream down", { status: 500 }) : workingAi(url, body));
+    const { value, error } = await settle(runSimulation(IDEA, GUARANTEE, { onAttempt, attempts: 3 }));
+    expect(error).toBeUndefined();
+    expect(log.some((line) => /^OpenAI connectivity check failed: .*Retrying during simulation\.$/.test(line))).toBe(true);
+    expect(log).toContain("Guarantee mode active. Searching until 85% confidence or time budget is reached.");
+    expect(value!.simulation.engine).toBe("openai");
+    expect(value!.simulation.success).toBe(true);
+    // At least three attempts in guarantee mode, and it stops once the target is met.
+    expect(value!.simulation.attempts?.map((a) => a.viability)).toEqual([62, 91, 74]);
+    expect(log).toContain("Target confidence 85% reached.");
+    expect(value!.message).toMatch(/^Simulation generated with OpenAI\. OpenAI connectivity check failed: 500/);
+  });
+
+  it("an AI that stays off the network: retries until the time budget, then reports the check as not run", async () => {
+    route = (url, body) => (isChat(url) ? new TypeError("fetch failed") : workingAi(url, body));
+    const { value, done } = await settle(runSimulation(IDEA, { ...GUARANTEE, simulationTimeBudgetMinutes: 1 }, { onAttempt, attempts: 3 }));
+    expect(done).toBe(true);
+    expect(value!.message).toBe("Simulation failed (OpenAI): Network error: time budget exhausted.");
+    expect(value!.simulation).toMatchObject({ engine: "disabled", engineLabel: "Not run", confidence: 0, findings: [] });
+    expect(log).toContain("OpenAI network error: Network error: time budget exhausted.. Time budget exhausted; retry when online.");
+    // Past the usual two retries it keeps going, and says so once.
+    expect(log.filter((line) => line === "Network instability persists. Continuing retries within time budget.")).toHaveLength(1);
+    expect(attemptCalls().length).toBeGreaterThan(6);
+  });
+});
+
 describe("simulation cancellation", () => {
   const run = (config: Parameters<typeof runSimulation>[1] = AI) => (signal: AbortSignal) =>
     runSimulation(IDEA, config, { signal, onAttempt, attempts: 3 });
@@ -424,6 +454,22 @@ describe("simulation cancellation", () => {
     } finally {
       (globalThis as { WebSocket?: unknown }).WebSocket = realWebSocket;
     }
+  });
+
+  it.each([
+    ["useMockAgents", { useMockAgents: true }],
+    ["the mock engine", { simulationEngine: "mock" as const }],
+    ["the engine switched off", { simulationEngine: "disabled" as const }],
+    ["the external engine", { simulationEngine: "external" as const, simulationBaseUrl: "http://sim-engine.test" }],
+  ])("already cancelled before it starts, with %s: AbortError, not a result, and nothing sent", async (_name, config) => {
+    // These engines send no connection check, so only the check at the start can stop them.
+    const controller = new AbortController();
+    controller.abort();
+    const { error, value } = await settle(runSimulation(IDEA, config, { signal: controller.signal, onAttempt, attempts: 3 }));
+    expect(value).toBeUndefined();
+    expect((error as Error | undefined)?.name).toBe("AbortError");
+    expect(calls).toEqual([]);
+    expect(log).toEqual([]);
   });
 
   it("already cancelled before it starts: AbortError and nothing sent", async () => {

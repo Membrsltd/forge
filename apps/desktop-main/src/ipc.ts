@@ -4944,6 +4944,9 @@ ${evidenceList || "No evidence"}\n`;
         } catch {
           cadSummaryResult = null;
         }
+        // A cancel during the CAD summary is a cancel, not a missing summary:
+        // nothing is saved over the report and the run ends cancelled.
+        controller.signal.throwIfAborted();
         const latestReport = getLatestReport(db, projectId);
         const now = new Date().toISOString();
         const reportPayload = latestReport

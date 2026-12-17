@@ -2024,8 +2024,9 @@ These were found in reviews and left as they are by decision:
 
 ## Simulation, research browser and report export
 
-Three new suites: `simulation-manager.test.ts` (24 tests),
-`research-browser.test.ts` (21) and `zip-writer.test.ts` (10). None starts a
+Three new suites: `simulation-manager.test.ts` (24 tests at d5276f4, 30 now),
+`research-browser.test.ts` (21, now 25) and `zip-writer.test.ts` (10, now
+11). The later tests are listed under "Corrections (review of d5276f4)". None starts a
 process or reaches the network:
 - The simulation manager talks to a fake AI provider and a fake external
   engine behind a mocked global fetch. The engine's progress connection is a
@@ -2129,9 +2130,16 @@ before commit; the code's behaviour is the right one in both:
     does not wait out the pause"
   - "already cancelled before it starts: AbortError and nothing sent"
 
-  All four failed before the fix and pass after. Each checks AbortError,
-  that the run settles within 100 ms of the cancel, and that nothing is sent
-  after it.
+  All four failed before the fix and pass after. Each checks AbortError. The
+  three cancelled mid-run also check:
+  - that the run settles within 100 ms of the cancel. This is fake time,
+    advanced in 25 ms steps, so it means "by the next step or so", not a
+    wall-clock measurement. "Before it starts" does not measure time; it
+    rejects without waiting.
+  - that no request with a live signal is sent after the cancel. The fake
+    fetch, like a real one, sends nothing for a request whose signal is
+    already cancelled, and does not record it. So "nothing sent" means
+    nothing reaches the server, not that fetch was never called.
 - **Note on the first red run:** at first the fake fetch made its AbortError
   as a `DOMException`. In Jest that class comes from another realm, where
   `instanceof Error` is false. That made two more cancel tests fail with
@@ -2144,18 +2152,38 @@ before commit; the code's behaviour is the right one in both:
 
 - **Severity:** low. The writer left the general-purpose flag at 0 in both
   headers, so readers read a non-ASCII name in the old DOS code page (CP437).
+  It also said the archive was made on MS-DOS (version made by 20, host 0).
   The app's own exports use ASCII names today, `media/NN-<label>` with the
   label reduced to a-z and 0-9, so no export shipped a garbled name. Any
   other name would have been garbled.
-- **Status:** fixed.
-- **Repro:** `createZipWriter()`, `addFile("résumé-日本.txt", …)`. Python's
-  `zipfile` listed it as `r├⌐sum├⌐-µùÑµ£¼.txt`. After the fix it lists
-  `résumé-日本.txt`, and `unzip -t` reports no errors.
-- **Fix:** bit 11 (0x0800, "name is UTF-8") is set in the local and central
-  headers. ASCII names are valid UTF-8, so it is always set.
-- **Regression test (zip-writer.test.ts):** "unicode file names come back
-  intact, with the UTF-8 flag (bit 11) set in both headers". It failed before
-  the fix (Expected 2048, Received 0) and passes after.
+- **Status:** fixed, in two steps. At d5276f4 only the flag was set. That
+  fixed Python's `zipfile`, but Info-ZIP's `unzip` on Debian and Ubuntu
+  (UnZip 6.00, Debian build) ignores the flag for an archive from an MS-DOS
+  host and still showed `r├йsum├й.json`. The review of d5276f4 found this; it
+  is fixed in the commit after.
+- **Repro:**
+  - `createZipWriter()`, `addFile("résumé-日本.txt", …)`: Python's `zipfile`
+    listed it as `r├⌐sum├⌐-µùÑµ£¼.txt`.
+  - With the flag set, but host still MS-DOS, `LANG=C.UTF-8 unzip -l` listed
+    `r├йsum├й.json` and `media/01-цЧецЬмшкЮуБохЫ│.png`, and extracted files under
+    those names.
+  - Now Python lists `résumé-日本.txt`, and `unzip -l` lists `résumé.json`
+    and `media/01-日本語の図.png`. Extracting gives those names with mode
+    644, and `unzip -t` reports no errors.
+- **Fix:**
+  - Bit 11 (0x0800, "name is UTF-8") is set in the local and central headers.
+    ASCII names are valid UTF-8, so it is always set.
+  - "Version made by" is 0x0314 (Unix, spec 2.0).
+  - Because unzip takes the permissions of an archive from a Unix host from
+    the external attributes, those are set to a regular file with mode 0644.
+    Before, they were 0.
+- **Regression tests (zip-writer.test.ts):**
+  - "unicode file names come back intact, with the UTF-8 flag (bit 11) set in
+    both headers". It failed before the first fix (Expected 2048, Received 0).
+  - "says it was made on Unix (version made by 0x0314) with ordinary file
+    permissions, so Info-ZIP's unzip honours UTF-8 names". It failed before
+    the second fix (Expected 788, Received 20). It also fails with the host
+    put back to MS-DOS, and with the permissions put back to 0.
 
 ### Open (simulation, research browser, report export)
 
@@ -2163,12 +2191,97 @@ before commit; the code's behaviour is the right one in both:
   check therefore logs it as an attempt ("Attempt 1 result: … viability
   45/100", "Approach: I can't help with that.") before reporting the check as
   not run. The result is right; the job log's lines for that run are not.
-- The zip writer has no zip64. More than 65,535 entries, or an archive or
-  offset past 4 GB, would be written with wrapped counts. A report export is
-  far smaller.
+- **The zip writer has no Zip64.** Severity: low.
+  - More than 65,535 entries, or an entry, archive or offset past 4 GB, would
+    be written with wrapped counts and sizes, and the archive would not open.
+  - Repro: `addFile` 65,536 times and read the end record: it says 0 entries.
+  - A report export holds a handful of files and media, far below either
+    limit.
 - The research browser's desktop-app window (the Electron loader:
   `askPerson`, Skip, the status bar) is not covered by research-browser.test.ts,
   which drives the installed-Chrome loader. research-challenge.test.ts covers
   the waiting and asking policy.
 - J-27's export handlers (names, refusal without a report, the bundle record)
   are still a gap; only the zip format is tested.
+- **Smaller untested details** (the review of d5276f4 found each passes with
+  the code changed). Severity: low; each is a detail of a rule the tests do
+  pin.
+  - simulation-manager.ts:
+    - the length of the pause before a network retry;
+    - the "openai" engine asked for with no AI set up;
+    - the "OpenAI key missing." message;
+    - which of two equally viable attempts is kept as best;
+    - whether `isAbortError` or `instanceof Error` decides an abort (the same
+      in the app's single realm).
+  - research-browser.ts: the number of results that is "enough" (4), and the
+    default length of a page read (900 characters).
+  - research-parse.ts:
+    - word matching by prefix rather than whole word;
+    - the minimum block length;
+    - the snippet dropping the title;
+    - the title-likeness length (12);
+    - `normUrl` dropping `www.`.
+  - zipWriter.ts: nothing else in the external attributes beyond the
+    permission bits.
+
+### QA-055: cancelling "Run simulation again" while the CAD summary was built still saved the report
+
+- **Severity:** medium (the same harm as QA-053, one step later).
+  - The re-run job (`simulation:run` in ipc.ts) builds a CAD summary after
+    `runSimulation` returns. It caught every error from that step and went on
+    without a summary, a cancel included.
+  - A cancel at that point therefore saved the new simulation over the
+    report's last one. The job then marked the stage and the job "completed"
+    and recorded the run as completed.
+  - After that it ran the artifact steps, which can start OpenSCAD.
+- **Status:** fixed.
+- **Repro:** mock agents, a project with a parsed idea and the disclaimer
+  accepted. Start `simulation:run`, then cancel (`analysis:cancel`) while
+  `buildCadSummary` is running: the job ended "completed", not "cancelled".
+- **Fix:** right after the CAD step, `controller.signal.throwIfAborted()`.
+  The job's own catch then marks the stage and the job cancelled, records
+  the run as cancelled and saves nothing.
+- **Regression test (ipc-bridge.test.ts):** "simulation:run (Run simulation
+  again) cancelled while the CAD summary is built › ends cancelled: no report
+  saved over the last one, the run recorded as cancelled". It failed before
+  the fix (Expected "cancelled", Received "completed") and passes after. The
+  test makes `spawnSync` refuse for its duration, because OpenSCAD is
+  installed on this machine and the job before the fix went on to run it.
+
+### Corrections (review of d5276f4)
+
+- **QA-054 was only half fixed.** See its entry: the UTF-8 flag alone did not
+  satisfy Info-ZIP's unzip on Ubuntu. The archive now says it was made on
+  Unix, with permissions 0644, and a test pins both.
+- **"Within 100 ms" and "nothing sent after it"** (QA-053, J-40) said more
+  than the tests check. They are reworded: fake time in 25 ms steps, and no
+  request with a live signal.
+- **Tests added where the code was right**, each shown failing against a
+  broken copy, with the file restored byte for byte after each:
+  - "already cancelled before it starts, with %s" for useMockAgents, the
+    mock engine, the engine switched off and the external engine. The
+    earlier test used the AI engine, whose connection-check guard also
+    stopped it, so removing the check at the start went unnoticed. With that
+    check removed, all four fail.
+  - Guarantee mode, which had no test:
+    - "a failed connection check does not stop the run: …" fails if a failed
+      check switches the engine off.
+    - "an AI that stays off the network: retries until the time budget, then
+      reports the check as not run" fails if that result is scored
+      (confidence 50), or if "Network instability persists" is logged more
+      than once.
+  - "every engine checking for a robot, and the second try at the first one
+    gets through: …" fails if that engine is still counted as blocked.
+  - "an idle browser is still open at 59 seconds and closed at 60" fails with
+    the idle close set to 1 second. The older test only checked that it was
+    closed by 60.
+  - DuckDuckGo's fixture page now carries a DuckDuckGo and a Bing link worded
+    like results. Without the engine-host rule, "drops the search engine's
+    own links …" fails, with three others. Before, the only engine link was
+    unrelated to the query, so relevance alone dropped it.
+  - "a robot check recognised by its markup only (a reCAPTCHA box) …" and
+    "… by its words only …" each fail with their own detector removed. The
+    older fixture triggered both detectors, so either one could be removed
+    unnoticed.
+- **Found in the review, fixed:** QA-055 above.
+

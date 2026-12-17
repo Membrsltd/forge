@@ -257,6 +257,21 @@ describe("report export zip (integrations/zipWriter.ts)", () => {
     expect({ hours: modTime >> 11, minutes: (modTime >> 5) & 0x3f, seconds: (modTime & 0x1f) * 2 }).toEqual({ hours: 14, minutes: 37, seconds: 58 });
   });
 
+  it("says it was made on Unix (version made by 0x0314) with ordinary file permissions, so Info-ZIP's unzip honours UTF-8 names", () => {
+    // Info-ZIP on Debian and Ubuntu converts names from an MS-DOS host (0)
+    // through a code page and ignores bit 11; from a Unix host (3) it keeps
+    // them. A Unix host also means unzip takes the file's permissions from
+    // the upper 16 bits of the external attributes, so those must be a
+    // regular file's (0644), not 0.
+    const files = [{ name: "résumé.json", data: Buffer.from("{}") }, { name: "report.pdf", data: Buffer.from("%PDF") }];
+    const { entries } = expectValid(build(files), files);
+    for (const entry of entries) {
+      expect(entry.versionMadeBy).toBe(0x0314);
+      expect(entry.versionMadeBy >> 8).toBe(3); // Unix
+      expect(entry.externalAttributes >>> 16).toBe(0o100644);
+    }
+  });
+
   it("toBuffer can be called twice and gives the same archive", () => {
     const writer = createZipWriter();
     writer.addFile("a.txt", Buffer.from("a"));
