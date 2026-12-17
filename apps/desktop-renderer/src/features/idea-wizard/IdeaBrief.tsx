@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { canAutosave, connectionNote, switchToDemo } from "./briefActions";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { parseIdea } from "./parseIdea";
@@ -103,6 +104,7 @@ export const IdeaBrief = ({
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null);
   const dirtyRef = useRef(false);
 
@@ -144,7 +146,9 @@ export const IdeaBrief = ({
 
   // Auto-save shortly after the last keystroke; there is no Save button to forget.
   useEffect(() => {
-    if (loading || !dirtyRef.current || !window.forge?.saveDraft) {
+    if (
+      !canAutosave({ loading, dirty: dirtyRef.current, loadFailed: Boolean(loadError), canSave: Boolean(window.forge?.saveDraft) })
+    ) {
       return;
     }
     setSaveState("saving");
@@ -155,7 +159,7 @@ export const IdeaBrief = ({
         .catch(() => setSaveState("error"));
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [draft, loading, project.id]);
+  }, [draft, loading, loadError, project.id]);
 
   const update =
     (field: keyof DraftState) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -348,7 +352,7 @@ export const IdeaBrief = ({
           {connection.kind === "none" ? (
             <div className="upgrade">
               <strong>Connect an AI to run this</strong>
-              <p>{connection.detail}</p>
+              <p title={connectionNote(connection).title}>{connectionNote(connection).text}</p>
               <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenSettings("ai")}>
                 Connect an AI
               </button>
@@ -358,15 +362,20 @@ export const IdeaBrief = ({
                 disabled={demoBusy}
                 onClick={async () => {
                   setDemoBusy(true);
-                  try {
-                    await onUseDemo();
-                  } finally {
-                    setDemoBusy(false);
-                  }
+                  setDemoError(null);
+                  const problem = await switchToDemo(onUseDemo);
+                  setDemoBusy(false);
+                  setDemoError(problem);
                 }}
               >
                 {demoBusy ? "Switching…" : "Use demo mode instead"}
               </button>
+              {demoError && (
+                <p className="notice notice--bad" role="alert">
+                  <Icon name="alert" size={16} />
+                  {demoError}
+                </p>
+              )}
             </div>
           ) : (
             <>

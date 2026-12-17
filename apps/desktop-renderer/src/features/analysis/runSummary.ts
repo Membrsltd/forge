@@ -8,7 +8,7 @@ export type RunSnapshot = {
   jobStatus: string;
   stages: RunStage[];
   stageStates: Record<string, string>;
-  /** Steps finished, failed or skipped. */
+  /** Steps finished or skipped. A failed step is not counted as done. */
   completedCount: number;
   elapsedMs: number;
   /** Demo mode: built-in sample results, done in seconds. */
@@ -33,6 +33,10 @@ export const timeLeft = ({ jobStatus, stages, completedCount, elapsedMs, demo }:
   if (leftMs < 60_000) return "Less than a minute left";
   return `About ${Math.round(leftMs / 60_000)} min left`;
 };
+
+/** Steps that count as done: completed or skipped, never failed. */
+export const countDone = (stages: RunStage[], stageStates: Record<string, string>) =>
+  stages.filter((stage) => stageStates[stage.id] === "completed" || stageStates[stage.id] === "skipped").length;
 
 export const summariseRun = (run: RunSnapshot): RunSummary => {
   const { jobStatus, stages, stageStates, completedCount } = run;
@@ -59,6 +63,15 @@ export const summariseRun = (run: RunSnapshot): RunSummary => {
       percent,
       timeLeft: "",
       help: "Your idea is saved. What to do is just below.",
+    };
+  }
+  if (!running && total > 0 && completedCount >= total) {
+    // Every step is done; the app is saving the report and its files.
+    return {
+      now: "Now: Saving the result",
+      percent: 100,
+      timeLeft: "",
+      help: "All the steps are done. The result opens here in a moment.",
     };
   }
   return {

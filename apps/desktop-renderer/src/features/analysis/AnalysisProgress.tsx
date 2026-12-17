@@ -8,7 +8,9 @@ import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
 import { Details } from "../common/Details";
-import { summariseRun } from "./runSummary";
+import { countDone, summariseRun } from "./runSummary";
+import { explainFailure } from "./failureAdvice";
+import { stopRun } from "./runActions";
 import "./run-summary.css";
 
 const pipelineStages = [
@@ -45,27 +47,6 @@ const formatElapsed = (ms: number) => {
   return minutes > 0 ? `${minutes} min ${String(seconds).padStart(2, "0")} s` : `${seconds} s`;
 };
 
-// Raw provider errors are kept behind "Show activity"; this is what to do next.
-const explainFailure = (message: string | null) => {
-  const text = (message ?? "").toLowerCase();
-  if (/401|unauthori|invalid api key|incorrect api key|authentication/.test(text)) {
-    return "Your AI provider rejected the sign-in or API key. Check the connection in Settings, then try again.";
-  }
-  if (/429|rate limit|quota|insufficient|billing|credit/.test(text)) {
-    return "Your AI provider says the usage limit or credit has run out. Check your plan with the provider, then try again.";
-  }
-  if (/econnrefused|enotfound|network|fetch failed|timed? ?out|socket|offline/.test(text)) {
-    return "The AI could not be reached. Check your internet connection (or that your local AI is running), then try again.";
-  }
-  if (/did not return a usable/.test(text)) {
-    return "The AI answered, but not in a form the app could use, so no verdict was produced. This is more common with small local models. Try again, or connect a stronger model. This run was not counted against your free analyses.";
-  }
-  if (/codex/.test(text) && /not (installed|found|signed|logged)/.test(text)) {
-    return "The ChatGPT connection is not ready. Open Settings and sign in again.";
-  }
-  return "Something went wrong part-way through. Your idea is safe — try again, and if it keeps failing check the AI connection in Settings.";
-};
-
 type StageState = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped";
 
 type AnalysisProgressProps = {
@@ -92,6 +73,7 @@ type AnalysisProgressProps = {
     startedAt?: number;
     now?: number;
     mockMode?: boolean;
+    cancelError?: string | null;
   };
 };
 
@@ -176,6 +158,7 @@ export const AnalysisProgress = ({
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(initialRun?.cancelError ?? null);
   const [images, setImages] = useState<
     { id: string; src: string; label: string }[]
   >([]);
@@ -375,9 +358,7 @@ export const AnalysisProgress = ({
       ? `${budgetCurrency} ${Math.round(value).toLocaleString()}`
       : "--";
   const listLimit = executiveMode ? 3 : undefined;
-  const completedCount = activeStages.filter(
-    (s) => stageStates[s.id] === "completed" || stageStates[s.id] === "failed" || stageStates[s.id] === "skipped"
-  ).length;
+  const completedCount = countDone(activeStages, stageStates);
   const summarizeText = (text: string, maxSentences = 2) => {
     const parts = text.split(". ").filter(Boolean);
     if (parts.length <= maxSentences) {
@@ -1052,16 +1033,19 @@ export const AnalysisProgress = ({
   ].filter((item): item is string => Boolean(item));
 
   const handleCancel = async () => {
-    if (!jobIdRef.current || !window.forge?.cancelAnalysis) {
+    const cancel = window.forge?.cancelAnalysis;
+    if (!jobIdRef.current || !cancel) {
       setError("Cancel API unavailable.");
+      setCancelError(await stopRun(undefined, null));
       return;
     }
+    setCancelError(null);
     setCanceling(true);
-    try {
-      await window.forge.cancelAnalysis(jobIdRef.current);
-    } catch {
+    const problem = await stopRun((id) => cancel(id), jobIdRef.current);
+    if (problem) {
       setCanceling(false);
       setError("Unable to cancel analysis.");
+      setCancelError(problem);
     }
   };
 
@@ -1167,6 +1151,7 @@ export const AnalysisProgress = ({
     demo: mockMode,
   });
   const rawFailure = failedLog?.message ?? error;
+  const advice = explainFailure(rawFailure);
 
   return (
     <section className="progress run">
@@ -1216,13 +1201,18 @@ export const AnalysisProgress = ({
           <span style={{ width: `${runSummary.percent}%` }} />
         </div>
         <p className="run-now__help">{runSummary.help}</p>
+        {cancelError && isActive && (
+          <p className="run-now__alert" role="alert">
+            {cancelError}
+          </p>
+        )}
       </section>
 
       {failed && (
         <div className="run__outcome run__outcome--bad" role="alert">
           <Icon name="alert" size={22} />
           <div>
-            <strong>{explainFailure(rawFailure)}</strong>
+            <strong title={advice.term}>{advice.text}</strong>
             <div className="run__outcome-actions">
               <button type="button" className="btn btn--primary" onClick={() => setRunNonce((value) => value + 1)}>
                 Try again

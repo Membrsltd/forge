@@ -46,6 +46,13 @@
   color: var(--color-ink-lo);
 }
 
+.run-now__alert {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+  color: var(--color-bad-ink);
+}
+
 .run__stages {
   display: grid;
   gap: var(--space-md);
