@@ -104,35 +104,108 @@ import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claud
  * payload that would bloat the database or stall the main process.
  */
 export const MAX_IPC_STRING_LENGTH = 1_000_000;
+/**
+ * The most text one request may carry in all, so seven fields just under the
+ * per-field limit (about 7 MB) are refused too. Binary data (a recorded
+ * video) is not counted; media:save-video limits it itself.
+ */
+export const MAX_IPC_TOTAL_TEXT = 2_000_000;
 const MAX_IPC_DEPTH = 32;
 
 /** Throws when anything in a request is too large or too deeply nested to be real input. */
-const assertReasonableIpcPayload = (channel: string, value: unknown, depth = 0): void => {
+const assertReasonableIpcPayload = (
+  channel: string,
+  value: unknown,
+  depth = 0,
+  total = { text: 0 }
+): void => {
   if (typeof value === "string") {
     if (value.length > MAX_IPC_STRING_LENGTH) {
       throw new Error(
         `Request to ${channel} is too large: a text field is over ${MAX_IPC_STRING_LENGTH.toLocaleString("en-US")} characters.`
       );
     }
+    total.text += value.length;
+    if (total.text > MAX_IPC_TOTAL_TEXT) {
+      throw new Error(
+        `Request to ${channel} is too large: its text adds up to over ${MAX_IPC_TOTAL_TEXT.toLocaleString("en-US")} characters.`
+      );
+    }
     return;
   }
   if (!value || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
   if (depth >= MAX_IPC_DEPTH) throw new Error(`Request to ${channel} is too large: nested too deeply.`);
-  for (const item of Array.isArray(value) ? value : Object.values(value)) {
-    assertReasonableIpcPayload(channel, item, depth + 1);
+  for (const [key, item] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    if (typeof key === "string") assertReasonableIpcPayload(channel, key, depth + 1, total);
+    assertReasonableIpcPayload(channel, item, depth + 1, total);
   }
 };
+
+// The event type, taken from whichever ipcMain this is built with: the web
+// build's shim has no Electron namespace, so Electron.IpcMainInvokeEvent does
+// not compile there.
+type IpcInvokeEvent = Parameters<Parameters<typeof electronIpcMain.handle>[1]>[0];
 
 /** ipcMain, with every request checked before its handler sees it. */
 const ipcMain = {
   handle: (
     channel: string,
-    handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown
+    handler: (event: IpcInvokeEvent, ...args: any[]) => unknown
   ) =>
     electronIpcMain.handle(channel, (event, ...args) => {
       assertReasonableIpcPayload(channel, args);
       return handler(event, ...args);
     }),
+};
+
+/** The largest recorded video the renderer may save. A simulation timelapse is a few megabytes. */
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The bytes of a video from the renderer: an ArrayBuffer (what it sends) or a
+ * typed array, or the same bytes as base64 text. Anything else, including a
+ * number that Uint8Array would turn into that many zero bytes, is refused.
+ */
+const readVideoBytes = (data: unknown): Buffer => {
+  let bytes: Buffer | null = null;
+  if (data instanceof ArrayBuffer) bytes = Buffer.from(new Uint8Array(data));
+  else if (ArrayBuffer.isView(data)) bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  else if (typeof data === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(data) && data.length % 4 === 0) {
+    bytes = Buffer.from(data, "base64");
+  }
+  if (!bytes || bytes.length === 0) {
+    throw new Error("The video must be sent as its bytes (an ArrayBuffer, or base64 text).");
+  }
+  if (bytes.length > MAX_VIDEO_BYTES) {
+    throw new Error(`The video is too large: over ${MAX_VIDEO_BYTES / 1024 / 1024} MB.`);
+  }
+  return bytes;
+};
+
+/** The statuses the pipeline records for a finished run (pipeline.ts). */
+const RUN_STATUSES: unknown[] = ["completed", "cancelled", "failed"];
+
+/** Settings held as text; anything else sent for one is refused by name. */
+const CONFIG_TEXT_FIELDS = [
+  "anthropicApiKey", "anthropicModel", "codexModel", "geminiApiKey", "imageBaseUrl",
+  "meridianBaseUrl", "meridianModel", "nanoBananaBin", "nanoBananaModel", "omnirouteApiKey",
+  "omnirouteBaseUrl", "omnirouteModel", "openaiApiKey", "openaiImageModel", "openaiModel",
+  "patentApiKey", "patentBaseUrl", "searchApiKey", "simulationApiKey", "simulationBaseUrl",
+  "simulationExternalProviderId", "simulationModel", "simulationParameterFocus",
+  "simulationParameterRanges", "trellisApiKey", "trellisBaseUrl", "trellisHfToken", "trellisModel",
+] as const;
+
+/** Every setting is text, a number or true/false; say which one is not, instead of failing inside. */
+const assertConfigValueTypes = (config: Record<string, unknown>) => {
+  for (const [field, value] of Object.entries(config)) {
+    if (value === undefined || value === null) continue;
+    if ((CONFIG_TEXT_FIELDS as readonly string[]).includes(field) && typeof value !== "string") {
+      throw new Error(`The setting ${field} must be text.`);
+    }
+    if (!["string", "number", "boolean"].includes(typeof value)) {
+      throw new Error(`The setting ${field} must be text, a number or true/false.`);
+    }
+  }
 };
 
 const DECISION_STATUSES: unknown[] = ["approved", "hold", "rejected", "needs-review"];
@@ -1719,8 +1792,11 @@ Keep code short and parametric. Use mm units.`;
   });
 
   ipcMain.handle("run:record", (_event, projectId: string, status: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
+    }
+    if (!RUN_STATUSES.includes(status)) {
+      throw new Error("A run status must be completed, cancelled or failed.");
     }
     return recordRun(db, projectId, status);
   });
@@ -1826,8 +1902,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("settings:accept-disclaimer", (_event, projectId: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
     }
     return acceptDisclaimer(db, projectId);
   });
@@ -2225,6 +2301,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (!config || typeof config !== "object" || Array.isArray(config)) {
       throw new Error("Settings must be sent as an object.");
     }
+    assertConfigValueTypes(config as Record<string, unknown>);
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
     // A key saved for one server must not follow a change of address.
@@ -2679,16 +2756,14 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
       requireProjectJob(projectId, jobId);
-      const data = payload?.data;
-      if (!data) {
-        throw new Error("Missing video payload.");
-      }
+      const buffer = readVideoBytes(payload?.data);
 
       const mime = payload?.mime ?? "video/webm";
-      const buffer = Buffer.from(new Uint8Array(data));
-      const fileName = `simulation-${jobId}-${Date.now()}.webm`;
+      // The random part keeps two saves in the same millisecond apart, and
+      // "wx" refuses to replace a file that is already there.
+      const fileName = `simulation-${jobId}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.webm`;
       const filePath = confinedPath(ensureMediaDir(), fileName);
-      fs.writeFileSync(filePath, buffer);
+      fs.writeFileSync(filePath, buffer, { flag: "wx" });
 
       return saveReportMedia(db, {
         projectId,
@@ -2706,9 +2781,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateSimulationInfographicMedia(projectId, jobId, payload?.label);
     }
   );
@@ -2721,9 +2794,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const report =
         getReportByJob(db, jobId) ??
         getLatestReport(db, projectId);
@@ -2734,7 +2805,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       const exportDir = path.join(app.getPath("userData"), "exports");
       fs.mkdirSync(exportDir, { recursive: true });
       const format = payload?.format === "json" ? "json" : "csv";
-      const filePath = path.join(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
+      const filePath = confinedPath(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
       if (format === "json") {
         fs.writeFileSync(
           filePath,
@@ -3892,7 +3963,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         : "obj";
     const exportDir = path.join(app.getPath("userData"), "exports", "trellis");
     fs.mkdirSync(exportDir, { recursive: true });
-    const meshPath = path.join(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
+    const meshPath = confinedPath(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
     fs.writeFileSync(meshPath, Buffer.from(meshBase64, "base64"));
     const meshRecord = saveReportMedia(db, {
       projectId,
@@ -3912,7 +3983,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       const previewMime =
         (typeof data.previewMime === "string" && data.previewMime) || "image/png";
       const previewExt = previewMime.includes("jpeg") ? "jpg" : "png";
-      const previewPath = path.join(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
+      const previewPath = confinedPath(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
       fs.writeFileSync(previewPath, Buffer.from(previewBase64, "base64"));
       const media = saveReportMedia(db, {
         projectId,
@@ -3954,7 +4025,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       })),
     });
     const fileName = `simulation-infographic-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const filePath = confinedPath(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -4147,9 +4218,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateTrellisMeshInternal(
         projectId,
         jobId,
@@ -4208,6 +4277,12 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
     });
     if (!inside || !fs.existsSync(resolved)) return false;
+    // A link inside the folder may lead out of it: judge where it really is.
+    const real = fs.realpathSync(resolved);
+    const insideReally = roots.some(
+      (root) => fs.existsSync(root) && isInsideDirectory(fs.realpathSync(root), real)
+    );
+    if (!insideReally) return false;
     shell.showItemInFolder(resolved);
     return true;
   });

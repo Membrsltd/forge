@@ -77,9 +77,9 @@ jest.mock("../integrations/codex.js", () => ({
   }),
 }));
 
-import { registerIpcHandlers } from "../ipc.js";
+import { MAX_VIDEO_BYTES, registerIpcHandlers } from "../ipc.js";
 import { openWebLink, toWebUrl } from "../shell.js";
-import { createDatabase, createJob, createProject, getJob, listJobs, listProjects, saveReport } from "../db.js";
+import { createDatabase, createJob, createProject, getJob, listJobs, listProjects, saveReport, saveReportMedia } from "../db.js";
 import type { ReportPayload } from "../db.js";
 
 let db: ReturnType<typeof createDatabase> | null = null;
@@ -810,4 +810,247 @@ describe("what the review found untested (item 5)", () => {
       expect(main.match(/openExternalUrl\(url\)/g)?.length).toBeGreaterThanOrEqual(3);
     });
   });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Review of 553e422: three more export channels, more types, total size     */
+/* ------------------------------------------------------------------------ */
+
+describe("review of 553e422", () => {
+  const escapeDir = () => `${mockUserDataDir}-escape`;
+  const filesUnder = (dir: string): string[] =>
+    fs.existsSync(dir)
+      ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+          entry.isDirectory() ? filesUnder(path.join(dir, entry.name)) : [path.join(dir, entry.name)]
+        )
+      : [];
+  const strayFiles = () =>
+    fs
+      .readdirSync(path.dirname(mockUserDataDir))
+      .filter((name) => name.startsWith(path.basename(mockUserDataDir)))
+      .map((name) => path.join(path.dirname(mockUserDataDir), name))
+      .flatMap(filesUnder)
+      .filter((file) => /pwn/.test(file));
+  const hostileIds = () => [
+    `x/${"../".repeat(12)}${escapeDir().slice(1)}/pwn`,
+    path.join(escapeDir(), "pwn"),
+    "a/b",
+    "a\\b",
+    "C:\\Windows\\System32\\pwn",
+    "",
+    42,
+    null,
+    {},
+    ["id"],
+  ];
+  // A finished job whose report has a simulation, so every export has something to write.
+  const seedSimulation = () => {
+    const project = createProject(db!, "Kettle");
+    const job = createJob(db!, project.id, ["parse"]);
+    saveReport(db!, project.id, job.id, {
+      reportVersion: 1,
+      summary: "A faster kettle",
+      simulation: {
+        summary: "Boils in 90 s",
+        confidence: 80,
+        findings: [],
+        materials: [{ item: "Steel shell", quantity: "1", criticality: "high", notes: "" }],
+      },
+    } as unknown as ReportPayload);
+    return { project, job };
+  };
+  // Trellis needs a server address, a concept image and an answer from the server.
+  const prepareTrellis = async (projectId: string, jobId: string) => {
+    await invoke("config:save", { trellisBaseUrl: "http://127.0.0.1:9" });
+    const mediaDir = path.join(mockUserDataDir, "media");
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const image = path.join(mediaDir, "concept.png");
+    fs.writeFileSync(image, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    saveReportMedia(db!, { projectId, jobId, kind: "image", label: "Concept render", mime: "image/png", filePath: image });
+    return jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ meshBase64: Buffer.from("o mesh").toString("base64"), meshMime: "model/obj" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+  };
+  const payloadFor = (channel: string, projectId: unknown, jobId: unknown) =>
+    channel === "simulation:export-bom" ? { projectId, jobId, format: "csv" } : { projectId, jobId, label: "l" };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(escapeDir(), { recursive: true, force: true });
+  });
+
+  describe("QA-020, the three channels it missed", () => {
+    const channels = ["simulation:export-bom", "simulation:generate-infographic", "cad:generate-trellis"];
+
+    it.each(channels)("%s refuses a hostile or mismatched project or job id, and writes nothing outside", async (channel) => {
+      const { project, job } = seedSimulation();
+      await prepareTrellis(project.id, job.id);
+      const other = createProject(db!, "Other");
+      for (const hostile of hostileIds()) {
+        await expect(invoke(channel, payloadFor(channel, project.id, hostile))).rejects.toThrow(/project|job/i);
+        await expect(invoke(channel, payloadFor(channel, hostile, job.id))).rejects.toThrow(/project|job/i);
+      }
+      await expect(invoke(channel, payloadFor(channel, other.id, job.id))).rejects.toThrow(/project|job/i);
+      expect(filesUnder(escapeDir())).toEqual([]);
+      expect(strayFiles()).toEqual([]);
+    }, 30_000);
+
+    it.each(channels)("%s does not write through a symbolic link planted at its file name", async (channel) => {
+      const { project, job } = seedSimulation();
+      await prepareTrellis(project.id, job.id);
+      const now = 1_800_000_000_000;
+      jest.spyOn(Date, "now").mockReturnValue(now);
+      fs.mkdirSync(escapeDir(), { recursive: true });
+      const victim = path.join(escapeDir(), "victim.txt");
+      fs.writeFileSync(victim, "keep me");
+      const planted = {
+        "simulation:export-bom": path.join(mockUserDataDir, "exports", `bom-${job.id}-${now}.csv`),
+        "simulation:generate-infographic": path.join(mockUserDataDir, "media", `simulation-infographic-${job.id}-${now}.svg`),
+        "cad:generate-trellis": path.join(mockUserDataDir, "exports", "trellis", `trellis-${job.id}-${now}.obj`),
+      }[channel]!;
+      fs.mkdirSync(path.dirname(planted), { recursive: true });
+      fs.symlinkSync(victim, planted);
+      await expect(invoke(channel, payloadFor(channel, project.id, job.id))).rejects.toThrow(/link|outside/i);
+      expect(fs.readFileSync(victim, "utf8")).toBe("keep me");
+    });
+
+    it("still exports a bill of materials, an infographic and a Trellis mesh for a real project and job", async () => {
+      const { project, job } = seedSimulation();
+      const fetchMock = await prepareTrellis(project.id, job.id);
+      const bom = (await invoke("simulation:export-bom", payloadFor("simulation:export-bom", project.id, job.id))) as string;
+      expect(fs.readFileSync(bom, "utf8")).toContain("Steel shell");
+      const info = (await invoke("simulation:generate-infographic", { projectId: project.id, jobId: job.id })) as { filePath: string };
+      expect(info.filePath.startsWith(path.join(mockUserDataDir, "media"))).toBe(true);
+      const mesh = (await invoke("cad:generate-trellis", { projectId: project.id, jobId: job.id })) as { meshPath: string };
+      expect(fs.readFileSync(mesh.meshPath, "utf8")).toBe("o mesh");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("does not reveal a link in the export folder that points outside it", async () => {
+    fs.mkdirSync(escapeDir(), { recursive: true });
+    const secret = path.join(escapeDir(), "secret.txt");
+    fs.writeFileSync(secret, "x");
+    const exportsDir = path.join(mockUserDataDir, "exports");
+    fs.mkdirSync(exportsDir, { recursive: true });
+    const link = path.join(exportsDir, "report.zip");
+    fs.symlinkSync(secret, link);
+    expect(await invoke("shell:show-export", link)).toBe(false);
+    // A link folder leading out is refused the same way.
+    fs.symlinkSync(escapeDir(), path.join(exportsDir, "linked"));
+    expect(await invoke("shell:show-export", path.join(exportsDir, "linked", "secret.txt"))).toBe(false);
+    expect(mockShowItemInFolder).not.toHaveBeenCalled();
+    // A real export is still revealed.
+    const real = path.join(exportsDir, "real.zip");
+    fs.writeFileSync(real, "zip");
+    expect(await invoke("shell:show-export", real)).toBe(true);
+  });
+
+  describe("QA-023: more payloads of the wrong type", () => {
+    it("saves a video only from real bytes of a sane size, and writes nothing otherwise", async () => {
+      const { project, job } = seedReport();
+      const video = (data: unknown) => ({ projectId: project.id, jobId: job.id, mime: "video/webm", data });
+      for (const bad of [300_000_000, 3, { length: 3 }, [1, 2, 3], "", "not base64!", new ArrayBuffer(0), true]) {
+        await expect(invoke("media:save-video", video(bad))).rejects.toThrow(/video/i);
+      }
+      await expect(invoke("media:save-video", video(new ArrayBuffer(MAX_VIDEO_BYTES + 1)))).rejects.toThrow(/video/i);
+      expect(filesUnder(path.join(mockUserDataDir, "media"))).toEqual([]);
+      // What the renderer sends, and the same bytes as text (base64).
+      const saved = (await invoke("media:save-video", video(new Uint8Array([1, 2, 3]).buffer))) as { filePath: string };
+      expect([...fs.readFileSync(saved.filePath)]).toEqual([1, 2, 3]);
+      const fromText = (await invoke("media:save-video", video(Buffer.from([4, 5]).toString("base64")))) as { filePath: string };
+      expect([...fs.readFileSync(fromText.filePath)]).toEqual([4, 5]);
+    });
+
+    it("records a run only with a status the pipeline uses", async () => {
+      const project = createProject(db!, "Kettle");
+      for (const bad of [42, "bogus", null, ["completed"]]) {
+        await expect(invoke("run:record", project.id, bad)).rejects.toThrow(/status/i);
+      }
+      expect(db!.prepare("SELECT COUNT(*) AS n FROM analysis_runs").get()).toEqual({ n: 0 });
+      await expect(invoke("run:record", project.id, "completed")).resolves.toMatchObject({ status: "completed" });
+    });
+
+    it("accepts the disclaimer only for a project id that is text", async () => {
+      const project = createProject(db!, "Kettle");
+      for (const bad of [[project.id], { projectId: project.id }, 42]) {
+        await expect(invoke("settings:accept-disclaimer", bad)).rejects.toThrow(/project id/i);
+      }
+      expect(await invoke("settings:get", project.id)).toMatchObject({ disclaimerAcceptedAt: null });
+      await invoke("settings:accept-disclaimer", project.id);
+      expect(await invoke("settings:get", project.id)).not.toMatchObject({ disclaimerAcceptedAt: null });
+    });
+
+    it("names the setting when a value has the wrong type, and keeps the settings as they were", async () => {
+      await invoke("config:save", { openaiModel: "gpt-x" });
+      const before = await invoke("config:get");
+      for (const [field, value] of [
+        ["anthropicApiKey", 42],
+        ["openaiModel", { a: 1 }],
+        ["trellisBaseUrl", ["http://x"]],
+        ["omnirouteBaseUrl", 7],
+        ["simulationTimeBudgetMinutes", { n: 5 }],
+      ] as const) {
+        const error = await invoke("config:save", { [field]: value }).catch((e: Error) => e);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toContain(field);
+        expect((error as Error).message).not.toMatch(/is not a function/);
+      }
+      expect(await invoke("config:get")).toEqual(before);
+    });
+  });
+
+  it("refuses a request whose text adds up to too much, even with every field under the limit (QA-024)", async () => {
+    const project = createProject(db!, "Kettle");
+    const field = "d".repeat(999_999);
+    const sevenMb = {
+      title: field,
+      summary: field,
+      description: field,
+      constraints: field,
+      assumptions: field,
+      targetUsers: field,
+      environment: field,
+    };
+    await expect(invoke("draft:save", project.id, sevenMb)).rejects.toThrow(/too large/);
+    expect(await invoke("draft:get", project.id)).toBeNull();
+    // A long but real brief is still fine.
+    await invoke("draft:save", project.id, { ...sevenMb, ...Object.fromEntries(Object.keys(sevenMb).map((k) => [k, "x".repeat(200_000)])) });
+    expect(await invoke("draft:get", project.id)).not.toBeNull();
+  });
+
+  it("gives two videos saved in the same millisecond different files (QA-025)", async () => {
+    const { project, job } = seedReport();
+    jest.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const save = (byte: number) =>
+      invoke("media:save-video", { projectId: project.id, jobId: job.id, data: new Uint8Array([byte]).buffer }) as Promise<{ filePath: string }>;
+    const first = await save(1);
+    const second = await save(2);
+    expect(first.filePath).not.toBe(second.filePath);
+    expect([...fs.readFileSync(first.filePath)]).toEqual([1]);
+    expect([...fs.readFileSync(second.filePath)]).toEqual([2]);
+  });
+
+  it("type-checks ipc.ts for the web build too", () => {
+    // The web build compiles ipc.ts against its Electron shim, which has no
+    // Electron types. Compile it with the web build's settings and require no
+    // errors in ipc.ts (errors elsewhere belong to other work).
+    const webConfigPath = path.resolve(__dirname, "..", "..", "..", "web", "tsconfig.json");
+    const parsed = ts.parseJsonConfigFileContent(
+      ts.readConfigFile(webConfigPath, ts.sys.readFile).config,
+      ts.sys,
+      path.dirname(webConfigPath)
+    );
+    const program = ts.createProgram(parsed.fileNames, { ...parsed.options, noEmit: true });
+    const ipcFile = path.resolve(__dirname, "..", "ipc.ts");
+    const source = program.getSourceFile(ipcFile);
+    expect(source).toBeDefined();
+    const errors = [...program.getSemanticDiagnostics(source), ...program.getSyntacticDiagnostics(source)].map(
+      (d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")
+    );
+    expect(errors).toEqual([]);
+  }, 120_000);
 });

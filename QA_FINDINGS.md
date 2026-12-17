@@ -591,7 +591,7 @@ Logged from the reviews of eb919d2 and d0aa278. None of them is fixed.
 
 ## IPC bridge (preload.cts, ipc.ts)
 
-`apps/desktop-main/src/__tests__/ipc-bridge.test.ts` (27 tests) runs the real
+`apps/desktop-main/src/__tests__/ipc-bridge.test.ts` (70 tests; 27 when this section was first written) runs the real
 preload against a mocked `contextBridge` and `ipcRenderer`, and the real
 handlers from `registerIpcHandlers` against a mocked Electron, a real database
 and a real config file in a fresh temp folder per test. The pipeline and the
@@ -626,7 +626,9 @@ Checked and found correct, no bug:
   handlers. Builds before 1b31a2f stored one, `licenseKey`, in config.json;
   since QA-022 it is dropped before config reaches the renderer. A test fails
   if a licence key appears anywhere else;
-- `shell:show-export` reveals only files inside the two export folders;
+- `shell:show-export` reveals only files inside the two export folders,
+  judged by where a file really is, so a link leading out is refused (since
+  the review of 553e422);
 - `analysis:start` refuses before the disclaimer is accepted and passes the
   job, project and options to the pipeline; `analysis:cancel` aborts the
   pipeline's signal and logs it; a cancel for an unknown or finished job
@@ -759,30 +761,49 @@ a malformed address and an empty string.
 
 - **Severity:** high. Code in the renderer could write files anywhere the
   user can write, some with bytes it chose (`media:save-video`).
-- **Status:** fixed.
-- **Description:** six handlers built file names from the project or job id
+- **Status:** fixed. First marked fixed at 553e422 for six channels; the
+  review of 553e422 found three more that still wrote outside
+  (`simulation:export-bom`, `simulation:generate-infographic`,
+  `cad:generate-trellis`), now fixed with the same helpers.
+- **Description:** nine handlers built file names from the project or job id
   they were sent: `media:save-video`, `media:generate-image`,
-  `cad:export-stl`, `cad:generate-blueprint`, `cad:generate-preview` and
-  `report:export-bundle`. An id containing `../` segments led out of the
+  `cad:export-stl`, `cad:generate-blueprint`, `cad:generate-preview`,
+  `report:export-bundle`, `simulation:export-bom`,
+  `simulation:generate-infographic` and `cad:generate-trellis`. The BOM and
+  infographic fell back to the project's latest report when the job did not
+  exist, so a made-up job id still produced a file; Trellis checked neither
+  id. An id containing `../` segments led out of the
   media or export folder. Most failed only after the file was written, on a
   foreign key error.
 - **Repro:** invoke `media:save-video` with a real project id and
   `jobId: "x/../../../<somewhere>/pwn"`. A `pwn-<time>.webm` holding the
   renderer's bytes is written there. For `report:export-bundle`, a real job
   id and a hostile `projectId` do the same with the zip.
-- **Fix:** two shared helpers. `requireProjectJob` runs first in all six
+- **Fix:** two shared helpers. `requireProjectJob` runs first in all nine
   handlers: both ids must be text and name a job that exists and belongs to
   that project. Real ids are UUIDs made by the app, so no id with `..`, a
   separator, a drive letter or an absolute path passes, and a real job paired
   with another project is refused. `confinedPath` is used for every file the
-  six write: the resolved path must stay inside its folder by path segments
+  nine write: the resolved path must stay inside its folder by path segments
   and by real path, and must not be a symbolic link a write would follow.
+- **Other ids, checked:** the compliance and RFQ packs, the executive PDF
+  and reel, the pitch pack, the analysis PDF, the SOP and the assumption map
+  look the job or report up first and refuse an unknown id before writing
+  (found by the review of 553e422).
+- **Also:** `shell:show-export` checked a path by its name only, so a
+  symbolic link inside the export folder that led out of it was revealed. It
+  now also requires the file's real path to be inside a real export folder.
 - **Regression tests:** "%s refuses a hostile or mismatched project or job
-  id, and writes nothing outside" for each of the six channels, with `../`
+  id, and writes nothing outside" for each of the nine channels (two
+  `it.each` tables), with `../`
   out to an absolute place, an absolute path, `a/b`, `a\b`, `C:\…`, `""`,
   42, null, `{}` and an array, as project id and as job id; "does not follow
-  a symbolic link planted where an export is written"; and, as a control,
-  "still saves a video and exports a model for a real project and job".
+  a symbolic link planted where an export is written", "%s does not write
+  through a symbolic link planted at its file name" (the three later
+  channels), "does not reveal a link in the export folder that points outside
+  it"; and, as controls, "still saves a video and exports a model for a real
+  project and job" and "still exports a bill of materials, an infographic and
+  a Trellis mesh for a real project and job".
 
 ### QA-021: more handlers accepted payloads of the wrong type
 
@@ -845,6 +866,104 @@ defect instead (then restored):
   what main.ts uses for page links, new windows and menu items" checks main.ts
   has one `shell.openExternal`, through the helper.
 
+### Corrections (review of 553e422)
+
+- QA-020 was marked fixed but covered six of the nine channels that build
+  file names from ids; it now covers all nine.
+- This section said the test file had 27 tests; it has 70.
+- E-27 claimed every export stays inside its folder; that was true only for
+  the channels it named. It now names all nine.
+- The test "type-checks ipc.ts for the web build too" first only searched
+  ipc.ts for the type name, which matched a comment. It was replaced, before
+  the commit, by a real compile of ipc.ts with the web build's settings, a
+  stronger check; it was shown failing on the old type first.
+
+### QA-023: more wrong types: video bytes, run status, disclaimer id, settings values
+
+- **Severity:** medium (the video case could fill the disk).
+- **Status:** fixed.
+- **Description:**
+  - `media:save-video` passed `data` to `new Uint8Array(data)`, so a number
+    became that many zero bytes (300,000,000 wrote a 300 MB file), a string a
+    0-byte file and `{length: 3}` a 3-byte file. There was no size limit.
+  - `run:record(id, 42)` stored the status 42.
+  - `settings:accept-disclaimer([id])` accepted the disclaimer for `id`.
+  - `config:save({anthropicApiKey: 42})` failed with "value?.trim is not a
+    function".
+- **Repro:** each call above.
+- **Fix:**
+  - The video must be an ArrayBuffer (what the renderer sends), a typed
+    array, or the same bytes as base64 text; it must not be empty and at most
+    100 MB (`MAX_VIDEO_BYTES`).
+  - `run:record` takes only the statuses the pipeline records: completed,
+    cancelled, failed.
+  - `settings:accept-disclaimer` requires a text id.
+  - `config:save` names the setting: "The setting anthropicApiKey must be
+    text." Every setting is text, a number or true/false; no build has
+    stored anything else, checked in the history of the config type.
+- **Regression tests:** "saves a video only from real bytes of a sane size,
+  and writes nothing otherwise", "records a run only with a status the
+  pipeline uses", "accepts the disclaimer only for a project id that is
+  text", "names the setting when a value has the wrong type, and keeps the
+  settings as they were".
+
+### QA-024: the size limit was per field, not per request
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** QA-019 limited each text field to 1,000,000 characters,
+  but a request could hold many: a draft with seven fields of 999,999
+  characters (about 7 MB) was accepted and stored.
+- **Repro:** `draft:save(id, {title: "d".repeat(999_999), …seven fields})`.
+- **Fix:** a request's text, field names included, may add up to at most
+  2,000,000 characters (`MAX_IPC_TOTAL_TEXT`), checked on every channel
+  before its handler runs. Binary video data is not counted; QA-023 limits it.
+- **Regression test:** "refuses a request whose text adds up to too much,
+  even with every field under the limit (QA-024)".
+
+### QA-025: two videos saved in the same millisecond overwrote each other
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** video files were named `simulation-<job>-<time in ms>.webm`,
+  so a second save in the same millisecond replaced the first file while
+  both media records pointed at it.
+- **Repro:** save two videos with `Date.now` fixed.
+- **Fix:** the name has a random part, and the file is written with `wx`, so
+  an existing file is never replaced.
+- **Regression test:** "gives two videos saved in the same millisecond
+  different files (QA-025)".
+
+### QA-026: ipc.ts did not compile for the web build
+
+- **Severity:** low (the web server runs under tsx, which does not type-check;
+  `npm run build:web` runs the type check and failed).
+- **Status:** fixed.
+- **Description:** 7fa6497 typed the handler's event as
+  `Electron.IpcMainInvokeEvent`. The web build compiles ipc.ts against its
+  Electron shim, which has no such type: "Namespace 'global.Electron' has no
+  exported member 'IpcMainInvokeEvent'".
+- **Repro:** `npm run typecheck:web`.
+- **Fix:** the event type is taken from the `ipcMain` ipc.ts is built with.
+- **Regression test:** "type-checks ipc.ts for the web build too". The web
+  type check still fails on `labs/redesign.ts(1090)`, from 47bd4012, before
+  this branch; not part of this item.
+
+### QA-027: a video saved from the web build is empty
+
+- **Severity:** medium (web build only).
+- **Status:** open.
+- **Description:** the web shim sends `media:save-video` as JSON, which turns
+  the ArrayBuffer into `{}`. Before QA-023 that saved a 0-byte file; now it is
+  refused with "The video must be sent as its bytes", which is at least
+  visible. The handler accepts base64 text, but the shim cannot simply send
+  it: a request's text is limited to 1,000,000 characters per field
+  (QA-019), about 750 KB of video, and a real timelapse is larger. A proper
+  fix is a binary upload route in the web server.
+- **Repro:** in the web build, record and save a simulation video.
+- **Regression test:** none yet; the handler's side is covered by "saves a
+  video only from real bytes of a sane size, and writes nothing otherwise".
+
 ### Observations, not fixed
 
 - **Base URLs are returned as entered.** If someone typed credentials into a
@@ -857,3 +976,9 @@ defect instead (then restored):
   is a no-op and `project:create(42)` names the project "Untitled project".
   Neither changes anything it should not, which the tests check.
   `project:rename` no longer coerces (QA-021).
+- **`media:load-model` follows a link inside the app's folder that leads
+  out.** Found by the review of 553e422 (optional). It only reads, and the
+  renderer cannot create links.
+- **The three later channels' other file names still use the time in
+  milliseconds** (BOM, infographic, Trellis): two in the same millisecond
+  would collide. Not seen in use; only videos were asked for (QA-025).
