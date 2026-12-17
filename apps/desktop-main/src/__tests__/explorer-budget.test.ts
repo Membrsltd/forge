@@ -1015,3 +1015,41 @@ describe("explorer bounded concurrency, budget, cancellation, diversity and unsc
     });
   });
 });
+
+describe("explorer default run size", () => {
+  /** An AI that proposes exactly as many drug candidates as it is asked for, each a new structure. */
+  const sizingClient = () => {
+    const asked: number[] = [];
+    let made = 0;
+    return {
+      asked,
+      chat: async (messages: { content: string }[]) => {
+        const prompt = messages.map((entry) => entry.content).join("\n");
+        const count = Number(/(?:Propose|Generate) (\d+) /.exec(prompt)?.[1] ?? 0);
+        asked.push(count);
+        return JSON.stringify({
+          candidates: Array.from({ length: count }, () => {
+            made += 1;
+            return { title: `Candidate ${made}`, rationale: "r", smiles: `C${"C".repeat(made)}O`, novel: true, receptor_key: "cox2" };
+          }),
+        });
+      },
+    };
+  };
+
+  it("by default asks for 6 candidates in each of 2 rounds and measures all 12", async () => {
+    const client = sizingClient();
+    const report = await runAutonomousExplorer({ parsedIdea: idea, client, domain: "drug", labs: makeLabs() });
+    expect(client.asked).toEqual([6, 6]);
+    expect(report.rounds).toBe(2);
+    expect(report.attempted).toBe(12);
+  });
+
+  it("honours a smaller explicit setting: 1 round of 3", async () => {
+    const client = sizingClient();
+    const report = await runAutonomousExplorer({ parsedIdea: idea, client, domain: "drug", labs: makeLabs(), rounds: 1, candidatesPerRound: 3 });
+    expect(client.asked).toEqual([3]);
+    expect(report.rounds).toBe(1);
+    expect(report.attempted).toBe(3);
+  });
+});

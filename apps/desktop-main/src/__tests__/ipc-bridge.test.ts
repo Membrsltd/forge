@@ -1140,3 +1140,77 @@ describe("simulation:run (Run simulation again) cancelled while the CAD summary 
     expect(latest.payload.simulation).toEqual({ summary: "EARLIER SIMULATION", findings: ["kept"], confidence: 64 });
   });
 });
+
+describe("idea:parse-freetext (free text to a structured draft)", () => {
+  const FIELDS = { title: "", summary: "", description: "", constraints: "", assumptions: "", targetUsers: "", environment: "" };
+  /** An OpenAI connection whose replies the test chooses; every request is recorded. */
+  const withAi = async (reply: (body: { messages: { content: string }[] }) => Response | Error) => {
+    await invoke("config:save", { llmProvider: "openai", openaiApiKey: "sk-test-parse", openaiModel: "gpt-4o-mini" });
+    const sent: { url: string; body: { messages: { content: string }[] } }[] = [];
+    jest.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      sent.push({ url, body });
+      const answer = reply(body);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    return sent;
+  };
+  const says = (content: string) =>
+    new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("refuses empty or blank text before asking the AI", async () => {
+    const sent = await withAi(() => says("{}"));
+    for (const text of ["", "   \n\t ", undefined, 42]) {
+      await expect(invoke("idea:parse-freetext", text)).rejects.toThrow("Free-text input is required.");
+    }
+    expect(sent).toEqual([]);
+  });
+
+  it("sends very long text whole and returns the fields the AI found", async () => {
+    const long = `A kettle that boils faster. ${"It has a wide base and a thin wall. ".repeat(2000)}END-OF-TEXT`;
+    const sent = await withAi(() =>
+      says('Here it is: {"title": "  Fast kettle ", "summary": "Boils faster.", "description": "Wide base.", "constraints": "Under 2 kW", "assumptions": "", "targetUsers": "Home cooks", "environment": "Kitchen"}')
+    );
+    await expect(invoke("idea:parse-freetext", long)).resolves.toEqual({
+      ...FIELDS, title: "Fast kettle", summary: "Boils faster.", description: "Wide base.", constraints: "Under 2 kW", targetUsers: "Home cooks", environment: "Kitchen",
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.messages.at(-1)!.content).toContain(long.trim());
+  });
+
+  it("leaves a field the AI left out empty", async () => {
+    await withAi(() => says('{"title": "Fast kettle", "summary": "Boils faster."}'));
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).resolves.toEqual({ ...FIELDS, title: "Fast kettle", summary: "Boils faster." });
+  });
+
+  it("says it could not read the idea when the reply has no JSON in it", async () => {
+    await withAi(() => says("Sorry, I can only help with kettles on Tuesdays."));
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).rejects.toThrow("Failed to parse idea from free text. Please try again.");
+  });
+
+  it("says the same, not a raw parser error, when the reply's JSON is broken", async () => {
+    await withAi(() => says('{"title": "Fast kettle", "summary": "Boils faster",}'));
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).rejects.toThrow("Failed to parse idea from free text. Please try again.");
+  });
+
+  it("takes a list where the AI gave one instead of comma-separated text, and ignores values that are not text", async () => {
+    await withAi(() =>
+      says('{"title": "Fast kettle", "summary": 42, "constraints": ["Under 2 kW", " Under 30 GBP "], "targetUsers": ["Home cooks", 7], "environment": {"room": "kitchen"}}')
+    );
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).resolves.toEqual({
+      ...FIELDS, title: "Fast kettle", constraints: "Under 2 kW, Under 30 GBP", targetUsers: "Home cooks",
+    });
+  });
+
+  it("passes on the failure when the AI connection fails mid-parse, and returns nothing", async () => {
+    await withAi(() => new TypeError("fetch failed"));
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).rejects.toThrow("Network error: fetch failed");
+    jest.restoreAllMocks();
+    await withAi(() => new Response(JSON.stringify({ error: { message: "The server had an error" } }), { status: 500 }));
+    await expect(invoke("idea:parse-freetext", "A kettle that boils faster")).rejects.toThrow("OpenAI error: 500");
+  });
+});

@@ -1860,23 +1860,30 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
       throw new Error("Failed to parse idea from free text. Please try again.");
     }
-    const parsed = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as {
-      title?: string;
-      summary?: string;
-      description?: string;
-      constraints?: string;
-      assumptions?: string;
-      targetUsers?: string;
-      environment?: string;
-    };
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as unknown;
+      parsed = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    } catch {
+      // A reply with broken JSON is the same failure as one with none.
+      throw new Error("Failed to parse idea from free text. Please try again.");
+    }
+    // Models often answer a "comma-separated list" with a list: keep its text
+    // items. Anything else that is not text (a number, an object) is dropped.
+    const text = (value: unknown) =>
+      typeof value === "string"
+        ? value.trim()
+        : Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).join(", ")
+          : "";
     return {
-      title: parsed.title?.trim() ?? "",
-      summary: parsed.summary?.trim() ?? "",
-      description: parsed.description?.trim() ?? "",
-      constraints: parsed.constraints?.trim() ?? "",
-      assumptions: parsed.assumptions?.trim() ?? "",
-      targetUsers: parsed.targetUsers?.trim() ?? "",
-      environment: parsed.environment?.trim() ?? "",
+      title: text(parsed.title),
+      summary: text(parsed.summary),
+      description: text(parsed.description),
+      constraints: text(parsed.constraints),
+      assumptions: text(parsed.assumptions),
+      targetUsers: text(parsed.targetUsers),
+      environment: text(parsed.environment),
     };
   });
 
@@ -4673,6 +4680,9 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      // The pack joins this job's report with the project's decisions and
+      // evidence: both must belong to the same project.
+      requireProjectJob(projectId, jobId);
       return exportCompliancePackInternal(projectId, jobId);
     }
   );
@@ -4688,6 +4698,7 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      requireProjectJob(projectId, jobId);
       return exportRfqPackInternal(projectId, jobId, payload.costOverrides);
     }
   );

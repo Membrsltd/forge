@@ -2377,3 +2377,153 @@ before commit; the code's behaviour is the right one in both:
   - research-parse.ts: the word "captcha" alone (the other words of a check
     page still match).
 
+## Whole journeys (journeys-e2e.test.ts)
+
+Whole user journeys through the real IPC handlers, the 11-stage pipeline, the
+demo agents and the SQLite database, in a fresh folder per test. Electron is a
+stand-in whose PDF window records the page and returns fixed bytes. Every
+fetch, socket connection and started program is recorded and refused, and any
+attempt fails the test in `afterEach`, even one the app caught and carried on
+from. Shown with a broken copy that sends a fetch from `analysis:start` and
+ignores its failure: the journey fails, naming the address.
+
+Demo mode skips the real-world stage, which is where the explorer runs. The
+explorer journeys therefore replace only that stage, with one that runs the
+real explorer (`exploreCandidates`) on a fake AI and fake labs. The
+browser-version journeys load apps/web/src/server.ts itself, compiled in the
+test, and never open a port. fastify and @fastify/static come through Node's
+own loader, because @fastify/static needs an ES module the test runner cannot
+load. No new dependency was added.
+
+### QA-056: a run that was cancelled or failed left its later stages waiting
+
+- **Severity:** medium.
+  - A cancel, or a stage failing, ends the run. The stages it never reached
+    stayed "pending" in the saved job, and the run screen labels "pending" as
+    "Waiting".
+  - A finished run therefore showed most of its steps as still waiting to
+    run, with no way to tell them from a run in progress.
+- **Status:** fixed. When a job ends cancelled or failed, `completeJob` in
+  db.ts records every stage still "pending" as "skipped". The job it returns,
+  which the pipeline announces to the window, carries the same stages.
+  - A completed job is unchanged: every stage of a completed run has already
+    finished.
+  - The pipeline itself still leaves those stages alone, as pipeline-e2e.test.ts
+    checks.
+- **Repro:** demo mode. Start an analysis and cancel it while the novelty
+  check runs. The saved job had modelling to simulation "pending". The same
+  happens when the technical stage throws.
+- **Regression tests (journeys-e2e.test.ts):**
+  - "journey: cancelled part-way › cancelled during a stage: that stage is
+    cancelled, the ones it never reached are recorded as skipped, and no
+    report is saved";
+  - "… › cancelled while the explorer measures candidates: it stops
+    measuring, the stages after it are recorded as skipped, and no report is
+    saved";
+  - "journey: a stage fails part-way › the failed stage is recorded, the ones
+    after it as skipped, no verdict is published and the run counts as
+    failed".
+  - Each failed before the fix (Received "pending" where "skipped" was
+    expected) and passes after.
+
+### QA-057: the compliance and RFQ packs accepted another project's job
+
+- **Severity:** low. The app's own screens always pass a matching pair; the
+  handlers are also reachable from the browser version's API.
+- The bundle export checks that the job belongs to the project. The
+  compliance pack and RFQ pack exports did not.
+  - The compliance pack then joined one project's report with another
+    project's decisions, experiments and evidence in one file.
+  - The RFQ pack labelled one project's bill of materials with another
+    project's id.
+- **Status:** fixed. Both handlers now refuse with "Unknown project or job.",
+  as the bundle export does.
+- **Repro:** two projects, one with a finished analysis. Call
+  `report:export-compliance-pack` with the other project's id and that job's
+  id: it wrote a zip.
+- **Regression test (journeys-e2e.test.ts):** "journey: the other report
+  exports (compliance pack, RFQ pack) › each is a zip that opens, holds this
+  job's report, and is refused without one or for another project's job". It
+  failed before the fix ("Received promise resolved instead of rejected") and
+  passes after.
+
+### QA-058: broken JSON from the AI showed a raw parser error in the free-text entry
+
+- **Severity:** low.
+- `idea:parse-freetext` gives "Failed to parse idea from free text. Please
+  try again." when the reply has no JSON. When the reply had JSON with a
+  mistake in it, the person saw the parser's own message instead, for
+  example "Expected double-quoted property name in JSON at position 51".
+- **Status:** fixed. Broken JSON now gets the same message as no JSON.
+- **Repro:** an AI connection that answers
+  `{"title": "Fast kettle", "summary": "Boils faster",}`.
+- **Regression test (ipc-bridge.test.ts):** "idea:parse-freetext (free text
+  to a structured draft) › says the same, not a raw parser error, when the
+  reply's JSON is broken". It failed before the fix (Received message
+  "Expected double-quoted property name in JSON at position 51 (line 1
+  column 52)") and passes after.
+
+### QA-059: the free-text entry failed when the AI answered a field with a list
+
+- **Severity:** medium. The prompt asks for "comma-separated lists" for
+  constraints, assumptions, users and environment, and models often answer
+  those with a JSON list.
+- Every field was read with `.trim()`. A list, a number or an object in any
+  field threw "parsed.summary?.trim is not a function", and the whole parse
+  failed.
+- **Status:** fixed.
+  - A list's text items are joined with ", ", as the prompt asks.
+  - A value that is neither text nor a list is dropped, leaving the field
+    empty, as a field the AI left out is.
+- **Repro:** an AI connection that answers
+  `{"title": "Fast kettle", "summary": 42, "constraints": ["Under 2 kW"]}`.
+- **Regression test (ipc-bridge.test.ts):** "idea:parse-freetext (free text
+  to a structured draft) › takes a list where the AI gave one instead of
+  comma-separated text, and ignores values that are not text". It failed
+  before the fix ("TypeError: parsed.summary?.trim is not a function") and
+  passes after.
+
+### Tests added where the code was right
+
+Each was shown failing against a broken copy, and the file was restored byte
+for byte after each.
+
+| Test | Broken copy that fails it |
+|------|---------------------------|
+| journeys-e2e: the three idea-to-export journeys | the pipeline not recording a completed run; the bundle zip leaving out the PDF |
+| journeys-e2e: out of time before any candidate | the report not saying why exploration found nothing |
+| journeys-e2e: out of time after the first round | the stop not recorded on the explorer result |
+| journeys-e2e: reopen and run again | the saved idea ignored on a re-run; saving a report removing the project's earlier ones; the run not recorded |
+| journeys-e2e: without the key | the session given to anyone; the API not checking the session |
+| journeys-e2e: with the key | the API refusing even a valid session |
+| explorer-budget: default run size (J-09) | defaults of 1 round of 5; an explicit setting ignored |
+| ipc-bridge: free-text parse (J-05) | blank text sent to the AI; long text cut at 4,000 characters; a missing field returned as undefined; the no-JSON message replaced by the reply; an AI failure swallowed |
+
+### Open (journeys)
+
+- **A run cut off by closing the app keeps a stage "running".** Severity: low.
+  - On the next start, `failInterruptedJobs` marks the job failed, but leaves
+    its stages as they were. The stage that was running still shows "In
+    progress", and the later stages show "Waiting".
+  - QA-056's fix is in `completeJob`; this path writes the job's status
+    directly.
+  - Repro (from the code, not a test): start an analysis, quit the app
+    mid-run, start it again, then open that run.
+- **Out of time before any candidate: the stop shows only in the report.**
+  Severity: low.
+  - The reason is added to the report's lab results ("Autonomous exploration
+    stopped on its time budget after 360s, before any candidate finished: 6
+    were abandoned."). The real-world stage's line in the run log does not
+    mention it.
+  - When some candidates did finish, the explorer's own message, which says
+    it stopped, is added to the stage's message.
+  - Repro: J-44's first journey. The report has the reason; the job log's
+    real-world entry does not.
+- **The free-text parse cannot be cancelled.** Severity: low.
+  - It passes no abort signal to the AI client, so nothing can stop it once
+    sent. It ends only when the HTTP layer's own limits do: a timeout per
+    request (15 seconds by default in integrations/http.ts) and the client's
+    retries.
+  - Repro: the "fails mid-parse" test takes about 4 seconds of real time,
+    for the client's retries of a refused connection, before it fails.
+

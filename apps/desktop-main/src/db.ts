@@ -1807,12 +1807,24 @@ export const completeJob = (
     return job;
   }
   const now = new Date().toISOString();
-  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ? WHERE id = ?").run(
+  // A run that stopped short never reaches its later stages. Left as "pending",
+  // they read as still waiting to run, on a run that has ended.
+  const stages =
+    status === "completed"
+      ? job.stages
+      : Object.fromEntries(
+          Object.entries(job.stages).map(([stageId, stageStatus]) => [
+            stageId,
+            stageStatus === "pending" ? "skipped" : stageStatus,
+          ])
+        );
+  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ?, stages_json = ? WHERE id = ?").run(
     status,
     now,
+    JSON.stringify(stages),
     jobId
   );
-  return { ...job, status, endedAt: now };
+  return { ...job, status, endedAt: now, stages };
 };
 
 /**
