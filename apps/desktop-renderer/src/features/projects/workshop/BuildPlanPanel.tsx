@@ -3,82 +3,106 @@ import { Details } from "../../common/Details";
 import type { BuildTimelineItem, DecisionLogEntry, ExperimentEntry, ReportSnapshot, RoadmapDetail, RoadmapMeta } from "../ProjectDetails";
 
 export type BuildPlanPanelProps = {
-  adjustedRiskBurndown: { riskRemaining: number; stage: string; note?: string | undefined; }[];
-  assumptionMap: { assumption: string; impact: "high" | "medium" | "low"; confidence: number; evidenceIds: string[]; mitigation?: string | undefined; }[];
-  assumptionMapGenerating: boolean;
-  assumptionMapMessage: string | null;
-  bomCosts: Record<string, number>;
-  bomItems: { item: string; quantity: string; notes?: string | undefined; criticality?: "high" | "medium" | "low" | undefined; }[];
-  bomTotals: { total: number; count: number; };
-  budgetBurn: { phase: string; monthlyBurn?: number | undefined; notes?: string | undefined; }[];
-  budgetCurrency: string;
-  buildBudget: { currency?: string | undefined; low?: number | undefined; medium?: number | undefined; high?: number | undefined; notes?: string[] | undefined; } | undefined;
-  buildDetailFromStep: (step: string) => RoadmapDetail;
-  buildDetailFromTimeline: (item: BuildTimelineItem) => RoadmapDetail;
-  buildNextSteps: string[];
-  buildPlanHint: string;
-  buildTimeline: { label: string; durationWeeks?: number | undefined; deliverable?: string | undefined; critical?: boolean | undefined; dependsOn?: string[] | undefined; }[];
-  canViewReport: boolean;
-  competitiveIntel: { players: string[]; differentiators: string[]; priceBands: string[]; } | undefined;
-  completedCount: number;
-  completedSet: Set<number>;
-  complianceChecklist: string[];
-  constraintGates: { gate: string; status: "pass" | "review" | "risk"; note?: string | undefined; }[];
-  criticalPathIndices: Set<number>;
-  decisionForm: { decision: string; owner: string; status: "hold" | "needs-review" | "approved" | "rejected" | undefined; rationale: string; };
-  decisions: DecisionLogEntry[];
-  decisionsError: string | null;
-  decisionsLoading: boolean;
-  evidenceCount: number;
-  evidenceCredibility: { score: number; tier: "high" | "medium" | "low"; rationale: string; } | undefined;
-  evidenceTitleMap: Map<string, string>;
-  evidenceTone: "high" | "medium" | "low";
-  executiveBrief: { verdictSummary: string; fundingAsk?: { currency?: string | undefined; low?: number | undefined; high?: number | undefined; } | undefined; riskMap?: { category: string; severity: "high" | "medium" | "low"; note?: string | undefined; }[] | undefined; slideDeck?: { title: string; bullets: string[]; }[] | undefined; } | undefined;
-  executiveMode: boolean;
-  experimentForm: { title: string; hypothesis: string; approach: string; successCriteria: string; };
-  experiments: ExperimentEntry[];
-  experimentsError: string | null;
-  experimentsLoading: boolean;
-  formatBudget: (value?: number | undefined) => string;
-  ganttItems: { total: number; leftPercent: number; widthPercent: number; label: string; start: number; end: number; duration: number; critical?: boolean | undefined; index: number; }[];
-  goToMarket: { positioning?: string | undefined; targetSegments?: string[] | undefined; channels?: string[] | undefined; launchPlan?: string[] | undefined; marketingAssets?: string[] | undefined; salesMotion?: string[] | undefined; partnerships?: string[] | undefined; successMetrics?: string[] | undefined; } | undefined;
-  handleAddDecision: () => Promise<void>;
-  handleAddExperiment: () => Promise<void>;
-  handleBomCostChange: (item: string, value: string) => void;
-  handleExperimentBlur: (entry: ExperimentEntry, field: keyof ExperimentEntry, value: string) => void;
-  handleExperimentStatus: (entry: ExperimentEntry, status: "planned" | "running" | "passed" | "failed") => void;
-  handleGenerateAssumptionMap: () => Promise<void>;
-  hiringPlan: { phase: string; roles: string[]; headcount: number; }[];
-  ipStrategy: { summary: string; claimThemes: string[]; filingPlan: string[]; risks: string[]; } | undefined;
-  missionTotalWeeks: number;
-  onViewReport: (target: { projectId: string; jobId?: string | undefined; }) => void;
-  operationsPlan: { manufacturing?: string[] | undefined; qa?: string[] | undefined; logistics?: string[] | undefined; support?: string[] | undefined; } | undefined;
-  pricingStrategy: { model?: string | undefined; tiers?: string[] | undefined; rationale?: string | undefined; targetMargins?: string[] | undefined; } | undefined;
-  readinessItems: { label: string; ready: boolean; weight: number; }[];
-  readinessScore: number;
-  readinessStyle: React.CSSProperties;
-  readinessTone: "ready" | "steady" | "blocked";
-  refreshDecisions: () => Promise<void>;
-  refreshExperiments: () => Promise<void>;
-  report: ReportSnapshot | null;
-  reportReady: boolean;
-  revenueModel: { streams?: string[] | undefined; unitEconomics?: string[] | undefined; breakEven?: string | undefined; } | undefined;
-  riskCount: number;
-  riskTone: "high" | "medium" | "low";
-  roadmapMeta: Record<string, RoadmapMeta>;
-  scenarioAnalysis: { bestCase: string; expectedCase: string; worstCase: string; sensitivities: string[]; } | undefined;
-  scrollToSection: (id: string) => void;
-  setCompletedMilestones: React.Dispatch<React.SetStateAction<number[]>>;
-  setDecisionForm: React.Dispatch<React.SetStateAction<{ decision: string; owner: string; status: "hold" | "needs-review" | "approved" | "rejected" | undefined; rationale: string; }>>;
-  setExecSnapshotOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setExperimentForm: React.Dispatch<React.SetStateAction<{ title: string; hypothesis: string; approach: string; successCriteria: string; }>>;
-  setMissionOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  setRoadmapDetail: React.Dispatch<React.SetStateAction<RoadmapDetail | null>>;
-  summarizeText: (text: string, maxSentences?: number) => string;
-  supplierScout: { category: string; leadTimeWeeks?: number | undefined; notes?: string | undefined; vendors?: string[] | undefined; }[];
-  toggleMilestone: (index: number) => void;
-  updateExperimentLocal: (id: string, patch: Partial<ExperimentEntry>) => void;
-  verdictLabel: string;
+  /** The report's build plan and business sections. */
+  plan: {
+    report: ReportSnapshot | null;
+    reportReady: boolean;
+    canViewReport: boolean;
+    executiveMode: boolean;
+    buildTimeline: { label: string; durationWeeks?: number | undefined; deliverable?: string | undefined; critical?: boolean | undefined; dependsOn?: string[] | undefined; }[];
+    buildBudget: { currency?: string | undefined; low?: number | undefined; medium?: number | undefined; high?: number | undefined; notes?: string[] | undefined; } | undefined;
+    budgetCurrency: string;
+    budgetBurn: { phase: string; monthlyBurn?: number | undefined; notes?: string | undefined; }[];
+    complianceChecklist: string[];
+    constraintGates: { gate: string; status: "pass" | "review" | "risk"; note?: string | undefined; }[];
+    supplierScout: { category: string; leadTimeWeeks?: number | undefined; notes?: string | undefined; vendors?: string[] | undefined; }[];
+    bomItems: { item: string; quantity: string; notes?: string | undefined; criticality?: "high" | "medium" | "low" | undefined; }[];
+    bomCosts: Record<string, number>;
+    bomTotals: { total: number; count: number; };
+    handleBomCostChange: (item: string, value: string) => void;
+    hiringPlan: { phase: string; roles: string[]; headcount: number; }[];
+    ipStrategy: { summary: string; claimThemes: string[]; filingPlan: string[]; risks: string[]; } | undefined;
+    goToMarket: { positioning?: string | undefined; targetSegments?: string[] | undefined; channels?: string[] | undefined; launchPlan?: string[] | undefined; marketingAssets?: string[] | undefined; salesMotion?: string[] | undefined; partnerships?: string[] | undefined; successMetrics?: string[] | undefined; } | undefined;
+    pricingStrategy: { model?: string | undefined; tiers?: string[] | undefined; rationale?: string | undefined; targetMargins?: string[] | undefined; } | undefined;
+    revenueModel: { streams?: string[] | undefined; unitEconomics?: string[] | undefined; breakEven?: string | undefined; } | undefined;
+    operationsPlan: { manufacturing?: string[] | undefined; qa?: string[] | undefined; logistics?: string[] | undefined; support?: string[] | undefined; } | undefined;
+    scenarioAnalysis: { bestCase: string; expectedCase: string; worstCase: string; sensitivities: string[]; } | undefined;
+    competitiveIntel: { players: string[]; differentiators: string[]; priceBands: string[]; } | undefined;
+    executiveBrief: { verdictSummary: string; fundingAsk?: { currency?: string | undefined; low?: number | undefined; high?: number | undefined; } | undefined; riskMap?: { category: string; severity: "high" | "medium" | "low"; note?: string | undefined; }[] | undefined; slideDeck?: { title: string; bullets: string[]; }[] | undefined; } | undefined;
+    adjustedRiskBurndown: { riskRemaining: number; stage: string; note?: string | undefined; }[];
+    evidenceTitleMap: Map<string, string>;
+    buildNextSteps: string[];
+    buildPlanHint: string;
+  };
+  /** Readiness and the at-a-glance numbers. */
+  glance: {
+    evidenceCount: number;
+    evidenceCredibility: { score: number; tier: "high" | "medium" | "low"; rationale: string; } | undefined;
+    evidenceTone: "high" | "medium" | "low";
+    riskCount: number;
+    riskTone: "high" | "medium" | "low";
+    verdictLabel: string;
+    readinessItems: { label: string; ready: boolean; weight: number; }[];
+    readinessScore: number;
+    readinessStyle: React.CSSProperties;
+    readinessTone: "ready" | "steady" | "blocked";
+  };
+  /** The roadmap: milestones, critical path and the step and briefing dialogs. */
+  roadmap: {
+    completedCount: number;
+    completedSet: Set<number>;
+    criticalPathIndices: Set<number>;
+    ganttItems: { total: number; leftPercent: number; widthPercent: number; label: string; start: number; end: number; duration: number; critical?: boolean | undefined; index: number; }[];
+    missionTotalWeeks: number;
+    roadmapMeta: Record<string, RoadmapMeta>;
+    setCompletedMilestones: React.Dispatch<React.SetStateAction<number[]>>;
+    toggleMilestone: (index: number) => void;
+    setRoadmapDetail: React.Dispatch<React.SetStateAction<RoadmapDetail | null>>;
+    buildDetailFromStep: (step: string) => RoadmapDetail;
+    buildDetailFromTimeline: (item: BuildTimelineItem) => RoadmapDetail;
+    setMissionOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    setExecSnapshotOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  };
+  /** The experiment ledger. */
+  ledger: {
+    experiments: ExperimentEntry[];
+    experimentsError: string | null;
+    experimentsLoading: boolean;
+    experimentForm: { title: string; hypothesis: string; approach: string; successCriteria: string; };
+    setExperimentForm: React.Dispatch<React.SetStateAction<{ title: string; hypothesis: string; approach: string; successCriteria: string; }>>;
+    handleAddExperiment: () => Promise<void>;
+    handleExperimentBlur: (entry: ExperimentEntry, field: keyof ExperimentEntry, value: string) => void;
+    handleExperimentStatus: (entry: ExperimentEntry, status: "planned" | "running" | "passed" | "failed") => void;
+    updateExperimentLocal: (id: string, patch: Partial<ExperimentEntry>) => void;
+    refreshExperiments: () => Promise<void>;
+  };
+  /** The decision log. */
+  decisionLog: {
+    decisions: DecisionLogEntry[];
+    decisionsError: string | null;
+    decisionsLoading: boolean;
+    decisionForm: { decision: string; owner: string; status: "hold" | "needs-review" | "approved" | "rejected" | undefined; rationale: string; };
+    setDecisionForm: React.Dispatch<React.SetStateAction<{ decision: string; owner: string; status: "hold" | "needs-review" | "approved" | "rejected" | undefined; rationale: string; }>>;
+    handleAddDecision: () => Promise<void>;
+    refreshDecisions: () => Promise<void>;
+  };
+  /** The assumption lab. */
+  assumptions: {
+    assumptionMap: { assumption: string; impact: "high" | "medium" | "low"; confidence: number; evidenceIds: string[]; mitigation?: string | undefined; }[];
+    assumptionMapGenerating: boolean;
+    assumptionMapMessage: string | null;
+    handleGenerateAssumptionMap: () => Promise<void>;
+  };
+  /** Moving around the app. */
+  navigation: {
+    onViewReport: (target: { projectId: string; jobId?: string | undefined; }) => void;
+    scrollToSection: (id: string) => void;
+  };
+  /** Text helpers shared with the page. */
+  formatters: {
+    formatBudget: (value?: number | undefined) => string;
+    summarizeText: (text: string, maxSentences?: number) => string;
+  };
 };
 
 /**
@@ -86,22 +110,16 @@ export type BuildPlanPanelProps = {
  * Moved out of ProjectDetails as it was: the page owns the state and passes
  * it in, so this only renders.
  */
-export const BuildPlanPanel = ({
-  adjustedRiskBurndown, assumptionMap, assumptionMapGenerating, assumptionMapMessage, bomCosts,
-  bomItems, bomTotals, budgetBurn, budgetCurrency, buildBudget, buildDetailFromStep,
-  buildDetailFromTimeline, buildNextSteps, buildPlanHint, buildTimeline, canViewReport,
-  competitiveIntel, completedCount, completedSet, complianceChecklist, constraintGates,
-  criticalPathIndices, decisionForm, decisions, decisionsError, decisionsLoading, evidenceCount,
-  evidenceCredibility, evidenceTitleMap, evidenceTone, executiveBrief, executiveMode,
-  experimentForm, experiments, experimentsError, experimentsLoading, formatBudget, ganttItems,
-  goToMarket, handleAddDecision, handleAddExperiment, handleBomCostChange, handleExperimentBlur,
-  handleExperimentStatus, handleGenerateAssumptionMap, hiringPlan, ipStrategy, missionTotalWeeks,
-  onViewReport, operationsPlan, pricingStrategy, readinessItems, readinessScore, readinessStyle,
-  readinessTone, refreshDecisions, refreshExperiments, report, reportReady, revenueModel, riskCount,
-  riskTone, roadmapMeta, scenarioAnalysis, scrollToSection, setCompletedMilestones, setDecisionForm,
-  setExecSnapshotOpen, setExperimentForm, setMissionOpen, setRoadmapDetail, summarizeText,
-  supplierScout, toggleMilestone, updateExperimentLocal, verdictLabel,
-}: BuildPlanPanelProps) => (
+export const BuildPlanPanel = ({ plan, glance, roadmap, ledger, decisionLog, assumptions, navigation, formatters }: BuildPlanPanelProps) => {
+  const { report, reportReady, canViewReport, executiveMode, buildTimeline, buildBudget, budgetCurrency, budgetBurn, complianceChecklist, constraintGates, supplierScout, bomItems, bomCosts, bomTotals, handleBomCostChange, hiringPlan, ipStrategy, goToMarket, pricingStrategy, revenueModel, operationsPlan, scenarioAnalysis, competitiveIntel, executiveBrief, adjustedRiskBurndown, evidenceTitleMap, buildNextSteps, buildPlanHint } = plan;
+  const { evidenceCount, evidenceCredibility, evidenceTone, riskCount, riskTone, verdictLabel, readinessItems, readinessScore, readinessStyle, readinessTone } = glance;
+  const { completedCount, completedSet, criticalPathIndices, ganttItems, missionTotalWeeks, roadmapMeta, setCompletedMilestones, toggleMilestone, setRoadmapDetail, buildDetailFromStep, buildDetailFromTimeline, setMissionOpen, setExecSnapshotOpen } = roadmap;
+  const { experiments, experimentsError, experimentsLoading, experimentForm, setExperimentForm, handleAddExperiment, handleExperimentBlur, handleExperimentStatus, updateExperimentLocal, refreshExperiments } = ledger;
+  const { decisions, decisionsError, decisionsLoading, decisionForm, setDecisionForm, handleAddDecision, refreshDecisions } = decisionLog;
+  const { assumptionMap, assumptionMapGenerating, assumptionMapMessage, handleGenerateAssumptionMap } = assumptions;
+  const { onViewReport, scrollToSection } = navigation;
+  const { formatBudget, summarizeText } = formatters;
+  return (
     <div
       className="details__panel details__panel--secondary details__panel--wide"
       id="section-build-mode"
@@ -114,7 +132,7 @@ export const BuildPlanPanel = ({
             className="ghost"
             onClick={() => scrollToSection("section-build-pack")}
           >
-            Open build pack
+            Open exports and packs
           </button>
           <button
             type="button"
@@ -1160,3 +1178,4 @@ export const BuildPlanPanel = ({
       </Details>
     </div>
 );
+};

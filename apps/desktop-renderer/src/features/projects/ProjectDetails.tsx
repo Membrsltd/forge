@@ -13,6 +13,8 @@ import { Details } from "../common/Details";
 import { WorkshopSummary } from "./workshop/WorkshopSummary";
 import { WorkshopSectionNav, type WorkshopSection } from "./workshop/WorkshopSectionNav";
 import { StressAndRepairs } from "./workshop/StressAndRepairs";
+import { revealSection } from "./workshop/revealSection";
+import { ModelConversionDialog } from "./workshop/ModelConversionDialog";
 import { WorkshopPanel } from "./workshop/WorkshopPanel";
 import { BuildPlanPanel } from "./workshop/BuildPlanPanel";
 import { SettingsPanel } from "./workshop/SettingsPanel";
@@ -2494,14 +2496,7 @@ export const ProjectDetails = ({
   };
 
   const scrollToSection = (id: string) => {
-    const target = document.getElementById(id);
-    if (target) {
-      // A target inside a closed fold would be scrolled to but not seen.
-      for (let fold = target.closest("details"); fold; fold = fold.parentElement?.closest("details") ?? null) {
-        fold.open = true;
-      }
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    revealSection(id);
   };
 
   const toggleMilestone = (index: number) => {
@@ -3039,25 +3034,13 @@ export const ProjectDetails = ({
       <WorkshopSectionNav sections={workshopSections} />
 
       <WorkshopPanel
-        {...{
-          activeConcept, aiProviderLabel, aiReady, bomExporting, buildPackMessage, buildPackRunning,
-          buildPlanGenerating, businessPackRunning, canRunAnalysis, canRunSimulation, canViewReport,
-          complianceExporting, conceptError, conceptImages, conceptLoading, config, configLoading,
-          draftReady, evidence, evidenceCount, evidenceCredibility, evidenceLoading, evidenceReady,
-          evidenceTone, executiveExporting, executiveMode, executiveReelExporting, formatDate,
-          gaugeStyle, handleBusinessPack, handleExecutiveExport, handleExecutiveReelExport,
-          handleExportBom, handleExportCompliancePack, handleExportPitchPack, handleExportRfqPack,
-          handleGenerateBuildPlan, handlePrototypePack, handleQuickExport, handleRegenerateConcepts,
-          handleTrellisConvert, imageProviderReady, jobs, jobsLoading, latestEvidence, nextStep,
-          onRunAnalysis, onRunSimulation, onViewReport, openScadLabel, openScadStatus,
-          openScadTitle, openScadTone, packBlueprintGenerating, packInfographicGenerating,
-          packPreviewGenerating, packStlExporting, packTrellisConverting, parsedIdea, parsedLoading,
-          pitchPackExporting, project, readinessLabel, report, reportLoading, reportReady,
-          rfqExporting, riskCount, riskTone, scoreBreakdown, scrollToSection, setActiveConceptId,
-          setFullscreenImage, setMeshViewerOpen, simulationConfidence, summarizeText, topRisk,
-          trellisConverting, trellisMesh, trellisMessage, verdictLabel, verdictLine, verdictScore,
-          verdictTone, wordCount,
-        }}
+        verdict={{ verdictLabel, verdictLine, verdictScore, verdictTone, gaugeStyle, scoreBreakdown }}
+        sources={{ project, report, reportLoading, reportReady, parsedIdea, parsedLoading, jobs, jobsLoading, evidence, evidenceLoading, latestEvidence, config, configLoading, aiProviderLabel, aiReady, draftReady, imageProviderReady, canRunAnalysis, canRunSimulation, canViewReport, executiveMode }}
+        glance={{ evidenceCount, evidenceCredibility, evidenceReady, evidenceTone, nextStep, readinessLabel, riskCount, riskTone, simulationConfidence, topRisk }}
+        exports={{ bomExporting, buildPackMessage, buildPackRunning, buildPlanGenerating, businessPackRunning, complianceExporting, executiveExporting, executiveReelExporting, pitchPackExporting, rfqExporting, packBlueprintGenerating, packInfographicGenerating, packPreviewGenerating, packStlExporting, packTrellisConverting, openScadLabel, openScadStatus, openScadTitle, openScadTone, handleBusinessPack, handleExecutiveExport, handleExecutiveReelExport, handleExportBom, handleExportCompliancePack, handleExportPitchPack, handleExportRfqPack, handleGenerateBuildPlan, handlePrototypePack, handleQuickExport }}
+        concept={{ activeConcept, conceptError, conceptImages, conceptLoading, handleRegenerateConcepts, handleTrellisConvert, setActiveConceptId, setFullscreenImage, setMeshViewerOpen, trellisConverting, trellisMesh, trellisMessage }}
+        navigation={{ onRunAnalysis, onRunSimulation, onViewReport, scrollToSection }}
+        formatters={{ formatDate, summarizeText, wordCount }}
       />
 
       {fullscreenImage && (
@@ -3107,24 +3090,14 @@ export const ProjectDetails = ({
       />
 
       <BuildPlanPanel
-        {...{
-          adjustedRiskBurndown, assumptionMap, assumptionMapGenerating, assumptionMapMessage,
-          bomCosts, bomItems, bomTotals, budgetBurn, budgetCurrency, buildBudget,
-          buildDetailFromStep, buildDetailFromTimeline, buildNextSteps, buildPlanHint,
-          buildTimeline, canViewReport, competitiveIntel, completedCount, completedSet,
-          complianceChecklist, constraintGates, criticalPathIndices, decisionForm, decisions,
-          decisionsError, decisionsLoading, evidenceCount, evidenceCredibility, evidenceTitleMap,
-          evidenceTone, executiveBrief, executiveMode, experimentForm, experiments,
-          experimentsError, experimentsLoading, formatBudget, ganttItems, goToMarket,
-          handleAddDecision, handleAddExperiment, handleBomCostChange, handleExperimentBlur,
-          handleExperimentStatus, handleGenerateAssumptionMap, hiringPlan, ipStrategy,
-          missionTotalWeeks, onViewReport, operationsPlan, pricingStrategy, readinessItems,
-          readinessScore, readinessStyle, readinessTone, refreshDecisions, refreshExperiments,
-          report, reportReady, revenueModel, riskCount, riskTone, roadmapMeta, scenarioAnalysis,
-          scrollToSection, setCompletedMilestones, setDecisionForm, setExecSnapshotOpen,
-          setExperimentForm, setMissionOpen, setRoadmapDetail, summarizeText, supplierScout,
-          toggleMilestone, updateExperimentLocal, verdictLabel,
-        }}
+        plan={{ report, reportReady, canViewReport, executiveMode, buildTimeline, buildBudget, budgetCurrency, budgetBurn, complianceChecklist, constraintGates, supplierScout, bomItems, bomCosts, bomTotals, handleBomCostChange, hiringPlan, ipStrategy, goToMarket, pricingStrategy, revenueModel, operationsPlan, scenarioAnalysis, competitiveIntel, executiveBrief, adjustedRiskBurndown, evidenceTitleMap, buildNextSteps, buildPlanHint }}
+        glance={{ evidenceCount, evidenceCredibility, evidenceTone, riskCount, riskTone, verdictLabel, readinessItems, readinessScore, readinessStyle, readinessTone }}
+        roadmap={{ completedCount, completedSet, criticalPathIndices, ganttItems, missionTotalWeeks, roadmapMeta, setCompletedMilestones, toggleMilestone, setRoadmapDetail, buildDetailFromStep, buildDetailFromTimeline, setMissionOpen, setExecSnapshotOpen }}
+        ledger={{ experiments, experimentsError, experimentsLoading, experimentForm, setExperimentForm, handleAddExperiment, handleExperimentBlur, handleExperimentStatus, updateExperimentLocal, refreshExperiments }}
+        decisionLog={{ decisions, decisionsError, decisionsLoading, decisionForm, setDecisionForm, handleAddDecision, refreshDecisions }}
+        assumptions={{ assumptionMap, assumptionMapGenerating, assumptionMapMessage, handleGenerateAssumptionMap }}
+        navigation={{ onViewReport, scrollToSection }}
+        formatters={{ formatBudget, summarizeText }}
       />
 
       <StressAndRepairs explorer={stressExplorer} runLabel={stressRunLabel} />
@@ -3336,74 +3309,11 @@ export const ProjectDetails = ({
           onClose={() => setMeshViewerOpen(false)}
         />
       )}
-      {trellisProgress && (
-        <div className="details__trellis-modal">
-          <div className="details__trellis-modal-content">
-            <FuiOverlay active />
-            <div className="details__trellis-modal-header">
-              <div>
-                <p className="details__trellis-modal-title">Trellis 2 Conversion</p>
-                <p className="details__trellis-modal-subtitle">
-                  Generating 3D geometry from concept image
-                </p>
-              </div>
-              {trellisProgress.status !== "running" && (
-                <button
-                  type="button"
-                  className="ghost details__trellis-modal-close"
-                  onClick={() => setTrellisProgress(null)}
-                >
-                  Close
-                </button>
-              )}
-            </div>
-            <div className="details__trellis-progress">
-              <div
-                className="details__trellis-progress-bar"
-                style={{ width: `${trellisProgress.percent}%` }}
-              />
-            </div>
-            <div className="details__trellis-progress-meta">
-              <span>{trellisProgress.phase}</span>
-              <span>
-                {trellisProgress.status === "running"
-                  ? `ETA ${formatEta(trellisProgress.etaMs)}`
-                  : trellisProgress.status === "success"
-                    ? "Complete"
-                    : "Failed"}
-              </span>
-            </div>
-            <div className="details__trellis-progress-percent">
-              {trellisProgress.percent}%
-            </div>
-            <div className="details__trellis-steps">
-              {trellisSteps.map((step, index) => {
-                const prevUntil = index === 0 ? 0 : trellisSteps[index - 1].until;
-                const isDone = trellisProgress.percent >= step.until;
-                const isActive =
-                  trellisProgress.percent >= prevUntil && trellisProgress.percent < step.until;
-                return (
-                  <div
-                    key={step.label}
-                    className={`details__trellis-step ${
-                      isDone ? "is-done" : isActive ? "is-active" : ""
-                    }`}
-                  >
-                    <span className="details__trellis-step-dot" />
-                    <span>{step.label}</span>
-                    <span>{isDone ? "Done" : isActive ? "Active" : "Pending"}</span>
-                  </div>
-                );
-              })}
-            </div>
-            {trellisProgress.status === "error" && (
-              <div className="details__trellis-progress-error">
-                {trellisMessage ?? "Conversion failed. Review the adapter logs."}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ModelConversionDialog
+        {...{
+          formatEta, setTrellisProgress, trellisMessage, trellisProgress, trellisSteps,
+        }}
+      />
     </section>
   );
 };

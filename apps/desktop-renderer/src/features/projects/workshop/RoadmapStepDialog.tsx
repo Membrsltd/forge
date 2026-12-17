@@ -164,14 +164,17 @@ export const RoadmapStepDialog = ({
               </div>
               <div className="details__roadmap-panel details__roadmap-panel--wide">
                 <div className="details__roadmap-sop-header">
-                  <span className="details__label">SOP (execution guide)</span>
+                  <span className="details__label" title="Standard operating procedure (SOP)">
+                    Step-by-step guide
+                  </span>
                   <button
                     type="button"
                     className="ghost"
                     onClick={() => handleGenerateSop(roadmapDetail)}
                     disabled={sopGenerating}
+                    title="Generate the SOP for this step"
                   >
-                    {sopGenerating ? "Generating..." : "Generate SOP"}
+                    {sopGenerating ? "Writing..." : "Write the step-by-step guide"}
                   </button>
                 </div>
                 {roadmapMeta[roadmapDetail.title]?.sop?.steps?.length ? (
@@ -181,7 +184,7 @@ export const RoadmapStepDialog = ({
                     ))}
                   </ul>
                 ) : (
-                  <p className="details__muted">Generate an SOP to see step-by-step execution.</p>
+                  <p className="details__muted">Write the guide to see this step done in order.</p>
                 )}
                 {roadmapMeta[roadmapDetail.title]?.sop?.tools?.length ? (
                   <>

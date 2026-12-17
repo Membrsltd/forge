@@ -1,94 +1,116 @@
 import React from "react";
+import { ModelReadyNote } from "./ModelReadyNote";
 import { Details } from "../../common/Details";
 import { InfinityLoader } from "../../common/InfinityLoader";
 import type { ApiConfig, ConceptImage, EvidenceSnapshot, JobSummary, ParsedIdea, Project, ReportSnapshot } from "../ProjectDetails";
 
 export type WorkshopPanelProps = {
-  activeConcept: ConceptImage;
-  aiProviderLabel: "Offline demo" | "Codex" | "OpenAI API" | "Anthropic API" | "Meridian";
-  aiReady: boolean;
-  bomExporting: boolean;
-  buildPackMessage: string | null;
-  buildPackRunning: boolean;
-  buildPlanGenerating: boolean;
-  businessPackRunning: boolean;
-  canRunAnalysis: boolean;
-  canRunSimulation: boolean;
-  canViewReport: boolean;
-  complianceExporting: boolean;
-  conceptError: string | null;
-  conceptImages: ConceptImage[];
-  conceptLoading: boolean;
-  config: ApiConfig;
-  configLoading: boolean;
-  draftReady: boolean;
-  evidence: EvidenceSnapshot[];
-  evidenceCount: number;
-  evidenceCredibility: { score: number; tier: "high" | "medium" | "low"; rationale: string; } | undefined;
-  evidenceLoading: boolean;
-  evidenceReady: boolean;
-  evidenceTone: "high" | "medium" | "low";
-  executiveExporting: boolean;
-  executiveMode: boolean;
-  executiveReelExporting: boolean;
-  formatDate: (value: string | null) => string;
-  gaugeStyle: React.CSSProperties;
-  handleBusinessPack: () => Promise<void>;
-  handleExecutiveExport: () => Promise<void>;
-  handleExecutiveReelExport: () => Promise<void>;
-  handleExportBom: (format: "csv" | "json") => Promise<void>;
-  handleExportCompliancePack: () => Promise<void>;
-  handleExportPitchPack: () => Promise<void>;
-  handleExportRfqPack: () => Promise<void>;
-  handleGenerateBuildPlan: () => Promise<void>;
-  handlePrototypePack: () => Promise<void>;
-  handleQuickExport: () => Promise<void>;
-  handleRegenerateConcepts: () => Promise<void>;
-  handleTrellisConvert: () => Promise<void>;
-  imageProviderReady: boolean;
-  jobs: JobSummary[];
-  jobsLoading: boolean;
-  latestEvidence: EvidenceSnapshot | null;
-  nextStep: string;
-  onRunAnalysis: (options: { forceReparse?: boolean | undefined; }) => void;
-  onRunSimulation: () => void;
-  onViewReport: (target: { projectId: string; jobId?: string | undefined; }) => void;
-  openScadLabel: "3D modelling tool ready" | "3D modelling tool not found" | "Checking for the 3D modelling tool";
-  openScadStatus: { available: boolean; version?: string | undefined; error?: string | undefined; } | null;
-  openScadTitle: string;
-  openScadTone: "is-ready" | "is-alert" | "is-muted";
-  packBlueprintGenerating: boolean;
-  packInfographicGenerating: boolean;
-  packPreviewGenerating: boolean;
-  packStlExporting: boolean;
-  packTrellisConverting: boolean;
-  parsedIdea: ParsedIdea | null;
-  parsedLoading: boolean;
-  pitchPackExporting: boolean;
-  project: Project;
-  readinessLabel: "All steps done" | "Most steps done" | "Steps remaining";
-  report: ReportSnapshot | null;
-  reportLoading: boolean;
-  reportReady: boolean;
-  rfqExporting: boolean;
-  riskCount: number;
-  riskTone: "high" | "medium" | "low";
-  scoreBreakdown: { label: string; value: number; }[];
-  scrollToSection: (id: string) => void;
-  setActiveConceptId: React.Dispatch<React.SetStateAction<string | null>>;
-  setFullscreenImage: React.Dispatch<React.SetStateAction<ConceptImage | null>>;
-  setMeshViewerOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  simulationConfidence: number | null;
-  summarizeText: (text: string, maxSentences?: number) => string;
-  topRisk: string;
-  trellisConverting: boolean;
-  trellisMesh: { path: string; label: string; } | null;
-  trellisMessage: string | null;
-  verdictLabel: string;
-  verdictLine: string;
-  verdictScore: number | null;
-  verdictTone: "pending" | "yes" | "maybe" | "no";
-  wordCount: (value: string) => number;
+  /** The verdict and its scores. */
+  verdict: {
+    verdictLabel: string;
+    verdictLine: string;
+    verdictScore: number | null;
+    verdictTone: "pending" | "yes" | "maybe" | "no";
+    gaugeStyle: React.CSSProperties;
+    scoreBreakdown: { label: string; value: number; }[];
+  };
+  /** What the page has loaded, and whether it is ready to run. */
+  sources: {
+    project: Project;
+    report: ReportSnapshot | null;
+    reportLoading: boolean;
+    reportReady: boolean;
+    parsedIdea: ParsedIdea | null;
+    parsedLoading: boolean;
+    jobs: JobSummary[];
+    jobsLoading: boolean;
+    evidence: EvidenceSnapshot[];
+    evidenceLoading: boolean;
+    latestEvidence: EvidenceSnapshot | null;
+    config: ApiConfig;
+    configLoading: boolean;
+    aiProviderLabel: "Offline demo" | "Codex" | "OpenAI API" | "Anthropic API" | "Meridian";
+    aiReady: boolean;
+    draftReady: boolean;
+    imageProviderReady: boolean;
+    canRunAnalysis: boolean;
+    canRunSimulation: boolean;
+    canViewReport: boolean;
+    executiveMode: boolean;
+  };
+  /** The at-a-glance numbers and their tones. */
+  glance: {
+    evidenceCount: number;
+    evidenceCredibility: { score: number; tier: "high" | "medium" | "low"; rationale: string; } | undefined;
+    evidenceReady: boolean;
+    evidenceTone: "high" | "medium" | "low";
+    nextStep: string;
+    readinessLabel: "All steps done" | "Most steps done" | "Steps remaining";
+    riskCount: number;
+    riskTone: "high" | "medium" | "low";
+    simulationConfidence: number | null;
+    topRisk: string;
+  };
+  /** The exports and packs: what is running, the 3D tool status, and the handlers. */
+  exports: {
+    bomExporting: boolean;
+    buildPackMessage: string | null;
+    buildPackRunning: boolean;
+    buildPlanGenerating: boolean;
+    businessPackRunning: boolean;
+    complianceExporting: boolean;
+    executiveExporting: boolean;
+    executiveReelExporting: boolean;
+    pitchPackExporting: boolean;
+    rfqExporting: boolean;
+    packBlueprintGenerating: boolean;
+    packInfographicGenerating: boolean;
+    packPreviewGenerating: boolean;
+    packStlExporting: boolean;
+    packTrellisConverting: boolean;
+    openScadLabel: "3D modelling tool ready" | "3D modelling tool not found" | "Checking for the 3D modelling tool";
+    openScadStatus: { available: boolean; version?: string | undefined; error?: string | undefined; } | null;
+    openScadTitle: string;
+    openScadTone: "is-ready" | "is-alert" | "is-muted";
+    handleBusinessPack: () => Promise<void>;
+    handleExecutiveExport: () => Promise<void>;
+    handleExecutiveReelExport: () => Promise<void>;
+    handleExportBom: (format: "csv" | "json") => Promise<void>;
+    handleExportCompliancePack: () => Promise<void>;
+    handleExportPitchPack: () => Promise<void>;
+    handleExportRfqPack: () => Promise<void>;
+    handleGenerateBuildPlan: () => Promise<void>;
+    handlePrototypePack: () => Promise<void>;
+    handleQuickExport: () => Promise<void>;
+  };
+  /** The concept images and the AI 3D model made from them. */
+  concept: {
+    activeConcept: ConceptImage;
+    conceptError: string | null;
+    conceptImages: ConceptImage[];
+    conceptLoading: boolean;
+    handleRegenerateConcepts: () => Promise<void>;
+    handleTrellisConvert: () => Promise<void>;
+    setActiveConceptId: React.Dispatch<React.SetStateAction<string | null>>;
+    setFullscreenImage: React.Dispatch<React.SetStateAction<ConceptImage | null>>;
+    setMeshViewerOpen: React.Dispatch<React.SetStateAction<boolean>>;
+    trellisConverting: boolean;
+    trellisMesh: { path: string; label: string; } | null;
+    trellisMessage: string | null;
+  };
+  /** Running the analysis and moving around the app. */
+  navigation: {
+    onRunAnalysis: (options: { forceReparse?: boolean | undefined; }) => void;
+    onRunSimulation: () => void;
+    onViewReport: (target: { projectId: string; jobId?: string | undefined; }) => void;
+    scrollToSection: (id: string) => void;
+  };
+  /** Text helpers shared with the page. */
+  formatters: {
+    formatDate: (value: string | null) => string;
+    summarizeText: (text: string, maxSentences?: number) => string;
+    wordCount: (value: string) => number;
+  };
 };
 
 /**
@@ -96,24 +118,15 @@ export type WorkshopPanelProps = {
  * Moved out of ProjectDetails as it was: the page owns the state and passes
  * it in, so this only renders.
  */
-export const WorkshopPanel = ({
-  activeConcept, aiProviderLabel, aiReady, bomExporting, buildPackMessage, buildPackRunning,
-  buildPlanGenerating, businessPackRunning, canRunAnalysis, canRunSimulation, canViewReport,
-  complianceExporting, conceptError, conceptImages, conceptLoading, config, configLoading,
-  draftReady, evidence, evidenceCount, evidenceCredibility, evidenceLoading, evidenceReady,
-  evidenceTone, executiveExporting, executiveMode, executiveReelExporting, formatDate, gaugeStyle,
-  handleBusinessPack, handleExecutiveExport, handleExecutiveReelExport, handleExportBom,
-  handleExportCompliancePack, handleExportPitchPack, handleExportRfqPack, handleGenerateBuildPlan,
-  handlePrototypePack, handleQuickExport, handleRegenerateConcepts, handleTrellisConvert,
-  imageProviderReady, jobs, jobsLoading, latestEvidence, nextStep, onRunAnalysis, onRunSimulation,
-  onViewReport, openScadLabel, openScadStatus, openScadTitle, openScadTone, packBlueprintGenerating,
-  packInfographicGenerating, packPreviewGenerating, packStlExporting, packTrellisConverting,
-  parsedIdea, parsedLoading, pitchPackExporting, project, readinessLabel, report, reportLoading,
-  reportReady, rfqExporting, riskCount, riskTone, scoreBreakdown, scrollToSection,
-  setActiveConceptId, setFullscreenImage, setMeshViewerOpen, simulationConfidence, summarizeText,
-  topRisk, trellisConverting, trellisMesh, trellisMessage, verdictLabel, verdictLine, verdictScore,
-  verdictTone, wordCount,
-}: WorkshopPanelProps) => (
+export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navigation, formatters }: WorkshopPanelProps) => {
+  const { verdictLabel, verdictLine, verdictScore, verdictTone, gaugeStyle, scoreBreakdown } = verdict;
+  const { project, report, reportLoading, reportReady, parsedIdea, parsedLoading, jobs, jobsLoading, evidence, evidenceLoading, latestEvidence, config, configLoading, aiProviderLabel, aiReady, draftReady, imageProviderReady, canRunAnalysis, canRunSimulation, canViewReport, executiveMode } = sources;
+  const { evidenceCount, evidenceCredibility, evidenceReady, evidenceTone, nextStep, readinessLabel, riskCount, riskTone, simulationConfidence, topRisk } = glance;
+  const { bomExporting, buildPackMessage, buildPackRunning, buildPlanGenerating, businessPackRunning, complianceExporting, executiveExporting, executiveReelExporting, pitchPackExporting, rfqExporting, packBlueprintGenerating, packInfographicGenerating, packPreviewGenerating, packStlExporting, packTrellisConverting, openScadLabel, openScadStatus, openScadTitle, openScadTone, handleBusinessPack, handleExecutiveExport, handleExecutiveReelExport, handleExportBom, handleExportCompliancePack, handleExportPitchPack, handleExportRfqPack, handleGenerateBuildPlan, handlePrototypePack, handleQuickExport } = exports;
+  const { activeConcept, conceptError, conceptImages, conceptLoading, handleRegenerateConcepts, handleTrellisConvert, setActiveConceptId, setFullscreenImage, setMeshViewerOpen, trellisConverting, trellisMesh, trellisMessage } = concept;
+  const { onRunAnalysis, onRunSimulation, onViewReport, scrollToSection } = navigation;
+  const { formatDate, summarizeText, wordCount } = formatters;
+  return (
     <div className="details__panel details__panel--workspace" id="section-workspace">
       <div className="details__workspace-header">
         <h2>Workshop</h2>
@@ -224,13 +237,12 @@ export const WorkshopPanel = ({
               </div>
             </div>
           </div>
-          <div id="section-build-pack">
           <Details
             className="details__fold"
             label="Exports and packs"
             hint="PDF reports, prototype and business packs, parts list"
           >
-          <div className="details__build-pack">
+          <div className="details__build-pack" id="section-build-pack">
             <div className="details__action-group" role="group" aria-labelledby="workshop-exports-reports">
               <h3 className="details__action-heading" id="workshop-exports-reports">
                 Reports
@@ -437,7 +449,6 @@ export const WorkshopPanel = ({
             )}
           </div>
           </Details>
-          </div>
           <div className="details__concept">
             <div className="details__concept-header">
               <div>
@@ -527,19 +538,7 @@ export const WorkshopPanel = ({
                 <div className="details__build-message">{trellisMessage}</div>
               )}
               {trellisMesh && (
-                <div className="details__concept-model">
-                  <div>
-                    <span className="details__concept-model-label">3D mesh ready</span>
-                    <p>{trellisMesh.label}</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => setMeshViewerOpen(true)}
-                  >
-                    Open 3D viewer
-                  </button>
-                </div>
+                <ModelReadyNote label={trellisMesh.label} onOpen={() => setMeshViewerOpen(true)} />
               )}
             </div>
           </div>
@@ -702,3 +701,4 @@ export const WorkshopPanel = ({
       </div>
     </div>
 );
+};
