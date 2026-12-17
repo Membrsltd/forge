@@ -85,8 +85,14 @@ imported from `db.ts`.
     - then one step per plan entry;
     - finally the mm dimension lines appear, and the finished drawing holds
       for 2.5 s before the loop restarts.
-- **`text-metrics.ts`** holds Helvetica character widths, used to wrap text
-  in the SVG and PDF.
+- **`text-metrics.ts`** measures text without a font engine: Helvetica
+  advance widths for ASCII and a few common non-ASCII characters, with other
+  characters counted wide so measurements err wide (`textWidthPx`), and
+  `wrapToWidth`, which wraps text to a pixel width without losing any
+  character. The build-sequence SVG wraps its text with `wrapToWidth`, and
+  the PDF uses its ASCII widths to centre middle-anchored text. The blueprint
+  SVG and PDF do not wrap with it: they wrap by character count
+  (`wrap` in `blueprint.ts`).
 - **`bundle.ts`** maps an export kind to its files (name, MIME type, data,
   media kind and label). Both the desktop handlers and the web build use it.
 
@@ -122,8 +128,16 @@ file is AI-generated OpenSCAD (`generateScadWithAI`) when a language model is
 configured, with the primitive passed only as a hint; otherwise it is a
 single primitive. When OpenSCAD is installed, the `.stl` is OpenSCAD's render
 of that `.scad`, so it can be the AI-generated design rather than a
-primitive. Without OpenSCAD, or when its render fails, it writes the
-primitive ASCII STL from `stl.ts`. It is not recorded as report media.
+primitive. What happens otherwise depends on the report viewer's
+"Force OpenSCAD" toggle (sent as `forceOpenScad`):
+- **Off (default):** without OpenSCAD, or when its render fails, it writes
+  the primitive ASCII STL from `stl.ts` instead.
+- **On:** it never falls back. Without OpenSCAD the export fails with
+  "OpenSCAD not available. Install it or disable Force OpenSCAD.", and a
+  failed render fails with "OpenSCAD render failed. Check your OpenSCAD
+  install." The `.scad` file has already been written by then.
+
+It is not recorded as report media.
 
 A fifth channel, `cad:export-source`, returns the export source described
 above. The web build uses it.
@@ -199,6 +213,11 @@ They then build the files in the browser with the same `bundle.ts` code and
 download them as blobs. Nothing is written to the server's `userData/exports`,
 nothing is recorded as report media, and the PDF doesn't use `printToPDF`.
 Each method returns the downloaded file names in place of saved paths.
+
+The STL export is not one of them. In the web build, `exportPrototypeStl`
+calls the server's `cad:export-stl`, which writes `prototype-<jobId>.stl` and
+`prototype-<jobId>.scad` into the server's `userData/exports` as on the
+desktop, and then downloads the `.stl` through `/api/download`.
 
 ## Buttons in the report viewer
 
@@ -287,7 +306,8 @@ fails the test:
   geometry, such as the AI-generated OpenSCAD model or a Trellis mesh. The
   STL export is the exception: its `.scad` can be the AI-generated OpenSCAD
   model, and when OpenSCAD is installed its `.stl` is that model's render.
-  Only its fallback (no OpenSCAD, or a failed render) is a primitive.
+  Only its fallback (no OpenSCAD, or a failed render, with "Force OpenSCAD"
+  off) is a primitive; with "Force OpenSCAD" on, those cases fail instead.
 - **The STL can disagree with the other exports**, because it takes its shape
   and size from the idea text instead of `report.payload.cad`.
 - **Blueprint sizes are clamped** to 20–800 mm and rounded to whole
@@ -298,9 +318,13 @@ fails the test:
 - **No viewer for glTF/GLB in the app.** The 3D viewer opens only OBJ and
   ASCII STL, so glTF and GLB entries on the Media tab show their path instead
   of "Open 3D".
-- **The web build is download-only.** It doesn't save exports on the server
-  or record them as report media (see
-  [Web build: download only](#web-build-download-only)).
+- **The web build's four new exports are download-only.** glTF/GLB,
+  blueprint SVG/PDF and animation are built in the browser and downloaded;
+  they are not saved on the server or recorded as report media (see
+  [Web build: download only](#web-build-download-only)). The web build's STL
+  export is different: it calls the server's `cad:export-stl`, which writes
+  `prototype-<jobId>.stl` and `.scad` into the server's `userData/exports`,
+  and then downloads the `.stl` from there.
 - **No video.** See the plan below.
 
 ## Tests
