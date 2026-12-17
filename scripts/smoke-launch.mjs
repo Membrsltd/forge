@@ -3,23 +3,36 @@
  * Launch smoke test: start the real Electron app and fail on any error.
  *
  *   npm run native:electron && npm run build
- *   xvfb-run -a node scripts/smoke-launch.mjs
+ *   xvfb-run -a node scripts/smoke-launch.mjs          # the production build
+ *   xvfb-run -a node scripts/smoke-launch.mjs --dev    # the way `npm run dev` runs it
  *
- * It starts the built app (apps/desktop-main/dist/main.js) with a throwaway
- * --user-data-dir (deleted afterwards), so it never touches a real profile
- * or an open Forge window: the single-instance lock lives in that directory.
- * It attaches to Chromium's DevTools protocol at the browser level with new
- * pages paused until logging is on, so errors from the very first load are
- * seen. It then waits for the window to load and the renderer to mount, lets
- * it settle, closes the app, and reports:
+ * Production (default): Electron runs apps/desktop-main/dist/main.js, which
+ * loads forge-app://renderer/index.html from apps/desktop-renderer/dist.
  *
- *   - every non-empty line the main process wrote to stderr
- *   - renderer console.error / console.assert calls
- *   - renderer uncaught exceptions and unhandled rejections
- *   - renderer log entries at level "error" (failed loads, CSP, ...)
- *   - renderer crashes, and a non-zero exit of the app
+ * --dev: as `npm run dev` does, it starts vite for the renderer on port 5173
+ * (failing if 5173 is already taken, rather than letting vite move to
+ * another port) and runs Electron with VITE_DEV_SERVER_URL pointing at it.
+ * The window then loads http://localhost:5173/ and main.ts also opens a
+ * detached DevTools window, which is never taken for the app. The main
+ * process is the built dist/main.js (`npm run dev` keeps it built with
+ * `tsc --watch`), so run `npm run build` first.
  *
- * Exit 0 only if the window loaded and none of those happened.
+ * Either way the app runs with a throwaway --user-data-dir (mkdtemp, deleted
+ * afterwards), so it never touches a real profile or the single-instance
+ * lock of an open Forge window. The script attaches to Chromium's DevTools
+ * protocol at the browser level, picks out the app's own page, waits for it
+ * to load and React to mount into #root, lets it settle, closes the app, and
+ * reports:
+ *
+ *   - every non-empty line the main process wrote to stderr (and, in --dev,
+ *     every line vite wrote to stderr)
+ *   - the app page's console.error / console.assert calls
+ *   - its uncaught exceptions and unhandled rejections
+ *   - its log entries at level "error" (failed loads, CSP, ...)
+ *   - its crashes, and a non-zero exit of the app
+ *
+ * Exit 0 only if the window loaded and none of those happened. Electron and
+ * vite are stopped, and the profile removed, on every way out.
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,18 +41,38 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import {
+  collectAppPageErrors,
+  isAppPage,
+  isOwnDevToolsBanner,
+  parseArgs,
+  portInUse,
+  rendererErrorFromEvent,
+} from "./lib/smoke-core.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 
+const DEV_SERVER_PORT = 5173; // what `npm run dev` uses (vite's default)
+const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}/`;
+const VITE_START_TIMEOUT_MS = 30_000;
 const LAUNCH_TIMEOUT_MS = 60_000; // until the window has loaded and mounted
 const SETTLE_MS = 5_000; // after load: effects, IPC calls, deferred work
 const QUIT_TIMEOUT_MS = 15_000;
 
+const say = (text) => console.log(`smoke-launch: ${text}`);
 const fail = (message) => {
   console.error(`smoke-launch: ${message}`);
   process.exit(2);
 };
+
+let options;
+try {
+  options = parseArgs(process.argv.slice(2));
+} catch (error) {
+  fail(error.message);
+}
+const mode = options.dev ? { dev: true, devServerUrl: DEV_SERVER_URL } : { dev: false };
 
 // --- Preconditions -----------------------------------------------------------
 const [major, minor] = process.versions.node.split(".").map(Number);
@@ -47,10 +80,16 @@ if (major < 22 || (major === 22 && minor < 12)) {
   fail(`needs Node 22.12+ (this is ${process.version}); run \`nvm use\` first.`);
 }
 if (process.platform === "linux" && !process.env.DISPLAY) {
-  fail("no DISPLAY; run it under a virtual display: xvfb-run -a node scripts/smoke-launch.mjs");
+  fail(`no DISPLAY; run it under a virtual display: xvfb-run -a node scripts/smoke-launch.mjs${mode.dev ? " --dev" : ""}`);
 }
-for (const built of ["apps/desktop-main/dist/main.js", "apps/desktop-renderer/dist/index.html"]) {
-  if (!fs.existsSync(path.join(root, built))) fail(`${built} is missing; run \`npm run build\` first.`);
+const required = mode.dev
+  ? ["apps/desktop-main/dist/main.js", "apps/desktop-renderer/index.html", "apps/desktop-renderer/package.json"]
+  : ["apps/desktop-main/dist/main.js", "apps/desktop-renderer/dist/index.html"];
+for (const file of required) {
+  if (!fs.existsSync(path.join(root, file))) fail(`${file} is missing; run \`npm run build\` first.`);
+}
+if (mode.dev && (await portInUse(DEV_SERVER_PORT))) {
+  fail(`port ${DEV_SERVER_PORT} is already in use; stop whatever is on it (another \`npm run dev\`?) and retry.`);
 }
 const electronBinary = require("electron");
 
@@ -78,6 +117,20 @@ const needsSessionBus = (env) => {
   }
   const socketPath = /unix:path=([^,]+)/.exec(address)?.[1];
   return socketPath ? !fs.existsSync(socketPath) : false;
+};
+
+// Collect a stream's non-empty lines, optionally skipping some.
+const collectLines = (stream, into, skip = () => false) => {
+  let tail = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    const lines = (tail + chunk).split("\n");
+    tail = lines.pop();
+    for (const line of lines) if (line.trim() && !skip(line)) into.push(line);
+  });
+  stream.on("end", () => {
+    if (tail.trim() && !skip(tail)) into.push(tail);
+  });
 };
 
 // --- Minimal DevTools protocol client (flattened sessions) ---------------------
@@ -119,14 +172,7 @@ const connectCdp = (url) =>
     });
   });
 
-const describeRemote = (arg) => {
-  if (!arg) return "";
-  if (arg.type === "string") return arg.value;
-  if (arg.value !== undefined) return JSON.stringify(arg.value);
-  return arg.description ?? arg.type;
-};
-
-// --- Run ----------------------------------------------------------------------
+// --- Processes, and stopping them on every way out -------------------------------
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "forge-smoke-"));
 // Nested two levels down: the user-data migration looks at the profile's
 // parent and grandparent for older installs, and both stay inside tempRoot.
@@ -134,23 +180,40 @@ const userDataDir = path.join(tempRoot, "profile", "Forge");
 fs.mkdirSync(userDataDir, { recursive: true });
 
 const stderrLines = [];
-const rendererErrors = [];
+const viteStderrLines = [];
+const viteOutput = [];
+const errors = []; // { targetId, text } from every page target
+const targets = new Map(); // targetId -> latest targetInfo
 let loaded = false;
 let loadedUrl = "";
-let child;
+let child = null; // Electron
 let exit = null;
+let vite = null;
+let viteExit = null;
+let viteStopping = false;
+const viteStderrAfterStop = [];
 let busPid = 0;
 
-const killGroup = () => {
+const killGroup = (proc, signal) => {
+  if (!proc) return;
   try {
-    process.kill(-child.pid, "SIGKILL");
+    process.kill(-proc.pid, signal); // the whole process group (npm, vite, esbuild / Electron's helpers)
   } catch {
-    child.kill("SIGKILL");
+    try {
+      proc.kill(signal);
+    } catch {
+      // already gone
+    }
   }
 };
 
+let cleanedUp = false;
+// Synchronous, so it also works from process.on("exit"). Safe to call twice.
 const cleanUp = () => {
-  if (child && exit === null) killGroup();
+  if (cleanedUp) return;
+  cleanedUp = true;
+  if (child && exit === null) killGroup(child, "SIGKILL");
+  if (vite && viteExit === null) killGroup(vite, "SIGKILL");
   if (busPid) {
     try {
       process.kill(busPid, "SIGTERM");
@@ -160,21 +223,76 @@ const cleanUp = () => {
   }
   fs.rmSync(tempRoot, { recursive: true, force: true });
 };
-process.on("SIGINT", () => {
-  cleanUp();
-  process.exit(130);
-});
+process.on("exit", cleanUp);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    cleanUp();
+    process.exit(128 + os.constants.signals[signal]);
+  });
+}
 
+const startVite = async () => {
+  // `npm run dev` runs `vite` in apps/desktop-renderer; pin the port so vite
+  // fails instead of quietly moving to another one.
+  vite = spawn(
+    "npm",
+    ["--workspace", "apps/desktop-renderer", "run", "dev", "--", "--port", String(DEV_SERVER_PORT), "--strictPort"],
+    { cwd: root, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+  const viteExited = new Promise((resolve) =>
+    vite.once("exit", (code, signal) => {
+      viteExit = { code, signal };
+      resolve(viteExit);
+    }),
+  );
+  collectLines(vite.stdout, viteOutput);
+  // Once we have asked vite to stop, what it prints (e.g. "Pre-transform
+  // error: The service is no longer running") is our shutdown, not a fault.
+  collectLines(vite.stderr, viteStderrLines, (line) => {
+    if (!viteStopping) return false;
+    viteStderrAfterStop.push(line);
+    return true;
+  });
+
+  const deadline = Date.now() + VITE_START_TIMEOUT_MS;
+  while (Date.now() < deadline && viteExit === null) {
+    try {
+      const response = await fetch(DEV_SERVER_URL, { signal: AbortSignal.timeout(2_000) });
+      // Wrapped: an async function returning the promise itself would only
+      // settle once vite exits.
+      if (response.ok) return { exited: viteExited };
+    } catch {
+      // not up yet
+    }
+    await sleep(200);
+  }
+  const why = viteExit ? `exited ${JSON.stringify(viteExit)}` : `was not serving ${DEV_SERVER_URL} after ${VITE_START_TIMEOUT_MS / 1000}s`;
+  throw new Error(`vite failed to start: it ${why}`);
+};
+
+const stopVite = async (viteExited) => {
+  if (!vite || viteExit !== null) return;
+  viteStopping = true;
+  killGroup(vite, "SIGTERM");
+  const stopped = await Promise.race([viteExited.then(() => true), sleep(5_000).then(() => false)]);
+  if (!stopped) killGroup(vite, "SIGKILL");
+};
+
+// --- Run ----------------------------------------------------------------------
+let viteExited = null;
 try {
+  if (mode.dev) {
+    say(`starting vite on port ${DEV_SERVER_PORT} (npm --workspace apps/desktop-renderer run dev)`);
+    ({ exited: viteExited } = await startVite());
+    say(`vite is serving ${DEV_SERVER_URL}`);
+  }
+
   const port = await freePort();
-  // Chromium's reply to our own --remote-debugging-port: not an app error.
-  // Only this exact line, for this port, is left out of the stderr check.
-  const isOwnDevToolsBanner = (line) =>
-    new RegExp(`^DevTools listening on ws://127\\.0\\.0\\.1:${port}/devtools/browser/[\\w-]+$`).test(line.trim());
   const env = { ...process.env };
-  // A real launch, not Node mode or the dev server.
+  // A real launch, not Node mode.
   delete env.ELECTRON_RUN_AS_NODE;
-  delete env.VITE_DEV_SERVER_URL;
+  if (mode.dev) env.VITE_DEV_SERVER_URL = DEV_SERVER_URL.replace(/\/$/, ""); // as `npm run dev` sets it
+  else delete env.VITE_DEV_SERVER_URL;
   // WSLg exports a Wayland socket; force X11 so the window opens on the
   // xvfb display, never on the desktop.
   delete env.WAYLAND_DISPLAY;
@@ -199,7 +317,10 @@ try {
     env.DBUS_SESSION_BUS_ADDRESS = address;
     busPid = Number(pid);
   }
-  console.log(`smoke-launch: electron (profile ${userDataDir}${busPid ? ", private D-Bus session bus" : ""})`);
+  say(
+    `electron${mode.dev ? ` with VITE_DEV_SERVER_URL=${env.VITE_DEV_SERVER_URL}` : ""} ` +
+      `(profile ${userDataDir}${busPid ? ", private D-Bus session bus" : ""})`,
+  );
   // Own process group, so cleanup reaches every Electron process.
   child = spawn(electronBinary, electronArgs, { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
   const exited = new Promise((resolve) =>
@@ -208,16 +329,7 @@ try {
       resolve(exit);
     }),
   );
-  let stderrTail = "";
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    const lines = (stderrTail + chunk).split("\n");
-    stderrTail = lines.pop();
-    for (const line of lines) if (line.trim() && !isOwnDevToolsBanner(line)) stderrLines.push(line);
-  });
-  child.stderr.on("end", () => {
-    if (stderrTail.trim() && !isOwnDevToolsBanner(stderrTail)) stderrLines.push(stderrTail);
-  });
+  collectLines(child.stderr, stderrLines, (line) => isOwnDevToolsBanner(line, port));
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk) => process.stdout.write(chunk.replace(/^/gm, "[main stdout] ")));
 
@@ -237,7 +349,7 @@ try {
   const cdp = await connectCdp(browserUrl);
   let resolveLoaded;
   const pageLoaded = new Promise((resolve) => (resolveLoaded = resolve));
-  const pageSessions = new Set();
+  const sessionTarget = new Map(); // sessionId -> targetId (page targets only)
 
   const checkMounted = async (sessionId) => {
     const { result } = await cdp.send(
@@ -254,44 +366,46 @@ try {
 
   cdp.onEvent(async (message) => {
     const { method, params, sessionId } = message;
+    if (method === "Target.targetCreated" || method === "Target.targetInfoChanged") {
+      targets.set(params.targetInfo.targetId, params.targetInfo);
+      return;
+    }
     if (method === "Target.attachedToTarget") {
       const session = params.sessionId;
-      if (params.targetInfo.type !== "page") {
+      const info = params.targetInfo;
+      targets.set(info.targetId, info);
+      if (info.type !== "page") {
         if (params.waitingForDebugger) await cdp.send("Runtime.runIfWaitingForDebugger", {}, session).catch(() => {});
         return;
       }
-      pageSessions.add(session);
+      sessionTarget.set(session, info.targetId);
       await cdp.send("Runtime.enable", {}, session);
       await cdp.send("Log.enable", {}, session);
       await cdp.send("Page.enable", {}, session);
       await cdp.send("Inspector.enable", {}, session).catch(() => {});
       if (params.waitingForDebugger) {
-        console.log("smoke-launch: attached to the window before its first load");
+        say(`attached to a new window before its first load (${info.url || "blank"})`);
         await cdp.send("Runtime.runIfWaitingForDebugger", {}, session);
-      } else {
+      } else if (isAppPage(info, mode)) {
         // Attached after it started: reload so its first load is observed too
         // (errors from before the reload may then be reported twice).
-        console.log("smoke-launch: attached after the window started; reloading it to observe a full load");
+        say("attached after the app window started; reloading it to observe a full load");
         await cdp.send("Page.reload", {}, session);
+      } else {
+        say(`not the app window, errors from it are ignored: ${info.url.slice(0, 80)}`);
       }
       return;
     }
-    if (!sessionId || !pageSessions.has(sessionId)) return;
-    if (method === "Runtime.exceptionThrown") {
-      const details = params.exceptionDetails;
-      rendererErrors.push(`uncaught: ${details.exception?.description ?? details.text}`);
-    } else if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "assert")) {
-      rendererErrors.push(`console.${params.type}: ${params.args.map(describeRemote).join(" ")}`);
-    } else if (method === "Log.entryAdded" && params.entry.level === "error") {
-      const { entry } = params;
-      rendererErrors.push(`log(${entry.source}): ${entry.text}${entry.url ? ` [${entry.url}]` : ""}`);
-    } else if (method === "Inspector.targetCrashed") {
-      rendererErrors.push("renderer crashed");
-    } else if (method === "Page.loadEventFired") {
+    if (!sessionId || !sessionTarget.has(sessionId)) return;
+    const targetId = sessionTarget.get(sessionId);
+    const text = rendererErrorFromEvent(method, params);
+    if (text) {
+      errors.push({ targetId, text });
+    } else if (method === "Page.loadEventFired" && isAppPage(targets.get(targetId), mode)) {
       // Wait for React to mount into #root, not just the load event.
       for (let i = 0; i < 100 && !loaded; i++) {
         const state = await checkMounted(sessionId).catch(() => null);
-        if (state?.mounted && state.href.startsWith("forge-app://")) {
+        if (state?.mounted && isAppPage({ type: "page", url: state.href }, mode)) {
           loaded = true;
           loadedUrl = state.href;
           resolveLoaded();
@@ -309,12 +423,13 @@ try {
     pageLoaded.then(() => "loaded"),
     exited.then(() => "exited"),
     sleep(Math.max(0, deadline - Date.now())).then(() => "timeout"),
+    ...(viteExited ? [viteExited.then(() => "vite exited")] : []),
   ]);
   if (launchOutcome === "loaded") {
-    console.log(`smoke-launch: window loaded and mounted (${loadedUrl}); settling ${SETTLE_MS / 1000}s`);
+    say(`window loaded and mounted (${loadedUrl}); settling ${SETTLE_MS / 1000}s`);
     await sleep(SETTLE_MS);
   } else {
-    console.log(`smoke-launch: window did not load (${launchOutcome})`);
+    say(`window did not load (${launchOutcome})`);
   }
 
   // Quit the way a user closing the window would.
@@ -323,7 +438,7 @@ try {
     const quit = await Promise.race([exited.then(() => true), sleep(QUIT_TIMEOUT_MS).then(() => false)]);
     if (!quit) {
       stderrLines.push(`[smoke] the app did not quit within ${QUIT_TIMEOUT_MS / 1000}s of closing; killed`);
-      killGroup();
+      killGroup(child, "SIGKILL");
       await exited;
     }
   }
@@ -331,17 +446,32 @@ try {
 } catch (error) {
   stderrLines.push(`[smoke] ${error instanceof Error ? error.message : String(error)}`);
 } finally {
+  if (viteExited) await stopVite(viteExited);
   cleanUp();
 }
 
 // --- Report -------------------------------------------------------------------
+const rendererErrors = collectAppPageErrors(errors, targets, mode);
+const ignored = errors.length - rendererErrors.length;
 const cleanExit = exit && exit.code === 0;
-console.log(`smoke-launch: app exit ${JSON.stringify(exit)}; profile ${tempRoot} removed: ${!fs.existsSync(tempRoot)}`);
-console.log(`smoke-launch: main-process stderr lines: ${stderrLines.length}`);
+say(`app exit ${JSON.stringify(exit)}; profile ${tempRoot} removed: ${!fs.existsSync(tempRoot)}`);
+if (mode.dev) {
+  say(`vite exit ${JSON.stringify(viteExit)}; port ${DEV_SERVER_PORT} free again: ${!(await portInUse(DEV_SERVER_PORT))}`);
+  say(`vite stderr lines: ${viteStderrLines.length}`);
+  for (const line of viteStderrLines) console.log(`  [vite stderr] ${line}`);
+  for (const line of viteStderrAfterStop) console.log(`  [vite stderr after we stopped it, not counted] ${line}`);
+  if (!loaded && viteOutput.length) for (const line of viteOutput.slice(-10)) console.log(`  [vite] ${line}`);
+}
+say(`main-process stderr lines: ${stderrLines.length}`);
 for (const line of stderrLines) console.log(`  [stderr] ${line}`);
-console.log(`smoke-launch: renderer errors: ${rendererErrors.length}`);
+say(`renderer errors: ${rendererErrors.length}${ignored ? ` (${ignored} from the DevTools window ignored)` : ""}`);
 for (const line of rendererErrors) console.log(`  [renderer] ${line}`);
+for (const { targetId, text } of errors) {
+  const target = targets.get(targetId);
+  if (target && !isAppPage(target, mode)) console.log(`  [ignored: ${target.url.split("?")[0]}] ${text.split("\n")[0]}`);
+}
 
-const ok = loaded && cleanExit && stderrLines.length === 0 && rendererErrors.length === 0;
-console.log(ok ? "smoke-launch: PASS" : "smoke-launch: FAIL");
+const ok =
+  loaded && cleanExit && stderrLines.length === 0 && viteStderrLines.length === 0 && rendererErrors.length === 0;
+say(ok ? "PASS" : "FAIL");
 process.exit(ok ? 0 : 1);
