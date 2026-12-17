@@ -4,16 +4,30 @@
  */
 import net from "node:net";
 
-export const USAGE = "usage: node scripts/smoke-launch.mjs [--dev]";
+export const USAGE = "usage: node scripts/smoke-launch.mjs [--dev] | --analysis [--timeout=SECONDS]";
+const DEFAULT_ANALYSIS_TIMEOUT_MS = 5 * 60_000; // demo mode normally finishes in seconds
 
-/** `--dev` runs the app the way `npm run dev` does; no argument runs the production build. */
+/**
+ * No argument runs the production build; `--dev` runs it the way `npm run
+ * dev` does; `--analysis` runs a whole demo analysis in the production build
+ * (offline), with `--timeout=SECONDS` bounding the job (default 5 minutes).
+ */
 export const parseArgs = (argv) => {
-  const options = { dev: false };
+  let dev = false;
+  let analysis = false;
+  let timeoutMs = null;
   for (const arg of argv) {
-    if (arg === "--dev") options.dev = true;
-    else throw new Error(`unknown argument "${arg}"; ${USAGE}`);
+    if (arg === "--dev") dev = true;
+    else if (arg === "--analysis") analysis = true;
+    else if (arg.startsWith("--timeout=")) {
+      const match = /^--timeout=(\d+(?:\.\d+)?)$/.exec(arg);
+      if (!match || !(Number(match[1]) > 0)) throw new Error(`bad timeout "${arg}"; ${USAGE}`);
+      timeoutMs = Math.round(Number(match[1]) * 1000);
+    } else throw new Error(`unknown argument "${arg}"; ${USAGE}`);
   }
-  return options;
+  if (dev && analysis) throw new Error(`--analysis runs the production build; it cannot be combined with --dev. ${USAGE}`);
+  if (timeoutMs !== null && !analysis) throw new Error(`--timeout applies only with --analysis; ${USAGE}`);
+  return analysis ? { dev: false, analysis: true, timeoutMs: timeoutMs ?? DEFAULT_ANALYSIS_TIMEOUT_MS } : { dev };
 };
 
 /**

@@ -1,7 +1,12 @@
 // Unit tests for the logic scripts/smoke-launch.mjs relies on.
 // Run: npm run test:scripts   (node --test, no extra dependencies)
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import {
   collectAppPageErrors,
@@ -10,6 +15,7 @@ import {
   parseArgs,
   portInUse,
   rendererErrorFromEvent,
+  USAGE,
 } from "./smoke-core.mjs";
 
 const DEV = { dev: true, devServerUrl: "http://localhost:5173/" };
@@ -22,6 +28,53 @@ describe("parseArgs", () => {
 
   it("--dev selects dev mode", () => {
     assert.deepEqual(parseArgs(["--dev"]), { dev: true });
+  });
+
+  it("--analysis runs the analysis flow on the production build, with a 5 minute job timeout", () => {
+    assert.deepEqual(parseArgs(["--analysis"]), { dev: false, analysis: true, timeoutMs: 300_000 });
+  });
+
+  it("--timeout=SECONDS sets the job timeout for --analysis, in either order", () => {
+    assert.deepEqual(parseArgs(["--analysis", "--timeout=20"]), { dev: false, analysis: true, timeoutMs: 20_000 });
+    assert.deepEqual(parseArgs(["--timeout=1500", "--analysis"]), { dev: false, analysis: true, timeoutMs: 1_500_000 });
+  });
+
+  it("rejects --timeout without --analysis, a bad timeout, and --analysis with --dev", () => {
+    assert.throws(() => parseArgs(["--timeout=20"]), /--timeout.*only with --analysis/i);
+    for (const bad of ["--timeout=0", "--timeout=abc", "--timeout="]) {
+      assert.throws(() => parseArgs(["--analysis", bad]), /usage: /i, bad);
+    }
+    assert.throws(() => parseArgs(["--dev", "--analysis"]), /--analysis.*--dev/i);
+  });
+
+  it("the usage names every mode", () => {
+    assert.match(USAGE, /--dev/);
+    assert.match(USAGE, /--analysis/);
+    assert.match(USAGE, /--timeout=SECONDS/);
+  });
+
+  it("the script itself accepts --analysis (it gets past argument parsing)", () => {
+    // A copy of the script with nothing built next to it stops at the first
+    // check after the arguments: the missing build.
+    const scripts = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), "smoke-launch-args-test-"));
+    try {
+      fs.mkdirSync(path.join(copy, "scripts", "lib"), { recursive: true });
+      fs.copyFileSync(path.join(scripts, "smoke-launch.mjs"), path.join(copy, "scripts", "smoke-launch.mjs"));
+      for (const file of fs.readdirSync(path.join(scripts, "lib"))) {
+        fs.copyFileSync(path.join(scripts, "lib", file), path.join(copy, "scripts", "lib", file));
+      }
+      const result = spawnSync(process.execPath, [path.join(copy, "scripts", "smoke-launch.mjs"), "--analysis"], {
+        env: { PATH: process.env.PATH, DISPLAY: ":0" },
+        encoding: "utf8",
+      });
+      const output = result.stdout + result.stderr;
+      assert.doesNotMatch(output, /unknown argument/);
+      assert.match(output, /apps\/desktop-main\/dist\/main\.js is missing/);
+      assert.equal(result.status, 2);
+    } finally {
+      fs.rmSync(copy, { recursive: true, force: true });
+    }
   });
 
   it("rejects anything else, naming the usage", () => {
