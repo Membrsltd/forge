@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, useSyncExternalStore } from "r
 import { Icon } from "../common/Icon";
 import type { ConnectionState } from "../../lib/connection";
 import { ThemePreference, getThemePreference, setThemePreference, subscribeTheme } from "../../lib/theme";
+import { weightsOutcome } from "./weights-outcome";
 
 export type SettingsSection = "ai" | "privacy" | "appearance";
 
@@ -78,6 +79,7 @@ const GpuRuntimeCard = () => {
   const [progress, setProgress] = React.useState<null | { phase: string; message: string; percent?: number; detail?: string }>(null);
   const [installing, setInstalling] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
   const [withRfd, setWithRfd] = React.useState(false);
 
   const [weights, setWeights] = React.useState<null | { present?: boolean; bytes?: number; path?: string; error?: string }>(null);
@@ -146,10 +148,13 @@ const GpuRuntimeCard = () => {
   const fetchWeights = async () => {
     setInstalling(true);
     setError(null);
+    setNotice(null);
     setProgress({ phase: "models", message: "Starting the download…" });
     try {
       const result = await (window as any).forge?.downloadGpuWeights?.();
-      if (result && result.ok === false) setError(result.message || "The weights could not be downloaded.");
+      const shown = weightsOutcome(result);
+      setError(shown.error);
+      setNotice(shown.notice);
       await refresh();
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -216,8 +221,10 @@ const GpuRuntimeCard = () => {
                 ) : (
                   <>
                     About 8 GB, and it needs roughly 12 GB free to download and unpack safely. Forge can fetch them
-                    now, or leave it and the first binding-affinity run will do it — which makes that one analysis
-                    take much longer with no explanation on screen.
+                    now, or, with online research on and the MSA server allowed, leave it and the first
+                    binding-affinity run will do it — which makes that one analysis take much longer with no
+                    explanation on screen. Both send a protein sequence to the public MSA server, so with online
+                    research off the weights are not downloaded at all.
                   </>
                 )}
               </p>
@@ -257,6 +264,7 @@ const GpuRuntimeCard = () => {
         </div>
       )}
 
+      {notice && <p className="tests__fine" role="status" style={{ marginTop: 8 }}>{notice}</p>}
       {error && <p className="tests__fine" style={{ color: "var(--color-bad)", marginTop: 8 }}>{error}</p>}
 
       <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>

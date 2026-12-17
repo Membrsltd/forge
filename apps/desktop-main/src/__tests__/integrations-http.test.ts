@@ -67,6 +67,7 @@ import { realLabTools } from "../labs/agent.js";
 import { realLabs } from "../labs/explorer.js";
 import * as explorerModule from "../labs/explorer.js";
 import * as labRunnerModule from "../labs/lab-runner.js";
+import * as variationModule from "../labs/variation.js";
 import { createAnalysisAgents } from "../analysis-agents.js";
 import { runSimulation } from "../simulation-manager.js";
 import { createDatabase, createJob, createProject } from "../db.js";
@@ -1201,6 +1202,42 @@ describe("HTTP calls made by the IPC handlers", () => {
       expect(download).toHaveBeenCalledTimes(1);
       expect(result).toMatchObject({ ok: true });
     });
+
+    it("after a skip, a later download still runs once research is on (the skip leaves nothing marked as running)", async () => {
+      configure({ researchMode: "off" } as AppConfig);
+      await expect(invokeWithProgress()).resolves.toMatchObject({ skipped: true });
+      await expect(invokeWithProgress()).resolves.toMatchObject({ skipped: true }); // twice, same handler
+      configure({ researchMode: "basic" } as AppConfig);
+      await expect(invokeWithProgress()).resolves.toMatchObject({ ok: true });
+      expect(download).toHaveBeenCalledTimes(1);
+    });
+
+    describe("how Settings shows the result", () => {
+      // The renderer's own logic, run here: transpiled from its source, as it ships.
+      const load = () => {
+        const file = path.resolve(__dirname, "../../../desktop-renderer/src/features/settings/weights-outcome.ts");
+        const ts = require("typescript") as typeof import("typescript");
+        const js = ts.transpileModule(fs.readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+        const module = { exports: {} as Record<string, unknown> };
+        new Function("module", "exports", js)(module, module.exports);
+        return module.exports.weightsOutcome as (result: unknown) => { error: string | null; notice: string | null };
+      };
+
+      it("a skipped download is a neutral notice with the reason, not an error", () => {
+        const weightsOutcome = load();
+        expect(weightsOutcome({ ok: false, skipped: true, message: "Research is off in Settings, so …" })).toEqual({ error: null, notice: "Research is off in Settings, so …" });
+        expect(weightsOutcome({ ok: false, message: "Only 3 GB free" })).toEqual({ error: "Only 3 GB free", notice: null });
+        expect(weightsOutcome({ ok: true })).toEqual({ error: null, notice: null });
+      });
+
+      it("Settings uses it, and shows the notice without the error colour", () => {
+        const settings = fs.readFileSync(path.resolve(__dirname, "../../../desktop-renderer/src/features/settings/Settings.tsx"), "utf8");
+        expect(settings).toMatch(/weightsOutcome\(result\)/);
+        const noticeLine = settings.split("\n").find((line) => /\{notice &&/.test(line));
+        expect(noticeLine).toBeDefined();
+        expect(noticeLine).not.toMatch(/color-bad/);
+      });
+    });
   });
 
   it("lists OpenAI models, and never returns the key in an error", async () => {
@@ -1715,6 +1752,29 @@ describe("research mode off (labs)", () => {
     expect(explorerAsked).toBeGreaterThan(0); // the explorer ran and proposed candidates
     expect(lookups).toEqual([]);
     expect(lookups.filter((url) => url.includes(EXPLORER_TERM))).toEqual([]);
+  }, 60_000);
+
+  it("the explorer's later stages (variation and the survival chain) get the offline labs when research is off", async () => {
+    // Watches the call into the variation stage and lets it run.
+    const explorerSpy = jest.spyOn(explorerModule, "runAutonomousExplorer");
+    const variationSpy = jest.spyOn(variationModule, "runVariations");
+    try {
+      const { lookups } = await runWithExplorer("off");
+      expect(variationSpy).toHaveBeenCalled(); // the run reached the later stages
+      const explorerLabs = (explorerSpy.mock.calls[0][0] as unknown as { labs?: Record<string, unknown> }).labs;
+      expect(explorerLabs).toBeDefined();
+      for (const [args] of variationSpy.mock.calls) {
+        const labs = (args as unknown as { labs?: Record<string, unknown> }).labs;
+        // The same offline set the explorer got, not the real one (whose
+        // material lookup falls back to Wikidata).
+        expect(labs).toBe(explorerLabs);
+        expect(labs!.runMaterialLookup).not.toBe(variationModule.realVariationLabs.runMaterialLookup);
+      }
+      expect(lookups).toEqual([]);
+    } finally {
+      explorerSpy.mockRestore();
+      variationSpy.mockRestore();
+    }
   }, 60_000);
 
   it("the explorer does look its candidates up when research is on (so the check above can see it)", async () => {

@@ -281,6 +281,15 @@ Services you choose and set up yourself get more, because their job needs it:
   parsed idea. Research mode does not switch it off; its own switch does.
 - **An image provider**, if you choose one, is sent a picture prompt built
   from the idea.
+- **The public MSA server** (ColabFold), only while online research is on and
+  you allow it in Settings: Boltz-2 binding runs send it the protein sequence
+  they fold. Downloading the Boltz-2 weights sends it a short test protein,
+  so with research off the weights are not downloaded.
+
+Forge itself also asks GitHub for the latest release's version number when it
+starts, to tell you about an update; switch that off in Settings. It sends
+nothing about you or your ideas, and downloads nothing by itself. Installing
+the GPU runtime from Settings downloads its packages (PyPI, PyTorch, GitHub).
 
 Everything else stays local.
 

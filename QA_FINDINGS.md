@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (447 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (451 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1916,6 +1916,9 @@ fail by breaking that code (then restoring it):
   off in Settings, so the Boltz-2 weights were not downloaded: the download
   runs a short warm-up prediction that sends a test protein sequence to the
   public MSA server. Turn research on in Settings to download them."
+  (Wording corrected in the review of a8bf405: this first said "the status
+  line says why". At a8bf405 Settings showed the message in its red error
+  line. It is now a neutral notice; see "Corrections (review of a8bf405)".)
   `download_weights` in boltz2.py refuses too when given `offline`, for any
   other caller. A warm-up without the MSA server (an alignment of the test
   sequence alone) might also fetch the weights. Boltz is not installed here, so
@@ -1927,6 +1930,42 @@ fail by breaking that code (then restoring it):
     research is off": boltz2.py.
   Both failed before the fix and pass after. With either half removed again
   from a copy, its test fails.
+
+### Corrections (review of a8bf405)
+
+- **The explorer's later stages were not tested with research off.** The
+  winner's variation and survival chain (variation, redesign, margin,
+  stress-mix) take `variationLabs`, which falls back to the explorer's labs.
+  With that fallback removed, they would get the real labs, whose material
+  lookup falls back to Wikidata, and every test passed. "the explorer's later
+  stages (variation and the survival chain) get the offline labs when research
+  is off" watches the call into the variation stage and checks it gets the
+  same offline set as the explorer. With the fallback removed, it fails.
+- **A skipped weight download had to reset the "download running" flag, and
+  no test called the handler twice.** "after a skip, a later download still
+  runs once research is on (the skip leaves nothing marked as running)" calls
+  it twice with research off, then once with it on. With the reset removed,
+  it fails.
+- **The skipped download's reason appeared in Settings' red error line.**
+  `weights-outcome.ts` (renderer) now turns a skipped result into a notice and
+  a failure into an error. Settings shows the notice without the error colour,
+  with `role="status"`. "a skipped download is a neutral notice with the
+  reason, not an error" runs that file as it ships (transpiled from its
+  source). "Settings uses it, and shows the notice without the error colour"
+  checks Settings. Both failed before the change. With the skipped case
+  treated as an error, or the notice shown in red, each fails.
+- **Docs:**
+  - docs/architecture.md now lists the private CPython the GPU install
+    fetches from GitHub (`uv python install`).
+  - Its model-host row now says the first Boltz-2 run also downloads the
+    weights, with research on and the MSA server allowed.
+  - Package indexes are now down to the GPU runtime install; the lab runner
+    installs nothing.
+  - Settings' weights text no longer says the first run will fetch them with
+    research off.
+  - README "What leaves your machine" now names the MSA server, the update
+    check and the GPU install's downloads.
+  - QA-052's "the status line says why" is corrected.
 
 ### Open (known, not fixed)
 
@@ -1960,4 +1999,26 @@ These were found in reviews and left as they are by decision:
   read as 0 reports.
 - Masking by start is tested for the whole key, not for each word of a key
   with a space in it, though the code applies it to both.
+- **A key written into a configured base URL** (`https://user:KEY@host/v1`).
+  Severity: low. A person who puts the credential in the address rather than
+  the key field gets the whole URL, key included, in the error. Repro: set
+  the OpenAI-compatible address to `http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1`
+  and ask anything. fetch refuses with "Request cannot be constructed from a
+  URL that includes credentials: http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1/chat/completions",
+  and requestWithRetry passes it on as a network error. Only the key field
+  and the request's headers are masked, not credentials in the address.
+- **A cancel that arrives as fetch refuses a header.** Severity: low, and a
+  narrow race. If the request is cancelled at the moment fetch rejects a
+  key-bearing header (a key with a line break in it), requestWithRetry
+  rethrows fetch's original error rather than its masked network error. That
+  error quotes the header. Found in the code: requestWithRetry's catch checks
+  whether the cancel signal has fired before anything else, and if so rethrows
+  the error as it is (`http.ts`, `if (externalSignal?.aborted) { … throw
+  error; }`). Repro: a key with a line break, real fetch, and a cancel fired
+  on the same tick as the call. The error is fetch's TypeError, `Headers.append:
+  "<the key>" is an invalid header value.` Not reproduced as a test, because
+  the timing is not deterministic.
+- **Electron's spellchecker** is left on (`main.ts`). On Linux, Electron
+  fetches Hunspell dictionaries from Google's CDN by default. Not verified
+  here, and not in docs/architecture.md's list.
 
