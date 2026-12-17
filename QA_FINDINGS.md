@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (275 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (304 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1513,4 +1513,73 @@ fail by breaking that code (then restoring it):
   "times out after the limit, and not before, on each try" and "stops at once
   when cancelled, and sends nothing more". The race in `readWhole` that ends
   the wait was the one guard no test needed; with it removed, both fail.
+
+### Corrections (review of 7f6e954)
+
+- **The retried statuses 408, 409, 425 and 504 were claimed but not tested.**
+  With them cut from the retry list, every test still passed. "retries %i,
+  then returns the answer that follows" now covers each retried status, and
+  "does not retry %i" covers 400, 401, 403, 404 and 422. Each of the four,
+  removed on its own from the list, fails its test.
+- **E-30 said the number of tries was checked for a request that gets no
+  answer, but for patent search and the simulation engine only the stalled
+  body was counted.** Their "times out, and stops when cancelled" tests now
+  check 3 tries. With a timeout not retried, both fail.
+- **E-30 said 400 seconds; the simulation engine's "before the reply
+  arrives" test moved the clock 180.** It now also ends with `staysAt(1)`,
+  so the 400 seconds is true for every cancel test. Patent search and the
+  simulation engine also gain "stops at once when cancelled while waiting to
+  retry, and sends nothing more". With the backoff wait not listening to the
+  cancel, both fail.
+- **The Anthropic connection test's 5xx and timeout paths had no tests.**
+  "retries a 5xx once, then fails naming the status, without the key" and
+  "times out a service that never answers, after its one retry" now cover
+  them. With its retry removed, both fail.
+
+### QA-044: a key pasted with a line break in it ended up in errors and the job log
+
+- **Severity:** medium. A key copied from a wrapped line (an email, a PDF, a
+  terminal) carries a line break. fetch refuses such a header and quotes its
+  whole value in the error: `Headers.append: "sk-ant-…\n…" is an invalid header
+  value.` `requestWithRetry` put that message in its network error unmasked,
+  so the whole key reached the thrown error and, through the pipeline, the
+  job log.
+- **Status:** fixed.
+- **Why no test saw it:** under Jest, Node's TypeError comes from another
+  realm, so `error instanceof Error` was false and the message was replaced
+  by "Unknown network error". The leak was there in the app; the tests
+  could not see it.
+- **Repro:** set an OpenAI-compatible server on 127.0.0.1 with the key
+  `sk-ant-api03-PASTEDHALF⏎SECONDHALF-…` and run an analysis. The job log
+  shows "Analysis failed: Network error: Headers.append: "sk-ant-api03-
+  PASTEDHALF⏎SECONDHALF-…" is an invalid header value."
+- **Fix:** `errorMessage` reads the message of any thrown value, whatever its
+  realm. The network error masks the request's own key-bearing headers
+  (Authorization, *api-key*, *token*, *secret*, cookie), whole and word by
+  word, with `headerSecrets`.
+- **Red, then green:** reading the message first made the leak visible. The
+  four client tests then failed on the key itself (both halves shown), and
+  the job-log test failed the same way. With the masking added, all five
+  pass. With the masking removed again from a copy, all five fail.
+- **Regression tests:** "%s: the error says what went wrong, with the key
+  masked" (Anthropic, OpenAI-compatible, patent search, the external
+  simulation engine) and "a whole analysis: the job log and the console never
+  show it".
+
+### QA-045: the simulation engine's progress connection stayed open after a failed run
+
+- **Severity:** low. The connection's address carries the key in its query
+  (`?apiKey=`, already noted above). A failed run left the connection open,
+  still sending to the engine, until the app closed.
+- **Status:** fixed.
+- **Description:** the connection was closed only after a success. An error
+  status, a reply that was not JSON, a timeout or a network failure threw
+  before reaching the close.
+- **Fix:** the run is wrapped in try/finally, and the connection is closed
+  however the run ends.
+- **Regression tests:** "is closed when the run fails on %s, and the key is
+  in no error, event or log" (a 401, a 500 through every retry, a reply that
+  is not JSON, an engine that never answers, an unknown host). All five
+  failed before the fix. "is closed when the run succeeds" passed before and
+  after.
 

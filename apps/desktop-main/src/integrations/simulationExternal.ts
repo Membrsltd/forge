@@ -135,57 +135,64 @@ export const runExternalSimulation = async (
         },
       }
     : payload;
-  const response = await requestWithRetry(
-    url,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+  // The progress connection's address carries the key: it is closed however
+  // the run ends. It was closed only after a success, so every failed run
+  // (an error status, a reply that was not JSON, a timeout, a network failure)
+  // left it open.
+  try {
+    const response = await requestWithRetry(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+        },
+        body: JSON.stringify(streamPayload),
       },
-      body: JSON.stringify(streamPayload),
-    },
-    {
-      timeoutMs: config.timeoutMs ?? 90000,
-      retries: 2,
-      signal: config.signal,
+      {
+        timeoutMs: config.timeoutMs ?? 90000,
+        retries: 2,
+        signal: config.signal,
+      }
+    );
+
+    if (!response.ok) {
+      const errorText = await readErrorBody(response, [config.apiKey]);
+      throw new Error(`External simulation error: ${response.status} ${errorText}`);
     }
-  );
 
-  if (!response.ok) {
-    const errorText = await readErrorBody(response, [config.apiKey]);
-    throw new Error(`External simulation error: ${response.status} ${errorText}`);
-  }
+    const data = await readJson<Record<string, unknown> | null>(response, "External simulation");
+    const raw = data && typeof data === "object" && "simulation" in data
+      ? (data.simulation as Record<string, unknown>)
+      : (data as Record<string, unknown>);
+    const summary = typeof raw?.summary === "string" ? raw.summary : "External simulation response received.";
+    const findings = Array.isArray(raw?.findings)
+      ? raw.findings.filter((item): item is string => typeof item === "string")
+      : [];
+    const confidence = Math.max(0, Math.min(100, Math.round(toNumber(raw?.confidence, 0))));
+    const success = typeof raw?.success === "boolean" ? raw.success : undefined;
+    const recommendedPath =
+      typeof raw?.recommendedPath === "string" ? raw.recommendedPath : undefined;
+    const attempts = parseAttempts(raw?.attempts);
 
-  const data = await readJson<Record<string, unknown> | null>(response, "External simulation");
-  const raw = data && typeof data === "object" && "simulation" in data
-    ? (data.simulation as Record<string, unknown>)
-    : (data as Record<string, unknown>);
-  const summary = typeof raw?.summary === "string" ? raw.summary : "External simulation response received.";
-  const findings = Array.isArray(raw?.findings)
-    ? raw.findings.filter((item): item is string => typeof item === "string")
-    : [];
-  const confidence = Math.max(0, Math.min(100, Math.round(toNumber(raw?.confidence, 0))));
-  const success = typeof raw?.success === "boolean" ? raw.success : undefined;
-  const recommendedPath =
-    typeof raw?.recommendedPath === "string" ? raw.recommendedPath : undefined;
-  const attempts = parseAttempts(raw?.attempts);
-  if (ws) {
-    try {
-      ws.close();
-    } catch {
-      // Ignore close errors.
+    return {
+      summary,
+      findings,
+      confidence,
+      success,
+      recommendedPath,
+      attempts,
+    };
+  } finally {
+    if (ws) {
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors.
+      }
     }
   }
-
-  return {
-    summary,
-    findings,
-    confidence,
-    success,
-    recommendedPath,
-    attempts,
-  };
 };
 
 export const checkExternalSimulation = async (

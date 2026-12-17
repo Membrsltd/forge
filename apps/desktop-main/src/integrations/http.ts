@@ -59,6 +59,36 @@ export const redactSecrets = (text: string, secrets: Array<string | undefined>) 
     .sort((a, b) => b.length - a.length)
     .reduce((masked, secret) => masked.split(secret).join(MASK), text);
 
+const SECRET_HEADER = /authorization|api[-_]?key|token|secret|cookie/i;
+
+/** The values of a request's key-bearing headers, whole and word by word. */
+export const headerSecrets = (headers: HeadersInit | undefined): string[] => {
+  if (!headers) return [];
+  // Read as given: a Headers object cannot be built from a value fetch refused.
+  const entries: Array<[string, string]> = Array.isArray(headers)
+    ? (headers as Array<[string, string]>)
+    : headers instanceof Headers
+      ? [...headers.entries()]
+      : Object.entries(headers as Record<string, string>);
+  return entries
+    .filter(([name]) => SECRET_HEADER.test(name))
+    .flatMap(([, value]) => {
+      const text = String(value);
+      return [text, ...text.split(/\s+/).filter((part) => part.length >= 8)];
+    });
+};
+
+/**
+ * The message of a thrown value. Node's own errors (fetch, undici) can come
+ * from another realm than the caller's Error, so `instanceof Error` said no
+ * and the message was dropped for "Unknown network error".
+ */
+export const errorMessage = (error: unknown) => {
+  const message = (error as { message?: unknown } | null)?.message;
+  if (typeof message === "string" && message) return message;
+  return typeof error === "string" && error ? error : "Unknown network error";
+};
+
 /** The body of a failed response, safe to put in an error: secrets masked. */
 export const readErrorBody = async (response: Response, secrets: Array<string | undefined>) => {
   let body = "";
@@ -172,7 +202,9 @@ export const requestWithRetry = async (
         throw timeoutError;
       }
       if (attempt === retries) {
-        const message = error instanceof Error ? error.message : "Unknown network error";
+        // fetch can quote a header it refused (a key pasted with a line break
+        // in it), so the request's own keys are masked out of the message.
+        const message = redactSecrets(errorMessage(error), headerSecrets(init.headers));
         const networkError = new Error(`Network error: ${message}`);
         networkError.name = "NetworkError";
         clearTimeout(timeout);

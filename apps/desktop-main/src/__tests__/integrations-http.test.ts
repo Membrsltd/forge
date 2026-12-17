@@ -478,6 +478,28 @@ describe("connection tests", () => {
     expect(leaks(errorText(error))).toEqual([]);
     expect(calls).toHaveLength(1);
   });
+
+  describe("the Anthropic connection test, when the service fails", () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+    it("retries a 5xx once, then fails naming the status, without the key", async () => {
+      respond(text(`upstream error for ${KEYS.anthropic}`, 503));
+      const result = await settle(testAnthropicConnection({ apiKey: KEYS.anthropic }), 100);
+      expect(errorText(result.error)).toMatch(/Anthropic connectivity check failed: 503/);
+      expect(leaks(errorText(result.error))).toEqual([]);
+      expect(calls).toHaveLength(2);
+      expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(600);
+    });
+
+    it("times out a service that never answers, after its one retry", async () => {
+      respond(hang);
+      const result = await settle(testAnthropicConnection({ apiKey: KEYS.anthropic, timeoutMs: 2_000 }), 100);
+      expect(result.error).toMatchObject({ name: "TimeoutError" });
+      expect(errorText(result.error)).toMatch(/timed out after 2000ms/);
+      expect(calls).toHaveLength(2);
+      expect(result.elapsed).toBeGreaterThanOrEqual(4_000 + 600);
+    });
+  });
 });
 
 /* ------------------------------------------------------------------------ */
@@ -573,10 +595,24 @@ describe("patent search", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("stops at once when cancelled while waiting to retry, and sends nothing more", async () => {
+    respond(text("busy", 503));
+    const controller = new AbortController();
+    const pending = client().search("x", { signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(50); // the 503 is in; the 600 ms backoff has begun
+    controller.abort();
+    const result = await settle(pending, 10);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(100);
+    expect(calls).toHaveLength(1);
+    await staysAt(1);
+  });
+
   it("times out, and stops when cancelled", async () => {
     respond(hang);
     let result = await settle(client().search("x"), 500);
     expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(3); // after its retries
     calls = [];
     const controller = new AbortController();
     const pending = client().search("x", { signal: controller.signal });
@@ -646,6 +682,7 @@ describe("external simulation engine", () => {
     // Well past every backoff and timeout: still only the one request.
     await jest.advanceTimersByTimeAsync(180_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    await staysAt(1);
   });
 
   it("retries 429, and names the status when it lasts through every retry", async () => {
@@ -687,10 +724,24 @@ describe("external simulation engine", () => {
     await staysAt(1);
   });
 
+  it("stops at once when cancelled while waiting to retry, and sends nothing more", async () => {
+    respond(text("busy", 503));
+    const controller = new AbortController();
+    const pending = runExternalSimulation({ idea }, { ...config, signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(50); // the 503 is in; the 600 ms backoff has begun
+    controller.abort();
+    const result = await settle(pending, 10);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(100);
+    expect(calls).toHaveLength(1);
+    await staysAt(1);
+  });
+
   it("times out and stops when cancelled", async () => {
     respond(hang);
     let result = await settle(runExternalSimulation({ idea }, config), 100);
     expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(calls).toHaveLength(3); // after its retries
     calls = [];
     const controller = new AbortController();
     const pending = runExternalSimulation({ idea }, { ...config, signal: controller.signal });
@@ -723,6 +774,63 @@ describe("external simulation engine", () => {
     expect(result.elapsed).toBeLessThan(2_500);
     expect(leaks(errorText(result.error))).toEqual([]);
     expect(calls).toHaveLength(1); // the health check does not retry
+  });
+
+  describe("its progress connection (whose address carries the key)", () => {
+    type Socket = { url: string; closed: boolean };
+    let sockets: Socket[] = [];
+    let original: unknown;
+    const events: string[] = [];
+    beforeEach(() => {
+      sockets = [];
+      events.length = 0;
+      original = (globalThis as { WebSocket?: unknown }).WebSocket;
+      (globalThis as { WebSocket?: unknown }).WebSocket = class {
+        record: Socket;
+        onmessage: unknown = null;
+        onerror: (() => void) | null = null;
+        constructor(url: string) {
+          this.record = { url, closed: false };
+          sockets.push(this.record);
+        }
+        close() {
+          this.record.closed = true;
+        }
+      };
+    });
+    afterEach(() => {
+      (globalThis as { WebSocket?: unknown }).WebSocket = original;
+    });
+    const run = () =>
+      settle(runExternalSimulation({ idea }, { ...config, onEvent: (message: string) => events.push(message) }), 100, 120_000);
+
+    it.each([
+      ["a 401", () => respond(json({ detail: "bad token" }, 401))],
+      ["a 500 through every retry", () => respond(text("boom", 500))],
+      ["a reply that is not JSON", () => respond(text("<html/>"))],
+      ["an engine that never answers", () => respond(hang)],
+      ["an unknown host", () =>
+        fetchMock.mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+          calls.push({ url: String(input), init, at: Date.now() });
+          throw new TypeError("fetch failed: getaddrinfo ENOTFOUND sim.example.test");
+        })],
+    ])("is closed when the run fails on %s, and the key is in no error, event or log", async (_label, arrange) => {
+      arrange();
+      const result = await run();
+      expect(result.error).toBeDefined();
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0].url).toContain("apiKey="); // the address does carry it
+      expect(sockets[0].closed).toBe(true);
+      expect(leaks(errorText(result.error))).toEqual([]);
+      expect(events.flatMap(leaks)).toEqual([]);
+    });
+
+    it("is closed when the run succeeds", async () => {
+      respond(json({ simulation: { summary: "Works", confidence: 70 } }));
+      const result = await run();
+      expect(result.value).toMatchObject({ summary: "Works" });
+      expect(sockets[0].closed).toBe(true);
+    });
   });
 
   it("the health check reports up or down without the key in what it returns", async () => {
@@ -1764,4 +1872,91 @@ describe("requestWithRetry with a reply body that ignores the cancel signal", ()
     expect(result.elapsed).toBeLessThan(200);
     await staysAt(1);
   });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Which statuses requestWithRetry retries                                    */
+/* ------------------------------------------------------------------------ */
+
+describe("the statuses requestWithRetry retries", () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  it.each([408, 409, 425, 429, 500, 502, 503, 504, 529])("retries %i, then returns the answer that follows", async (status) => {
+    respond(text("try again", status), json({ ok: true }));
+    const result = await settle(requestWithRetry("https://api.example.test/x", {}, {}), 100);
+    expect((result.value as Response).status).toBe(200);
+    expect(calls).toHaveLength(2);
+  });
+
+  it.each([400, 401, 403, 404, 422])("does not retry %i", async (status) => {
+    respond(text("no", status));
+    const result = await settle(requestWithRetry("https://api.example.test/x", {}, {}), 100);
+    expect((result.value as Response).status).toBe(status);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* A key pasted with a line break in it                                       */
+/* ------------------------------------------------------------------------ */
+
+describe("a key pasted with a line break in it", () => {
+  // Node's fetch refuses such a header, quoting its whole value in the error.
+  const PASTED = "sk-ant-api03-PASTEDHALF\nSECONDHALF-0123456789abcdef";
+  const fragments = PASTED.split("\n");
+  const showsKey = (text: string) => fragments.filter((part) => text.includes(part));
+
+  beforeEach(() => {
+    fetchMock.mockRestore(); // the real (guarded) fetch: it is fetch itself that quotes the key
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+  });
+
+  it.each([
+    ["Anthropic", () => createAnthropicClient({ apiKey: PASTED, baseUrl: "http://127.0.0.1:9" }).chat([{ role: "user", content: "hi" }])],
+    ["OpenAI-compatible", () => createOpenAIClient({ apiKey: PASTED, baseUrl: "http://127.0.0.1:9/v1" }).chat([{ role: "user", content: "hi" }])],
+    ["patent search", () => createPatentSearchClient({ apiKey: PASTED, baseUrl: "http://127.0.0.1:9" }).search("x")],
+    ["the external simulation engine", () =>
+      runExternalSimulation({ idea: { title: "Lock", summary: "A lock", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] } as never }, { baseUrl: "http://127.0.0.1:9", apiKey: PASTED })],
+  ])("%s: the error says what went wrong, with the key masked", async (_name, call) => {
+    const result = await settle((call as () => Promise<unknown>)(), 100);
+    expect(result.error).toMatchObject({ name: "NetworkError" });
+    expect(errorText(result.error)).toMatch(/invalid header value/);
+    expect(showsKey(errorText(result.error))).toEqual([]);
+  });
+
+  it("a whole analysis: the job log and the console never show it", async () => {
+    jest.useRealTimers();
+    mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-http-pasted-"));
+    try {
+      // A local server, so the request reaches fetch's own header check (the test guard refuses outside hosts first).
+      saveConfig({ llmProvider: "omniroute", omnirouteBaseUrl: "http://127.0.0.1:9/v1", omnirouteApiKey: PASTED, researchMode: "off" } as AppConfig);
+      const db = createDatabase();
+      const project = createProject(db, "Solar lock");
+      const job = createJob(db, project.id, ["parse"]);
+      const logs: JobLogEntry[] = [];
+      await runAnalysisPipeline.execute({
+        jobId: job.id,
+        projectId: project.id,
+        emitStatus: () => undefined,
+        appendJobLog: (entry: JobLogEntry) => (logs.push(entry), { ...job, logs }),
+        updateJobStage: () => ({ ...job, logs }),
+        completeJob: (status: string) => ({ ...job, logs, status }),
+        recordRun: () => undefined,
+        loadDraft: () => ({ id: "d1", projectId: project.id, updatedAt: new Date().toISOString(), title: "Solar lock", summary: "A bike lock with a solar panel.", description: "", constraints: "", assumptions: "", targetUsers: "", environment: "" }),
+        loadParsedIdea: () => null,
+        persistParsedIdea: () => undefined,
+        saveEvidence: () => undefined,
+        saveReport: () => undefined,
+        isCancelled: () => false,
+      } as unknown as Parameters<typeof runAnalysisPipeline.execute>[0]).catch(() => undefined);
+      db.close();
+      const logged = JSON.stringify(logs);
+      expect(logged).toMatch(/invalid header value/); // the failure did reach the log
+      expect(showsKey(logged)).toEqual([]);
+      const consoleText = consoleSpies.flatMap((spy) => spy.mock.calls).map((args) => args.map(String).join(" ")).join("\n");
+      expect(showsKey(consoleText)).toEqual([]);
+    } finally {
+      fs.rmSync(mockUserDataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
