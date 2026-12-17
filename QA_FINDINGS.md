@@ -145,3 +145,115 @@ different lookup histories. It checks that `stoppedBecause` has exactly the
 renderer contract's four members whatever was resolved first, and that every
 field of the five stored stress-mix types reads the same on a fresh program
 and after `SecondarySurvivalEntry`. The same `"no-axes"` drop makes it fail too.
+
+## Persistence (db.ts)
+
+`apps/desktop-main/src/__tests__/db-persistence.test.ts` was extended from 26
+to 68 tests, written from the item spec before any code change. Each runs on
+its own `mkdtemp` database, deleted afterwards. 11 of the new tests failed
+first. Two failures were mistakes in the tests, not bugs, and were corrected:
+- the version-0 fixture dropped tables with foreign keys on;
+- the attempt de-duplication test expected inner spaces to be ignored, which
+  the code never promised.
+
+The other 9 failures were real bugs, QA-002 to QA-005 below. Each regression
+test failed before its fix and passes after it.
+
+Checked and found correct, no bug:
+- create, read, update and delete for drafts, jobs, job logs, reports, media,
+  export bundles, evidence, experiments, decisions and simulation providers;
+- listing order (newest first) for each of them;
+- changes to a job that does not exist are refused;
+- a job for a project that does not exist is refused;
+- queued and running jobs are failed on restart;
+- migrations from every older `user_version` (0 to 12) to 13 keep every row,
+  and re-running them changes nothing;
+- with the OS keychain available, simulation provider keys and configuration
+  secrets never reach the database, its journal or `config.json` in plain
+  text.
+
+### QA-002: legacy drafts and parsed ideas read back with fields missing
+
+- **Severity:** low. The renderer and the pipeline both guard with `?? ""`,
+  so nothing crashed, but `DraftRecord` and `ParsedIdeaRecord` promise every
+  field.
+- **Status:** fixed.
+- **Description:** `getDraft` and `getParsedIdea` built a default record, then
+  replaced it outright with the parsed JSON. A row saved before a field
+  existed, or stored as JSON `null`, came back with that field `undefined`.
+- **Repro:** insert into `idea_drafts` a row whose `data_json` is
+  `{"title":"Old idea","summary":"s","constraints":"c"}`. `getDraft(...).description`
+  is `undefined`.
+- **Fix:** the parsed object is merged over the defaults.
+- **Regression tests:** "fills the fields a legacy draft never stored with
+  empty strings", "reads a draft stored as JSON null as an empty draft, not
+  one missing every field", "fills the lists a legacy parsed idea never
+  stored with empty lists".
+
+### QA-003: a job with damaged logs stops interrupted jobs being failed on restart
+
+- **Severity:** medium.
+- **Status:** fixed.
+- **Description:** if a job's `logs_json` held valid JSON that is not a list
+  (e.g. `null`), `failInterruptedJobs` threw on `logs.push`. `registerIpcHandlers`
+  swallows that error, so every interrupted job after the damaged one stayed
+  marked "running" for ever. `getJob` returned `logs: null`, and the next
+  `appendJobLog` threw "job.logs is not iterable". A `stages_json` that was
+  not an object came back as a string.
+- **Repro:** create two running jobs, set the first one's `logs_json` to
+  `'null'`, restart, call `failInterruptedJobs(db)`. It throws
+  `TypeError: Cannot read properties of null (reading 'push')`, and the
+  second job is still "running".
+- **Fix:** logs that are not a list, and stages that are not an object, are
+  read as empty.
+- **Regression tests:** "fails every interrupted job on the next start even
+  when one of them has damaged logs", "reads a job whose logs or stages are
+  not a list or object as empty, and can still log to it".
+
+### QA-004: one damaged row breaks the whole list of attempts, experiments or decisions
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** `listSimulationAttempts`, `listExperiments` and
+  `listDecisionLog` called `JSON.parse` with no guard. One unreadable row
+  threw a `SyntaxError`, so the project's whole list failed to load. Drafts,
+  reports, jobs and evidence already tolerated damaged rows.
+- **Repro:** save two experiments and set one row's `data_json` to `'{oops'`.
+  `listExperiments(db, projectId)` throws `SyntaxError: Expected property name
+  or '}' in JSON`.
+- **Fix:** an unreadable row is skipped and the rest are listed.
+- **Regression tests:** "still lists the other simulation attempts", "still
+  lists the other experiments", "still lists the other decisions".
+
+### QA-005: a refreshed patent search never answers from the cache again
+
+- **Severity:** low. Each analysis repeats the external patent search for
+  that query; no data is lost.
+- **Status:** fixed.
+- **Description:** `getPatentCache` treats an entry older than 72 hours as a
+  miss, and the caller then saves fresh results. But `savePatentCache`'s
+  upsert updated only `results_json` and `last_used_at`, not `created_at`, so
+  the entry stayed "stale" for ever after.
+- **Repro:** `savePatentCache(db, "q", hits)`, move the clock 4 days on;
+  `getPatentCache` returns `null`, as it should. Then
+  `savePatentCache(db, "q", fresh)` and `getPatentCache(db, "q")` still
+  returns `null`.
+- **Fix:** the upsert also resets `created_at`.
+- **Regression test:** "answers from the cache again once stale results have
+  been replaced with fresh ones".
+
+### Observations, not fixed (no reachable bug)
+
+- **Finished jobs can be rewritten:** `completeJob` will overwrite a job that
+  has already finished. No caller does this today: each run writes its final
+  status once, and cancelling only sets a flag and adds a log line. Whether
+  `db.ts` should refuse it is a design decision, so no test asserts either
+  behaviour.
+- **A provider edit without a key would drop the stored key:**
+  `saveSimulationProvider` with an existing `id` and no `apiKey` replaces the
+  row with `api_key = null`. The renderer only ever creates providers and
+  never sends an existing `id`, so this cannot happen from the UI today.
+- **Keys are plain text without a keychain:** when the OS keychain is
+  unavailable, `protectLocalSecret` stores keys as given, by design.
+  Encryption is only promised where the keychain is available, and that is
+  what the tests check.

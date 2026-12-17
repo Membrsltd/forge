@@ -1721,7 +1721,10 @@ export const failInterruptedJobs = (db: Database.Database): number => {
   for (const row of rows) {
     let logs: unknown[] = [];
     try {
-      logs = JSON.parse(row.logs_json ?? "[]");
+      const parsed = JSON.parse(row.logs_json ?? "[]") as unknown;
+      // A value that parses but is not a list would make push throw, and the
+      // jobs after this one would stay marked as running for ever.
+      logs = Array.isArray(parsed) ? parsed : [];
     } catch {
       logs = [];
     }
@@ -1861,13 +1864,14 @@ const parseJobRow = (row: {
   let stages: Record<string, string> = {};
 
   try {
-    logs = JSON.parse(row.logs_json) as JobLogEntry[];
+    const parsedLogs = JSON.parse(row.logs_json) as unknown;
+    logs = Array.isArray(parsedLogs) ? (parsedLogs as JobLogEntry[]) : [];
   } catch {
     logs = [];
   }
 
   try {
-    stages = JSON.parse(row.stages_json) as Record<string, string>;
+    stages = asObject(JSON.parse(row.stages_json)) as Record<string, string>;
   } catch {
     stages = {};
   }
@@ -1881,6 +1885,20 @@ const parseJobRow = (row: {
     logs,
     stages,
   };
+};
+
+/** A parsed JSON value as a plain object, or an empty one if it is anything else. */
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** A stored row's JSON as an object, or null when it cannot be read as one. */
+const parseRowJson = (dataJson: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(dataJson) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 };
 
 export const getDraft = (
@@ -1906,7 +1924,9 @@ export const getDraft = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as DraftInput;
+    // Merged over the defaults: a draft saved by an older build may lack fields
+    // added since, and DraftRecord promises every one of them as a string.
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as DraftInput;
   } catch {
     return null;
   }
@@ -1942,7 +1962,7 @@ export const getParsedIdea = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as ParsedIdeaInput;
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as ParsedIdeaInput;
   } catch {
     return null;
   }
@@ -2307,15 +2327,16 @@ export const listSimulationAttempts = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as {
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as {
       label: string;
       hypothesis: string;
       approach: string;
       viability: number;
       blockers: string[];
       nextSteps: string[];
-    };
+    } | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2483,11 +2504,12 @@ export const listExperiments = (
     created_at: string;
     updated_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       ExperimentEntry,
       "id" | "projectId" | "jobId" | "createdAt" | "updatedAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2565,11 +2587,12 @@ export const listDecisionLog = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       DecisionLogEntry,
       "id" | "projectId" | "jobId" | "createdAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2649,6 +2672,7 @@ export const savePatentCache = (
      VALUES (?, ?, ?, ?)
      ON CONFLICT(query) DO UPDATE SET
        results_json = excluded.results_json,
+       created_at = excluded.created_at,
        last_used_at = excluded.last_used_at`
   ).run(query, data, now, now);
 };

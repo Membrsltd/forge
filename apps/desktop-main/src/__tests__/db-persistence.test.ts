@@ -9,17 +9,23 @@ import Database from "better-sqlite3";
  * Electron's `app.getPath` is replaced, so it points at the temp directory.
  */
 let mockUserDataDir = "";
+/** Off unless a test turns it on: the OS keychain is not available. */
+let mockEncryptionAvailable = false;
+/** A reversible stand-in for the OS keychain whose output never contains the input. */
+const mockScramble = (bytes: Buffer) => Buffer.from(bytes.map((byte) => byte ^ 0x5a)).reverse();
 jest.mock("electron", () => ({
   app: { getPath: () => mockUserDataDir },
   safeStorage: {
-    isEncryptionAvailable: () => false,
-    encryptString: (value: string) => Buffer.from(value),
-    decryptString: (value: Buffer) => value.toString(),
+    isEncryptionAvailable: () => mockEncryptionAvailable,
+    encryptString: (value: string) => mockScramble(Buffer.from(value, "utf8")),
+    decryptString: (value: Buffer) => mockScramble(value).toString("utf8"),
   },
 }));
 
 import {
   CURRENT_SCHEMA_VERSION,
+  acceptDisclaimer,
+  addDecisionLogEntry,
   appendJobLog,
   applyMigrationsForTest,
   completeJob,
@@ -27,19 +33,43 @@ import {
   createJob,
   createProject,
   deleteProject,
+  deleteSimulationProvider,
   failInterruptedJobs,
   getDraft,
   getJob,
   getJobById,
   getLatestJob,
   getLatestReport,
+  getParsedIdea,
+  getPatentCache,
+  getProjectSettings,
   getReportByJob,
+  getSimulationProvider,
+  listDecisionLog,
+  listEvidenceSnapshots,
+  listExperiments,
+  listExportBundles,
   listJobs,
+  listProjectMedia,
   listProjects,
+  listReportMedia,
+  listSimulationAttempts,
+  listSimulationProviders,
+  recordRun,
   saveDraft,
+  saveEvidence,
+  saveExperiment,
+  saveExportBundle,
+  saveParsedIdea,
+  savePatentCache,
   saveReport,
+  saveReportMedia,
+  saveSimulationAttempts,
+  saveSimulationProvider,
   updateJobStage,
 } from "../db.js";
+import type { ParsedIdeaInput } from "../db.js";
+import { loadConfig, saveConfig } from "../env.js";
 import type { DraftInput, ReportPayload } from "../db.js";
 import { DATABASE_FILE, migratePreviousUserData } from "../userdata-migration.js";
 
@@ -146,6 +176,7 @@ describe("database persistence on disk", () => {
 
   afterEach(() => {
     jest.useRealTimers();
+    mockEncryptionAvailable = false;
     for (const db of open.splice(0)) if (db.open) db.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -494,6 +525,476 @@ describe("database persistence on disk", () => {
         expect(getLatestReport(db, project.id)?.payload.summary).toBe("Kept");
         quit(db);
       }
+    });
+  });
+
+  describe("drafts: update and legacy rows", () => {
+    it("updates a draft in place and moves its project to the top of the list", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const first = createProject(db, "First");
+      jest.setSystemTime(new Date("2026-12-16T09:01:00.000Z"));
+      const second = createProject(db, "Second");
+      expect(listProjects(db).map((p) => p.id)).toEqual([second.id, first.id]);
+
+      jest.setSystemTime(new Date("2026-12-16T09:02:00.000Z"));
+      saveDraft(db, first.id, draftInput);
+      jest.setSystemTime(new Date("2026-12-16T09:03:00.000Z"));
+      const updated = saveDraft(db, first.id, { ...draftInput, constraints: "Under 30 USD" });
+
+      expect(getDraft(db, first.id)).toMatchObject({ constraints: "Under 30 USD", updatedAt: updated.updatedAt });
+      expect(listProjects(db).map((p) => p.id)).toEqual([first.id, second.id]);
+    });
+
+    it("fills the fields a legacy draft never stored with empty strings", () => {
+      const db = startApp();
+      const project = createProject(db, "Old");
+      // An early build stored only these three fields.
+      db.prepare("INSERT INTO idea_drafts VALUES (?, ?, ?)").run(
+        project.id,
+        JSON.stringify({ title: "Old idea", summary: "s", constraints: "c" }),
+        "2024-01-01T00:00:00.000Z"
+      );
+      const draft = getDraft(db, project.id);
+      expect(draft).toMatchObject({ title: "Old idea", summary: "s", constraints: "c" });
+      for (const field of ["description", "assumptions", "targetUsers", "environment"] as const) {
+        expect(draft?.[field]).toBe("");
+      }
+    });
+
+    it("reads a draft stored as JSON null as an empty draft, not one missing every field", () => {
+      const db = startApp();
+      const project = createProject(db, "Old");
+      db.prepare("INSERT INTO idea_drafts VALUES (?, 'null', ?)").run(project.id, "2024-01-01T00:00:00.000Z");
+      expect(getDraft(db, project.id)).toMatchObject({
+        title: "", summary: "", description: "", constraints: "", assumptions: "", targetUsers: "", environment: "",
+      });
+    });
+  });
+
+  describe("parsed ideas", () => {
+    const parsedInput: ParsedIdeaInput = {
+      title: "Solar kettle",
+      summary: "Boils water with sunlight",
+      constraints: ["Under 40 USD"],
+      assumptions: ["Clear sky"],
+      targetUsers: ["Campers"],
+      environment: ["Outdoors"],
+      risks: ["Burns"],
+    };
+
+    it("saves, replaces and reads back a parsed idea across a restart", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      saveParsedIdea(db, project.id, parsedInput);
+      saveParsedIdea(db, project.id, { ...parsedInput, risks: ["Burns", "Glare"] });
+      quit(db);
+
+      db = startApp();
+      expect(getParsedIdea(db, project.id)).toMatchObject({ ...parsedInput, risks: ["Burns", "Glare"] });
+      const count = db.prepare("SELECT COUNT(*) AS n FROM parsed_ideas").get() as { n: number };
+      expect(count.n).toBe(1);
+      expect(() => saveParsedIdea(db, project.id, null as unknown as ParsedIdeaInput)).toThrow(/object is required/);
+    });
+
+    it("fills the lists a legacy parsed idea never stored with empty lists", () => {
+      const db = startApp();
+      const project = createProject(db, "Old");
+      db.prepare("INSERT INTO parsed_ideas VALUES (?, ?, ?)").run(
+        project.id,
+        JSON.stringify({ title: "Old", summary: "s", constraints: ["c"] }),
+        "2024-01-01T00:00:00.000Z"
+      );
+      const idea = getParsedIdea(db, project.id);
+      expect(idea).toMatchObject({ title: "Old", constraints: ["c"] });
+      for (const field of ["assumptions", "targetUsers", "environment", "risks"] as const) {
+        expect(idea?.[field]).toEqual([]);
+      }
+    });
+
+    it("treats a parsed idea with damaged JSON as absent", () => {
+      const db = startApp();
+      const project = createProject(db, "Old");
+      db.prepare("INSERT INTO parsed_ideas VALUES (?, '{oops', ?)").run(project.id, "2024-01-01T00:00:00.000Z");
+      expect(getParsedIdea(db, project.id)).toBeNull();
+    });
+  });
+
+  describe("job logs and status transitions", () => {
+    it("keeps job logs in the order they were appended, across a restart", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      for (const [i, stage] of STAGES.entries()) {
+        appendJobLog(db, job.id, { timestamp: `t${i}`, stage, status: "completed", message: `${stage} done` });
+      }
+      quit(db);
+
+      db = startApp();
+      expect(getJob(db, job.id).logs.map((entry) => entry.message)).toEqual(STAGES.map((stage) => `${stage} done`));
+    });
+
+    it("moves through running, cancelled and failed as the pipeline reports them", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const cancelled = createJob(db, project.id, STAGES);
+      updateJobStage(db, cancelled.id, "parse", "running");
+      updateJobStage(db, cancelled.id, "parse", "cancelled");
+      completeJob(db, cancelled.id, "cancelled");
+      const failed = createJob(db, project.id, STAGES);
+      updateJobStage(db, failed.id, "evidence", "failed");
+      completeJob(db, failed.id, "failed");
+
+      expect(getJob(db, cancelled.id)).toMatchObject({ status: "cancelled", stages: { parse: "cancelled" } });
+      expect(getJob(db, failed.id)).toMatchObject({ status: "failed", stages: { evidence: "failed" } });
+      expect(getJob(db, failed.id).endedAt).not.toBeNull();
+    });
+
+    it("refuses every change to a job that does not exist, and creates no row", () => {
+      const db = startApp();
+      const entry = { timestamp: "t", stage: "parse", status: "running", message: "m" };
+      expect(() => appendJobLog(db, "ghost", entry)).toThrow("Job not found");
+      expect(() => updateJobStage(db, "ghost", "parse", "running")).toThrow("Job not found");
+      expect(() => completeJob(db, "ghost", "completed")).toThrow("Job not found");
+      const count = db.prepare("SELECT COUNT(*) AS n FROM analysis_jobs").get() as { n: number };
+      expect(count.n).toBe(0);
+    });
+
+    it("refuses a job for a project that does not exist", () => {
+      const db = startApp();
+      expect(() => createJob(db, "no-such-project", STAGES)).toThrow(/FOREIGN KEY/);
+    });
+
+    it("also fails a queued job on the next start, not only a running one", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      db.prepare("UPDATE analysis_jobs SET status = 'queued' WHERE id = ?").run(job.id);
+      quit(db);
+      db = startApp();
+      expect(failInterruptedJobs(db)).toBe(1);
+      expect(getJob(db, job.id).status).toBe("failed");
+    });
+
+    it("reads a job whose logs or stages are not a list or object as empty, and can still log to it", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      db.prepare("UPDATE analysis_jobs SET logs_json = 'null', stages_json = '\"oops\"' WHERE id = ?").run(job.id);
+
+      expect(getJob(db, job.id)).toMatchObject({ logs: [], stages: {} });
+      appendJobLog(db, job.id, { timestamp: "t", stage: "parse", status: "running", message: "after damage" });
+      updateJobStage(db, job.id, "parse", "running");
+      expect(getJob(db, job.id)).toMatchObject({ stages: { parse: "running" } });
+      expect(getJob(db, job.id).logs.map((entry) => entry.message)).toEqual(["after damage"]);
+    });
+
+    it("fails every interrupted job on the next start even when one of them has damaged logs", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const damaged = createJob(db, project.id, STAGES);
+      const healthy = createJob(db, project.id, STAGES);
+      db.prepare("UPDATE analysis_jobs SET logs_json = 'null' WHERE id = ?").run(damaged.id);
+      quit(db);
+
+      db = startApp();
+      expect(failInterruptedJobs(db)).toBe(2);
+      expect(getJob(db, damaged.id).status).toBe("failed");
+      expect(getJob(db, healthy.id).status).toBe("failed");
+      expect(getJob(db, damaged.id).logs.at(-1)?.message).toMatch(/closed while this analysis was running/);
+    });
+  });
+
+  describe("report media, export bundles, evidence and settings", () => {
+    it("lists media and export bundles newest first and drops them with their project", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      const media = { projectId: project.id, jobId: job.id, kind: "image" as const, mime: "image/png" };
+      saveReportMedia(db, { ...media, label: "old", filePath: "/m/old.png" });
+      saveExportBundle(db, { projectId: project.id, jobId: job.id, format: "zip", filePath: "/e/old.zip" });
+      jest.setSystemTime(new Date("2026-12-16T10:00:00.000Z"));
+      saveReportMedia(db, { ...media, label: "new", filePath: "/m/new.png" });
+      saveExportBundle(db, { projectId: project.id, jobId: job.id, format: "folder", filePath: "/e/new" });
+
+      expect(listReportMedia(db, job.id).map((m) => m.label)).toEqual(["new", "old"]);
+      expect(listProjectMedia(db, project.id).map((m) => m.filePath)).toEqual(["/m/new.png", "/m/old.png"]);
+      expect(listExportBundles(db, project.id).map((b) => b.format)).toEqual(["folder", "zip"]);
+
+      deleteProject(db, project.id);
+      expect(listReportMedia(db, job.id)).toEqual([]);
+      expect(listExportBundles(db, project.id)).toEqual([]);
+    });
+
+    it("keeps evidence snapshots newest first and drops hits it cannot read", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      saveEvidence(db, project.id, [{ id: "a", title: "Paper A" }]);
+      jest.setSystemTime(new Date("2026-12-16T10:00:00.000Z"));
+      saveEvidence(db, project.id, [{ id: "b", title: "Paper B", snippet: "s", score: 2 }, { title: "no id" }, null]);
+      const snapshots = listEvidenceSnapshots(db, project.id);
+      expect(snapshots.map((snapshot) => snapshot.hits.map((hit) => hit.id))).toEqual([["b"], ["a"]]);
+      expect(snapshots[1].hits[0]).toEqual({ id: "a", title: "Paper A", snippet: "", score: 0 });
+    });
+
+    it("remembers that the disclaimer was accepted, and records each run", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      expect(getProjectSettings(db, project.id).disclaimerAcceptedAt).toBeNull();
+      const accepted = acceptDisclaimer(db, project.id);
+      recordRun(db, project.id, "completed");
+      quit(db);
+      db = startApp();
+      expect(getProjectSettings(db, project.id).disclaimerAcceptedAt).toBe(accepted.disclaimerAcceptedAt);
+      expect(listProjects(db)[0].lastRunAt).not.toBeNull();
+    });
+  });
+
+  describe("lists that hold one damaged row", () => {
+    it("still lists the other simulation attempts", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const attempt = { label: "A", hypothesis: "h", approach: "x", viability: 0.5, blockers: [], nextSteps: [] };
+      saveSimulationAttempts(db, project.id, [attempt, { ...attempt, label: "B" }]);
+      db.prepare("UPDATE simulation_attempts SET data_json = '{oops' WHERE data_json LIKE '%\"label\":\"A\"%'").run();
+      expect(listSimulationAttempts(db, project.id).map((a) => a.label)).toEqual(["B"]);
+    });
+
+    it("still lists the other experiments", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      saveExperiment(db, { id: "e1", projectId: project.id, jobId: job.id, title: "One", status: "planned" });
+      saveExperiment(db, { id: "e2", projectId: project.id, jobId: job.id, title: "Two", status: "planned" });
+      db.prepare("UPDATE experiments SET data_json = '{oops' WHERE id = 'e1'").run();
+      expect(listExperiments(db, project.id).map((e) => e.title)).toEqual(["Two"]);
+    });
+
+    it("still lists the other decisions", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      const first = addDecisionLogEntry(db, { projectId: project.id, jobId: job.id, decision: "Build it" });
+      addDecisionLogEntry(db, { projectId: project.id, jobId: job.id, decision: "Price it" });
+      db.prepare("UPDATE decision_log SET data_json = '{oops' WHERE id = ?").run(first.id);
+      expect(listDecisionLog(db, project.id).map((d) => d.decision)).toEqual(["Price it"]);
+    });
+  });
+
+  describe("simulation attempts, experiments and decisions", () => {
+    it("stores an attempt once however often it is saved, ignoring case and surrounding spaces", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const attempt = { label: "Dish", hypothesis: "h", approach: "Parabolic", viability: 0.4, blockers: ["glare"], nextSteps: [] };
+      saveSimulationAttempts(db, project.id, [attempt]);
+      saveSimulationAttempts(db, project.id, [{ ...attempt, label: "  DISH", approach: "parabolic  " }]);
+      expect(listSimulationAttempts(db, project.id)).toHaveLength(1);
+      expect(listSimulationAttempts(db, project.id)[0]).toMatchObject({ label: "Dish", blockers: ["glare"] });
+    });
+
+    it("updates an experiment in place, keeping when it was created, and filters by job", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const jobA = createJob(db, project.id, STAGES);
+      const jobB = createJob(db, project.id, STAGES);
+      const created = saveExperiment(db, { id: "e1", projectId: project.id, jobId: jobA.id, title: "Boil test", status: "planned" });
+      saveExperiment(db, { id: "e2", projectId: project.id, jobId: jobB.id, title: "Other", status: "planned" });
+      jest.setSystemTime(new Date("2026-12-16T10:00:00.000Z"));
+      saveExperiment(db, { id: "e1", projectId: project.id, jobId: jobA.id, title: "Boil test", status: "passed", outcome: "14 min" });
+
+      const [stored] = listExperiments(db, project.id, jobA.id);
+      expect(stored).toMatchObject({ id: "e1", status: "passed", outcome: "14 min", createdAt: created.createdAt });
+      expect(stored.updatedAt).toBe("2026-12-16T10:00:00.000Z");
+      expect(listExperiments(db, project.id).map((e) => e.id)).toEqual(["e1", "e2"]);
+    });
+
+    it("lists decisions newest first and by job", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const jobA = createJob(db, project.id, STAGES);
+      const jobB = createJob(db, project.id, STAGES);
+      addDecisionLogEntry(db, { projectId: project.id, jobId: jobA.id, decision: "First", status: "approved" });
+      jest.setSystemTime(new Date("2026-12-16T10:00:00.000Z"));
+      addDecisionLogEntry(db, { projectId: project.id, jobId: jobB.id, decision: "Second", owner: "Sam" });
+      expect(listDecisionLog(db, project.id).map((d) => d.decision)).toEqual(["Second", "First"]);
+      expect(listDecisionLog(db, project.id, jobA.id)).toEqual([
+        expect.objectContaining({ decision: "First", status: "approved" }),
+      ]);
+    });
+  });
+
+  describe("patent search cache", () => {
+    const hits = [{ id: "US1", title: "Solar cooker", snippet: "s", score: 1 }];
+
+    it("answers from the cache while fresh and not once it is older than its limit", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      savePatentCache(db, "solar kettle", hits);
+      expect(getPatentCache(db, "solar kettle")).toEqual(hits);
+      jest.setSystemTime(new Date("2026-12-19T09:01:00.000Z")); // 72 h and a minute later
+      expect(getPatentCache(db, "solar kettle")).toBeNull();
+      expect(getPatentCache(db, "never searched")).toBeNull();
+    });
+
+    it("answers from the cache again once stale results have been replaced with fresh ones", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      savePatentCache(db, "solar kettle", hits);
+      jest.setSystemTime(new Date("2026-12-20T09:00:00.000Z"));
+      expect(getPatentCache(db, "solar kettle")).toBeNull();
+      const fresh = [{ id: "US2", title: "Newer cooker", snippet: "", score: 3 }];
+      savePatentCache(db, "solar kettle", fresh);
+      expect(getPatentCache(db, "solar kettle")).toEqual(fresh);
+    });
+
+    it("returns no hits, rather than throwing, for cached results it cannot read", () => {
+      const db = startApp();
+      savePatentCache(db, "q", hits);
+      db.prepare("UPDATE patent_cache SET results_json = '{oops' WHERE query = 'q'").run();
+      expect(getPatentCache(db, "q")).toEqual([]);
+    });
+  });
+
+  describe("upgrading from every older schema version", () => {
+    /** The schema version that introduced each table. Migrations only ever add tables. */
+    const INTRODUCED_IN: Record<string, number> = {
+      projects: 1, idea_drafts: 1, analysis_runs: 1, parsed_ideas: 2, analysis_jobs: 3, evidence: 4,
+      project_settings: 5, analysis_reports: 6, report_media: 7, patent_cache: 8, simulation_attempts: 9,
+      export_bundles: 10, experiments: 11, decision_log: 11, simulation_providers: 12, analysis_usage: 13,
+    };
+
+    /** Rows an older build would have written, in the tables its version had. */
+    const seed = (db: Database.Database, version: number) => {
+      if (version < 1) return;
+      const project = createProject(db, `Made by v${version}`);
+      saveDraft(db, project.id, draftInput);
+      recordRun(db, project.id, "completed");
+      if (version >= 2) saveParsedIdea(db, project.id, { title: "t", summary: "s", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] });
+      if (version < 3) return;
+      const job = createJob(db, project.id, STAGES);
+      completeJob(db, job.id, "completed");
+      if (version >= 4) saveEvidence(db, project.id, [{ id: "a", title: "Paper" }]);
+      if (version >= 5) acceptDisclaimer(db, project.id);
+      if (version >= 6) saveReport(db, project.id, job.id, report(`v${version} report`));
+      if (version >= 7) saveReportMedia(db, { projectId: project.id, jobId: job.id, kind: "image", label: "l", mime: "image/png", filePath: "/m.png" });
+      if (version >= 8) savePatentCache(db, "q", [{ id: "US1", title: "t", snippet: "", score: 0 }]);
+      if (version >= 9) saveSimulationAttempts(db, project.id, [{ label: "a", hypothesis: "h", approach: "x", viability: 1, blockers: [], nextSteps: [] }]);
+      if (version >= 10) saveExportBundle(db, { projectId: project.id, jobId: job.id, format: "zip", filePath: "/e.zip" });
+      if (version >= 11) {
+        saveExperiment(db, { id: "e", projectId: project.id, jobId: job.id, title: "t", status: "planned" });
+        addDecisionLogEntry(db, { projectId: project.id, jobId: job.id, decision: "d" });
+      }
+      if (version >= 12) saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com" });
+    };
+
+    const counts = (db: Database.Database) =>
+      Object.fromEntries(
+        tablesOf(db).map((table) => [table, (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n])
+      );
+
+    it.each(Array.from({ length: CURRENT_SCHEMA_VERSION }, (_, version) => version))(
+      "brings a version-%i database to the current version, keeps its data, and re-runs without change",
+      (version) => {
+        fs.mkdirSync(mockUserDataDir, { recursive: true });
+        const old = new Database(path.join(mockUserDataDir, DATABASE_FILE));
+        applyMigrationsForTest(old);
+        // Building the older schema, not using it: drop in any order.
+        old.pragma("foreign_keys = OFF");
+        for (const [table, introduced] of Object.entries(INTRODUCED_IN)) {
+          if (introduced > version) old.exec(`DROP TABLE ${table}`);
+        }
+        old.pragma(`user_version = ${version}`);
+        seed(old, version);
+        const before = counts(old);
+        expect(tablesOf(old)).toEqual(ALL_TABLES.filter((table) => INTRODUCED_IN[table] <= version));
+        old.close();
+
+        const db = startApp();
+        expect(versionOf(db)).toBe(CURRENT_SCHEMA_VERSION);
+        expect(tablesOf(db)).toEqual(ALL_TABLES);
+        const after = counts(db);
+        for (const [table, n] of Object.entries(before)) expect(`${table}: ${after[table]}`).toBe(`${table}: ${n}`);
+        if (version >= 1) {
+          const [project] = listProjects(db);
+          expect(project.name).toBe(`Made by v${version}`);
+          expect(getDraft(db, project.id)).toMatchObject(draftInput);
+        }
+        if (version >= 6) {
+          expect(getLatestReport(db, listProjects(db)[0].id)?.payload.summary).toBe(`v${version} report`);
+        }
+
+        applyMigrationsForTest(db);
+        applyMigrationsForTest(db);
+        expect(versionOf(db)).toBe(CURRENT_SCHEMA_VERSION);
+        expect(counts(db)).toEqual(after);
+        quit(db);
+        const reopened = startApp();
+        expect(counts(reopened)).toEqual(after);
+      }
+    );
+  });
+
+  describe("secrets at rest", () => {
+    const KEY = "sk-live-0123456789abcdefSECRET";
+
+    const fileBytes = () =>
+      ["", "-wal", "-shm"]
+        .map((suffix) => path.join(mockUserDataDir, `${DATABASE_FILE}${suffix}`))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => fs.readFileSync(file).toString("latin1"))
+        .join("");
+
+    it("stores a simulation provider's key encrypted when the keychain is available, and reads it back", () => {
+      mockEncryptionAvailable = true;
+      let db = startApp();
+      const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
+
+      const raw = db.prepare("SELECT api_key FROM simulation_providers WHERE id = ?").get(saved.id) as { api_key: string };
+      expect(raw.api_key).not.toContain(KEY);
+      expect(raw.api_key.startsWith("safe:v1:")).toBe(true);
+      expect(fileBytes()).not.toContain(KEY);
+      quit(db);
+      expect(fileBytes()).not.toContain(KEY);
+
+      db = startApp();
+      expect(getSimulationProvider(db, saved.id)?.apiKey).toBe(KEY);
+      expect(listSimulationProviders(db).map((p) => p.apiKey)).toEqual([KEY]);
+      deleteSimulationProvider(db, saved.id);
+      expect(getSimulationProvider(db, saved.id)).toBeNull();
+    });
+
+    it("does not hand back a key it can no longer decrypt as if it were the key", () => {
+      mockEncryptionAvailable = true;
+      const db = startApp();
+      const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
+      mockEncryptionAvailable = false;
+      expect(getSimulationProvider(db, saved.id)?.apiKey).toBeUndefined();
+    });
+
+    it("writes API keys and tokens to the configuration file encrypted, and reads them back", () => {
+      mockEncryptionAvailable = true;
+      fs.mkdirSync(mockUserDataDir, { recursive: true });
+      const secrets = { openaiApiKey: KEY, anthropicApiKey: `${KEY}-anthropic`, trellisHfToken: `${KEY}-hf` };
+      saveConfig({ ...secrets, llmProvider: "openai" } as Parameters<typeof saveConfig>[0]);
+
+      const onDisk = fs.readFileSync(path.join(mockUserDataDir, "config.json"), "utf8");
+      expect(onDisk).not.toContain(KEY);
+      expect(JSON.parse(onDisk)).toMatchObject({ llmProvider: "openai" });
+      expect(loadConfig()).toMatchObject(secrets);
+    });
+
+    it("encrypts a configuration file left in plain text by an older build the first time it is read", () => {
+      mockEncryptionAvailable = true;
+      fs.mkdirSync(mockUserDataDir, { recursive: true });
+      const file = path.join(mockUserDataDir, "config.json");
+      fs.writeFileSync(file, JSON.stringify({ openaiApiKey: KEY }));
+
+      expect(loadConfig()).toMatchObject({ openaiApiKey: KEY });
+      expect(fs.readFileSync(file, "utf8")).not.toContain(KEY);
     });
   });
 });
