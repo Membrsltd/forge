@@ -6,7 +6,7 @@ from the point of view of a first-time, non-expert user. It lists 24 problems
 - **Export doesn't work in the browser.** Both main PDF buttons fail, and the JSON export is hard
   to find and holds only the run log (UX-20 to UX-22).
 - **The result contradicts its own numbers** (UX-09, UX-10).
-- **The report and workshop have dead ends and too many equally loud buttons** (UX-13, UX-15).
+- **The report and workshop have dead ends and too many competing buttons** (UX-13, UX-15).
 
 ## Method
 
@@ -17,11 +17,16 @@ from the point of view of a first-time, non-expert user. It lists 24 problems
 - **Demo mode.** No AI was connected, so every run used demo mode (built-in sample results).
 - **How the screens were driven.** Headless Chrome 133 at 1440×900, controlled over the DevTools
   protocol. Every screen was read as page text and captured as a screenshot.
-- **Evidence.** 16 screenshots and raw notes are in [`docs/ux-review/before/`](docs/ux-review/before/NOTES.md).
+- **Evidence.** 17 screenshots and raw notes are in [`docs/ux-review/before/`](docs/ux-review/before/NOTES.md).
   The IDs in brackets in each row, such as (H-4), point to the matching note.
 - **Re-check.** A second, independent pass confirmed the walkthrough and the export, score and
   demo-dialog findings. It corrected one claim (UX-06: the log repeat count varies) and could
-  not reproduce another, which is left out of this review (notes M-3).
+  not reproduce another, which is left out of this review (notes M-3). A third check found that
+  one contradiction in UX-09 was only in the text notes, so `05c-results-buildable.png` was
+  captured later from the same test profile to show it.
+- **Research.** The design principles draw on published guidance on five topics: progressive
+  disclosure, summary first (inverted pyramid), visual hierarchy, plain language (GOV.UK) and
+  dashboards and data presentation. Usability heuristics and platform guidelines fill the gaps.
 - **Sources.** Every principle below was checked against the full source page, not a search
   excerpt. NN/g and Apple pages were fetched in full. The Material 3 pages only render with
   JavaScript, so they were rendered in headless Chrome and read from the result.
@@ -84,16 +89,16 @@ The four steps of the core loop, as a first-time user meets them.
 
 | ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
 |---|---|---|---|---|---|---|---|
-| UX-09 | Result | confusing label | docs/ux-review/before/05-results.png, docs/ux-review/before/05b-results-scores.png | High | The page shows numbers that contradict each other: "Buildable 72/100" vs "Can it be built? 52/100", an overall score of 75 next to "How much was actually checked? 26/100", and "Medium confidence". The user can't tell which number to trust. (H-4) | Pick one number per question and say where it comes from. Give the second calculation a different name ("Simulation pass rate 45%") or show it only in the expanded detail. Say plainly when a low "checked" score lowers confidence. | open |
+| UX-09 | Result | confusing label | docs/ux-review/before/05c-results-buildable.png ("Buildable 72/100" and "Can it be built? 52/100" in one frame, plus "26/100"), docs/ux-review/before/05-results.png | High | The page shows numbers that contradict each other: "Buildable 72/100" vs "Can it be built? 52/100", an overall score of 75 next to "How much was actually checked? 26/100", and "Medium confidence". The user can't tell which number to trust. (H-4) | Pick one number per question and say where it comes from. Give the second calculation a different name ("Simulation pass rate 45%") or show it only in the expanded detail. Say plainly when a low "checked" score lowers confidence. | open |
 | UX-10 | Result | confusing label | docs/ux-review/before/05-results.png | High | The demo targets ignore what the user typed. The idea says "under £25… a year on one coin cell"; the result says the app chose "under £15, six months on one charge" "because the idea does not give one", and mentions "monitors" for a planter. (H-5) | In demo mode, either build the sample targets from the limits in the brief, or say so up front: "Sample targets, not taken from your description". Never say "the idea does not give one" when it does. | open |
 | UX-11 | Result | too much text | docs/ux-review/before/05b-results-scores.png | Medium | The scoring breakdown shows raw internals: "requirement satisfaction 20.3 / 45", "adjacent prior art judgement −10 / 0", "labs that returned a result judgement 0 / 40", "1 limit(s)", "Go from 78 · Hold from 55". (M-10) | Lead with one plain answer per question (one line each). Move the sub-scores into a collapsed "How this was calculated" section, and write "1 limit", not "1 limit(s)". | open |
 | UX-12 | Result | cluttered layout | docs/ux-review/before/05b-results-scores.png | Medium | The page is about 3,300 px tall in two columns. The left column ends early and leaves a large empty area beside the long "Numerical tests" column. (M-11) | Use one reading column in priority order: verdict, what to settle first, risks, then the detail. Or let the long panel span the full width. | open |
 | UX-13 | Full report | lost | docs/ux-review/before/06-report.png (the dead-end sections are further down the page; they were read as page text) | High | Four sections are dead ends: "Executive brief / Competitive intelligence / Scenario analysis / Hiring plan & burn — Generate a build roadmap to see …", with no button to do that here. "Hiring plan & burn" is irrelevant for a small product idea. (H-6) | Hide sections that have no data. Where the data can be generated, put the action in the empty state (a "Create build roadmap" button). Show business-only sections only when they apply. | open |
 | UX-14 | Full report | confusing label | docs/ux-review/before/06-report.png | Medium | There are three confidence figures: "Medium" (result), "64%" (report decision) and "52%" (next action). The report says "Scenario check 52/100" while the result says the scenario check *raised* the score by 3. (M-13) | Use one confidence value, in one format (a word plus a percentage), everywhere, and label the scenario number as what it is. | open |
-| UX-15 | Prototype workshop | cluttered layout | docs/ux-review/before/07-workshop.png, docs/ux-review/before/07b-workshop-advanced.png | High | The page is about 8,700 px tall with around 20 equally weighted buttons at the top (Check feasibility, Redo with AI, Try a simulation, Create build plan, Executive PDF, Executive reel bundle, Business pack, RFQ pack, …) and no clear next step. It says "Build roadmap generated." while six panels below still say "Generate a build roadmap to …". (H-7, H-9) | Keep one primary action (the next step for this idea) and group the rest under "More". Fold the advanced panels by default. Fix the status so "generated" and the panels agree. | open |
+| UX-15 | Prototype workshop | cluttered layout | docs/ux-review/before/07-workshop.png, docs/ux-review/before/07b-workshop-advanced.png ("Build roadmap generated." and the "Generate a build roadmap to …" panels are further down; they were read as page text) | High | The page is about 8,700 px tall with around 20 action buttons near the top (Check feasibility, Redo with AI, Try a simulation, Create build plan, Executive PDF, Executive reel bundle, Business pack, RFQ pack, …). The only filled button is "Check feasibility", which re-runs a check the user has just finished, and the shaded "Prototype pack" and "Business pack" compete with it, so the next step for this idea is not the one that stands out. It says "Build roadmap generated." while six panels below still say "Generate a build roadmap to …". (H-7, H-9) | Keep one primary action (the next step for this idea) and group the rest under "More". Fold the advanced panels by default. Fix the status so "generated" and the panels agree. | open |
 | UX-16 | Full report | cluttered layout | docs/ux-review/before/06-report.png | Medium | The same next step ("Define the minimum viable prototype (MVP) scope for …") appears three times on one screen, and "Top risk" appears twice. (M-14) | Show each fact once in the summary cards; remove the copies in the overview. | open |
 | UX-17 | Full report | lost | docs/ux-review/before/06-report.png (no banner) vs docs/ux-review/before/05-results.png (banner) | Medium | The report has no demo-mode banner, unlike the result page, so a sample can be read or shared as a real assessment. (M-15) | Reuse the result page's amber "sample result" banner on the report and in every export. | open |
-| UX-18 | Result, report | confusing label | docs/ux-review/before/08-export.png ("ID: mock-self-watering-planter-…"), docs/ux-review/before/06-report.png | Low | Internal names leak: "last run with Mock (offline)", "Engine: Primitive", "ID: mock-self-watering-planter-…", and "Technology readiness Level 3 of 9" with no explanation. (M-12, L-7, L-9) | Replace with the user's words ("sample run", "simple box model") and add a one-line explanation of readiness level. | open |
+| UX-18 | Result, report | confusing label | docs/ux-review/before/08-export.png ("ID: mock-self-watering-planter-…"), docs/ux-review/before/06-report.png | Low | Internal names leak: "last run with Mock (offline)", "Engine: Primitive", "ID: mock-self-watering-planter-…", and "Technology readiness Level 3 of 9 — proof of concept" with nothing on what the scale means. (M-12, L-7, L-9) | Replace with the user's words ("sample run", "simple box model") and add a one-line explanation of readiness level. | open |
 | UX-19 | Result | confusing label | docs/ux-review/before/05-results.png ("6:12 PM") vs docs/ux-review/before/08b-export-pdf-browser.png ("6:13 PM") | Low | The "Analysed" time moved from 6:12 PM to 6:13 PM between visits with no re-run (cause not checked). (L-8) | Show the run's finish time, not a time that changes on later reads or saves. | open |
 
 ### J4. Export
@@ -108,13 +113,15 @@ The four steps of the core loop, as a first-time user meets them.
 
 ## Design principles
 
-The fixes above follow seven principles. Each one is backed by the source in brackets (numbered as in
+The fixes above follow nine principles. Each one is backed by the source in brackets (numbered as in
 [Sources](#sources)):
 
 | Principle | Means in Forge | Problems |
 |---|---|---|
 | **Answer first, detail on request** [S1, S2] | Verdict and one plain answer per question at the top; sub-scores, logs and advanced tools behind a "How this was calculated" or "More" control, at most two levels deep. | UX-09, UX-11, UX-12, UX-15, UX-22, UX-24 |
 | **One primary action per screen** [S4, S5, S3] | A single high-emphasis button for the next step (demo mode on first launch, the next action in the workshop, one Export menu on the result page); everything else visibly secondary. | UX-02, UX-15, UX-16, UX-22 |
+| **Each number says what it means, and there is one number per question** [S14, S15, S13] | Like a dashboard, the result communicates the critical answer first and isn't an expansive view of every calculation. Each score heading states its message ("Buildable: fair, 72/100"), not just a label. One question gets one number; supporting figures sit in labelled detail. Where a share of trials matters, it can be put in everyday terms ("about 9 in 20 trials met every target"). | UX-09, UX-11, UX-12, UX-14 |
+| **Plain English, with any technical term explained** [S12, S13, S10] | Everyday words, short sentences, the most important information first. Keep a technical term only when it is needed and explain it the first time (readiness level, prototype). Spell out abbreviations such as FTO on first use. Write percentages one way, with a % sign. | UX-07, UX-11, UX-14, UX-18 |
 | **Say what the system is doing** [S9] | Show when a run is in progress and how long it takes, why a step was skipped, where a file was saved, whether a result is a sample, and the real time of a run. | UX-05, UX-06, UX-08, UX-10, UX-17, UX-19, UX-23 |
 | **One word and one number for one thing** [S6] | "Demo", never "mock"; one confidence value in one format; two different exports never share a label. | UX-07, UX-09, UX-14, UX-23 |
 | **Users' words, not ours** [S10] | No "Parsing", "FTO", "Primitive", "judgement −10 / 0" or IDs; labels say what happens next ("Next: review details"); examples match the idea. | UX-03, UX-04, UX-07, UX-11, UX-18 |
@@ -145,8 +152,10 @@ says. The problems it supports are listed after.
    - Hierarchy comes from colour and contrast, scale and grouping.
    - An element with more space around it gets more attention, while a group with many elements
      divides attention among them.
-   - Keep big elements to at most two: "If everything is contrasted, then nothing stands out."
-   - **Supports:** UX-12 (empty column next to a crowded one), UX-15 (about 20 buttons of equal weight),
+   - On scale: "Limit how many elements are big to a maximum of 2".
+   - On contrast, in a separate section: "If everything is contrasted, then nothing stands out."
+   - **Supports:** UX-12 (empty column next to a crowded one), UX-15 (about 20 buttons, with the filled
+     one and the shaded packs competing),
      UX-16 (repeated facts competing).
 4. **[S4] Material Design 3, "All buttons"**: https://m3.material.io/components/all-buttons
    - Choose a button by the level of emphasis it provides: "Each screen should contain a single
@@ -154,7 +163,7 @@ says. The problems it supports are listed after.
    - **Supports:** UX-02 (demo mode should be the primary action, not equal to "Skip for now"), UX-15 (no
      single primary action in the workshop), UX-22 (one Export menu as the result page's action).
 5. **[S5] Material Design 3, "Buttons — guidelines"**: https://m3.material.io/components/buttons/guidelines
-   - Use filled buttons for the most important actions. Buttons "shouldn't be overused. Too many
+   - Use filled buttons for the most important actions. Buttons "shouldn’t be overused. Too many
      buttons on a screen can disrupt the visual hierarchy."
    - **Supports:** UX-15 (about 20 buttons at the top of the workshop), UX-16.
 6. **[S6] Nielsen Norman Group, "Maintain Consistency and Adhere to Standards (Usability Heuristic #4)"**
@@ -202,3 +211,48 @@ says. The problems it supports are listed after.
       these instructions near that area."
     - **Supports:** UX-01 (the disclaimer appears before the user does anything and starts a run they didn't
       ask for; show it at **Start analysis** instead), UX-02.
+12. **[S12] GOV.UK, "A to Z style guide"** (Government Digital Service):
+    https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/style-guides/a-to-z-style-guide/
+    - "All content on GOV.UK should be written in plain English."
+    - "Use technical terms where you need to. They’re not jargon." and "The first time you use an
+      abbreviation on a page, explain it in full."
+    - "Use a % sign for percentages: 50%." (The page's "per cent" entry gives the spelling when the
+      word is written out.)
+    - **Supports:** UX-07 ("FTO" never spelled out), UX-11 ("1 limit(s)", "judgement −10 / 0"),
+      UX-14 (confidence written as "Medium", "64%" and "52%"), UX-18 (technical terms such as
+      "Technology readiness Level 3 of 9" with only "proof of concept" to explain the scale).
+13. **[S13] GOV.UK, "GOV.UK content principles: conventions and research background"**
+    (Government Digital Service, 2013):
+    https://www.gov.uk/government/publications/govuk-content-principles-conventions-and-research-background/govuk-content-principles-conventions-and-research-background
+    - Plain English is "a set of principles for writing clearly" that helps "both low-literacy and
+      high-literacy readers"; it advises short sentences and paragraphs.
+    - "The first two paragraphs must state the most important information." Most people "don’t read
+      web pages word by word; they scan the page".
+    - "Writing 7 out of 10 people rather than 70% can be helpful in some contexts".
+    - **Supports:** UX-09 (the answer is buried among competing numbers), UX-11 (raw sub-scores
+      before any plain statement), UX-12 (the most important information isn't first in reading
+      order), UX-14 (percentages with no plain meaning).
+14. **[S14] Nielsen Norman Group, "Dashboards: Making Charts and Graphs Easier to Understand"**
+    (Page Laubheimer, 2017): https://www.nngroup.com/articles/dashboards-preattentive/
+    - "Dashboards are focused on a single task: communicating critical information", and "dashboards
+      are not intended as expansive views of complex data".
+    - People compare lengths and 2D positions accurately, so put the most important information in
+      linear charts and graphs; "color should not be used to communicate information about
+      quantitative values or magnitude".
+    - **Supports:** UX-09 (several scores for one question instead of one critical answer), UX-11 (an
+      expansive breakdown shown before the answer), UX-12 (the long breakdown column dominates the
+      page), UX-14 (three confidence figures competing).
+15. **[S15] Government Analysis Function, "Data visualisation: charts"** (Analysis Function Central
+    Team, ONS, 2022): https://analysisfunction.civilservice.gov.uk/policy-store/data-visualisation-charts/
+    - "The headline title should communicate the headline message of the chart." It also asks: "Am I
+      trying to communicate too many messages within one chart?"
+    - "All axes, series, sectors and bars used in charts should be clearly labelled so it is clear
+      what the graph is showing." and "keep charts as simple as possible"; "a chart is there to tell a
+      story not to provide high levels of detail and precision."
+    - **Supports:** UX-09 (score headings like "Buildable" and "Can it be built?" that don't state a
+      message), UX-11 (labels such as "judgement −10 / 0" that don't say what they show), UX-12 (one
+      panel trying to carry many messages), UX-14 (one figure per message).
+
+A fifth page, the Analysis Function's "Top tips for designing dashboards"
+(`analysisfunction.civilservice.gov.uk/policy-store/top-tips-for-designing-dashboards/`), returned 404
+when fetched and is not used.
