@@ -63,6 +63,7 @@ const SUBSYSTEM_LABELS: Record<string, string> = {
   unitEconomics: "unit economics",
   circuit: "circuit",
   docking: "docking",
+  dynamics: "time-domain run",
 };
 
 /** One axis's room, as measured, with the range it was measured inside. */

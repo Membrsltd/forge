@@ -3,6 +3,8 @@ import { runMargin, axesFor, verdictReaderFor, type MarginAxis } from "../labs/m
 import { runStressMix } from "../labs/stress-mix.js";
 import { runHarden } from "../labs/harden.js";
 import { leversFor, runRedesign } from "../labs/redesign.js";
+import { runRedesignPath } from "../labs/redesign-path.js";
+import { describeMargin } from "../labs/margin.js";
 import type { DynamicsArgs, DynamicsResult } from "../labs/lab-runner.js";
 
 /*
@@ -638,4 +640,194 @@ describe("the dynamics subsystem against the real Python lab", () => {
     expect(tried?.noLever).toBeUndefined();
     expect((tried?.attempts ?? []).length).toBeGreaterThan(0);
   }, 300_000);
+});
+
+describe("the gaps a review found", () => {
+  /*
+   * Each of these failed before the fix it names. They are written against the
+   * candidate shape the milestone is actually about -- a physics proposal whose
+   * only block is a dynamics run -- because the beam-plus-dynamics shape the
+   * earlier tests used hid every one of them.
+   */
+
+  const repairable = {
+    ...THERMAL,
+    limit: { figure: "peak_temperature_C", op: "<=", value: 81 },
+  };
+
+  it("F1: attributes a dynamics-only candidate's breaks to the dynamics subsystem", async () => {
+    const report = await runVariations({ candidate, inputs: { dynamics: repairable }, labs: dynLabs() });
+    expect(report.broke.length).toBeGreaterThan(0);
+    for (const entry of report.broke) expect(entry.subsystem).toBe("dynamics");
+  });
+
+  it("F1: tries a lever for a dynamics-only candidate, rather than reporting no lever", async () => {
+    /*
+     * Untagged breaks sent runRedesign to the domain lever table, where
+     * LEVERS["physics"] does not exist, so it answered "nothing in this
+     * software changes a physical design variable" while runHarden, on the
+     * same inputs and the same labs, kept a cooling change. One run, two
+     * contradictory claims.
+     */
+    const labs = dynLabs();
+    const baseline = await runVariations({ candidate, inputs: { dynamics: repairable }, labs });
+    const redesign = await runRedesign({ candidate, inputs: { dynamics: repairable }, baseline, labs });
+    expect(redesign.noLever).toBeUndefined();
+    expect(redesign.attempted).toBe(true);
+    expect(redesign.kept?.variable).toMatch(/^dynamics\./);
+
+    const path = await runRedesignPath({
+      candidate,
+      inputs: { dynamics: repairable },
+      baseline,
+      labs,
+    });
+    expect(path.noLever).toBeUndefined();
+    expect(path.stoppedBecause).not.toBe("stalled");
+    expect(path.steps.length).toBeGreaterThan(0);
+    expect(path.steps[0].variable).toMatch(/^dynamics\./);
+  });
+
+  it("F1: leaves a single-subsystem beam candidate's output exactly as it was", async () => {
+    /*
+     * The other half of the fix: attribution must not start renaming figures.
+     * A beam-only candidate's labels and condition keys are unqualified, and
+     * they stay that way.
+     */
+    const beamLabs = dynLabs({
+      runBeamBending: (async (values: Record<string, number>) => {
+        const I = (values.width_m * values.height_m ** 3) / 12;
+        const sigma = ((values.load_N_per_m * values.span_m ** 2) / 8) * (values.height_m / 2) / I;
+        const sf = values.yield_strength_Pa / sigma;
+        return { safety_factor: sf, safety_verdict: sf >= 2 ? "safe" : sf >= 1.3 ? "marginal" : "fails" };
+      }) as unknown as VariationLabs["runBeamBending"],
+    });
+    const report = await runVariations({
+      candidate: { id: "beam-only", title: "Shelf bracket", domain: "engineering" },
+      inputs: { beam: { span_m: 2, width_m: 0.05, height_m: 0.1, load_N_per_m: 17000, yield_strength_Pa: 250e6 } },
+      labs: beamLabs,
+    });
+    expect(report.broke.map((entry) => entry.label)).toEqual(["safety factor"]);
+    expect(report.outcomes.map((outcome) => outcome.condition.key)).toEqual(
+      expect.arrayContaining(["load-125", "load-150"])
+    );
+    for (const outcome of report.outcomes) {
+      expect(outcome.condition.key).not.toMatch(/^beam:/);
+      for (const delta of outcome.deltas) expect(delta.label).not.toMatch(/\(beam bending\)/);
+    }
+  });
+
+  it("F2: keeps an unreached figure null rather than reporting it as zero", async () => {
+    /*
+     * Number(null) is 0, so every figure the run never reached entered the
+     * report as a measured zero with broke: false -- "the event was not
+     * reached" became "0 -> 0 (0%), survived".
+     */
+    const undamped = {
+      ...SPRING,
+      damping_N_s_per_m: 0,
+      limit: { figure: "settling_time_s", op: "<=", value: 5 },
+    };
+    const report = await runVariations({
+      candidate: { ...candidate, title: "Undamped mount" },
+      inputs: { dynamics: undamped },
+      labs: dynLabs(),
+    });
+
+    // Never recorded as a measurement of zero.
+    expect(report.baseline.settling_time_s).toBeUndefined();
+    for (const outcome of report.outcomes) {
+      expect(outcome.measured.settling_time_s).toBeUndefined();
+      for (const delta of outcome.deltas) expect(delta.key).not.toBe("settling_time_s");
+    }
+    // And never claimed to have survived.
+    expect(report.survived).not.toContain("settling time");
+    expect(report.broke.map((entry) => entry.label)).not.toContain("settling time");
+    /*
+     * Absent is not good enough either: a figure the lab could not produce has
+     * to be visible as such, or the reader cannot tell it from one nobody
+     * asked for.
+     */
+    expect(report.notModelled.map((entry) => entry.key)).toContain("unreached-settling_time_s");
+  });
+
+  it("F2: leaves the other subsystems' figures exactly as they were", async () => {
+    // The circuit solver reports real zeros -- a grounded node is 0 V, not a
+    // figure the lab declined to produce -- and those must stay.
+    const report = await runVariations({
+      candidate: { id: "c-1", title: "Divider", domain: "circuit" },
+      inputs: {
+        netlist: [
+          { kind: "vsource", name: "V1", nodes: ["in", "gnd"], value: 5 },
+          { kind: "resistor", name: "R1", nodes: ["in", "mid"], value: 100 },
+          { kind: "resistor", name: "R2", nodes: ["mid", "gnd"], value: 1000 },
+        ],
+        circuitRequirements: { node: "mid", minVolts: 4.3, maxVolts: 4.7 },
+      },
+      labs: dynLabs({
+        runCircuit: (async (netlist: { name: string; value: number }[]) => {
+          const value = (name: string) => Number(netlist.find((part) => part.name === name)?.value ?? 0);
+          const vout = (value("V1") * value("R2")) / (value("R1") + value("R2"));
+          return { node_voltages: { in: value("V1"), mid: vout, gnd: 0 }, figures: [] };
+        }) as unknown as VariationLabs["runCircuit"],
+      }),
+    });
+    expect(report.error ?? "").not.toMatch(/rejected/);
+  });
+
+  it("F4: offers no axis for a figure the real model does not move one way only", () => {
+    /*
+     * The real lab returns final_displacement_m as x(duration_s), not the
+     * equilibrium F/k, so on a run that has not settled it rises and falls
+     * with stiffness. The fake returned x_eq, which is why this was invisible.
+     */
+    const axes = axesFor("physics", {
+      dynamics: { ...SPRING, limit: { figure: "final_displacement_m", op: "<=", value: 0.06 } },
+    });
+    for (const axis of axes as MarginAxis[]) {
+      expect(axis.variable).not.toBe("dynamics.stiffness_N_per_m");
+    }
+    // Force is exactly proportional for a run started at rest, so it stays.
+    expect((axes as MarginAxis[]).map((axis) => axis.variable)).toContain("dynamics.force_N");
+  });
+
+  it("F3: says a sweep lost the lab's verdict, not that the axis does not apply", async () => {
+    /*
+     * A sweep that walks the limit figure past its stopping event gets a null
+     * verdict back. That was reported with the message for a declined axis --
+     * "this axis does not apply to the candidate's own inputs" -- printed
+     * beside the nominal value it had just read off those very inputs.
+     */
+    const margin = await runMargin({
+      candidate: { ...candidate, title: "Short battery window" },
+      inputs: {
+        dynamics: {
+          ...BATTERY,
+          duration_s: 16000,
+          limit: { figure: "runtime_s", op: "<=", value: 20000 },
+        },
+      },
+      labs: dynLabs(),
+    });
+    const lost = margin.margins.filter((entry) => entry.noLine);
+    expect(lost.length).toBeGreaterThan(0);
+    for (const entry of lost) {
+      expect(entry.noLine).not.toMatch(/does not apply to the candidate's own inputs/);
+    }
+  });
+
+  it("F7: reads a downward axis as room underneath, not as room over", async () => {
+    const margin = await runMargin({
+      candidate,
+      inputs: {
+        dynamics: { ...THERMAL, limit: { figure: "peak_temperature_C", op: "<=", value: 81 } },
+      },
+      labs: dynLabs(),
+    });
+    const down = margin.margins.find((entry) => entry.direction === "down" && entry.flipFactor !== undefined);
+    expect(down).toBeDefined();
+    const text = describeMargin(margin);
+    expect(text).toContain(`${Math.abs(down!.headroomPct ?? 0)}% under`);
+    expect(text).not.toMatch(/-\d+(\.\d+)?% over/);
+  });
 });

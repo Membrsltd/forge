@@ -160,6 +160,17 @@ export type VariationReport = {
 };
 
 const num = (value: unknown): number | undefined => {
+  /*
+   * null is the dynamics lab's way of saying "the event was not reached"
+   * (docs/dynamics-lab.md), and Number(null) is 0, so an unreached flight time
+   * or settling time used to enter the report as a measured zero that held
+   * through every condition. A figure the lab declined to produce is not a
+   * figure worth 0.
+   *
+   * Nothing else loses a real zero by this: a grounded node really is 0 V and
+   * arrives as the number 0, not as null.
+   */
+  if (value === null) return undefined;
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 };
@@ -718,6 +729,25 @@ export const runVariations = async (args: {
         merged.baseline[qualify ? `${entry.key}.${field}` : field] = value;
       }
       for (const outcome of entry.outcomes) {
+        /*
+         * Attribution and naming are two different things, and only naming has
+         * to wait for a second subsystem.
+         *
+         * A break carries its subsystem so the redesign engine can find the
+         * levers that belong to it. For a beam or a circuit the domain answers
+         * that on its own -- LEVERS has an "engineering" and a "circuit"
+         * bucket -- but physics has no bucket at all, so an untagged dynamics
+         * break resolved to no levers and `runRedesign` reported that nothing
+         * in this software changes a physical design variable, while
+         * `runHarden`, on the same inputs and the same labs, kept a cooling
+         * change. One run, two contradictory claims.
+         *
+         * So a dynamics outcome is attributed even when it is the only
+         * subsystem measured. The others are left exactly as they were,
+         * because renaming or re-tagging a single-subsystem beam report would
+         * change output that nothing asked to change.
+         */
+        const attributeAlone = entry.key === "dynamics";
         merged.outcomes.push(
           qualify
             ? {
@@ -730,7 +760,9 @@ export const runVariations = async (args: {
                 },
                 deltas: outcome.deltas.map((delta) => ({ ...delta, label: `${delta.label} (${entry.label})` })),
               }
-            : outcome
+            : attributeAlone
+              ? { ...outcome, subsystem: entry.key }
+              : outcome
         );
       }
     }
@@ -950,9 +982,23 @@ export const runVariations = async (args: {
         }
         base.baseline.kind = String(block.kind);
         base.baseline.verdict = String(baseReply.verdict ?? "unjudged");
+        /*
+         * Figures the run never reached, named. Leaving them out entirely
+         * would be honest about the number and silent about the gap, and a
+         * reader cannot tell a figure the lab could not produce from one
+         * nobody asked for.
+         */
+        const unreached = watched
+          .filter((figure) => figures[figure.key] === null)
+          .map((figure) => ({
+            key: `unreached-${figure.key}`,
+            label: figure.label,
+            why: `the ${String(block.kind)} run did not reach it within the ${num(block.duration_s) ?? "stated"} s simulated, so the lab returns no value for it rather than extrapolating one. Nothing below judges it either way.`,
+          }));
         base.notModelled = limit
-          ? []
+          ? unreached
           : [
+              ...unreached,
               {
                 key: "pass-fail",
                 label: "a pass or fail on these figures",

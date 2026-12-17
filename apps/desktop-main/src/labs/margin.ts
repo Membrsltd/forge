@@ -324,15 +324,21 @@ const DYNAMICS_AXES: Record<string, Record<string, Record<string, DynamicsAxisSp
         { field: "stiffness_N_per_m", worse: "up", label: "spring rate", basis: CAPACITY },
       ],
     },
+    /*
+     * Force only, and deliberately.
+     *
+     * The lab returns final_displacement_m as x(duration_s), not the
+     * equilibrium F/k (tools/lab-runner/dynamics.py). On a run that has not
+     * settled, raising the stiffness moves the figure up and down as the phase
+     * of the remaining oscillation shifts -- measured on the real lab at
+     * 0.0208, 0.0608, 0.0693 then 0.0208 m across factors 1 to 1.25 -- so
+     * there is no direction to sweep it in. A step force applied to a system
+     * started at rest scales the whole solution linearly, so x(T) is exactly
+     * proportional to it at any time, settled or not.
+     */
     final_displacement_m: {
-      "<=": [
-        { field: "force_N", worse: "up", label: "step force", basis: DEMAND },
-        { field: "stiffness_N_per_m", worse: "down", label: "spring rate", basis: CAPACITY },
-      ],
-      ">=": [
-        { field: "force_N", worse: "down", label: "step force", basis: DEMAND },
-        { field: "stiffness_N_per_m", worse: "up", label: "spring rate", basis: CAPACITY },
-      ],
+      "<=": [{ field: "force_N", worse: "up", label: "step force", basis: DEMAND }],
+      ">=": [{ field: "force_N", worse: "down", label: "step force", basis: DEMAND }],
     },
     natural_frequency_hz: {
       "<=": [
@@ -637,12 +643,22 @@ const sweepAxis = async (args: {
   const [group, field] = axis.variable.split(".");
   base.nominalValue = field ? readField(inputs, group, field) : undefined;
 
-  const at = async (factor: number): Promise<{ rank: number; verdict: string } | undefined> => {
+  /*
+   * Three outcomes, not two: the axis declined to apply, the lab gave no
+   * verdict, or a verdict came back. The first two both used to return
+   * undefined and were reported with the message for a declined axis -- so a
+   * sweep that walked the limit figure past its stopping event announced that
+   * "this axis does not apply to the candidate's own inputs", printed beside
+   * the nominal value it had just read off those very inputs.
+   */
+  const at = async (
+    factor: number
+  ): Promise<{ rank: number; verdict: string } | { declined: true } | { lostLine: string }> => {
     const moved = axis.apply(inputs, factor);
-    if (!moved) return undefined;
+    if (!moved) return { declined: true };
     countCall();
     const reply = await read(moved);
-    if ("noLine" in reply) return undefined;
+    if ("noLine" in reply) return { lostLine: reply.noLine };
     return reply;
   };
 
@@ -664,11 +680,24 @@ const sweepAxis = async (args: {
     }
     const factor = factorAt(step);
     const measured = await at(factor);
-    if (!measured) {
+    if ("declined" in measured) {
       return {
         ...base,
         labCalls,
         noLine: `This axis does not apply to the candidate's own inputs, so there is nothing to sweep.`,
+      };
+    }
+    if ("lostLine" in measured) {
+      /*
+       * How far it did hold is kept: the sweep measured something before the
+       * lab ran out of verdict, and discarding that would throw away the only
+       * part of the answer there is.
+       */
+      return {
+        ...base,
+        labCalls,
+        searchedTo: lastGood,
+        noLine: `The lab stopped giving a verdict once this axis reached ${tidy(factor)} times its stated value, so the margin could only be measured that far: ${measured.lostLine}`,
       };
     }
     if (measured.rank < nominalRank) {
@@ -692,7 +721,9 @@ const sweepAxis = async (args: {
   while (Math.abs(high - low) > BISECTION_TOLERANCE && !args.overBudget() && !args.signal?.aborted) {
     const mid = (low + high) / 2;
     const measured = await at(mid);
-    if (!measured) break;
+    // Either way the bisection stops here and keeps the bracket it has: the
+    // flip is known to lie between `low` and `high` from the walk above.
+    if ("declined" in measured || "lostLine" in measured) break;
     if (measured.rank < nominalRank) {
       high = mid;
       highVerdict = measured.verdict;
@@ -924,7 +955,7 @@ export const describeMargin = (report: MarginReport): string => {
       continue;
     }
     lines.push(
-      `  ${margin.label}: holds to ${margin.headroomPct}% over, then the lab calls it "${margin.flipVerdict}"` +
+      `  ${margin.label}: holds to ${Math.abs(margin.headroomPct ?? 0)}% ${margin.direction === "down" ? "under" : "over"}, then the lab calls it "${margin.flipVerdict}"` +
         (margin.flipValue !== undefined ? ` (at ${margin.flipValue}).` : ".")
     );
   }
