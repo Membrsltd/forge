@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import ts from "typescript";
 import {
   ALL_FILES,
@@ -74,6 +75,45 @@ describe("untrusted-input's formula checks (helpers/python-math.ts)", () => {
 
   it("returns null, so the live tests skip, only when SymPy or SciPy is missing", () => {
     expect(runMathChecks(LAB_RUNNER, EIGHT, fakePython("no-sympy").spawn)).toBeNull();
+  });
+
+  it("falls through to the next interpreter when one is not installed", () => {
+    const missing = "forge-no-such-python";
+    const calls: string[] = [];
+    const { spawn: works } = fakePython();
+    // What spawnSync really returns for a command that does not exist.
+    const spawn: SpawnLike = (command, args, options) => {
+      calls.push(command);
+      if (command === missing) {
+        return { status: null, stdout: "", error: Object.assign(new Error(`spawnSync ${missing} ENOENT`), { code: "ENOENT" }) };
+      }
+      return works(command, args, options);
+    };
+    const saved = process.env.FORGE_PYTHON;
+    process.env.FORGE_PYTHON = missing;
+    try {
+      const checks = runMathChecks(LAB_RUNNER, EIGHT, spawn);
+      expect(checks?.python).toBe("python3");
+      expect(calls).toEqual([missing, "python3"]);
+    } finally {
+      if (saved === undefined) delete process.env.FORGE_PYTHON;
+      else process.env.FORGE_PYTHON = saved;
+    }
+  });
+
+  it("returns null, so the live tests skip, for a real Python that has SymPy but not SciPy", () => {
+    // A scipy package that cannot be imported, first on the path: the real
+    // interpreter then has SymPy but no usable SciPy.
+    const shadow = mkdtempSync(join(tmpdir(), "forge-no-scipy-"));
+    try {
+      mkdirSync(join(shadow, "scipy"));
+      writeFileSync(join(shadow, "scipy", "__init__.py"), 'raise ImportError("scipy hidden for this test")\n');
+      const withoutScipy: SpawnLike = (command, args, options) =>
+        spawnSync(command, args, { ...options, env: { ...process.env, PYTHONPATH: shadow } });
+      expect(runMathChecks(LAB_RUNNER, EIGHT, withoutScipy)).toBeNull();
+    } finally {
+      rmSync(shadow, { recursive: true, force: true });
+    }
   });
 
   it("fails loudly, instead of skipping, when SymPy is there but the parser cannot run", () => {

@@ -993,6 +993,12 @@ Guards that pass both before and after:
 
 - Each formula gets its own result.
 - The suite returns null (skips) only when SymPy or SciPy is missing.
+- A missing interpreter falls through to the next candidate (a fake Python
+  that returns what `spawnSync` returns for a missing command: status `null`,
+  `error.code` `ENOENT`).
+- A real `python3` that has SymPy but cannot import SciPy (a stub `scipy`
+  package that raises `ImportError`, first on `PYTHONPATH`) makes the live
+  tests skip.
 - A broken parser throws.
 - The batch's results equal those of a fresh Python per formula, running
   the old script verbatim, apart from the process id.
@@ -1006,30 +1012,52 @@ Planted mutations, each caught:
 - Treating any failed batch as "no SymPy" fails "fails loudly".
 - Dropping the per-formula `try` makes `untrusted-input` fail to load, with
   the Python traceback.
+- Dropping the "no such interpreter, try the next" line fails "falls through
+  to the next interpreter when one is not installed".
+- Checking only for SymPy (`import sympy` instead of `import sympy, scipy`)
+  fails "returns null, so the live tests skip, for a real Python that has
+  SymPy but not SciPy". `math_check` imports SciPy itself, so the batch then
+  fails instead of skipping.
 
 ### Before and after (median of 3, s)
 
-Each suite was run alone (`jest --runInBand <file>`), timed as wall-clock time
-for the whole Jest process. Old (`d01cfad`, from `git archive`) and new were
-run alternately, three rounds.
+**Method.** Every row is measured the same way:
+
+- Each suite is run alone (`jest --runInBand <file>`), and timed as wall-clock
+  time for the whole Jest process (`date` before and after), not Jest's own
+  `Time:`.
+- Old (`d01cfad`, from `git archive`) and new are run alternately, three
+  rounds, in one session. Each round runs before/after untrusted-input,
+  before/after renderer-contract, then the new suite.
+- Machine: Intel Core i7-13700K, 24 logical CPUs, 31 GiB, WSL2. Node
+  v22.22.2.
+
+**Load.** The machine was busy with other work: the load average was 11.7
+at the start and 13.9–15.5 after each round. A wait of 20 minutes for it to
+fall below 3 did not succeed. Old and new ran alternately in the same rounds,
+so they shared that load, and the before/after ratios hold. The absolute
+times are higher than on an idle machine.
 
 | Suite | Before (runs) | Before median | After (runs) | After median |
 |---|---|---|---|---|
-| `untrusted-input.test.ts` | 11.66, 12.10, 14.07 | **12.10** | 1.47, 1.54, 1.56 | **1.54** |
-| `renderer-contract.test.ts` | 4.84, 4.97, 5.78 | **4.97** | 1.42, 1.47, 4.15 | **1.47** |
+| `untrusted-input.test.ts` | 17.42, 15.26, 16.33 | **16.33** | 1.77, 1.59, 1.73 | **1.73** |
+| `renderer-contract.test.ts` | 5.65, 6.28, 5.05 | **5.65** | 1.75, 2.48, 1.46 | **1.75** |
+| `slow-suite-setup.test.ts` (new) | — | — | 4.96, 9.61, 4.77 | **4.96** |
+| **Total** | | **21.98** | | **8.44** |
 
-- The first "after" run of renderer-contract (4.15 s) followed restoring the
-  helpers after the mutation runs. I think its ts-jest transform cache was
-  cold. The other two runs agree.
-- Inside the full parallel `npm test` the suites read slower (about 16.5 s
-  and 5.3 s before), because they share the CPU with the other workers.
+- The runs are listed in round order.
+- The new suite's 9.61 s came in round 2, when the load had risen to 15.5.
+  The other two runs agree.
+- Its cost is mostly its own equivalence checks, which start three fresh
+  Pythons the old way and build a program from scratch, on purpose.
+- An earlier, quieter session, measured the same way but only for the two
+  original suites, gave 12.10 → 1.54 s and 4.97 → 1.47 s.
 
 ### What is left
 
 - **The new suite has its own cost.** `slow-suite-setup.test.ts` takes about
-  3.6 s alone. Most of that is its equivalence checks, which start three fresh
-  Pythons the old way and build a program from scratch on purpose. Net, the
-  three suites take about 6.6 s alone, against 17.1 s for the two before.
+  5 s alone (median 4.96 s above). Net, the three suites take 8.44 s, against
+  21.98 s for the two before, measured in the same session.
 - **untrusted-input.** About 1.3 s of the 1.5 s is still the two Python
   start-ups: the formula batch, and the physics script, which is kept in a
   process of its own so the attack it runs cannot touch the formula checks.
