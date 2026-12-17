@@ -56,7 +56,7 @@ export type BlueprintSpec = {
 
 const MIN_DIMENSION_MM = 20;
 const MAX_DIMENSION_MM = 800;
-const DEFAULT_TITLE = "Prototype Blueprint";
+export const DEFAULT_TITLE = "Prototype Blueprint";
 const DEFAULT_ENGINE = "Primitive";
 const CRITICALITIES = new Set(["low", "medium", "high"]);
 
@@ -72,7 +72,7 @@ const cleanText = (value: unknown) =>
     .trim();
 
 /** Text or attribute value for the SVG: XML-invalid characters dropped, markup escaped. */
-const escapeXml = (value: string) =>
+export const escapeXml = (value: string) =>
   String(value ?? "").replace(INVALID_XML_CHARS, "").replace(/[&<>"']/g, (ch) =>
     ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&apos;"
   );
@@ -184,10 +184,11 @@ export const ARROW_HALF_WIDTH_MM = 1.3;
 /* ---------------------------------------------------------------------- */
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
-const mmText = (v: number) => String(round1(v));
+/** Millimetre value as text, to 0.1 mm. */
+export const mmText = (v: number) => String(round1(v));
 
 /** Mesh bounding-box extents in mm, rounded to 0.1 mm: x = width, y = depth, z = height. */
-const meshExtents = (spec: BlueprintSpec) => {
+export const meshExtents = (spec: BlueprintSpec) => {
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
   const { triangles } = buildPrimitiveMesh(spec.primitive, {
@@ -403,7 +404,8 @@ type BomKey = (typeof BOM_COLUMNS)[number]["key"];
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const bomRows = (spec: BlueprintSpec, ext: Extents) =>
+/** BOM rows from spec.materials, or the single primitive-part row when there are none. */
+export const bomRows = (spec: BlueprintSpec, ext: Extents) =>
   spec.materials.length > 0
     ? spec.materials.map((m) => ({
         item: m.item,

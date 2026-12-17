@@ -16,6 +16,9 @@
  *   from the primitive ("box", "cylinder", ...) when no non-blank title is given.
  * - The binary buffer is padded to 4 bytes and buffer.byteLength is that padded
  *   length, so it equals the GLB BIN chunk length exactly.
+ *
+ * packGltf / encodeGltf / encodeGlb are exported so ./animation.ts can add an
+ * animation to the same document and buffer before encoding it.
  */
 import type { CadSummary } from "../db.js";
 import { meshFromCadSummary, type Primitive, type Vec3 } from "./mesh.js";
@@ -61,21 +64,27 @@ export type GltfDocument = {
     byteOffset: number;
     componentType: number;
     count: number;
-    type: "VEC3" | "SCALAR";
+    type: "VEC4" | "VEC3" | "SCALAR";
     min?: number[];
     max?: number[];
   }[];
-  bufferViews: { buffer: number; byteOffset: number; byteLength: number; target: number }[];
+  /** target is omitted for data that is not vertex or index data (e.g. animation keyframes). */
+  bufferViews: { buffer: number; byteOffset: number; byteLength: number; target?: number }[];
   buffers: { byteLength: number; uri?: string }[];
+  animations?: {
+    name?: string;
+    channels: { sampler: number; target: { node: number; path: "translation" | "rotation" | "scale" | "weights" } }[];
+    samplers: { input: number; output: number; interpolation: "LINEAR" | "STEP" | "CUBICSPLINE" }[];
+  }[];
 };
 
-const align4 = (n: number) => (n + 3) & ~3;
+export const align4 = (n: number) => (n + 3) & ~3;
 
 /** Float32 value, with -0 folded to 0 so JSON min/max round-trip exactly. */
 const f32 = (v: number) => Math.fround(v) || 0;
 
 /** Per-component min/max of interleaved values (the exact stored values, -0 folded to 0). */
-const bounds = (values: readonly number[], components: number) => {
+export const bounds = (values: readonly number[], components: number) => {
   const min: number[] = [];
   const max: number[] = [];
   for (let k = 0; k < components; k += 1) {
@@ -100,7 +109,8 @@ const designName = (title: string | undefined, primitive: Primitive) =>
 
 type Packed = { primitive: Primitive; doc: GltfDocument; bin: Uint8Array };
 
-const pack = (cad: CadSummary, title?: string): Packed => {
+/** Document and binary buffer (4-byte padded) for the design's primitive, before encoding. */
+export const packGltf = (cad: CadSummary, title?: string): Packed => {
   const mesh = meshFromCadSummary(cad);
 
   // Positions in metres, Y-up; normals rotated the same way.
@@ -215,9 +225,8 @@ const pack = (cad: CadSummary, title?: string): Packed => {
   return { primitive: mesh.primitive, doc, bin };
 };
 
-/** `.gltf` text for the design's primitive, buffer embedded as a base64 data URI; `title` names the node and mesh. */
-export const buildGltf = (cad: CadSummary, title?: string): string => {
-  const { doc, bin } = pack(cad, title);
+/** `.gltf` text: the document with the buffer embedded as a base64 data URI. */
+export const encodeGltf = (doc: GltfDocument, bin: Uint8Array): string => {
   const base64 = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength).toString("base64");
   const withUri: GltfDocument = {
     ...doc,
@@ -226,12 +235,11 @@ export const buildGltf = (cad: CadSummary, title?: string): string => {
   return JSON.stringify(withUri);
 };
 
-/** `.glb` bytes: 12-byte header, JSON chunk (space-padded), BIN chunk (zero-padded); `title` names the node and mesh. */
-export const buildGlb = (cad: CadSummary, title?: string): Uint8Array => {
-  const { doc, bin } = pack(cad, title);
+/** `.glb` bytes: 12-byte header, JSON chunk (space-padded), BIN chunk (`bin`, already 4-byte padded). */
+export const encodeGlb = (doc: GltfDocument, bin: Uint8Array): Uint8Array => {
   const jsonRaw = new TextEncoder().encode(JSON.stringify(doc));
   const jsonLength = align4(jsonRaw.byteLength);
-  const binLength = bin.byteLength; // already a multiple of 4
+  const binLength = bin.byteLength;
   const total = GLB_HEADER_BYTES + CHUNK_HEADER_BYTES + jsonLength + CHUNK_HEADER_BYTES + binLength;
 
   const out = new Uint8Array(total);
@@ -250,4 +258,16 @@ export const buildGlb = (cad: CadSummary, title?: string): Uint8Array => {
   view.setUint32(binHeader + 4, CHUNK_BIN, true);
   out.set(bin, binHeader + 8);
   return out;
+};
+
+/** `.gltf` text for the design's primitive, buffer embedded as a base64 data URI; `title` names the node and mesh. */
+export const buildGltf = (cad: CadSummary, title?: string): string => {
+  const { doc, bin } = packGltf(cad, title);
+  return encodeGltf(doc, bin);
+};
+
+/** `.glb` bytes for the design's primitive; `title` names the node and mesh. */
+export const buildGlb = (cad: CadSummary, title?: string): Uint8Array => {
+  const { doc, bin } = packGltf(cad, title);
+  return encodeGlb(doc, bin);
 };
