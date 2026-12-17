@@ -283,9 +283,12 @@ trials to the same answer. In the labs bench no target-file function reaches
 Tests: `src/__tests__/pipeline-e2e-sample-model.test.ts` (7 tests), written
 first.
 
-- Red on the old code: 4 simulations for 4 calls where 1 was expected, and 2
-  for 2 on the no-key path. The other tests passed on the old code, as an
-  equivalence test should.
+- Red on the old code: 3 of the 7 tests fail, all on the simulation count.
+  "Once per process" gets 4 simulations for 4 calls where 1 was expected, the
+  no-key path gets 2 for 2, and the whole-demo-pipeline test, which also
+  asserts a single simulation, gets 2 for 2 runs. The other 4 tests (shape,
+  equivalence, isolation, missing brief) pass on the old code, as equivalence
+  tests should.
 - Green after the change.
 - It keeps a verbatim copy of the old mock branch as the reference, simulated
   afresh each time.
@@ -342,12 +345,29 @@ movement is run-to-run noise.
 
 ### Looked at and not changed
 
-- **Lab calls repeated across the survival chain.** One chain (variation →
-  redesign → margin → stress mix) sends the same input to the same lab more
-  than once: 12 of 95 calls, 22 of 171 and 7 of 62 in three stub scenarios.
-  Each stage re-measures the design as proposed, and in production every one
-  is a Python spawn. A per-chain memo would remove them, but the existing
-  tests define behaviour by lab-call count. For example,
+- **Lab calls repeated across the survival chain.** The survival stages send
+  the same input to the same lab more than once, because each stage
+  re-measures the design as proposed. In production every one of those calls
+  is a Python spawn. Measured with the bench's stub labs, and identical on the
+  code before and after this item, which changed no lab code:
+  - Stages composed by hand (variation → redesign → margin → stress mix
+    handed that margin; no redesign path), one design each: 12 of 95 calls
+    repeat a previous input for a sound engineering design, 22 of 171 for one
+    with a weak beam, 7 of 62 for unit economics.
+  - The real chain, through `exploreCandidates` with the bench's stub model
+    (primary and secondary domains together): 6 of 108 at "fast" depth, 26
+    of 139 at "deep".
+
+  `src/__tests__/stress-mix-lab-call-counts.test.ts` pins all five. It passes
+  on the old and new code alike, since neither changes lab calls. Three
+  planted mutations fail it:
+  - a memo in `runSurvivalChain` gives 102/0 and 113/0 on the real chain;
+  - stress mix ignoring the margin it is handed fails all five;
+  - variation measuring the beam baseline twice fails the four runs with a
+    beam.
+
+  A per-chain memo would remove the repeats, but the existing tests define
+  behaviour by lab-call count. For example,
   `analysis-subsystems.test.ts` exhausts the budget "on the 6th beam call,
   inside runRedesign", and `stress-mix.test.ts` aborts after N calls. Fewer
   calls moves those points and changes the outcome, so this is a behaviour
