@@ -121,6 +121,17 @@ describe("the download grants (SR-04)", () => {
     expect(grants.isGranted(path.join(exportsDir, "..", "exports", "report.pdf"))).toBe(true);
   });
 
+  it("store the real path: an export returned through a link is granted as its target", () => {
+    const grants = load().createDownloadGrants();
+    const target = write(path.join(exportsDir, "real-folder", "pack.zip"), "PK");
+    const linkedFolder = path.join(tmp, "linked-exports");
+    fs.symlinkSync(path.join(exportsDir, "real-folder"), linkedFolder);
+    grants.recordExport("report:export-rfq-pack", path.join(linkedFolder, "pack.zip"));
+    expect(grants.size()).toBe(1);
+    expect(grants.isGranted(target)).toBe(true);
+    expect(grants.isGranted(path.join(linkedFolder, "pack.zip"))).toBe(true);
+  });
+
   it("do not grant a folder, a missing file, or anything for an empty result", () => {
     const grants = load().createDownloadGrants();
     const folderBundle = path.join(exportsDir, "bundles", "folder-bundle");

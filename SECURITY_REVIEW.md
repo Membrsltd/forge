@@ -635,15 +635,20 @@ a session cannot be fixed.
 
 **Comparison.** Every secret is compared by `tokensMatch`. It refuses a
 missing value, compares byte lengths, then uses `crypto.timingSafeEqual`, so
-only the length can leak, and every token has a fixed length. It checks the
-cookie (in `hasValidSession`), the request token (`x-forge-csrf`) and the
-launch key. No secret is compared with `===`.
+only the length can leak. The cookie and the request token always have a
+fixed length, and so does the launch key when `FORGE_WEB_LAUNCH_KEY` is not
+set. A pinned key can be any length, and its length can leak (SR-79). It
+checks the cookie (in `hasValidSession`), the request token (`x-forge-csrf`)
+and the launch key. No secret is compared with `===`.
 
 **Every route.** The `onRequest` hook classifies the matched route pattern, not
 the raw path. Every route under `/api/` except `/api/session`, and every
-`/media` route, needs the cookie (401 without it). A path whose literal prefix
-is percent-encoded, such as `/%61pi/…`, is refused with 400, so encoding
-cannot skip a check. On top of the cookie:
+`/media` route, needs the cookie (401 without it). The router decodes the path
+before matching. When a percent-encoded path such as `/%61pi/events` matches a
+protected route, the hook refuses it with 400, so encoding cannot skip a check.
+When it matches no route, it gets the not-found answer (`/%61pi/nope` → 404).
+When it matches `/api/session` (`/%61pi/session`), it is that route, with the
+same launch-key check. On top of the cookie:
 - `/api/ipc/:name` needs the request token, an `Origin` exactly equal to
   `http://<Host>`, and `application/json`;
 - `/api/events` needs `Sec-Fetch-Site: same-origin`, and a matching `Origin`
@@ -702,9 +707,10 @@ path. This runs after the existing root check (userData, temp, Downloads) and
 
 | Finding | Severity | Reproduction | Fix | Status |
 | --- | --- | --- | --- | --- |
-| **SR-04** | Medium | With a session (renderer XSS), `/api/download` served `config.json` with the plaintext key, `forge.db`, any file in the temp folder or `~/Downloads`, and a link in `exports/` to `config.json` | Only files an export channel just returned, in the pure helper `createDownloadGrants` | Fixed (`security-web.test.ts`, 5 tests, and `security-web-downloads.test.ts`, 19 tests) |
+| **SR-04** | Medium | With a session (renderer XSS), `/api/download` served `config.json` with the plaintext key, `forge.db`, any file in the temp folder or `~/Downloads`, and a link in `exports/` to `config.json` | Only files an export channel just returned, in the pure helper `createDownloadGrants` | Fixed (`security-web.test.ts`, 5 tests, and `security-web-downloads.test.ts`, 20 tests) |
 | **SR-73** | Low | A 9 MB IPC body was parsed and handed to the handler (limit 50 MB, no upload route) | 8 MB limit | Fixed (`security-web.test.ts`) |
 | **SR-74** | Low | Reading only: the web build stores keys in plaintext (`safeStorage` shim) | None in this build | Accepted (same-user file, mode 0600; no key store in a browser build; the download path is closed) |
+| **SR-79** | Info | With `FORGE_WEB_LAUNCH_KEY` set, `tokensMatch` can reveal the pinned key's length, not its contents | None | Accepted (scripted runs only; see the finding) |
 | **SR-78** | Low | Another program on 127.0.0.1 that the browser visits receives the `forge_session` cookie (cookies are not separated by port), and `GET /api/session` with that cookie alone returns the request token | Proposed: hold the session in memory or a header instead of a cookie | Open (changes how the renderer connects) |
 | **SR-51, SR-54, SR-55** | | Earlier items: `media:save-video`, `[null]` arguments, `gpu:install` on the web | | See the findings table |
 
@@ -722,19 +728,24 @@ session refused before its 60 MB body is read. After the fix, all 43 pass.
 
 **SR-04 as a pure helper.** The download grants were then moved out of
 `server.ts` into `createDownloadGrants` (apps/web/src/download-grants.ts), and
-`security-web-downloads.test.ts` was written first. It has 19 tests:
+`security-web-downloads.test.ts` was written first. It has 20 tests:
 - which paths a result names;
 - the nine channels, each checked against ipc.ts;
 - refusing config.json, the database and other channels' paths;
-- real-path comparison through links;
+- real-path comparison through links, on both sides: a file checked through a
+  link, and an export returned through a link, which is recorded as its
+  target;
 - folders and missing files;
 - the 200-file cap;
 - one grant set per instance;
 - that `server.ts` calls `recordExport` and `isGranted` and keeps no copy of
   the logic.
 
-Before the helper existed all 19 failed ("Cannot find module …
-download-grants.ts"). After it, all 19 pass, and `security-web.test.ts` still
+Before the helper existed all 19 then written failed ("Cannot find module …
+download-grants.ts"). After it, all 19 passed. The 20th test, an export
+returned through a link, was added after review: it fails (1 of 20) against a
+copy whose `recordExport` stores the raw path, and passes against the helper.
+All 20 pass, and `security-web.test.ts` still
 passes 43 of 43 against the real server. `npm --workspace apps/web run
 typecheck` keeps the same 3 errors it had at 32693b9 (ipc.ts
 `IpcMainInvokeEvent`, labs/redesign.ts `note`, web-guards.ts `WebContents`).
@@ -876,6 +887,7 @@ SR-29, SR-58, SR-59, SR-61, SR-64) in the new `exec-guards.ts`, `ipc.ts`, `main.
 | SR-73 | Low | Web adapter / body size | The body limit was 50 MB "for media uploads", but there is no upload route: every request with a body is IPC JSON, whose arguments ipc-validate.ts caps at 200 000 characters for the longest text. A session could make the server read and parse 50 MB per request. A request without a session is refused in `onRequest` before its body is read, so only a session could do this: Low. **Reproduction:** with a session, POST a 9 MB `{"args":["xxx…"]}` to `/api/ipc/project:create`: it was parsed and reached the handler (which refused it as too long, 400). **Fix:** `bodyLimit` is 8 MB (the `Fastify({ … })` options in server.ts); a larger body is refused with 413 before parsing. | Fixed (`security-web.test.ts` › a 9 MB request to the IPC bridge is refused before any handler sees it; `security-web.test.ts` › a request without a session is refused before its body is read (positive control)) |
 | SR-74 | Low | Web adapter / storage | The web build's `safeStorage` shim reports no encryption, so `config.json` holds every key as typed (mode 0600, folder 0700). Anyone who can read the person's files can read the keys; the desktop build encrypts them with the OS key store. **Reproduction:** reading only: apps/web/src/shims/electron.ts `isEncryptionAvailable: () => false`; `security-web.test.ts` writes such a file. **Fix:** none; accepted, for the reason in the status. | Accepted (a browser build run by the same user has no OS key store to use; the file is readable only by that user; the one way the page could read it, `/api/download`, is closed by SR-04) |
 | SR-78 | Low | Web adapter / session cookie | Cookies are not separated by port, so the `forge_session` cookie for `127.0.0.1:<port>` is also sent to any other program listening on 127.0.0.1 or localhost that the person's browser opens directly. `SameSite=Strict` stops cross-site requests, not a page the person opens on another local port. `GET /api/session` returns the request token to any request with a valid cookie, without the launch key, so that program can then call every IPC channel and `/api/download`. This undoes part of what the launch key is for: keeping out other programs on the same machine. It needs a program already running locally that the person visits in the browser, so it is Low. **Reproduction:** start the web adapter and open a session with the launch key; take the `forge_session` cookie; send `GET /api/session` with only that cookie and a foreign `Origin`: 200, and the body holds `csrfToken`. **Fix:** none yet. Proposed: keep the session in the page's memory and send it as a header, so the browser never attaches it to another port, and give the request token only with the launch key. `__Host-` cookies would also need `Secure`, which needs https. | Open (it changes how the renderer connects to the web adapter in `web-shim.ts`, and how the session survives a reload, which needs its own design and test pass) |
+| SR-79 | Info | Web adapter / launch key | `tokensMatch` compares byte lengths before `crypto.timingSafeEqual`, so the time it takes can show whether an offered key has the right length. The cookie, the request token and the default launch key are fixed-length random values, so this reveals nothing about them. When `FORGE_WEB_LAUNCH_KEY` pins the key, which scripted runs do, its length can be any value, and a local program timing many `GET /api/session` requests could learn it. The contents stay protected by `timingSafeEqual`. **Reproduction:** reading only: `tokensMatch` in apps/web/src/server.ts returns `false` on a length mismatch before `timingSafeEqual`, and `launchKey` is `process.env.FORGE_WEB_LAUNCH_KEY?.trim()` when set. **Fix:** none. Hashing both sides to a fixed length before comparing would hide it. | Accepted (the length of a key says nothing about its contents; a pinned key is set by whoever scripts the run, on their own machine, and a strong one of any length stays out of reach; the default key is fixed-length) |
 | SR-75 | Low | Auto-update / repository parsing | `parseGithubRepo` found the owner and repository with a regular expression that only looked for `github.com` followed by `/` or `:` anywhere in the `repository` value, and allowed `.` and `..` as names. So `https://evil.com/github.com/a/b`, `https://evil.com/?x=github.com/a/b`, `https://notgithub.com/a/b`, `https://github.com:8443/a/b`, `http://github.com/a/b`, `https://user:pw@github.com/a/b`, `https://github.com/a/b/tree/x` and `https://github.com/a/b/../../evil/x` were all read as a GitHub repository, and `https://github.com/a/..` gave the feed `https://api.github.com/repos/a/../releases/latest`, which fetch resolves to `https://api.github.com/repos/releases/latest` (`../b` gives `https://api.github.com/b/releases/latest`). The feed never left https://api.github.com and the link still had to be this repository's github.com page (SR-67, SR-68), and the value is the app's own bundled `package.json`, so this is Low. **Reproduction:** `parseGithubRepo({ repository: { url: "https://github.com/a/.." } })` returned `{ owner: "a", repo: ".." }`, and `"https://evil.com/github.com/a/b"` returned `{ owner: "a", repo: "b" }`. **Fix:** the value is refused if it contains whitespace, `%` or `\`, or any `.` or `..` path segment (checked on the text, because URL parsing would resolve them away). The `git+` prefix is dropped, and the scp form `git@github.com:owner/repo` becomes `ssh://git@github.com/owner/repo`. Then it is parsed with `new URL`, and must be `https:`, `ssh:` or `git:`, host exactly `github.com` (any case), no port, no user-info except `git` over ssh, no query, and a path of exactly `/owner/repo` with an optional `.git` and a trailing `/`. A `#ref` fragment is allowed. Each name must match GitHub's name characters and not be `.` or `..` (updates.ts:12). A refused value means the check reports "unconfigured" and asks nothing. Ordinary forms still parse, including the bundled `git+https://github.com/Membrsltd/forge.git`. A URL with an extra path such as `/tree/main` is now refused. | Fixed (`security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › refuses %s (24 cases: '..' and '.' as owner or repository, '..' hidden by .git, '..' in the scp form, github.com in another host's path or query, look-alike hosts, user-info, another port, plain http, other hosts behind git+https, scp and git+ssh, an extra path, a path that climbs back out, a query, whitespace, an encoded '..' or slash); `security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › still reads the ordinary form %s (positive control); `security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › the bundled package.json still gives the feed for Membrsltd/forge (positive control)) |
 | SR-76 | Medium | Dependencies / Electron runtime | Electron 41.10.7 is inside `electron <=42.11.15`, the range npm rates high. Of its 8 advisories, one reaches Forge: GHSA-jr5w-w6x2-84p9 (high), a mitigation for compromised eMudhra intermediate certificates. The research browser loads public web pages through Chromium's network stack, which still trusts them, and a person can sign in to sites there. Someone on the network path holding a certificate from those intermediates could pose as such a site, read what is typed and alter what is shown. This needs that certificate and a network position, and the research browser has no access to the app (its own session, every permission denied, no preload), so it is Medium, not High. The other 7 do not apply (see the Dependencies section). **Reproduction:** `npm audit --json` lists `electron` with range `<=42.11.15` and GHSA-jr5w-w6x2-84p9 `<42.11.16`; `node_modules/electron/package.json` is `41.10.7`; research-browser.ts loads pages with `contents.loadURL(url)`. **Fix:** none yet. **Upgrade steps:** (1) with network access, `npm install --save-dev electron@^42.11.16` (npm offers 45.8.1; any version at or above 42.11.16 clears all 8 advisories), which updates package.json and the lockfile; (2) read Electron's breaking changes from 41 to the chosen major and adjust `main.ts`, `research-browser.ts`, `web-guards.ts` and preload.cts; (3) `npm rebuild better-sqlite3` against the new Electron (`npm run dist` also runs `electron-rebuild` with the exact version); (4) `npm run typecheck`, `npm test` and `npm run build`, changing the `41.10.7` pin in `security-deps.test.ts`, then `npm run dist` on each platform and open the packaged app; (5) rerun `npm audit --json`, replace `__tests__/fixtures/npm-audit-2026-12-17.json`, regenerate `SECURITY.md`'s table, and mark SR-76 Fixed with `security-deps.test.ts`. | Open (the fix is Electron 42.11.16 or later, npm offers 45.8.1: a major upgrade of the app's runtime that must be installed from the network and given a full test and packaging pass, which a local-only review cannot do) |
 | SR-77 | Low | Dependencies / tooling | The 30 moderate packages are `glob`, `minimatch` and `semver` and the 27 packages reported through them, in the jest and electron-builder chains. All are build, packaging or test tooling that never ships, except `semver` in `fastify` (web build) and `node-abi` (through `prebuild-install`), which receive no outside input. **Reproduction:** `npm audit --omit=dev` reports only `semver`; `npm audit fix --dry-run` still reports 31; `--force` downgrades `jest` to 25.0.0, `ts-jest` to 27.0.3 and `electron-builder` to 24.13.3. **Fix:** none; npm's only fixes are downgrades to older majors. | Accepted (no path from outside input; npm's only fixes are downgrades) |
