@@ -270,6 +270,8 @@ type ReportViewerProps = {
   onBack: () => void;
 };
 
+type CadExportMethod = "exportGltf" | "exportBlueprintSvg" | "exportBlueprintPdf" | "exportAnimation";
+
 const renderList = (items: string[], emptyLabel: string, limit?: number) => {
   if (!items.length) {
     return <span className="report__empty">{emptyLabel}</span>;
@@ -363,6 +365,11 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   const [exportingBom, setExportingBom] = useState(false);
   const [generatingBuildPlan, setGeneratingBuildPlan] = useState(false);
   const [exportingStl, setExportingStl] = useState(false);
+  const [cadExportBusy, setCadExportBusy] = useState<CadExportMethod | null>(null);
+  const [cadExportMessage, setCadExportMessage] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
   const [experiments, setExperiments] = useState<ExperimentEntry[]>([]);
   const [experimentsLoading, setExperimentsLoading] = useState(false);
   const [decisions, setDecisions] = useState<DecisionLogEntry[]>([]);
@@ -1043,6 +1050,40 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     }
   };
 
+  const handleCadExport = async (method: CadExportMethod, label: string) => {
+    if (!report || !window.forge?.[method]) {
+      setCadExportMessage({ tone: "error", text: `${label} export is unavailable.` });
+      return;
+    }
+    setCadExportMessage(null);
+    setCadExportBusy(method);
+    try {
+      const payload = { projectId: report.projectId, jobId: report.jobId };
+      let result: Record<string, string>;
+      switch (method) {
+        case "exportGltf":
+          result = await window.forge.exportGltf(payload);
+          break;
+        case "exportBlueprintSvg":
+          result = await window.forge.exportBlueprintSvg(payload);
+          break;
+        case "exportBlueprintPdf":
+          result = await window.forge.exportBlueprintPdf(payload);
+          break;
+        case "exportAnimation":
+          result = await window.forge.exportAnimation(payload);
+          break;
+      }
+      const paths = Object.values(result).filter(Boolean);
+      setCadExportMessage({ tone: "success", text: `${label} saved to: ${paths.join(", ")}` });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      setCadExportMessage({ tone: "error", text: `Unable to export ${label}: ${reason}` });
+    } finally {
+      setCadExportBusy(null);
+    }
+  };
+
   const handleExportPdf = async () => {
     if (!report || !window.forge?.exportJobPdf) {
       return;
@@ -1689,6 +1730,48 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                   </>
                 ) : (
                   <p className="report__muted">3D generation output not available.</p>
+                )}
+                <div className="report__actions">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => handleCadExport("exportGltf", "glTF")}
+                    disabled={cadExportBusy !== null}
+                  >
+                    {cadExportBusy === "exportGltf" ? "Exporting..." : "Export glTF (.gltf + .glb)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => handleCadExport("exportBlueprintSvg", "Blueprint SVG")}
+                    disabled={cadExportBusy !== null}
+                  >
+                    {cadExportBusy === "exportBlueprintSvg" ? "Exporting..." : "Export blueprint (SVG)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => handleCadExport("exportBlueprintPdf", "Blueprint PDF")}
+                    disabled={cadExportBusy !== null}
+                  >
+                    {cadExportBusy === "exportBlueprintPdf" ? "Exporting..." : "Export blueprint (PDF)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => handleCadExport("exportAnimation", "Animation")}
+                    disabled={cadExportBusy !== null}
+                  >
+                    {cadExportBusy === "exportAnimation" ? "Exporting..." : "Export animation (turntable + build sequence)"}
+                  </button>
+                </div>
+                {cadExportMessage && (
+                  <div
+                    className="report__note"
+                    role={cadExportMessage.tone === "error" ? "alert" : "status"}
+                  >
+                    {cadExportMessage.text}
+                  </div>
                 )}
               </div>
             </div>

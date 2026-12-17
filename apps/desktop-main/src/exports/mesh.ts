@@ -9,7 +9,7 @@
  * Axes: x = width, y = depth, z = height (matching the OpenSCAD `cube([w, d, h])`
  * the exporter writes alongside the STL).
  */
-import type { CadSummary } from "../db.js";
+import type { CadSummary } from "./types.js";
 
 export type Vec3 = [number, number, number];
 export type Triangle = { normal: Vec3; vertices: [Vec3, Vec3, Vec3] };

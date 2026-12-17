@@ -1009,6 +1009,24 @@ declare global {
         scadPath?: string;
         openScad?: string;
       }>;
+      /** Saves prototype .gltf and .glb; in the web build, the downloaded file names. */
+      exportGltf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ gltfPath: string; glbPath: string }>;
+      exportBlueprintSvg: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ svgPath: string }>;
+      exportBlueprintPdf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ pdfPath: string }>;
+      /** Turntable .glb plus the build-sequence .svg. */
+      exportAnimation: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ glbPath: string; svgPath: string }>;
       generateReportImage: (payload: {
         projectId: string;
         jobId: string;

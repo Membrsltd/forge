@@ -95,6 +95,8 @@ import {
 } from "./research-browser.js";
 import { buildPrimitiveStl } from "./exports/stl.js";
 import { buildBlueprintSpec, buildBlueprintSvg } from "./exports/blueprint.js";
+import { buildExportFiles, type ExportKind, type ExportSource } from "./exports/bundle.js";
+import { saveExportFiles } from "./export-save.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
@@ -3589,6 +3591,91 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     });
   };
 
+  /** Folder every CAD export is saved in (STL, glTF, blueprint SVG/PDF, animation). */
+  const cadExportDir = () => path.join(app.getPath("userData"), "exports");
+
+  /** What the exporters need from the job's report, falling back to the parsed idea. */
+  const buildExportSource = (projectId: string, jobId: string): ExportSource => {
+    const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+    const parsed = getParsedIdea(db, projectId);
+    const payload = report?.payload;
+    const cad = payload?.cad;
+    const projectName = listProjects(db).find((p) => p.id === projectId)?.name;
+    const generatedAt = typeof payload?.generatedAt === "string" ? payload.generatedAt : "";
+    return {
+      title: projectName || payload?.summary || parsed?.summary || "Prototype",
+      primitive: cad?.primitive ?? inferPrimitive(projectId),
+      dimensions: cad?.dimensions ?? parseDimensions(projectId),
+      materials: payload?.simulation?.materials,
+      engine: cad?.engineLabel || cad?.engine || undefined,
+      prototypePlan: payload?.prototypePlan,
+      actionPlan: payload?.simulation?.actionPlan,
+      date: /^\d{4}-\d{2}-\d{2}/.test(generatedAt) ? generatedAt.slice(0, 10) : undefined,
+    };
+  };
+
+  const exportCadFiles = (kind: ExportKind, projectId: string, jobId: string) => {
+    const source = buildExportSource(projectId, jobId);
+    return saveExportFiles(cadExportDir(), buildExportFiles(kind, source, jobId));
+  };
+
+  const requireExportIds = (payload: { projectId?: unknown; jobId?: unknown } | undefined) => {
+    const projectId = typeof payload?.projectId === "string" ? payload.projectId : "";
+    const jobId = typeof payload?.jobId === "string" ? payload.jobId : "";
+    if (!projectId || !jobId) {
+      throw new Error("Project and job id are required.");
+    }
+    return { projectId, jobId };
+  };
+
+  /** Re-throw with the export named, so the report viewer can show what failed. */
+  const runCadExport = <T>(label: string, run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`${label} export failed`, error);
+      throw new Error(`${label} export failed: ${reason}`);
+    }
+  };
+
+  ipcMain.handle("cad:export-source", async (_event, payload: { projectId: string; jobId: string }) => {
+    const { projectId, jobId } = requireExportIds(payload);
+    return buildExportSource(projectId, jobId);
+  });
+
+  ipcMain.handle(
+    "cad:export-gltf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("glTF", () => exportCadFiles("gltf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-svg",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint SVG", () => exportCadFiles("blueprint-svg", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-pdf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint PDF", () => exportCadFiles("blueprint-pdf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-animation",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Animation", () => exportCadFiles("animation", projectId, jobId));
+    }
+  );
+
   ipcMain.handle(
     "cad:export-stl",
     async (
@@ -3611,7 +3698,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   ) => {
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
-    const exportDir = path.join(app.getPath("userData"), "exports");
+    const exportDir = cadExportDir();
     fs.mkdirSync(exportDir, { recursive: true });
     const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
     const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);

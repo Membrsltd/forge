@@ -20,7 +20,7 @@
  * packGltf / encodeGltf / encodeGlb are exported so ./animation.ts can add an
  * animation to the same document and buffer before encoding it.
  */
-import type { CadSummary } from "../db.js";
+import type { CadSummary } from "./types.js";
 import { meshFromCadSummary, type Primitive, type Vec3 } from "./mesh.js";
 
 const MM_PER_METRE = 1000;
@@ -225,9 +225,26 @@ export const packGltf = (cad: CadSummary, title?: string): Packed => {
   return { primitive: mesh.primitive, doc, bin };
 };
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** Standard base64 with padding (RFC 4648), in plain TypeScript so it also runs in the browser. */
+const toBase64 = (bytes: Uint8Array): string => {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += BASE64_ALPHABET[(n >> 18) & 63] + BASE64_ALPHABET[(n >> 12) & 63];
+    out += i + 1 < bytes.length ? BASE64_ALPHABET[(n >> 6) & 63] : "=";
+    out += i + 2 < bytes.length ? BASE64_ALPHABET[n & 63] : "=";
+  }
+  return out;
+};
+
 /** `.gltf` text: the document with the buffer embedded as a base64 data URI. */
 export const encodeGltf = (doc: GltfDocument, bin: Uint8Array): string => {
-  const base64 = Buffer.from(bin.buffer, bin.byteOffset, bin.byteLength).toString("base64");
+  const base64 = toBase64(bin);
   const withUri: GltfDocument = {
     ...doc,
     buffers: [{ ...doc.buffers[0], uri: `${DATA_URI_PREFIX}${base64}` }],

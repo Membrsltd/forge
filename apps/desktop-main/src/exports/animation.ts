@@ -32,7 +32,7 @@
  *     again. All text is escaped once, with XML-invalid characters removed;
  *     long text wraps inside the 820 px sheet.
  */
-import type { CadSummary } from "../db.js";
+import type { CadSummary } from "./types.js";
 import {
   ARROW_LENGTH_MM,
   DEFAULT_TITLE,

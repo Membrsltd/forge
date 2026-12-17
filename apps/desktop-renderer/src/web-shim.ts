@@ -1,6 +1,7 @@
 // Browser-only shim that emulates the Electron preload-injected `window.forge`
 // API by calling our Fastify server. No-op when running inside Electron (preload
 // already attached the real bridge).
+import { buildExportFiles, type ExportKind, type ExportSource } from "../../desktop-main/src/exports/bundle.js";
 
 const installed = (() => {
   if (typeof window === "undefined") return false;
@@ -158,6 +159,36 @@ const installed = (() => {
     } catch (error) {
       console.warn("download error:", error);
     }
+  };
+
+  const downloadBlob = (blob: Blob, fileName: string) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+      a.remove();
+    }, 1500);
+  };
+
+  // CAD exports (glTF, blueprint SVG/PDF, animation) are built here in the
+  // browser from the report's export source with the same pure builders the
+  // desktop app uses, then downloaded; no server-side file or printToPDF.
+  // Returns the downloaded file names keyed like the desktop's saved paths.
+  const exportInBrowser = async (kind: ExportKind, payload: unknown) => {
+    const source: ExportSource = await invoke("cad:export-source", payload);
+    const jobId = String((payload as { jobId?: unknown } | null)?.jobId ?? "");
+    const files = buildExportFiles(kind, source, jobId);
+    const saved: Record<string, string> = {};
+    for (const file of files) {
+      const body = typeof file.data === "string" ? file.data : new Uint8Array(file.data);
+      downloadBlob(new Blob([body], { type: file.mime }), file.fileName);
+      saved[`${file.role}Path`] = file.fileName;
+    }
+    return saved as any;
   };
 
   type StatusListener = (payload: unknown) => void;
@@ -349,6 +380,10 @@ const installed = (() => {
       if (stlPath) await downloadFromServer(stlPath);
       return result;
     },
+    exportGltf: (payload: unknown) => exportInBrowser("gltf", payload),
+    exportBlueprintSvg: (payload: unknown) => exportInBrowser("blueprint-svg", payload),
+    exportBlueprintPdf: (payload: unknown) => exportInBrowser("blueprint-pdf", payload),
+    exportAnimation: (payload: unknown) => exportInBrowser("animation", payload),
     generateTrellisMesh: (payload: unknown) => invoke("cad:generate-trellis", payload),
 
     // Video upload

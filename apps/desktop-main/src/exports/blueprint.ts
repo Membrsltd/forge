@@ -21,10 +21,10 @@
  * Text is kept raw in the spec and layout, and escaped exactly once by each
  * renderer. Long cells wrap; nothing is cut.
  */
-import type { SimulationSummary } from "../db.js";
+import type { Material } from "./types.js";
 import { buildPrimitiveMesh, dimensionsInMm, normalizePrimitive, type Primitive } from "./mesh.js";
 
-export type BlueprintMaterial = NonNullable<SimulationSummary["materials"]>[number];
+export type BlueprintMaterial = Material;
 
 export type BlueprintSpecInput = {
   title: string;
@@ -33,7 +33,7 @@ export type BlueprintSpecInput = {
   callouts?: string[];
   notes?: string[];
   /** report.payload.simulation.materials */
-  materials?: SimulationSummary["materials"];
+  materials?: Material[];
   /** CAD engine label for the title block, e.g. "Primitive" or "Trellis 2". */
   engine?: string;
   /** YYYY-MM-DD; defaults to today (UTC). */
