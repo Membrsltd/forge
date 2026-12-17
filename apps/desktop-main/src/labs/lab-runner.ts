@@ -430,7 +430,13 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
   }
 };
 
-export const listTargets = (root?: string): TargetSite[] => {
+/** Why listTargets returned no targets although a lab runner was found. */
+export type TargetsProblem = { kind: "unreadable"; path: string; message: string };
+
+export const listTargets = (
+  root?: string,
+  options: { onProblem?: (problem: TargetsProblem) => void } = {}
+): TargetSite[] => {
   const runner = findLabRunner(root);
   if (!runner) return [];
   const targets: TargetSite[] = [];
@@ -439,12 +445,20 @@ export const listTargets = (root?: string): TargetSite[] => {
    * file where the folder should be, or no permission. Unguarded, that threw
    * out of every caller, and the explorer calls this once per run, so a broken
    * receptors folder ended the whole exploration. No readable folder means no
-   * targets, the same answer as no runner at all.
+   * targets, the same answer as no runner at all -- and the reason goes to
+   * onProblem, so a caller can say why no receptor was offered.
    */
   let entries: Dirent[];
   try {
     entries = readdirSync(runner.receptors, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    options.onProblem?.({
+      kind: "unreadable",
+      path: runner.receptors,
+      // Read .message structurally: fs errors can come from another realm
+      // (Jest's module sandbox), where instanceof Error is false.
+      message: String(typeof (error as { message?: unknown })?.message === "string" ? (error as Error).message : error).slice(0, 200),
+    });
     return [];
   }
   for (const entry of entries) {

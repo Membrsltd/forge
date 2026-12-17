@@ -204,7 +204,8 @@ export const runLabAgent = async (inputs: LabAgentInputs): Promise<LabAgentOutco
     fetchGithubRepos, fetchUniProtTarget, fetchWorldBankIndicator, fetchEuropePmc, fetchScholarlyPapers,
   } = inputs.tools ?? realLabTools;
   const probe = await probeLabs({ pythonPath: inputs.pythonPath, signal: inputs.signal });
-  const targets = listTargets();
+  let targetsProblem: string | undefined;
+  const targets = listTargets(undefined, { onProblem: (problem) => { targetsProblem = problem.message; } });
   const foundCompounds = (inputs.compoundChecks ?? []).filter((item) => item.found && item.smiles).slice(0, 2);
 
   // 1) Ask the AI to classify the idea. For "drug", pick disease + best receptor.
@@ -295,6 +296,11 @@ Return only JSON: {"domain": "primary_domain", "secondary_domains": ["domain2","
   };
   if (routingProblem) {
     results.skipped!.push(`Domain routing failed (${routingProblem}), so only the general checks ran.`);
+  }
+  if (targetsProblem) {
+    // Recorded for every domain: the empty list also went into the router's
+    // receptor allowlist, and the drug labs run for "general" ideas too.
+    results.skipped!.push(`Docking targets: the receptors folder could not be read (${targetsProblem}), so no receptor was offered.`);
   }
   /**
    * Why a public database returned nothing. The fetchers return null both for

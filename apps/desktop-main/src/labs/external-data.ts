@@ -82,6 +82,23 @@ export type OpenFdaSummary = {
   adverse?: OpenFdaAdverseEvents;
 };
 
+/**
+ * openFDA's documented "nothing found": HTTP 404 with error.code NOT_FOUND
+ * ("No matches found!"). Any compound openFDA has never seen gets it, so it is
+ * no record, not a failure. Any other 404 is still a failure. A 404 body that
+ * is not JSON is not the no-match reply, so it falls through to the caller,
+ * which reports it as the HTTP 404 it is: nothing is lost.
+ */
+const isOpenFdaNoMatch = async (response: { status: number; json: () => Promise<unknown> }): Promise<boolean> => {
+  if (response.status !== 404) return false;
+  try {
+    const body = (await response.json()) as { error?: { code?: unknown } } | null;
+    return body?.error?.code === "NOT_FOUND";
+  } catch {
+    return false;
+  }
+};
+
 export const fetchOpenFda = async (
   compoundName: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
@@ -97,7 +114,10 @@ export const fetchOpenFda = async (
       async () => {
         const url = `https://api.fda.gov/drug/label.json?search=openfda.generic_name:${encoded}&limit=1`;
         const response = await fetchImpl(url, { signal: options?.signal });
-        if (!response.ok) throw new HttpStatusError(response.status);
+        if (!response.ok) {
+          if (await isOpenFdaNoMatch(response)) return null;
+          throw new HttpStatusError(response.status);
+        }
         const body = (await response.json()) as { results?: Record<string, unknown>[] };
         const record = body.results?.[0];
         if (!record) return null;
@@ -122,13 +142,16 @@ export const fetchOpenFda = async (
       async () => {
         const url = `https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&count=patient.reaction.reactionmeddrapt.exact&limit=10`;
         const response = await fetchImpl(url, { signal: options?.signal });
-        if (!response.ok) throw new HttpStatusError(response.status);
+        if (!response.ok) {
+          if (await isOpenFdaNoMatch(response)) return null;
+          throw new HttpStatusError(response.status);
+        }
         const body = (await response.json()) as { results?: { term: string; count: number }[]; meta?: { results?: { total?: number } } };
         const totalResponse = await fetchImpl(`https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&limit=1`, { signal: options?.signal });
         // The reaction counts above are still worth keeping when only the
         // total fails, so this one is reported rather than thrown; the total
         // stays 0 exactly as before.
-        if (!totalResponse.ok && !options?.signal?.aborted) {
+        if (!totalResponse.ok && !options?.signal?.aborted && !(await isOpenFdaNoMatch(totalResponse))) {
           options?.onFailure?.({ source: "openFDA", kind: "http", status: totalResponse.status, message: `HTTP ${totalResponse.status}` });
         }
         const totalBody = totalResponse.ok ? ((await totalResponse.json()) as { meta?: { results?: { total?: number } } }) : undefined;
