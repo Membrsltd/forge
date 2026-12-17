@@ -99,3 +99,28 @@ export const report: ReportViewerReport = {
     evidenceCredibility: { score: 64, tier: "medium", rationale: "Two primary standards, four secondary sources." },
   },
 };
+
+/**
+ * No recorded decision, so every screen has to work the verdict out from the
+ * score. 38 is a No-go by the shared rule.
+ */
+export const nogoReport: ReportViewerReport = {
+  ...report,
+  id: "r-2",
+  jobId: "job-2",
+  payload: {
+    ...report.payload,
+    decision: undefined,
+    scorecard: { ...report.payload.scorecard, overall: 38 },
+    risks: [],
+    prototypePlan: ["Measure boil time with a stopwatch and a thermocouple"],
+  },
+};
+
+/** 77 with no recorded decision: Hold by the shared rule (Go needs 78). */
+export const edgeReport: ReportViewerReport = {
+  ...nogoReport,
+  id: "r-3",
+  jobId: "job-3",
+  payload: { ...nogoReport.payload, scorecard: { ...nogoReport.payload.scorecard, overall: 77 } },
+};

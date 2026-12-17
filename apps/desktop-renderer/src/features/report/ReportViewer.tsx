@@ -323,6 +323,27 @@ const copyToClipboard = async (text: string) => {
   }
 };
 
+/** What "Voice summary" reads aloud: the same verdict the summary shows (lib/verdict). */
+export const reportVoiceText = (report: ReportSnapshot, summarizeText: (text: string, maxSentences?: number) => string) => {
+  const verdict = resolveVerdict(report.payload.decision?.verdict, report.payload.scorecard.overall).label;
+  const confidence =
+    report.payload.decision?.confidence ?? report.payload.scorecard.overall;
+  const summary =
+    report.payload.executiveBrief?.verdictSummary ?? report.payload.summary;
+  const nextSteps =
+    report.payload.decision?.nextSteps?.slice(0, 3) ??
+    report.payload.prototypePlan?.slice(0, 3) ??
+    [];
+  return [
+    `Feasibility verdict: ${verdict}.`,
+    `Confidence ${confidence} percent.`,
+    summarizeText(summary, 2),
+    nextSteps.length ? `Next steps: ${nextSteps.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
+
 export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: ReportViewerProps) => {
   const [report, setReport] = useState<ReportSnapshot | null>(initialReport ?? null);
   const [media, setMedia] = useState<
@@ -516,34 +537,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
     const shortened = parts.slice(0, maxSentences).join(". ");
     return shortened.endsWith(".") ? shortened : `${shortened}.`;
   };
-  const buildVoiceText = () => {
-    if (!report) {
-      return "No report is available yet.";
-    }
-    const verdict =
-      report.payload.decision?.verdict ??
-      (report.payload.scorecard.overall >= 75
-        ? "Go"
-        : report.payload.scorecard.overall >= 55
-          ? "Hold"
-          : "No-go");
-    const confidence =
-      report.payload.decision?.confidence ?? report.payload.scorecard.overall;
-    const summary =
-      report.payload.executiveBrief?.verdictSummary ?? report.payload.summary;
-    const nextSteps =
-      report.payload.decision?.nextSteps?.slice(0, 3) ??
-      report.payload.prototypePlan?.slice(0, 3) ??
-      [];
-    return [
-      `Feasibility verdict: ${verdict}.`,
-      `Confidence ${confidence} percent.`,
-      summarizeText(summary, 2),
-      nextSteps.length ? `Next steps: ${nextSteps.join(", ")}.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-  };
+  const buildVoiceText = () => (report ? reportVoiceText(report, summarizeText) : "No report is available yet.");
   const pickVoice = (voices: SpeechSynthesisVoice[], style: typeof voiceStyle) => {
     if (!voices.length) {
       return null;
@@ -612,10 +606,11 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
         technical: report.payload.scorecard.technicalPlausibility,
         evidenceCount: report.payload.evidence.count,
         simulationConfidence: report.payload.simulation?.confidence ?? null,
-        decision: report.payload.decision?.verdict ?? "Hold",
+        // The summary's verdict and next step, so this fold cannot contradict it.
+        decision: verdictStatus,
         decisionConfidence: report.payload.decision?.confidence ?? null,
         topRisk: report.payload.risks[0] ?? "No major risks flagged.",
-        nextStep: report.payload.prototypePlan[0] ?? "Define first prototype step.",
+        nextStep: broadcastNextStep,
       }
     : null;
 
