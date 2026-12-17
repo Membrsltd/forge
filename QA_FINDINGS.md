@@ -474,6 +474,41 @@ older build deleted stayed in `forge.db` (QA-012).
 - **Regression test:** "logs a blocked checkpoint after saving a provider,
   and the save still succeeds".
 
+### QA-014: a secret's write left in the WAL by a crash stayed there after restart
+
+- **Severity:** low. It needs no keychain (so the key is written in plain
+  text) and a crash in the instant between the write and its checkpoint.
+- **Status:** fixed.
+- **Description:** QA-008 checkpoints right after every provider save or
+  delete. A crash between the write and that checkpoint left the write,
+  with the plain-text key, in `forge.db-wal`. The next start only
+  checkpointed when it had a key to encrypt or a rebuild to do, so on an
+  already upgraded database the key stayed in the WAL until the next save,
+  delete or clean exit. Found by the review of d0aa278.
+- **Repro:** with no keychain, save a provider with a key and delete it, and
+  kill the app before the checkpoint (the test keeps a second connection open
+  so closing the writer does not checkpoint). Start again: the key is still
+  in `forge.db-wal` with the database open.
+- **Fix:** `createDatabase` runs one `wal_checkpoint(TRUNCATE)` at every
+  start, after re-encrypting keys and any one-time rebuild. That single
+  checkpoint also replaces the two separate ones those steps ran, and the
+  QA-012 marker is set only when it finishes. If blocked, it is logged
+  (QA-013) and the app still starts.
+- **Regression test:** "checkpoints at every start, so a plain-text key a
+  crash left in the WAL is gone once the app is open". With the startup
+  checkpoint removed it fails, and so do the QA-008, QA-012 and QA-012
+  blocked-cleanup tests.
+
+### QA-012 guard: a blocked one-time rebuild
+
+Not a new bug: a test for the guard added with QA-012. When another
+connection holds a write lock, `VACUUM` throws `database is locked`. The
+guard logs `[db] could not rebuild …`, leaves the marker unset, and lets the
+app start; the next start rebuilds. Test: "logs a VACUUM another connection
+blocks, still starts, and rebuilds at the next start". With the guard
+removed it fails with `SqliteError: database is locked`. It covers the
+catch lines that were uncovered at d0aa278.
+
 ### Coverage gap closed: all nine configuration secrets
 
 Not a bug: the code already encrypted all nine `SECRET_FIELDS`, but the
@@ -484,7 +519,27 @@ passes now, and fails if any one field is dropped from `SECRET_FIELDS`
 
 ### Open, not fixed
 
-Logged from the review of eb919d2. None of them is fixed.
+Logged from the reviews of eb919d2 and d0aa278. None of them is fixed.
+
+- **A blocked start waits SQLite's busy timeout.** Status: open. Severity:
+  low. If another connection holds the database, the startup checkpoint
+  waits the default 5 s before giving up and logging. When a write lock
+  also blocks the one-time `VACUUM`, that waits too, so that one start can
+  take about 10 s. The app runs one connection and one instance, so this is
+  not expected. Test: the blocked-cleanup and QA-012 guard tests exercise
+  it (about 5 s and 10 s); none asserts a time limit.
+- **`saveDraft` reports the wrong field names.** Status: open. Severity:
+  low; only the message is wrong. Given no draft object, it throws "A parsed
+  idea object is required (title, summary, constraints, assumptions,
+  targetUsers, environment, risks)", the parsed idea's fields, not a
+  draft's. No test.
+- **A provider edit without a key would drop the stored key.** Status:
+  open. Severity: low, not reachable from today's UI. See the observation
+  below. No test.
+- **A damaged newest report hides older ones.** Status: open. Severity:
+  low; it needs a damaged row. See the observation below. Test: "does not
+  hand back a report it cannot read" covers a damaged report returning
+  nothing; no test covers an older readable report being hidden.
 
 - **An undecryptable configuration secret is dropped on read, then erased on
   save.** Status: open. Severity: low; a key is lost, not leaked. If the

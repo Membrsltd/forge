@@ -1255,7 +1255,16 @@ export const createDatabase = () => {
   runMigrations(db);
   verifySchema(db);
   protectStoredProviderKeys(db);
-  clearOlderBuildLeftovers(db);
+  const rebuilt = rebuildOnceForOlderBuildLeftovers(db);
+  // One checkpoint at every start. It moves the re-encrypted keys and the
+  // rebuilt file into forge.db, and also clears a secret's write that a crash
+  // left in the WAL before its own checkpoint. Logged, not thrown, if blocked.
+  const checkpointed = checkpointSecrets(db);
+  // Mark the rebuild done only once its pages are in forge.db; otherwise the
+  // next start rebuilds again.
+  if (rebuilt && checkpointed) {
+    db.pragma(`application_id = ${SECURE_DELETE_MARKER}`);
+  }
 
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
@@ -1523,12 +1532,12 @@ const SECURE_DELETE_MARKER = 0x46524731; // "FRG1"
  * Older builds deleted rows with secure_delete off, leaving their bytes, such
  * as a provider key stored in plain text, in free pages. Turning secure_delete
  * on only covers later deletes, so the first start after the upgrade rebuilds
- * the file once with VACUUM, checkpoints, and sets the marker only if the
- * checkpoint finished. Neither a failed VACUUM nor a blocked checkpoint stops
+ * the file once with VACUUM. createDatabase then checkpoints and sets the
+ * marker only if the checkpoint finished. Neither a failed VACUUM nor a blocked checkpoint stops
  * the app starting; both are logged and retried at the next start.
  */
-const clearOlderBuildLeftovers = (db: Database.Database) => {
-  if (db.pragma("application_id", { simple: true }) === SECURE_DELETE_MARKER) return;
+const rebuildOnceForOlderBuildLeftovers = (db: Database.Database): boolean => {
+  if (db.pragma("application_id", { simple: true }) === SECURE_DELETE_MARKER) return false;
   try {
     db.exec("VACUUM");
   } catch (error) {
@@ -1538,14 +1547,11 @@ const clearOlderBuildLeftovers = (db: Database.Database) => {
       "[db] could not rebuild the database to clear older deleted data; will retry at next start:",
       error instanceof Error ? error.message : error
     );
-    return;
+    return false;
   }
   // In WAL mode the rebuilt pages sit in the WAL until a checkpoint copies them
-  // over forge.db. Mark the file only once that has happened; otherwise the
-  // next start tries again.
-  if (checkpointSecrets(db)) {
-    db.pragma(`application_id = ${SECURE_DELETE_MARKER}`);
-  }
+  // over forge.db, so createDatabase marks the file only after its checkpoint.
+  return true;
 };
 
 /**
@@ -1567,7 +1573,7 @@ const protectStoredProviderKeys = (db: Database.Database) => {
   db.transaction(() => {
     for (const row of pending) update.run(row.protectedKey, row.id);
   })();
-  checkpointSecrets(db);
+  // createDatabase checkpoints right after this, at every start.
 };
 
 export const applyMigrationsForTest = (db: Database.Database) => {

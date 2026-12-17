@@ -1271,6 +1271,70 @@ describe("database persistence on disk", () => {
     }, 20_000);
   });
 
+  describe("review gaps: a plain-text change left in the WAL by a crash (QA-014)", () => {
+    it("checkpoints at every start, so a plain-text key a crash left in the WAL is gone once the app is open", () => {
+      const KEY = "sk-live-left-in-wal-by-crash-31";
+      const file = path.join(mockUserDataDir, DATABASE_FILE);
+      const bytesOf = (suffixes: string[]) =>
+        suffixes
+          .map((suffix) => `${file}${suffix}`)
+          .filter((f) => fs.existsSync(f))
+          .map((f) => fs.readFileSync(f).toString("latin1"))
+          .join("");
+      quit(startApp()); // an already upgraded, marked database
+
+      // No keychain: a key is saved in plain text and deleted, then the app dies
+      // before its checkpoint. A second, idle connection staying open keeps
+      // SQLite from checkpointing when the writer closes, as a crash would.
+      const keeper = new Database(file);
+      keeper.prepare("SELECT count(*) FROM projects").get(); // attach to the WAL; no transaction left open
+      try {
+        const writer = new Database(file);
+        writer.pragma("secure_delete = ON");
+        writer.prepare(
+          "INSERT INTO simulation_providers (id, name, base_url, api_key, created_at, updated_at) VALUES ('p1', 'Sim', 'https://sim.example.com', ?, '2026-01-01', '2026-01-01')"
+        ).run(KEY);
+        writer.prepare("DELETE FROM simulation_providers WHERE id = 'p1'").run();
+        writer.close();
+        expect(bytesOf(["-wal"])).toContain(KEY); // the leftover is really in the WAL
+
+        const db = startApp();
+        expect(`open: ${bytesOf(["", "-wal"]).includes(KEY)}`).toBe("open: false");
+        expect(db.prepare("SELECT count(*) AS n FROM simulation_providers").get()).toEqual({ n: 0 });
+      } finally {
+        keeper.close();
+      }
+    });
+  });
+
+  describe("review gaps: a one-time rebuild that cannot run (QA-012 guard)", () => {
+    it("logs a VACUUM another connection blocks, still starts, and rebuilds at the next start", () => {
+      const file = path.join(mockUserDataDir, DATABASE_FILE);
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      quit(startApp());
+      const holder = new Database(file);
+      let db: Database.Database;
+      try {
+        holder.pragma("application_id = 0"); // as an older build left it
+        holder.prepare("BEGIN IMMEDIATE").run(); // another writer holds the file
+
+        db = startApp(); // must not throw
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[db\] could not rebuild/), expect.anything());
+        expect(db.pragma("application_id", { simple: true })).toBe(0); // not marked: retried next start
+      } finally {
+        if (holder.inTransaction) holder.prepare("COMMIT").run();
+        holder.close();
+        warn.mockRestore();
+      }
+      expect(createProject(db, "Kettle").name).toBe("Kettle"); // the app works once the holder is gone
+      quit(db);
+
+      db = startApp();
+      expect(db.pragma("application_id", { simple: true })).toBe(0x46524731);
+      expect(listProjects(db).map((p) => p.name)).toContain("Kettle");
+    }, 20_000);
+  });
+
   describe("review gaps: jobs started in the same millisecond (QA-009)", () => {
     it("lists jobs started in the same millisecond newest first, the same way every time", () => {
       jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
