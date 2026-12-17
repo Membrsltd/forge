@@ -1,5 +1,5 @@
 import { runVariations, realVariationLabs, describeVariation, type VariationLabs } from "../labs/variation.js";
-import { runMargin, axesFor, verdictReaderFor, type MarginAxis } from "../labs/margin.js";
+import { runMargin, axesFor, verdictReaderFor, dynamicsNoLine, type MarginAxis } from "../labs/margin.js";
 import { runStressMix } from "../labs/stress-mix.js";
 import { runHarden, describeHarden } from "../labs/harden.js";
 import { leversFor, runRedesign, describeRedesign } from "../labs/redesign.js";
@@ -221,6 +221,48 @@ const MOTION = {
 };
 
 const candidate = { id: "dyn-1", title: "Heated enclosure", domain: "physics" as const };
+
+/** A beam lab with the real closed form, shared by the multi-subsystem tests. */
+const beamLab = () =>
+  (async (values: Record<string, number>) => {
+    const I = (values.width_m * values.height_m ** 3) / 12;
+    const sigma = (((values.load_N_per_m * values.span_m ** 2) / 8) * (values.height_m / 2)) / I;
+    const sf = values.yield_strength_Pa / sigma;
+    return { safety_factor: sf, safety_verdict: sf >= 2 ? "safe" : sf >= 1.3 ? "marginal" : "fails" };
+  }) as unknown as VariationLabs["runBeamBending"];
+
+/**
+ * A spring lab that reports a settling time only when the band is reached
+ * inside the window, and gives no verdict when there is no figure -- the real
+ * lab's behaviour, and the case that hid two rounds of defects.
+ */
+const windowLab = () =>
+  (async (args: Record<string, unknown>) => {
+    const m = Number(args.mass_kg);
+    const k = Number(args.stiffness_N_per_m);
+    const c = Number(args.damping_N_s_per_m);
+    const duration = Number(args.duration_s);
+    const wn = Math.sqrt(k / m);
+    const zeta = c / (2 * Math.sqrt(k * m));
+    const settle = Math.log(50) / (zeta * wn);
+    const reached = settle <= duration;
+    return {
+      figures: {
+        peak_displacement_m: (Number(args.force_N) / k) * (1 + Math.exp((-Math.PI * zeta) / Math.sqrt(1 - zeta ** 2))),
+        final_displacement_m: Number(args.force_N) / k,
+        settling_time_s: reached ? settle : null,
+        natural_frequency_hz: wn / (2 * Math.PI),
+        damping_ratio: zeta,
+      },
+      verdict: reached ? (settle <= 4.5 ? "meets" : "fails") : null,
+      verdict_reason: reached
+        ? `settling time ${settle.toFixed(3)} s against 4.5 s`
+        : `Limit target 'settling_time_s' was not reached within ${duration} s, so no verdict can be determined.`,
+    };
+  }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+const ENG_MOTION = { id: "em-1", title: "Instrument pod on a bracket", domain: "engineering" as const };
+
 
 describe("the dynamics block as a measured subsystem", () => {
   it("measures every kind the lab models, judged by the proposal's own limit", async () => {
@@ -978,7 +1020,7 @@ describe("the gaps the second review found", () => {
      * the band is reached inside the window, and with no settling time there
      * is nothing to judge the limit against.
      */
-    const windowLab = (async (args: Record<string, unknown>) => {
+    const localWindowLab = (async (args: Record<string, unknown>) => {
       const m = Number(args.mass_kg);
       const k = Number(args.stiffness_N_per_m);
       const c = Number(args.damping_N_s_per_m);
@@ -1005,7 +1047,7 @@ describe("the gaps the second review found", () => {
     const report = await runVariations({
       candidate: { id: "s-1", title: "Instrument mount", domain: "physics" },
       inputs: { dynamics: windowed },
-      labs: dynLabs({ runDynamics: windowLab }),
+      labs: dynLabs({ runDynamics: localWindowLab }),
     });
 
     // Nominal settles inside the window, so there is a real figure to lose.
@@ -1045,5 +1087,318 @@ describe("the gaps the second review found", () => {
       labs: dynLabs(),
     });
     expect(report.outcomes.map((outcome) => outcome.condition.key)).not.toContain("dynamics-resistance-cold");
+  });
+});
+
+describe("the lab's verdict decides, whichever end of the comparison is missing", () => {
+  /*
+   * An exhaustive table rather than another instance.
+   *
+   * Two rounds of review found the same defect twice, in mirror image: a
+   * figure the lab could not produce at one end of the comparison had its
+   * delta dropped, and whatever the lab actually said about that condition was
+   * lost with it. I fixed the half in front of me each time. The rule the code
+   * needs is not "handle the varied-side null" but:
+   *
+   *   a comparison needs two numbers; a VERDICT needs neither.
+   *
+   * So the limit figure is judged by the lab at every condition where the lab
+   * gave a verdict, whether or not a percentage can be worked out, and only a
+   * genuinely absent verdict is unjudged. This table walks nominal
+   * {reached, unreached} x varied {holds, fails, no verdict} for all four
+   * kinds and both operators, and asserts the report's headline, its `broke`
+   * list and its `survived` list against the lab's own answer every time.
+   */
+
+  type Shape = "reached" | "unreached";
+  type Varied = "meets" | "fails" | "null";
+
+  /*
+   * A lab that reports a figure only when the run reaches it, like the real
+   * one, and whose verdict follows the figure: no figure, no verdict.
+   */
+  const tableLab = (nominalShape: Shape, variedState: Varied) => {
+    let call = 0;
+    return (async (args: Record<string, unknown>) => {
+      const first = call === 0;
+      call += 1;
+      const shape: Shape | Varied = first ? nominalShape : variedState;
+      const reached = first ? nominalShape === "reached" : variedState !== "null";
+      const kind = String(args.kind);
+      const limit = args.limit as { figure: string } | undefined;
+      const figures: Record<string, number | null> = {};
+      for (const figure of FIGURES_BY_KIND[kind]) figures[figure] = reached ? 1 : null;
+      if (limit) figures[limit.figure] = reached ? 1 : null;
+      const verdict = !reached ? null : first ? "meets" : shape === "fails" ? "fails" : "meets";
+      return {
+        figures,
+        verdict,
+        verdict_reason: reached
+          ? `the lab judged this run: ${verdict}`
+          : `Limit target was not reached within ${String(args.duration_s)} s, so no verdict can be determined.`,
+      };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+  };
+
+  const FIGURES_BY_KIND: Record<string, string[]> = {
+    motion: ["flight_time_s", "range_m", "max_height_m", "impact_speed_m_s"],
+    spring_mass_damper: [
+      "peak_displacement_m",
+      "final_displacement_m",
+      "settling_time_s",
+      "natural_frequency_hz",
+      "damping_ratio",
+    ],
+    lumped_thermal: ["peak_temperature_C", "final_temperature_C", "time_constant_s"],
+    battery_discharge: ["runtime_s", "energy_delivered_Wh", "final_voltage_V"],
+  };
+
+  const BLOCKS: Record<string, Record<string, unknown>> = {
+    motion: { ...MOTION },
+    spring_mass_damper: { ...SPRING },
+    lumped_thermal: { ...THERMAL },
+    battery_discharge: { ...BATTERY },
+  };
+
+  const LIMIT_FIGURE: Record<string, string> = {
+    motion: "impact_speed_m_s",
+    spring_mass_damper: "peak_displacement_m",
+    lumped_thermal: "peak_temperature_C",
+    battery_discharge: "runtime_s",
+  };
+
+  const LIMIT_LABEL: Record<string, string> = {
+    motion: "impact speed",
+    spring_mass_damper: "peak displacement",
+    lumped_thermal: "peak temperature",
+    battery_discharge: "runtime",
+  };
+
+  const kinds = Object.keys(BLOCKS);
+  const shapes: Shape[] = ["reached", "unreached"];
+  const varieds: Varied[] = ["meets", "fails", "null"];
+  const ops: ("<=" | ">=")[] = ["<=", ">="];
+
+  for (const kind of kinds) {
+    for (const op of ops) {
+      for (const nominal of shapes) {
+        for (const varied of varieds) {
+          const title = `${kind} ${op} — nominal ${nominal}, varied ${varied}`;
+          it(title, async () => {
+            const block = {
+              ...BLOCKS[kind],
+              limit: { figure: LIMIT_FIGURE[kind], op, value: 1 },
+            };
+            const report = await runVariations({
+              candidate: { id: `t-${kind}`, title: `Table ${kind}`, domain: "physics" },
+              inputs: { dynamics: block },
+              labs: dynLabs({ runDynamics: tableLab(nominal, varied) }),
+            });
+            const label = LIMIT_LABEL[kind];
+            expect(report.outcomes.length).toBeGreaterThan(0);
+
+            const brokeLabels = report.broke.map((entry) => entry.label);
+            const text = describeVariation(report);
+
+            if (varied === "fails") {
+              /*
+               * The lab said fails. That is a break whether or not the nominal
+               * run produced a figure to compare it against -- and it has to
+               * reach `broke`, because that list is the only thing that makes
+               * the repair engine run at all.
+               */
+              expect(brokeLabels).toContain(label);
+              for (const entry of report.broke) {
+                if (entry.label === label) expect(entry.subsystem).toBe("dynamics");
+              }
+              expect(report.survived).not.toContain(label);
+              expect(report.outcomes.some((outcome) => outcome.verdict === "breaks")).toBe(true);
+              expect(text).not.toMatch(new RegExp(`Survived every condition tried:[^\\n]*${label}`));
+            } else if (varied === "null") {
+              // No verdict at the varied point: unjudged, never a break, never a pass.
+              expect(brokeLabels).not.toContain(label);
+              expect(report.survived).not.toContain(label);
+              const unjudgedSomewhere = report.outcomes.some((outcome) =>
+                (outcome.unjudged ?? []).some((entry) => entry.startsWith(label))
+              );
+              expect(unjudgedSomewhere).toBe(true);
+              expect(text).not.toMatch(new RegExp(`Survived every condition tried:[^\\n]*${label}`));
+            } else {
+              // The lab judged every condition and called them all meets.
+              expect(brokeLabels).not.toContain(label);
+              expect(report.outcomes.some((outcome) => outcome.verdict === "breaks")).toBe(false);
+            }
+
+            // Whatever happened, no figure is ever invented as a zero.
+            for (const outcome of report.outcomes) {
+              for (const delta of outcome.deltas) {
+                expect(Number.isFinite(delta.baseline)).toBe(true);
+                expect(Number.isFinite(delta.varied)).toBe(true);
+              }
+            }
+            // And a run the lab never judged is never described as surviving.
+            if (nominal === "unreached" && varied === "null") {
+              expect(report.survived).not.toContain(label);
+            }
+          });
+        }
+      }
+    }
+  }
+
+  it("names an unreached nominal figure without claiming nothing judges it", async () => {
+    /*
+     * The notModelled line said "Nothing below judges it either way", which is
+     * false as soon as a varied condition reaches the figure and the lab rules
+     * on it.
+     */
+    const report = await runVariations({
+      candidate: { id: "t-note", title: "Short window", domain: "physics" },
+      inputs: { dynamics: { ...BATTERY, limit: { figure: "runtime_s", op: ">=", value: 1 } } },
+      labs: dynLabs({ runDynamics: tableLab("unreached", "fails") }),
+    });
+    const entry = report.notModelled.find((item) => item.key === "unreached-runtime_s");
+    expect(entry).toBeDefined();
+    expect(entry!.why).not.toMatch(/nothing below judges it either way/i);
+    expect(report.broke.map((item) => item.label)).toContain("runtime");
+  });
+});
+
+describe("the gaps the third review found", () => {
+  it("F-B: gives a dynamics reason when every axis for the limit is zero in the proposal", async () => {
+    /*
+     * The zero-drop is right -- a multiplier cannot move zero -- but emptying
+     * the axis list dropped the report into the domain's generic sentence,
+     * which is the very line this milestone was written to stop printing at a
+     * candidate that ran a trajectory integration.
+     */
+    const grounded = {
+      ...MOTION,
+      initial_height_m: 0,
+      initial_speed_m_s: 0,
+      limit: { figure: "flight_time_s", op: "<=", value: 2.5 },
+    };
+    expect(axesFor("physics", { dynamics: grounded })).toHaveLength(0);
+
+    const margin = await runMargin({
+      candidate: { id: "g-1", title: "Ball released at ground level", domain: "physics" },
+      inputs: { dynamics: grounded },
+      labs: dynLabs(),
+    });
+    expect(margin.noAxes?.why).toBeDefined();
+    expect(margin.noAxes!.why).not.toMatch(/units check/i);
+    expect(margin.noAxes!.why).toMatch(/zero|motion|nothing to multiply/i);
+    expect(describeMargin(margin)).not.toMatch(/units check/i);
+
+    const stressMix = await runStressMix({
+      candidate: { id: "g-1", title: "Ball released at ground level", domain: "physics" },
+      inputs: { dynamics: grounded },
+      margin,
+      labs: dynLabs(),
+    });
+    expect(stressMix.noAxes?.why ?? "").not.toMatch(/units check/i);
+  });
+
+  it("F-C: does not tell an engineering candidate with beam levers that the domain has none", async () => {
+    /*
+     * The beam is deliberately strong enough to hold under every condition, so
+     * the only corner that breaks is the dynamics one and harden's
+     * whole-report no-lever branch is the one that fires. Before the kind
+     * filter it could not fire for dynamics at all, because the lever list was
+     * never empty; afterwards it fires and claims the engineering domain has
+     * no design variable, which the beam's four levers disprove.
+     */
+    const inputs = {
+      // Nominal must MEET its limit, or no corner can break: a design the lab
+      // already calls a failure has no flip left to find.
+      beam: { span_m: 2, width_m: 0.08, height_m: 0.25, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: { ...MOTION, limit: { figure: "impact_speed_m_s", op: "<=", value: 20.5 } },
+    };
+    const labs = dynLabs({ runBeamBending: beamLab() });
+    const baseline = await runVariations({
+      candidate: ENG_MOTION,
+      inputs,
+      labs,
+    });
+    const margin = await runMargin({ candidate: ENG_MOTION, inputs, labs });
+    const stressMix = await runStressMix({ candidate: ENG_MOTION, inputs, margin, labs });
+    const hardening = await runHarden({ candidate: ENG_MOTION, inputs, stressMix, margin, labs });
+
+    // The beam has four levers, so "this domain has none" is false.
+    expect(leversFor("engineering", "beam", inputs).length).toBeGreaterThan(0);
+    /*
+     * "no-lever" is the right state -- nothing can be tried for the part that
+     * broke -- so what matters is the sentence, which claimed the whole domain
+     * had no design variable while the beam beside it had four.
+     */
+    expect(hardening.stoppedBecause).toBe("no-lever");
+    expect(hardening.noLever?.why ?? "").not.toMatch(/domain has no design variable/i);
+    expect(hardening.noLever!.why).toMatch(/other parts of this candidate do have levers/i);
+    expect(describeHarden(hardening)).not.toMatch(/this domain has no design variable/i);
+    // What it must say instead: which part had nothing to move.
+    expect(describeHarden(hardening)).toMatch(/dropped|release|demand|time-domain/i);
+    const dynamicsEntry = hardening.subsystems.find((entry) => entry.subsystem === "dynamics");
+    if (dynamicsEntry) expect(dynamicsEntry.noLever?.why ?? "").toMatch(/dropped|motion|release|demand|time-domain/i);
+    void baseline;
+  });
+
+  it("F-D: keeps the motion no-lever reason alongside a kept beam repair", async () => {
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.1, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: { ...MOTION, limit: { figure: "impact_speed_m_s", op: "<=", value: 19 } },
+    };
+    const labs = dynLabs({ runBeamBending: beamLab() });
+    const baseline = await runVariations({ candidate: ENG_MOTION, inputs, labs });
+    expect(baseline.broke.map((entry) => entry.subsystem).sort()).toEqual(["beam", "dynamics"]);
+
+    const redesign = await runRedesign({ candidate: ENG_MOTION, inputs, baseline, labs });
+    // The beam is repairable, so a repair is kept ...
+    expect(redesign.kept?.subsystem).toBe("beam");
+    // ... and the part that cannot be repaired is still named, with its reason.
+    expect(redesign.unrepairable ?? []).not.toHaveLength(0);
+    expect(redesign.unrepairable!.map((entry: { subsystem?: string }) => entry.subsystem)).toContain("dynamics");
+    expect(redesign.unrepairable!.map((entry: { why: string }) => entry.why).join(" ")).toMatch(/dropped|release|demand/i);
+    expect(describeRedesign(redesign)).toMatch(/dropped|release|demand/i);
+  });
+
+  it("F-E: keeps an unjudged figure out of survived when another subsystem qualifies the labels", async () => {
+    /*
+     * The qualification branch the previous commit called load-bearing had no
+     * test: R2-b used a dynamics-only candidate, where `qualify` is false and
+     * the branch never runs.
+     */
+    const windowed = {
+      kind: "spring_mass_damper",
+      mass_kg: 2,
+      stiffness_N_per_m: 200,
+      damping_N_s_per_m: 4,
+      force_N: 10,
+      initial_displacement_m: 0,
+      duration_s: 5,
+      limit: { figure: "settling_time_s", op: "<=", value: 4.5 },
+    };
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.13, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: windowed,
+    };
+    const report = await runVariations({
+      candidate: { id: "q-1", title: "Instrumented bracket", domain: "engineering" },
+      inputs,
+      labs: dynLabs({ runBeamBending: beamLab(), runDynamics: windowLab() }),
+    });
+    // Two subsystems, so every label is qualified.
+    expect(report.outcomes.some((outcome) => outcome.deltas.some((delta) => /\(/.test(delta.label)))).toBe(true);
+    const settling = report.survived.filter((label) => label.startsWith("settling time"));
+    expect(settling).toEqual([]);
+    expect(describeVariation(report)).not.toMatch(/Survived every condition tried:[^\n]*settling time/);
+  });
+
+  it("F-F: states the dynamics reason when the proposal sets no limit", () => {
+    const noLimit = { ...THERMAL };
+    delete (noLimit as Record<string, unknown>).limit;
+    const why = dynamicsNoLine({ dynamics: noLimit });
+    expect(why).toBeDefined();
+    expect(why!).toMatch(/no limit/i);
+    expect(why!).not.toMatch(/units check/i);
   });
 });

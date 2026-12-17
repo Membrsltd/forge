@@ -1,5 +1,5 @@
 import type { LabResults } from "../db.js";
-import { leversFor } from "./redesign.js";
+import { leversFor, dynamicsNoLeverWhyFor } from "./redesign.js";
 import type { DesignLever } from "./redesign.js";
 import { DEFAULT_TRIALS, runStressMix } from "./stress-mix.js";
 import type { StressMixCorner, StressMixReport, StressMixSample } from "./stress-mix.js";
@@ -207,6 +207,19 @@ export const runHarden = async (args: {
   /*
    * A lever for at least one of them, or this domain has nothing to move.
    */
+  /*
+   * Why this part has nothing to move, most specific answer first: the
+   * dynamics kind in front of us, then the domain's own standing reason (a
+   * molecule has no numeric design variable at all, and that sentence says why
+   * far better than naming the part would), then the part itself.
+   */
+  const leverlessWhyFor = (subsystem: string, label: string, inputs: Record<string, unknown>): string => {
+    const dynamicsWhy = subsystem === "dynamics" ? dynamicsNoLeverWhyFor(inputs) : undefined;
+    return (
+      dynamicsWhy ?? NO_LEVER[String(domain)] ?? `No design variable this software can change belongs to ${label}.`
+    );
+  };
+
   const leversByTrigger = new Map<string, DesignLever[]>(
     triggers.map((entry): [string, DesignLever[]] => [
       entry.subsystem,
@@ -214,13 +227,31 @@ export const runHarden = async (args: {
     ])
   );
   if ([...leversByTrigger.values()].every((levers) => levers.length === 0)) {
+    /*
+     * Nothing to try for the parts that broke -- which is not the same as the
+     * domain having no design variable at all.
+     *
+     * Once the lever list was filtered by the dynamics kind, this branch
+     * started firing for an engineering candidate whose only broken corner was
+     * a dropped body, and answered "this domain has no design variable this
+     * software can change" while the beam beside it had four. The honest
+     * answer names the parts that broke and why each has nothing to move, and
+     * says plainly that the levers belong to parts that held.
+     */
+    const parts = triggers.map((entry) => ({
+      label: entry.label,
+      why: leverlessWhyFor(entry.subsystem, entry.label, args.inputs),
+    }));
+    const elsewhere = leversFor(domain, undefined, args.inputs).length > 0;
     return {
       ...report,
       attempted: true,
       stoppedBecause: "no-lever",
       noLever: {
         domain: String(domain ?? "unknown"),
-        why: NO_LEVER[String(domain)] ?? NO_LEVER.general!,
+        why: `${parts.map((part) => `${part.label}: ${part.why}`).join(" ")}${
+          elsewhere ? " Other parts of this candidate do have levers, but none of them is what broke." : ""
+        }`,
       },
     };
   }
@@ -259,7 +290,7 @@ export const runHarden = async (args: {
        */
       entry.noLever = {
         domain: String(domain ?? "unknown"),
-        why: `No design variable this software can change belongs to ${trigger.label}.`,
+        why: leverlessWhyFor(trigger.subsystem, trigger.label, args.inputs),
       };
       report.subsystems.push(entry);
       continue;

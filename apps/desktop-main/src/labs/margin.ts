@@ -417,6 +417,19 @@ export const dynamicsNoLine = (inputs: Record<string, unknown>): string | undefi
   if (!byFigure[limit.op]?.length) {
     return `Nothing in the ${kind} model moves ${limit.figure} monotonically for a "${limit.op}" limit, so there is no honest direction to sweep.`;
   }
+  /*
+   * The axes exist for this limit, but every one of them is zero in this
+   * proposal -- a cell with no internal resistance, a body released from rest
+   * at ground level -- and a multiplier cannot move zero.
+   *
+   * Without this the empty list fell through to the domain's own sentence,
+   * which told the reader of a trajectory integration that "the units check
+   * either balances or it does not". A true reason exists and this is it.
+   */
+  const zeroed = byFigure[limit.op]!.filter((spec) => num(block[spec.field]) === 0).map((spec) => spec.label);
+  if (zeroed.length === byFigure[limit.op]!.length) {
+    return `Every input that moves ${limit.figure} in this ${kind} run is zero in the proposal (${zeroed.join(", ")}), and multiplying zero leaves it zero, so there is nothing to sweep towards a flip.`;
+  }
   return undefined;
 };
 

@@ -124,6 +124,11 @@ export type VariationOutcome = {
    * are neither held nor broken at this condition.
    */
   unjudged?: string[];
+  /**
+   * Figures the lab called a failure where no comparison was possible, so the
+   * break is real but carries no percentage.
+   */
+  brokeWithoutFigure?: string[];
 };
 
 /** A condition this domain's tools cannot represent at all. */
@@ -589,6 +594,16 @@ const measureAt = async (args: {
   watched: Watched[];
   baseReply: Record<string, unknown>;
   note?: string;
+  /**
+   * The figure the proposal draws a line on, and how to read the lab's ruling
+   * on it.
+   *
+   * A comparison needs two numbers; a verdict needs neither. When the lab says
+   * "fails" at this operating point, that is a break whether or not a
+   * percentage can be worked out -- which is the whole of the rule that two
+   * rounds of review found half-implemented in mirror image.
+   */
+  limit?: { key: string; label: string; ruling: (reply: Record<string, unknown>) => "fails" | "meets" | null };
 }): Promise<VariationOutcome> => {
   let reply: Record<string, unknown>;
   try {
@@ -624,11 +639,36 @@ const measureAt = async (args: {
    * said out loud.
    */
   const unjudged: string[] = [];
+  /*
+   * Figures the lab ruled on where no comparison was possible, so the ruling
+   * is all there is. They carry no delta -- there is no percentage to state --
+   * but a failure still has to reach the report's `broke` list, because that
+   * list is what makes the repair engine run at all.
+   */
+  const brokeWithoutFigure: string[] = [];
+  const ruling = args.limit ? args.limit.ruling(reply) : null;
   for (const watch of args.watched) {
     const varied = watch.read(reply);
     const baseline = watch.read(args.baseReply);
-    if (baseline !== undefined && varied === undefined) unjudged.push(watch.label);
-    if (varied === undefined || baseline === undefined) continue;
+    if (varied === undefined || baseline === undefined) {
+      if (varied !== undefined) measured[watch.key] = varied;
+      /*
+       * One figure, one answer, whichever end is missing:
+       *   the lab failed it      -> a break, named without a number
+       *   the lab passed it      -> held, and nothing to say
+       *   the lab gave no ruling -> unjudged
+       * Only the limit figure has a ruling; the rest have no pass/fail line at
+       * all, so a missing value leaves them unjudged either way.
+       */
+      if (args.limit && watch.key === args.limit.key && ruling === "fails") {
+        brokeWithoutFigure.push(watch.label);
+      } else if (args.limit && watch.key === args.limit.key && ruling === "meets") {
+        // Judged, and it held. Nothing is claimed about how far it moved.
+      } else {
+        unjudged.push(watch.label);
+      }
+      continue;
+    }
     measured[watch.key] = varied;
     deltas.push({
       key: watch.key,
@@ -643,7 +683,12 @@ const measureAt = async (args: {
   if (typeof reply.safety_verdict === "string") measured.safetyVerdict = reply.safety_verdict;
   if (typeof reply.verdict === "string") measured.verdict = reply.verdict;
 
-  const broke = deltas.some((delta) => delta.broke === true);
+  const broke = deltas.some((delta) => delta.broke === true) || brokeWithoutFigure.length > 0;
+  const brokeWithoutFigureNote = brokeWithoutFigure.length
+    ? `The lab called this run a failure on ${brokeWithoutFigure.join("; ")}, which the nominal run never reached, so there is a verdict but no percentage to compare${
+        typeof reply.verdict_reason === "string" ? `: ${String(reply.verdict_reason).slice(0, 160)}` : "."
+      }`
+    : undefined;
   const unjudgedNote = unjudged.length
     ? `The lab gave no value, and so no verdict, for ${unjudged.join("; ")} at this operating point${
         typeof reply.verdict_reason === "string" ? `: ${String(reply.verdict_reason).slice(0, 160)}` : "."
@@ -652,7 +697,7 @@ const measureAt = async (args: {
   // "Degrades" needs a line too, and 10% is this module's own, not a lab's, so
   // it is stated as such in the text rather than presented as a finding.
   const degrades = deltas.some((delta) => Math.abs(delta.changePct) >= 10);
-  const note = [args.note, unjudgedNote].filter(Boolean).join(" ") || undefined;
+  const note = [args.note, brokeWithoutFigureNote, unjudgedNote].filter(Boolean).join(" ") || undefined;
   return {
     condition: args.condition,
     measured,
@@ -660,6 +705,7 @@ const measureAt = async (args: {
     verdict: broke ? "breaks" : degrades ? "degrades" : "holds",
     ...(note ? { note } : {}),
     ...(unjudged.length ? { unjudged } : {}),
+    ...(brokeWithoutFigure.length ? { brokeWithoutFigure } : {}),
   };
 };
 
@@ -707,6 +753,17 @@ export const runVariations = async (args: {
         everyLabel.get(delta.label)!.add(outcome.condition.key);
         if (delta.broke === true && outcome.subsystem) brokeOn.set(delta.label, outcome.subsystem);
         if (delta.broke === true) brokeUnder.set(delta.label, [...(brokeUnder.get(delta.label) ?? []), outcome.condition.label]);
+      }
+      /*
+       * A failure the lab stated without a comparable figure counts the same.
+       * Leaving it out kept `broke` empty, so analysis-agents never called the
+       * repair engine, for a run the lab had plainly called a failure.
+       */
+      for (const label of outcome.brokeWithoutFigure ?? []) {
+        if (!everyLabel.has(label)) everyLabel.set(label, new Set());
+        everyLabel.get(label)!.add(outcome.condition.key);
+        if (outcome.subsystem) brokeOn.set(label, outcome.subsystem);
+        brokeUnder.set(label, [...(brokeUnder.get(label) ?? []), outcome.condition.label]);
       }
     }
     report.broke = [...brokeUnder.entries()].map(([label, underConditions]) => ({
@@ -813,6 +870,9 @@ export const runVariations = async (args: {
                 // recognise the figure it is meant to hold back.
                 ...(outcome.unjudged
                   ? { unjudged: outcome.unjudged.map((label) => `${label} (${entry.label})`) }
+                  : {}),
+                ...(outcome.brokeWithoutFigure
+                  ? { brokeWithoutFigure: outcome.brokeWithoutFigure.map((label) => `${label} (${entry.label})`) }
                   : {}),
               }
             : attributeAlone
@@ -1048,7 +1108,7 @@ export const runVariations = async (args: {
           .map((figure) => ({
             key: `unreached-${figure.key}`,
             label: figure.label,
-            why: `the ${String(block.kind)} run did not reach it within the ${num(block.duration_s) ?? "stated"} s simulated, so the lab returns no value for it rather than extrapolating one. Nothing below judges it either way.`,
+            why: `the ${String(block.kind)} run did not reach it within the ${num(block.duration_s) ?? "stated"} s simulated, so the lab returns no value for it rather than extrapolating one. Where a condition below does reach it, the lab's own verdict stands; where none does, it is unjudged rather than passed.`,
           }));
         base.notModelled = limit
           ? unreached
@@ -1070,7 +1130,22 @@ export const runVariations = async (args: {
               watched,
               baseReply,
               ...(limit
-                ? {}
+                ? {
+                    limit: {
+                      key: String(limit.figure),
+                      label:
+                        (DYNAMICS_FIGURES[String(block.kind) as DynamicsKind] ?? []).find(
+                          (figure) => figure.key === String(limit.figure)
+                        )?.label ?? String(limit.figure),
+                      /*
+                       * The lab's own word, and nothing inferred from it: any
+                       * value that is not "fails" or "meets" is no ruling at
+                       * all, which is what an unreached event returns.
+                       */
+                      ruling: (reply) =>
+                        reply.verdict === "fails" ? "fails" : reply.verdict === "meets" ? "meets" : null,
+                    },
+                  }
                 : { note: "Measured, but not judged: the proposal states no limit for this run." }),
             })
           );

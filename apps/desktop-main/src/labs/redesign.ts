@@ -123,6 +123,16 @@ export type NoLever = {
 };
 
 export type RedesignReport = {
+  /**
+   * Parts that broke and have no lever, kept even when another part was
+   * repaired.
+   *
+   * `noLever` speaks for a whole run that found nothing to try. A candidate
+   * with a repairable beam and an unrepairable dropped body has both answers
+   * at once, and reporting only the first told the reader the beam got deeper
+   * and left the other half of their proposal unexplained.
+   */
+  unrepairable?: NoLever[];
   candidateId: string;
   candidateTitle: string;
   domain: LabResults["domain"];
@@ -736,7 +746,7 @@ const dynamicsKindOf = (inputs: Record<string, unknown>): string | undefined => 
  * Why a dynamics proposal has no lever, in plain words about the kind in
  * front of us rather than about physics in general.
  */
-const dynamicsNoLeverWhyFor = (inputs?: Record<string, unknown>): string | undefined => {
+export const dynamicsNoLeverWhyFor = (inputs?: Record<string, unknown>): string | undefined => {
   const kind = inputs ? dynamicsKindOf(inputs) : undefined;
   if (kind === "motion") {
     return "A thrown or dropped body has no design variable here to move: the mass, the drop height and the release speed are what the proposal asks of it, not choices this software may change, and the drag terms describe a shape it cannot redesign.";
@@ -1241,7 +1251,27 @@ export const runRedesign = async (args: {
     };
   }
 
-  const report: RedesignReport = { ...base, attempted: true };
+  /*
+   * The parts that broke and have no lever, named even though another part is
+   * repairable. `unrepairableParts` was collected and then read only in the
+   * nothing-is-repairable branch, so a candidate with a repairable beam and an
+   * unrepairable dropped body was told about the beam and nothing else -- and
+   * runRedesignPath, which does say it, never runs once a repair is kept.
+   */
+  const unrepairable: NoLever[] = unrepairableParts.map((part) => ({
+    domain: String(domain ?? "unknown"),
+    subsystem: part,
+    why:
+      part === "dynamics"
+        ? dynamicsNoLeverWhyFor(args.inputs) ?? subsystemNoLeverWhyFor(part)
+        : subsystemNoLeverWhyFor(part),
+  }));
+
+  const report: RedesignReport = {
+    ...base,
+    attempted: true,
+    ...(unrepairable.length ? { unrepairable } : {}),
+  };
   const labs = args.labs ?? realVariationLabs;
   const limit = Math.max(1, Math.min(applicable.length, args.maxAttempts ?? applicable.length));
 
@@ -1426,6 +1456,10 @@ export const describeRedesign = (report: RedesignReport): string => {
   lines.push(
     `Redesign for "${report.candidateTitle}" — one design variable changed at a time, each version put back through the same real tools under the same conditions:`
   );
+
+  for (const entry of report.unrepairable ?? []) {
+    lines.push(`  ${entry.subsystem ?? entry.domain} — no lever. ${entry.why}`);
+  }
 
   for (const attempt of report.attempts) {
     if (attempt.verdict === "not-run") {
