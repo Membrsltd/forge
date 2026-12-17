@@ -1,10 +1,10 @@
-.disclosure {
+.fold {
   border: 1px solid var(--color-stroke);
   border-radius: var(--radius-lg);
   background: var(--color-surface-1);
 }
 
-.disclosure__summary {
+.fold__summary {
   display: flex;
   align-items: flex-start;
   gap: var(--space-sm);
@@ -15,20 +15,20 @@
 }
 
 /* Hide the default disclosure triangle; the chevron below replaces it. */
-.disclosure__summary::-webkit-details-marker {
+.fold__summary::-webkit-details-marker {
   display: none;
 }
 
-.disclosure__summary:hover {
+.fold__summary:hover {
   background: var(--color-surface-2);
 }
 
-.disclosure__summary:focus-visible {
+.fold__summary:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.disclosure__chevron {
+.fold__chevron {
   flex: none;
   width: 0.5rem;
   height: 0.5rem;
@@ -39,31 +39,31 @@
   transition: transform var(--duration-fast) var(--ease-standard);
 }
 
-.disclosure[open] > .disclosure__summary .disclosure__chevron {
+.fold[open] > .fold__summary .fold__chevron {
   transform: rotate(45deg);
 }
 
-.disclosure__text {
+.fold__text {
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);
   min-width: 0;
 }
 
-.disclosure__label {
+.fold__label {
   color: var(--color-ink-hi);
   font-size: var(--type-body-size);
   line-height: var(--type-body-leading);
   font-weight: var(--weight-semi);
 }
 
-.disclosure__hint {
+.fold__hint {
   color: var(--color-ink-lo);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-leading);
 }
 
-.disclosure__body {
+.fold__body {
   padding: 0 var(--space-md) var(--space-md);
   color: var(--color-ink);
   font-size: var(--type-body-size);
@@ -71,7 +71,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .disclosure__chevron {
+  .fold__chevron {
     transition: none;
   }
 }

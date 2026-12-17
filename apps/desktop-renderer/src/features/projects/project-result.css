@@ -1,0 +1,25 @@
+/*
+ * The result page, summary first: a SummaryCard, then one column of sections,
+ * each opening on its heading and one key line with the detail folded below.
+ *
+ * One column rather than the old two-column grid: a grid row is as tall as
+ * its tallest card, so opening a fold in one card left blank space beside it.
+ */
+.result__sections {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.result .card > .fold,
+.result .summary-card > .fold {
+  margin-top: var(--space-xs);
+}
+
+/* A fold inside a fold sits on the same surface, so give it a little air. */
+.result .fold .fold {
+  margin-top: var(--space-sm);
+}
+
+.result .fold__body > :first-child {
+  margin-top: 0;
+}

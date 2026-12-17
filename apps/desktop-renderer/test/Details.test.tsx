@@ -79,8 +79,8 @@ describe("Details", () => {
 
   it("shows the label and a short hint of what is inside, in the summary", () => {
     const summary = elements(render(sample))[0];
-    const label = find(summary, (n) => (n.attrs.class ?? "").split(" ").includes("disclosure__label"));
-    const hint = find(summary, (n) => (n.attrs.class ?? "").split(" ").includes("disclosure__hint"));
+    const label = find(summary, (n) => (n.attrs.class ?? "").split(" ").includes("fold__label"));
+    const hint = find(summary, (n) => (n.attrs.class ?? "").split(" ").includes("fold__hint"));
     expect(label && text(label)).toBe("How this was calculated");
     expect(hint && text(hint)).toBe("5 scores, 20,000 trials");
   });
@@ -90,7 +90,7 @@ describe("Details", () => {
     const [summary, body] = elements(root);
     expect(text(summary)).not.toContain("requirement satisfaction");
     expect(body).toBeDefined();
-    expect(body.attrs.class).toContain("disclosure__body");
+    expect(body.attrs.class).toContain("fold__body");
     expect(text(body)).toContain("requirement satisfaction 20.3 / 45");
   });
 
@@ -100,7 +100,7 @@ describe("Details", () => {
         <p>body</p>
       </Details>
     );
-    expect(root.attrs.class.split(" ")).toEqual(expect.arrayContaining(["disclosure", "extra"]));
+    expect(root.attrs.class.split(" ")).toEqual(expect.arrayContaining(["fold", "extra"]));
     expect(find(elements(root)[0], (n) => n.tag === "strong")).toBeDefined();
   });
 });

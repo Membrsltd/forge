@@ -6,6 +6,8 @@ module.exports = {
   moduleNameMapper: {
     // Components import their own stylesheets; the tests only look at markup.
     "\\.css$": "<rootDir>/test/style-stub.cjs",
+    // Source files import siblings as "./x.js" (ESM style); resolve the .ts(x).
+    "^(\\.{1,2}/.*)\\.js$": "$1",
   },
   transform: {
     "^.+\\.tsx?$": [

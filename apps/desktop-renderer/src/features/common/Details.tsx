@@ -31,18 +31,18 @@ export const Details = ({
   onToggle,
 }: DetailsProps) => (
   <details
-    className={className ? `disclosure ${className}` : "disclosure"}
+    className={className ? `fold ${className}` : "fold"}
     // Only the initial state: the element owns it afterwards.
     open={defaultOpen || undefined}
     onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}
   >
-    <summary className="disclosure__summary">
-      <span className="disclosure__chevron" aria-hidden="true" />
-      <span className="disclosure__text">
-        <span className="disclosure__label">{label}</span>
-        <span className="disclosure__hint">{hint}</span>
+    <summary className="fold__summary">
+      <span className="fold__chevron" aria-hidden="true" />
+      <span className="fold__text">
+        <span className="fold__label">{label}</span>
+        <span className="fold__hint">{hint}</span>
       </span>
     </summary>
-    <div className="disclosure__body">{children}</div>
+    <div className="fold__body">{children}</div>
   </details>
 );
