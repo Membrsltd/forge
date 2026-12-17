@@ -120,12 +120,18 @@
         "@jest/transform",
         "glob"
       ],
-      "effects": [],
+      "effects": [
+        "@jest/core"
+      ],
       "range": "*",
       "nodes": [
         "node_modules/@jest/reporters"
       ],
-      "fixAvailable": true
+      "fixAvailable": {
+        "name": "jest",
+        "version": "25.0.0",
+        "isSemVerMajor": true
+      }
     },
     "@jest/transform": {
       "name": "@jest/transform",
@@ -161,15 +167,14 @@
         "@electron/universal",
         "dmg-builder",
         "electron-builder-squirrel-windows",
-        "minimatch",
-        "semver"
+        "minimatch"
       ],
       "effects": [
         "dmg-builder",
         "electron-builder",
         "electron-builder-squirrel-windows"
       ],
-      "range": ">=24.13.4-alpha.0",
+      "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
       "nodes": [
         "node_modules/app-builder-lib"
       ],
@@ -634,7 +639,6 @@
         "jest-snapshot"
       ],
       "effects": [
-        "@jest/core",
         "jest-circus",
         "jest-runner"
       ],
@@ -741,89 +745,6 @@
       ],
       "fixAvailable": true
     },
-    "semver": {
-      "name": "semver",
-      "severity": "moderate",
-      "isDirect": false,
-      "via": [
-        {
-          "source": 1253088,
-          "name": "semver",
-          "dependency": "semver",
-          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
-          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6",
-          "severity": "moderate",
-          "cwe": [
-            "CWE-400",
-            "CWE-770"
-          ],
-          "cvss": {
-            "score": 6.2,
-            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": ">=7.0.0 <7.8.6"
-        },
-        {
-          "source": 1253089,
-          "name": "semver",
-          "dependency": "semver",
-          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
-          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6",
-          "severity": "moderate",
-          "cwe": [
-            "CWE-400",
-            "CWE-770"
-          ],
-          "cvss": {
-            "score": 6.2,
-            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": ">=6.0.0 <6.3.2"
-        },
-        {
-          "source": 1253090,
-          "name": "semver",
-          "dependency": "semver",
-          "title": "node-semver has Regular Expression Denial of Service (ReDoS) in range parsing",
-          "url": "https://github.com/advisories/GHSA-rfgr-cjwv-66j6",
-          "severity": "moderate",
-          "cwe": [
-            "CWE-400",
-            "CWE-770"
-          ],
-          "cvss": {
-            "score": 6.2,
-            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
-          },
-          "range": "<5.7.3"
-        }
-      ],
-      "effects": [
-        "app-builder-lib"
-      ],
-      "range": "<=5.7.2 || 6.0.0 - 6.3.1 || 7.0.0 - 7.8.5",
-      "nodes": [
-        "node_modules/@electron/rebuild/node_modules/semver",
-        "node_modules/app-builder-lib/node_modules/@electron/get/node_modules/semver",
-        "node_modules/app-builder-lib/node_modules/semver",
-        "node_modules/fastify/node_modules/semver",
-        "node_modules/global-agent/node_modules/semver",
-        "node_modules/istanbul-lib-instrument/node_modules/semver",
-        "node_modules/jest-snapshot/node_modules/semver",
-        "node_modules/make-dir/node_modules/semver",
-        "node_modules/node-abi/node_modules/semver",
-        "node_modules/node-api-version/node_modules/semver",
-        "node_modules/node-gyp/node_modules/semver",
-        "node_modules/semver",
-        "node_modules/simple-update-notifier/node_modules/semver",
-        "node_modules/tiny-async-pool/node_modules/semver"
-      ],
-      "fixAvailable": {
-        "name": "electron-builder",
-        "version": "24.13.3",
-        "isSemVerMajor": true
-      }
-    },
     "temp": {
       "name": "temp",
       "severity": "moderate",
@@ -876,7 +797,7 @@
       ],
       "fixAvailable": {
         "name": "ts-jest",
-        "version": "27.0.3",
+        "version": "25.5.1",
         "isSemVerMajor": true
       }
     }
@@ -885,10 +806,10 @@
     "vulnerabilities": {
       "info": 0,
       "low": 0,
-      "moderate": 30,
+      "moderate": 29,
       "high": 1,
       "critical": 0,
-      "total": 31
+      "total": 30
     },
     "dependencies": {
       "prod": 127,

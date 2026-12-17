@@ -755,32 +755,56 @@ typecheck` keeps the same 3 errors it had at 32693b9 (ipc.ts
 **Method.** `npm audit` and `npm audit --json` were run on 2026-12-17 with npm
 10.9.7 and Node v22.22.2, then `npm audit --omit=dev` and
 `npm audit fix --dry-run`. That needs the npm registry, and it is the only
-network step in this review; nothing was installed, and the lockfile is
-unchanged. `SECURITY.md`'s table was generated from the JSON, one row per
-package. A script then compared it with the JSON: 31 of 31 packages had the same
-severity, direct flag and range, and 12 of 12 advisories were named. For each
+network step in this review. The one install is the `semver` fix (SR-77):
+`npm audit fix --ignore-scripts` plus one `overrides` entry, which changed
+only `semver` entries in `package-lock.json`. Because scripts were skipped, npm
+left the Electron binary and the `better-sqlite3` native build out of
+`node_modules`; `npm rebuild electron better-sqlite3` restored both from the
+local caches (`~/.cache/electron`, `~/.npm/_prebuilds`). `SECURITY.md`'s table was generated from the JSON, one row per
+package. A script then compared it with the JSON: every package had the same
+severity, direct flag and range, and every advisory was named (31 packages
+and 12 advisories before the `semver` fix, 30 and 11 after). For each
 Electron advisory, the app was searched for the feature it needs (permission
 handlers, `select-hid-device`/`navigator.hid`/`navigator.usb`, pointer lock,
 `beginFrameSubscription`/offscreen, extensions, `setWindowOpenHandler`).
 
-**Result.** `31 vulnerabilities (30 moderate, 1 high)`, in 31 packages from 12
-advisories: 8 in `electron` (one high: GHSA-jr5w-w6x2-84p9, eMudhra intermediate
-certificates), 1 in `glob`, 2 in `minimatch` and 1 in `semver`. The other 27
-packages are reported only through those. `--omit=dev` reports 1 (`semver`,
-moderate). `npm audit fix --dry-run` fixes none of them; `--force` would
-downgrade `jest`, `ts-jest` and `electron-builder` to older majors.
-Rerun later the same day, `npm audit` gave the same 31 packages, severities
-and ranges, but npm's proposed fix changed for two: `ts-jest` (now 25.5.1,
-was 27.0.3) and `@jest/reporters` (now `jest@25.0.0`, breaking, was
-`npm audit fix`). The table and the saved JSON were regenerated from that run.
-npm's proposed fix is not stable for three packages: across 12 runs of
-`npm audit --json` on 2026-12-17, on the same lockfile, `@jest/reporters`,
-`babel-jest` and `ts-jest` each got two different answers, so those cells list
-both. The package list, totals, severities, ranges and advisories were the same
-on every run. The table also has a Ships column: runtime-shipped for `semver`
-(the copies under `fastify` and `node-abi`, the only package
-`npm audit --omit=dev` reports) and for `electron` (a devDependency to npm, but
+**Result, before the fix.** `31 vulnerabilities (30 moderate, 1 high)`, in 31
+packages from 12 advisories: 8 in `electron` (one high: GHSA-jr5w-w6x2-84p9,
+eMudhra intermediate certificates), 1 in `glob`, 2 in `minimatch` and 1 in
+`semver`. The other 27 packages are reported only through those.
+`--omit=dev` reported 1 (`semver`, moderate). `npm audit fix --dry-run`
+offered 13 `change semver` lines (every copy to the patched release of its own
+major); a first reading of its output missed them, and a review found them.
+
+**semver fixed (SR-77).** `npm audit fix --ignore-scripts` moved every copy of
+`semver` to 7.8.6, 6.3.2 or 5.7.3, each inside its parent's declared range, and
+`"semver@~7.7.3": "7.8.6"` in `overrides` moves the copy `app-builder-lib` pins
+to `~7.7.3`. Wider overrides were rejected: one forced semver 7 onto
+`tiny-async-pool` (which wants `^5.5.0`). After the fix, `npm ci` installs the
+lockfile without error and `npm ls --all --package-lock-only` exits 0. On an
+installed tree `npm ls --all` exits 1, listing the overridden copy as
+`invalid: "~7.7.3"`: npm matches the version-scoped key against the installed
+7.8.6, which `~7.7.3` excludes. A first check right after the install reported
+0; a clean `npm ci` in a copy reproduced the 1. After the fix,
+typecheck, tests and build pass, and every copy is outside the vulnerable range.
+
+**Result, after the fix.** `30 vulnerabilities (29 moderate, 1 high)`, in 30
+packages from 11 advisories (Electron's 8, `glob`'s 1, `minimatch`'s 2).
+`--omit=dev` reports 0. `npm audit fix --dry-run` now adds only optional
+platform packages (75 `add` lines, no `change`) and still reports 30. The only
+other fixes (`--force`) downgrade `jest`, `ts-jest` and `electron-builder` to
+older majors, and Electron's fix is a major upgrade (SR-76); `glob` 7 and
+`minimatch` 9 and 10 have no patched release in their majors (SR-80).
+npm's proposed fix is not stable for three packages: across 22 runs of
+`npm audit --json` on 2026-12-17, `@jest/reporters` and `babel-jest` each got two
+different answers and `ts-jest` three (`ts-jest@25.5.1`, `ts-jest@27.0.3` and
+`ts-jest@29.1.2`), so those cells list every answer seen. The package list,
+totals, severities, ranges and advisories were the same on every run. The table
+has a Ships column: runtime-shipped for `electron` (a devDependency to npm, but
 electron-builder packages it as the app's runtime); build-only for the other 29.
+Packaging the app with `electron-builder --dir --linux` confirmed it: the
+`node_modules` in `app.asar` are `better-sqlite3` and its loaders, including
+`node-abi` and its `semver` (now 7.8.6), and no glob, minimatch or jest.
 
 | Advisory | Reaches Forge? |
 | --- | --- |
@@ -788,16 +812,17 @@ electron-builder packages it as the app's runtime); build-only for the other 29.
 | `electron` HID/USB (GHSA-fw47-9c62-h3vw), pointer lock (GHSA-x562-297c-g43g) and `openExternal` (GHSA-997q-gvvc-jwmx) permission attribution | No. Both the main window and the research browser answer every permission request and check with no (main.ts:211-217, research-browser.ts:350-354), whatever origin it is attributed to. |
 | `electron` SameSite on windows opened from links (GHSA-2p8c-gr87-2676) | No. Every window open is denied (main.ts:218, `setWindowOpenHandler` in research-browser.ts and web-guards.ts). |
 | `electron` extension `tabs.query` (GHSA-98mx-cjp9-gchm), frame subscription and macOS off-screen geometry (GHSA-3qxv-5xgr-q7w9, GHSA-h3v5-h239-pg29) | No. No extension is loaded, and nothing uses `beginFrameSubscription` or off-screen rendering. |
-| `semver` ReDoS (GHSA-rfgr-cjwv-66j6) | Shipped in `fastify` (web build) and `node-abi` (through `prebuild-install`). `fastify` only parses its own plugins' declared ranges. No outside input reaches a range. |
+| `semver` ReDoS (GHSA-rfgr-cjwv-66j6) | Was shipped in `fastify` (web build) and `node-abi` (through `prebuild-install`), with no outside input reaching a range. Fixed anyway: every copy is now patched (SR-77). |
 | `glob` (GHSA-c6wh-w8c3-cv3g), `minimatch` (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) | Build, packaging and test tooling only, never shipped, and given no outside pattern. |
 
 | Finding | Severity | Reproduction | Fix | Status |
 | --- | --- | --- | --- | --- |
 | **SR-06** | Medium | `SECURITY.md` said 30 advisories, listed 3 rows and one Electron advisory | Table regenerated from `npm audit --json`, one row per package | Fixed (`security-deps.test.ts`, against the saved audit JSON) |
 | **SR-76** | Medium | Electron 41.10.7 is inside `electron <42.11.16` (GHSA-jr5w-w6x2-84p9); the research browser uses the affected trust store | Electron 42.11.16 or later | Open (a major runtime upgrade installed from the network, outside a local-only review) |
-| **SR-77** | Low | The 30 moderates: tooling, plus `semver` in `fastify` and `node-abi` | None needed | Accepted |
+| **SR-77** | Low | `semver` ReDoS (GHSA-rfgr-cjwv-66j6) in the shipped `fastify` and `node-abi` copies, and 11 build-only copies | `npm audit fix` plus the `semver@~7.7.3` override | Fixed (`security-deps.test.ts` › semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)) |
+| **SR-80** | Low | The 29 moderates: `glob`, `minimatch` and 27 packages reported through them, all build tooling | None in their majors | Accepted |
 
-**Red/green.** `security-deps.test.ts` has 39 tests and reads the saved
+**Red/green.** `security-deps.test.ts` has 43 tests and reads the saved
 `npm audit --json` and `npm audit --omit=dev --json` output. On the committed `SECURITY.md` 35 failed: the totals,
 the package list, the 31 per-package rows, the advisory links, and the
 installed-Electron control (no Electron row to name SR-76). The one that
@@ -806,7 +831,13 @@ to check. After the new table, all 36 pass. Three tests added on 2026-12-17
 check npm's proposed fix and the Ships column in every row and the
 `--omit=dev` total; against the previous table (no Ships column, and `ts-jest`
 giving only 25.5.1 while that run's fixture says 27.0.3) the first two failed,
-and after the regenerated table all 39 pass. The Electron control pins
+and after the regenerated table all 39 pass. Five tests added for SR-77
+read `package-lock.json`, the installed `node_modules` and `package.json`: before
+`npm audit fix`, four failed (a vulnerable copy, unpatched shipped copies, no
+override, a `semver` row still in `SECURITY.md`) and the installed-matches-lockfile
+control passed (44 tests then: one row test per package in the saved audit).
+After the fix and the refreshed fixtures all 43 pass: the audit no longer lists
+`semver`, so there is one package row test fewer; no test was removed from the file. The Electron control pins
 41.10.7, so an Electron upgrade fails it until SR-76 and the table are
 updated with a new audit.
 
@@ -906,4 +937,5 @@ SR-29, SR-58, SR-59, SR-61, SR-64) in the new `exec-guards.ts`, `ipc.ts`, `main.
 | SR-79 | Info | Web adapter / launch key | `tokensMatch` compares byte lengths before `crypto.timingSafeEqual`, so the time it takes can show whether an offered key has the right length. The cookie, the request token and the default launch key are fixed-length random values, so this reveals nothing about them. When `FORGE_WEB_LAUNCH_KEY` pins the key, which scripted runs do, its length can be any value, and a local program timing many `GET /api/session` requests could learn it. The contents stay protected by `timingSafeEqual`. **Reproduction:** reading only: `tokensMatch` in apps/web/src/server.ts returns `false` on a length mismatch before `timingSafeEqual`, and `launchKey` is `process.env.FORGE_WEB_LAUNCH_KEY?.trim()` when set. **Fix:** none. Hashing both sides to a fixed length before comparing would hide it. | Accepted (the length of a key says nothing about its contents; a pinned key is set by whoever scripts the run, on their own machine, and a strong one of any length stays out of reach; the default key is fixed-length) |
 | SR-75 | Low | Auto-update / repository parsing | `parseGithubRepo` found the owner and repository with a regular expression that only looked for `github.com` followed by `/` or `:` anywhere in the `repository` value, and allowed `.` and `..` as names. So `https://evil.com/github.com/a/b`, `https://evil.com/?x=github.com/a/b`, `https://notgithub.com/a/b`, `https://github.com:8443/a/b`, `http://github.com/a/b`, `https://user:pw@github.com/a/b`, `https://github.com/a/b/tree/x` and `https://github.com/a/b/../../evil/x` were all read as a GitHub repository, and `https://github.com/a/..` gave the feed `https://api.github.com/repos/a/../releases/latest`, which fetch resolves to `https://api.github.com/repos/releases/latest` (`../b` gives `https://api.github.com/b/releases/latest`). The feed never left https://api.github.com and the link still had to be this repository's github.com page (SR-67, SR-68), and the value is the app's own bundled `package.json`, so this is Low. **Reproduction:** `parseGithubRepo({ repository: { url: "https://github.com/a/.." } })` returned `{ owner: "a", repo: ".." }`, and `"https://evil.com/github.com/a/b"` returned `{ owner: "a", repo: "b" }`. **Fix:** the value is refused if it contains whitespace, `%` or `\`, or any `.` or `..` path segment (checked on the text, because URL parsing would resolve them away). The `git+` prefix is dropped, and the scp form `git@github.com:owner/repo` becomes `ssh://git@github.com/owner/repo`. Then it is parsed with `new URL`, and must be `https:`, `ssh:` or `git:`, host exactly `github.com` (any case), no port, no user-info except `git` over ssh, no query, and a path of exactly `/owner/repo` with an optional `.git` and a trailing `/`. A `#ref` fragment is allowed. Each name must match GitHub's name characters and not be `.` or `..` (updates.ts:12). A refused value means the check reports "unconfigured" and asks nothing. Ordinary forms still parse, including the bundled `git+https://github.com/Membrsltd/forge.git`. A URL with an extra path such as `/tree/main` is now refused. | Fixed (`security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › refuses %s (24 cases: '..' and '.' as owner or repository, '..' hidden by .git, '..' in the scp form, github.com in another host's path or query, look-alike hosts, user-info, another port, plain http, other hosts behind git+https, scp and git+ssh, an extra path, a path that climbs back out, a query, whitespace, an encoded '..' or slash); `security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › still reads the ordinary form %s (positive control); `security-updates.test.ts` › the repository the feed is built from is a plain github.com repository (SR-75) › the bundled package.json still gives the feed for Membrsltd/forge (positive control)) |
 | SR-76 | Medium | Dependencies / Electron runtime | Electron 41.10.7 is inside `electron <=42.11.15`, the range npm rates high. Of its 8 advisories, one reaches Forge: GHSA-jr5w-w6x2-84p9 (high), a mitigation for compromised eMudhra intermediate certificates. The research browser loads public web pages through Chromium's network stack, which still trusts them, and a person can sign in to sites there. Someone on the network path holding a certificate from those intermediates could pose as such a site, read what is typed and alter what is shown. This needs that certificate and a network position, and the research browser has no access to the app (its own session, every permission denied, no preload), so it is Medium, not High. The other 7 do not apply (see the Dependencies section). **Reproduction:** `npm audit --json` lists `electron` with range `<=42.11.15` and GHSA-jr5w-w6x2-84p9 `<42.11.16`; `node_modules/electron/package.json` is `41.10.7`; research-browser.ts loads pages with `contents.loadURL(url)`. **Fix:** none yet. **Upgrade steps:** (1) with network access, `npm install --save-dev electron@^42.11.16` (npm offers 45.8.1; any version at or above 42.11.16 clears all 8 advisories), which updates package.json and the lockfile; (2) read Electron's breaking changes from 41 to the chosen major and adjust `main.ts`, `research-browser.ts`, `web-guards.ts` and preload.cts; (3) `npm rebuild better-sqlite3` against the new Electron (`npm run dist` also runs `electron-rebuild` with the exact version); (4) `npm run typecheck`, `npm test` and `npm run build`, changing the `41.10.7` pin in `security-deps.test.ts`, then `npm run dist` on each platform and open the packaged app; (5) rerun `npm audit --json`, replace `__tests__/fixtures/npm-audit-2026-12-17.json`, regenerate `SECURITY.md`'s table, and mark SR-76 Fixed with `security-deps.test.ts`. | Open (the fix is Electron 42.11.16 or later, npm offers 45.8.1: a major upgrade of the app's runtime that must be installed from the network and given a full test and packaging pass, which a local-only review cannot do) |
-| SR-77 | Low | Dependencies / tooling | The 30 moderate packages are `glob`, `minimatch` and `semver` and the 27 packages reported through them, in the jest and electron-builder chains. All are build, packaging or test tooling that never ships, except `semver` in `fastify` (web build) and `node-abi` (through `prebuild-install`), which receive no outside input. **Reproduction:** `npm audit --omit=dev` reports only `semver`; `npm audit fix --dry-run` still reports 31; `--force` downgrades `jest` to 25.0.0, `ts-jest` to 25.5.1 and `electron-builder` to 24.13.3. **Fix:** none; npm's only fixes are downgrades to older majors. | Accepted (no path from outside input; npm's only fixes are downgrades) |
+| SR-77 | Low | Dependencies / semver | GHSA-rfgr-cjwv-66j6 (ReDoS in `semver` range parsing, moderate) was in 13 copies of `semver` in the lockfile. Two shipped: node-abi's (through `prebuild-install`, packaged in `app.asar`) and fastify's (web adapter); neither receives outside input, so the risk was low, but a non-breaking fix existed. **Reproduction:** before the fix, `npm audit --omit=dev` reported `semver` (nodes `node_modules/fastify/node_modules/semver` and `node_modules/node-abi/node_modules/semver`), and `npm audit fix --dry-run` listed 13 `change semver` lines; the copies were 7.7.3, 7.7.4, 7.8.5, 6.3.1 and 5.7.2. **Fix:** `npm audit fix --ignore-scripts` moved each copy to the patched release of its own major (7.8.6, 6.3.2, 5.7.3), inside its parent's declared range; `"semver@~7.7.3": "7.8.6"` in `package.json` `overrides` moves the copy `app-builder-lib` pins to `~7.7.3`. Only `semver` entries in `package-lock.json` changed; `npm ls --all --package-lock-only` exits 0. On an installed tree `npm ls --all` exits 1, listing that one overridden copy as `invalid: "~7.7.3"`: npm matches the version-scoped key against the installed 7.8.6, which `~7.7.3` excludes. `npm ci` installs it without error. `npm audit --omit=dev` reports 0; typecheck, tests and build pass. | Fixed (`security-deps.test.ts` › semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)) |
+| SR-80 | Low | Dependencies / tooling | The 29 moderate packages are `glob` (GHSA-c6wh-w8c3-cv3g), `minimatch` (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) and the 27 packages reported through them, in the jest and electron-builder chains. All are build, packaging or test tooling that never ships (the packaged `app.asar` holds none of them) and is given no outside pattern. **Reproduction:** `npm audit` lists them; `npm audit --omit=dev` reports 0; `npm audit fix --dry-run` changes none of them and still reports 30; `--force` downgrades `jest` to 25.0.0, `ts-jest` to 25.5.1 and `electron-builder` to 24.13.3; `npm view glob@7 version` tops out at 7.2.3, and `minimatch` 9.0.9 and 10.2.6, the latest of their majors, are still inside `>=7.0.0 <11.0.1`. **Fix:** none; no patched release exists within the majors in use, and npm's only fixes are downgrades to older majors. | Accepted (build-only tooling with no outside input; no non-breaking fix exists) |

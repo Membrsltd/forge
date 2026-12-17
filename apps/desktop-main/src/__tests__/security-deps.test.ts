@@ -87,3 +87,58 @@ describe("SECURITY.md matches npm audit (SR-06)", () => {
     expect(rows.get("electron")?.rest).toContain("SR-76");
   });
 });
+
+/**
+ * GHSA-rfgr-cjwv-66j6 (semver ReDoS in range parsing) affects `<=5.7.2 || 6.0.0 - 6.3.1 || 7.0.0 - 7.8.5`.
+ * `npm audit fix` moves every copy to the patched release of its own major, and the
+ * `semver@~7.7.3` override moves the copy app-builder-lib pins to 7.8.6 (SR-77).
+ */
+describe("semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)", () => {
+  const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, "package-lock.json"), "utf8")) as {
+    packages: Record<string, { version?: string; dev?: boolean }>;
+  };
+  const copies = Object.entries(lock.packages)
+    .filter(([where]) => where === "node_modules/semver" || where.endsWith("/node_modules/semver"))
+    .map(([where, entry]) => ({ where, version: entry.version ?? "", shipped: !entry.dev }));
+  const parts = (version: string) => version.split(".").map((n) => Number.parseInt(n, 10));
+  const vulnerable = (version: string) => {
+    const [major, minor, patch] = parts(version);
+    const atMost = (a: number, b: number, c: number) => minor < b || (minor === b && patch <= c) ? major === a : false;
+    return major < 5 || atMost(5, 7, 2) || atMost(6, 3, 1) || atMost(7, 8, 5);
+  };
+
+  it("has no copy of semver inside the vulnerable range", () => {
+    expect(copies.length).toBeGreaterThan(0);
+    expect(copies.filter((c) => vulnerable(c.version))).toEqual([]);
+  });
+
+  it("patches the copies that ship (node-abi's in the app, fastify's in the web adapter)", () => {
+    const shipped = copies.filter((c) => c.shipped).map((c) => c.where).sort();
+    expect(shipped).toEqual(["node_modules/fastify/node_modules/semver", "node_modules/node-abi/node_modules/semver"]);
+    for (const c of copies.filter((copy) => copy.shipped)) expect({ where: c.where, vulnerable: vulnerable(c.version) }).toEqual({ where: c.where, vulnerable: false });
+  });
+
+  it("installed node_modules agree with the lockfile for every semver copy", () => {
+    for (const c of copies) {
+      const installed = JSON.parse(fs.readFileSync(path.join(repoRoot, c.where, "package.json"), "utf8")).version;
+      expect({ where: c.where, installed }).toEqual({ where: c.where, installed: c.version });
+    }
+  });
+
+  it("overrides only app-builder-lib's ~7.7.3 pin, to a patched 7.x release", () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { overrides?: Record<string, unknown> };
+    const target = pkg.overrides?.["semver@~7.7.3"];
+    expect(typeof target).toBe("string");
+    expect(vulnerable(String(target))).toBe(false);
+    expect(parts(String(target))[0]).toBe(7);
+    expect(Object.keys(pkg.overrides ?? {}).filter((k) => k === "semver" || k.startsWith("semver@"))).toEqual(["semver@~7.7.3"]);
+  });
+
+  it("SECURITY.md no longer lists semver, and SR-77 records it Fixed", () => {
+    expect(rows.has("semver")).toBe(false);
+    const review = fs.readFileSync(path.join(repoRoot, "SECURITY_REVIEW.md"), "utf8");
+    const sr77 = review.split("\n").find((line) => line.startsWith("| SR-77 |")) ?? "";
+    expect(sr77).toContain("GHSA-rfgr-cjwv-66j6");
+    expect(sr77).toContain("semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)");
+  });
+});
