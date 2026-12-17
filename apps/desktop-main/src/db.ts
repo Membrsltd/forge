@@ -1255,6 +1255,7 @@ export const createDatabase = () => {
   runMigrations(db);
   verifySchema(db);
   protectStoredProviderKeys(db);
+  clearOlderBuildLeftovers(db);
 
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
@@ -1492,8 +1493,59 @@ const runMigrations = (db: Database.Database) => {
  * a secret's old value would stay in forge.db, and the new one in the WAL,
  * until SQLite happened to checkpoint. Run after every change to a secret.
  */
-const checkpointSecrets = (db: Database.Database) => {
-  db.pragma("wal_checkpoint(TRUNCATE)");
+const checkpointSecrets = (db: Database.Database): boolean => {
+  // SQLite does not throw when another connection's read keeps the checkpoint
+  // from finishing; it returns busy = 1. Report that rather than pretend the
+  // secret is out of the file. The save itself has already succeeded.
+  const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  }[];
+  if (result && result.busy !== 0) {
+    console.warn(
+      "[db] checkpoint did not finish; a secret's old value may remain in forge.db or its WAL until the next one:",
+      result
+    );
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Marks, in the database file's header, that it has been rebuilt by a build
+ * that runs with secure_delete. Kept in the file, not in a table or beside it,
+ * so a restored older copy is cleaned again and no schema change is needed.
+ */
+const SECURE_DELETE_MARKER = 0x46524731; // "FRG1"
+
+/**
+ * Older builds deleted rows with secure_delete off, leaving their bytes, such
+ * as a provider key stored in plain text, in free pages. Turning secure_delete
+ * on only covers later deletes, so the first start after the upgrade rebuilds
+ * the file once with VACUUM, checkpoints, and sets the marker only if the
+ * checkpoint finished. Neither a failed VACUUM nor a blocked checkpoint stops
+ * the app starting; both are logged and retried at the next start.
+ */
+const clearOlderBuildLeftovers = (db: Database.Database) => {
+  if (db.pragma("application_id", { simple: true }) === SECURE_DELETE_MARKER) return;
+  try {
+    db.exec("VACUUM");
+  } catch (error) {
+    // Another connection holding the file must not stop the app starting.
+    // The marker stays unset, so the next start tries again.
+    console.warn(
+      "[db] could not rebuild the database to clear older deleted data; will retry at next start:",
+      error instanceof Error ? error.message : error
+    );
+    return;
+  }
+  // In WAL mode the rebuilt pages sit in the WAL until a checkpoint copies them
+  // over forge.db. Mark the file only once that has happened; otherwise the
+  // next start tries again.
+  if (checkpointSecrets(db)) {
+    db.pragma(`application_id = ${SECURE_DELETE_MARKER}`);
+  }
 };
 
 /**
@@ -2122,10 +2174,15 @@ export const getLatestReport = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      `SELECT id, job_id, data_json, created_at
-       FROM analysis_reports
-       WHERE project_id = ?
-       ORDER BY created_at DESC, rowid DESC
+      // The project's latest report is the newest version of the report of
+      // its latest analysis. Re-saving an older analysis's report (a build plan
+      // added from run history) makes it newer, not the latest analysis.
+      `SELECT r.id, r.job_id, r.data_json, r.created_at
+       FROM analysis_reports r
+       LEFT JOIN analysis_jobs j ON j.id = r.job_id
+       WHERE r.project_id = ?
+       ORDER BY COALESCE(j.started_at, r.created_at) DESC, j.rowid DESC,
+                r.created_at DESC, r.rowid DESC
        LIMIT 1`
     )
     .get(projectId) as

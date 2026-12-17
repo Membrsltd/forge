@@ -176,7 +176,9 @@ Checked and found correct, no bug:
   function of its own (drafts, jobs, job logs, reports, media, export
   bundles); `deleteSimulationProvider` for providers;
 - listing order (newest first) for each of them, with ties broken by insertion
-  order for jobs and reports (since QA-006 and QA-009);
+  order for jobs and reports (since QA-006 and QA-009). The project's latest
+  report is the newest version of the latest analysis's report, not simply
+  the report saved last (since QA-011);
 - changes to a job that does not exist are refused;
 - a job for a project that does not exist is refused;
 - queued and running jobs are failed on restart;
@@ -191,9 +193,21 @@ Checked and found correct, no bug:
   text, with the database still open (since QA-008, corrected by the review
   of eb919d2). The same holds right after a provider is saved or deleted.
   The keychain is what is checked; a start without one still stores keys as
-  given, by design;
+  given, by design. This holds when no other connection holds a read on the
+  database; if one does, the checkpoint cannot finish, and that is logged
+  rather than hidden (since QA-013). The app runs one connection and one
+  instance, so that is not expected;
 - a provider key deleted while it was stored in plain text is overwritten,
-  not left in free space (since QA-010).
+  not left in free space: for deletes made by this build onwards since
+  QA-010, and for deletes an older build made since QA-012, which cleans
+  them out at the first start after the upgrade.
+
+**Correction (review of 22edafc):** two claims above were wrong as first
+written. "Listing order … for each of them" counted the project's latest
+report as correct, but re-saving an older analysis's report made it the
+latest (QA-011). "A provider key deleted while it was stored in plain text
+is overwritten" held only for deletes made by this build onwards; a key an
+older build deleted stayed in `forge.db` (QA-012).
 
 ### QA-002: legacy drafts and parsed ideas read back with fields missing
 
@@ -355,7 +369,8 @@ Checked and found correct, no bug:
 
 - **Severity:** low. It needs a key saved while no keychain was available,
   then deleted; anyone who can read the user's files could then find it.
-- **Status:** fixed.
+- **Status:** fixed for deletes made by this build onwards. Deletes an
+  older build made are fixed by QA-012.
 - **Description:** SQLite leaves deleted rows in free pages until they are
   reused. `secure_delete` was off (the default), so a provider key stored in
   plain text and then deleted stayed in `forge.db`. Turning the keychain on
@@ -363,6 +378,9 @@ Checked and found correct, no bug:
 - **Repro:** with the keychain off, `saveSimulationProvider` with a key, then
   `deleteSimulationProvider`. Restart: the key is still in the raw bytes of
   `forge.db`.
+- **Scope of this fix:** it covers deletes made by this build onwards only.
+  `secure_delete` does not reach data an older build had already freed, so
+  QA-010 alone left those keys in place. QA-012 closes that.
 - **Fix:** `createDatabase` sets `PRAGMA secure_delete = ON` on every open,
   so deleted or replaced content is overwritten with zeros. The delete is
   followed by a checkpoint, so the WAL does not keep the key either.
@@ -383,6 +401,78 @@ Checked and found correct, no bug:
 - **Fix:** both order by `started_at DESC, rowid DESC`.
 - **Regression test:** "lists jobs started in the same millisecond newest
   first, the same way every time".
+
+### QA-011: re-saving an older analysis's report made it the project's latest
+
+- **Severity:** medium. The project page and the app's main view show the
+  latest report, so after adding a build plan to an older analysis, they
+  showed that older analysis instead of the newest one.
+- **Status:** fixed.
+- **Description:** `getLatestReport` ordered a project's reports by when the
+  row was saved. The app updates a report by saving it again, and a user
+  can open an older analysis from run history and click "Generate build
+  plan". That saved the older job's report last, so it became the project's
+  latest report.
+- **Repro:** save a report for job 1, then one for job 2, then save job 1's
+  report again with a build plan. `getLatestReport` returns job 1's.
+- **Fix:** `getLatestReport` orders by the job's start time first (ties by
+  job insertion order), then by the report's save time and insertion order.
+  It returns the newest version of the latest analysis's report.
+  `getReportByJob` still returns the newest version of a job's report.
+- **Regression test:** "keeps the newest analysis as the latest report when
+  an older one gets a build plan". It also checks `getReportByJob` for both
+  jobs.
+
+### QA-012: a key an older build deleted in plain text survived the upgrade
+
+- **Severity:** medium. A deleted API key stayed readable in `forge.db` for
+  anyone who can read the user's files, with no way for the user to clear it.
+- **Status:** fixed.
+- **Description:** builds before QA-010 ran with `secure_delete` off, so a
+  provider key deleted while it was stored in plain text (no keychain) stayed
+  in free pages. QA-010's `secure_delete` only covers later deletes, and
+  QA-008 only re-encrypts rows that still exist, so the upgrade left that key
+  in the file.
+- **Repro:** with `secure_delete` off, as an older build ran, insert a
+  provider with a plain-text key and delete it. Open with the current build
+  and a keychain: the key is still in the raw bytes of `forge.db`.
+- **Fix:** at the first start after the upgrade, `createDatabase` rebuilds the
+  file once with `VACUUM`, then checkpoints. Only if the checkpoint finished
+  does it set a marker in the file's header (`PRAGMA application_id`), so it
+  runs once. There is no app-wide settings table, and adding one would need a
+  schema change, so the marker is kept in the header. It travels with the
+  file, so a restored older copy is cleaned again. A blocked checkpoint or a
+  failed `VACUUM` is logged, leaves the marker unset, and is retried at the
+  next start. Neither stops the app starting.
+- **Regression tests:** "clears a plain-text key an older build deleted, at
+  the first start after the upgrade". It checks `forge.db` and the WAL with
+  the database open, all three files after closing, that the file is marked,
+  and that the next start does not `VACUUM` again. Also "still starts, logs,
+  and finishes the one-time cleanup at the next start when a read blocks it".
+  That one failed while the marker was set before the checkpoint had
+  finished, a flaw found while writing it.
+
+### QA-013: a checkpoint that could not finish was silently ignored
+
+- **Severity:** low. It needs another connection holding a read on the
+  database. The app runs one connection and one instance, so it is not
+  expected in normal use.
+- **Status:** fixed.
+- **Description:** QA-008's checkpoint after a secret changes ran
+  `wal_checkpoint(TRUNCATE)` and ignored the result. When another connection
+  holds a read, SQLite does not throw; it returns `busy = 1`, and the old
+  page can stay in `forge.db`. The "no plain text" guarantee then silently
+  did not hold.
+- **Repro:** hold a read transaction on a second connection, then
+  `saveSimulationProvider`. The checkpoint returns `busy: 1` and nothing is
+  reported.
+- **Fix:** a checkpoint that does not finish logs a `[db] checkpoint did not
+  finish` warning with SQLite's result, and does not throw. The save itself
+  has already succeeded. The one-time cleanup (QA-012) uses the result to
+  decide whether to set its marker. While another connection holds a read,
+  the startup checkpoint waits SQLite's 5 s busy timeout before giving up.
+- **Regression test:** "logs a blocked checkpoint after saving a provider,
+  and the save still succeeds".
 
 ### Coverage gap closed: all nine configuration secrets
 

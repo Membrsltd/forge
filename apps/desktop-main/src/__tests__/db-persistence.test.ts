@@ -1150,6 +1150,127 @@ describe("database persistence on disk", () => {
     });
   });
 
+  describe("review gaps: the latest report follows the latest analysis (QA-011)", () => {
+    it("keeps the newest analysis as the latest report when an older one gets a build plan", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const job1 = createJob(db, project.id, STAGES);
+      saveReport(db, project.id, job1.id, report("analysis 1"));
+      jest.setSystemTime(new Date("2026-12-16T10:00:00.000Z"));
+      const job2 = createJob(db, project.id, STAGES);
+      saveReport(db, project.id, job2.id, report("analysis 2"));
+      // Opened from run history, the older analysis gets a build plan: saved again, later.
+      jest.setSystemTime(new Date("2026-12-16T11:00:00.000Z"));
+      saveReport(db, project.id, job1.id, report("analysis 1 with build plan"));
+      quit(db);
+
+      db = startApp();
+      expect(getLatestReport(db, project.id)).toMatchObject({ jobId: job2.id, payload: { summary: "analysis 2" } });
+      expect(getReportByJob(db, job1.id)?.payload.summary).toBe("analysis 1 with build plan");
+      expect(getReportByJob(db, job2.id)?.payload.summary).toBe("analysis 2");
+    });
+  });
+
+  describe("review gaps: keys an older build deleted in plain text (QA-012)", () => {
+    const KEY = "sk-live-deleted-by-older-build-77";
+    const bytesOf = (suffixes: string[]) =>
+      suffixes
+        .map((suffix) => path.join(mockUserDataDir, `${DATABASE_FILE}${suffix}`))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => fs.readFileSync(file).toString("latin1"))
+        .join("");
+
+    it("clears a plain-text key an older build deleted, at the first start after the upgrade", () => {
+      // What an older build left: secure_delete off, no keychain, a key saved then deleted.
+      quit(startApp());
+      const old = new Database(path.join(mockUserDataDir, DATABASE_FILE));
+      old.pragma("secure_delete = OFF");
+      old.pragma("application_id = 0"); // older builds never set a marker
+      old.prepare(
+        "INSERT INTO simulation_providers (id, name, base_url, api_key, created_at, updated_at) VALUES ('p1', 'Sim', 'https://sim.example.com', ?, '2026-01-01', '2026-01-01')"
+      ).run(KEY);
+      old.prepare("DELETE FROM simulation_providers WHERE id = 'p1'").run();
+      old.pragma("wal_checkpoint(TRUNCATE)");
+      old.close();
+      expect(bytesOf([""])).toContain(KEY); // the leftover is really there
+
+      mockEncryptionAvailable = true;
+      const db = startApp();
+      expect(`open: ${bytesOf(["", "-wal"]).includes(KEY)}`).toBe("open: false");
+      quit(db);
+      expect(`closed: ${bytesOf(["", "-wal", "-shm"]).includes(KEY)}`).toBe("closed: false");
+
+      // Once only: the file is marked, and the next start does not rebuild it again.
+      const exec = jest.spyOn(Database.prototype, "exec");
+      try {
+        const again = startApp();
+        expect(again.pragma("application_id", { simple: true })).toBe(0x46524731);
+        expect(exec.mock.calls.filter(([sql]) => /VACUUM/i.test(String(sql)))).toHaveLength(0);
+      } finally {
+        exec.mockRestore();
+      }
+    });
+  });
+
+  describe("review gaps: a checkpoint that cannot finish is reported (QA-013)", () => {
+    it("logs a blocked checkpoint after saving a provider, and the save still succeeds", () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      const db = startApp();
+      db.pragma("busy_timeout = 100"); // keep the test fast; the app waits the default 5 s
+      const reader = new Database(path.join(mockUserDataDir, DATABASE_FILE));
+      try {
+        reader.prepare("BEGIN").run();
+        reader.prepare("SELECT count(*) FROM projects").get(); // holds a read snapshot
+
+        const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: "sk-x" });
+        expect(getSimulationProvider(db, saved.id)?.name).toBe("Sim");
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[db\] checkpoint did not finish/), expect.anything());
+      } finally {
+        reader.prepare("COMMIT").run();
+        reader.close();
+        warn.mockRestore();
+      }
+    });
+
+    it("still starts, logs, and finishes the one-time cleanup at the next start when a read blocks it", () => {
+      const KEY = "sk-live-deleted-while-reader-open-55";
+      const file = path.join(mockUserDataDir, DATABASE_FILE);
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      quit(startApp());
+      const old = new Database(file); // an older build's leftover, as in QA-012
+      old.pragma("secure_delete = OFF");
+      old.pragma("application_id = 0");
+      old.prepare(
+        "INSERT INTO simulation_providers (id, name, base_url, api_key, created_at, updated_at) VALUES ('p1', 'Sim', 'https://sim.example.com', ?, '2026-01-01', '2026-01-01')"
+      ).run(KEY);
+      old.prepare("DELETE FROM simulation_providers WHERE id = 'p1'").run();
+      old.pragma("wal_checkpoint(TRUNCATE)");
+      old.close();
+
+      const reader = new Database(file);
+      let db: Database.Database;
+      try {
+        reader.prepare("BEGIN").run();
+        reader.prepare("SELECT count(*) FROM projects").get(); // an open read blocks the checkpoint
+        db = startApp();
+        db.pragma("busy_timeout = 100");
+        expect(createProject(db, "Kettle").name).toBe("Kettle");
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[db\] checkpoint did not finish/), expect.anything());
+        expect(db.pragma("application_id", { simple: true })).toBe(0); // not marked: the cleanup is unfinished
+      } finally {
+        reader.prepare("COMMIT").run();
+        reader.close();
+        warn.mockRestore();
+      }
+      quit(db);
+
+      db = startApp(); // nothing in the way now
+      expect(db.pragma("application_id", { simple: true })).toBe(0x46524731);
+      expect(fs.readFileSync(file).toString("latin1")).not.toContain(KEY);
+    }, 20_000);
+  });
+
   describe("review gaps: jobs started in the same millisecond (QA-009)", () => {
     it("lists jobs started in the same millisecond newest first, the same way every time", () => {
       jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
