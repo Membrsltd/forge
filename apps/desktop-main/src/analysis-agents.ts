@@ -1252,11 +1252,28 @@ export const exploreCandidates = async (
           }
 
           if (winner) {
+            /*
+             * Read back from the record the survival chain just wrote, rather
+             * than from `primarySurvival`: that binding went out of scope when
+             * its block closed above, and these are the same objects it put
+             * there. Planning from the proposal alone is what this call used to
+             * do -- it named neither the repair nor the hardening change, so
+             * the route described a design nobody was going to build.
+             */
+            const explorerRecord = outcome.labResults.explorer;
             outcome.labResults.explorer.buildRoute = await planBuildRoute({
               parsedIdea: options.parsedIdea,
               candidate: winner,
               client: options.client,
               signal: options.signal,
+              survival: {
+                variation: explorerRecord.variation,
+                redesign: explorerRecord.redesign,
+                redesignPath: explorerRecord.redesignPath,
+                margin: explorerRecord.margin,
+                stressMix: explorerRecord.stressMix,
+                hardening: explorerRecord.hardening,
+              },
             });
           }
         }
