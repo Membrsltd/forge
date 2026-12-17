@@ -622,9 +622,10 @@ Checked and found correct, no bug:
   responses carry `apiKeyConfigured`, never the key. `setup:detect` and
   `setup:connect` do not echo keys from the environment or the one just
   saved;
-- there are no licence keys in the config, the database or the handlers, so
-  there is nothing of that kind to redact. A test fails if one is added
-  without being made a secret field;
+- there is no live licence key in the config, the database or the
+  handlers. Builds before 1b31a2f stored one, `licenseKey`, in config.json;
+  since QA-022 it is dropped before config reaches the renderer. A test fails
+  if a licence key appears anywhere else;
 - `shell:show-export` reveals only files inside the two export folders;
 - `analysis:start` refuses before the disclaimer is accepted and passes the
   job, project and options to the pipeline; `analysis:cancel` aborts the
@@ -657,7 +658,10 @@ Checked and found correct, no bug:
 - **Severity:** high. Any code running in the renderer could overwrite any
   file the user can write (for example `~/.bashrc`) with a zip, or create
   folders anywhere.
-- **Status:** fixed.
+- **Status:** fixed for `destination` only at 7fa6497; fully fixed with
+  QA-020. The review of 7fa6497 found the bundle's file name is built from
+  `projectId`, so a hostile project id with a real job id still wrote outside,
+  with no destination or inside a picked folder. QA-020 closes that.
 - **Description:** `report:export-bundle` wrote to `payload.destination` as
   given. The renderer only ever sends the path the save dialog returned, but
   the handler did not check that.
@@ -723,6 +727,124 @@ Checked and found correct, no bug:
 - **Regression tests:** "rejects a 2 MB project name, and creates no
   project", "rejects a 2 MB draft field, and stores nothing".
 
+### Corrections (review of 7fa6497)
+
+The review found four claims in this section and in TEST_PLAN.md were false:
+- QA-016 was marked fixed, but a hostile `projectId` still escaped (QA-020);
+- E-27 said writing a bundle stays inside its folder, false for the same
+  reason;
+- E-26 said wrong-typed ids never start a job. `analysis:start` accepted
+  `{ projectId: [id] }` once the disclaimer was accepted; the test passed only
+  because it never accepted the disclaimer (QA-021). E-26 also said the size
+  limit is refused "on every channel" while two channels were tested; a test
+  now sends an oversized field to every registered channel;
+- "there are no licence keys in the config" was false for config files from
+  builds before 1b31a2f (QA-022).
+
+The test "has no licence key anywhere to redact" asserted that false claim,
+so it was corrected rather than kept: renamed "has no live licence key, and
+the one old builds stored is only ever dropped", it still fails if a licence
+key appears in ipc.ts or db.ts, and in env.ts allows only the retired-field
+list, which it requires to be dropped. Two mistakes in the new tests were also
+corrected before the fixes: a stray-file check walked all of `/tmp` and hit an
+unreadable folder, and now checks the app's folder and its siblings.
+
+The review also showed main.ts's link handling was correct but untested. It
+now lives in `shell.ts` as `toWebUrl` and `openWebLink`, used by main.ts for
+page links, new windows and menu items, and by `codex:login`; the tests run
+it with file:, javascript:, data:, the app's schemes, smb:, other app schemes,
+a malformed address and an empty string.
+
+### QA-020: ids from the renderer steered files outside the app's folders
+
+- **Severity:** high. Code in the renderer could write files anywhere the
+  user can write, some with bytes it chose (`media:save-video`).
+- **Status:** fixed.
+- **Description:** six handlers built file names from the project or job id
+  they were sent: `media:save-video`, `media:generate-image`,
+  `cad:export-stl`, `cad:generate-blueprint`, `cad:generate-preview` and
+  `report:export-bundle`. An id containing `../` segments led out of the
+  media or export folder. Most failed only after the file was written, on a
+  foreign key error.
+- **Repro:** invoke `media:save-video` with a real project id and
+  `jobId: "x/../../../<somewhere>/pwn"`. A `pwn-<time>.webm` holding the
+  renderer's bytes is written there. For `report:export-bundle`, a real job
+  id and a hostile `projectId` do the same with the zip.
+- **Fix:** two shared helpers. `requireProjectJob` runs first in all six
+  handlers: both ids must be text and name a job that exists and belongs to
+  that project. Real ids are UUIDs made by the app, so no id with `..`, a
+  separator, a drive letter or an absolute path passes, and a real job paired
+  with another project is refused. `confinedPath` is used for every file the
+  six write: the resolved path must stay inside its folder by path segments
+  and by real path, and must not be a symbolic link a write would follow.
+- **Regression tests:** "%s refuses a hostile or mismatched project or job
+  id, and writes nothing outside" for each of the six channels, with `../`
+  out to an absolute place, an absolute path, `a/b`, `a\b`, `C:\…`, `""`,
+  42, null, `{}` and an array, as project id and as job id; "does not follow
+  a symbolic link planted where an export is written"; and, as a control,
+  "still saves a video and exports a model for a real project and job".
+
+### QA-021: more handlers accepted payloads of the wrong type
+
+- **Severity:** medium.
+- **Status:** fixed.
+- **Description:** QA-018 checked drafts and parsed ideas only. The review
+  found:
+  - `analysis:start({ projectId: [id] })` started a job and passed the array
+    to the pipeline;
+  - `decisions:add` and `experiments:save` stored any type, and any status,
+    such as `"bogus"`;
+  - `config:save("hello")` was treated as an empty config, resetting every
+    setting except the keys;
+  - `project:rename(id, 42)` renamed the project "Untitled project", losing
+    its name.
+- **Repro:** each of the calls above.
+- **Fix:**
+  - `analysis:start` requires a text project id;
+  - `decisions:add` requires text for the decision, owner and rationale, and
+    a status of approved, hold, rejected or needs-review;
+  - `experiments:save` requires a title, a status of planned, running,
+    passed or failed, text for its notes and a finite number for its cost.
+    It still accepts the timestamps the renderer sends;
+  - `config:save` refuses anything that is not an object;
+  - `project:rename` refuses a name that is not text.
+- **Regression tests:** "does not start a job for a project id that is not
+  text, even with the disclaimer accepted", "refuses a decision with fields
+  of the wrong type or an unknown status, and stores nothing", "refuses an
+  experiment with fields of the wrong type or an unknown status, and stores
+  nothing", "refuses a config that is not an object, and keeps the settings
+  as they were", "refuses to rename a project to something that is not text,
+  and keeps its name".
+
+### QA-022: an old build's licence key was sent to the renderer
+
+- **Severity:** low. Only for people who ran a build from before 1b31a2f,
+  whose config.json still holds the key; the next settings save dropped it.
+- **Status:** fixed.
+- **Description:** builds before 1b31a2f stored `licenseKey` in config.json.
+  The field was removed from the config type but not from old files, and
+  `loadConfig` returns fields it does not know, so `config:get` returned it.
+- **Repro:** write a config.json with `"licenseKey": "FAI1.…"` and invoke
+  `config:get`. The key is in the response.
+- **Fix:** `redactConfigSecrets`, which every config response passes through,
+  drops retired fields (`licenseKey`).
+- **Regression test:** "does not return a legacy licenseKey from an old
+  config.json".
+
+### Tests added for what the review found untested
+
+Not bugs; each passed when added, so each was shown to fail on a planted
+defect instead (then restored):
+- "saves and reads back a valid draft and a valid parsed idea through the
+  handlers" (including a 280,000-character description) fails if a valid
+  draft loses a field;
+- "refuses an oversized text field on every registered channel, before its
+  handler runs" fails if one channel skips the size check;
+- "never opens %s" (ten addresses) and "opens http and https pages, and
+  reports an opener that fails" fail if the link rule allows `file:`; "is
+  what main.ts uses for page links, new windows and menu items" checks main.ts
+  has one `shell.openExternal`, through the helper.
+
 ### Observations, not fixed
 
 - **Base URLs are returned as entered.** If someone typed credentials into a
@@ -731,6 +853,7 @@ Checked and found correct, no bug:
 - **`shell:show-export` refuses a file whose name starts with two dots.** It
   tests `relative.startsWith("..")`, so `exports/..report.zip` is refused. It
   only errs on the safe side, and no export is named that way.
-- **Wrong-typed ids are mostly coerced, not refused.** `project:delete(42)`
+- **Some wrong-typed ids are still coerced, not refused.** `project:delete(42)`
   is a no-op and `project:create(42)` names the project "Untitled project".
   Neither changes anything it should not, which the tests check.
+  `project:rename` no longer coerces (QA-021).

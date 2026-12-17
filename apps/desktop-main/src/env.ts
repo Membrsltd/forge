@@ -114,8 +114,16 @@ export const staleKeyForChangedAddress = (
   return !typedNewKey;
 };
 
+/**
+ * Fields older builds stored that no longer exist. licenseKey held the licence
+ * before the licence gate was removed (1b31a2f); an old config.json may still
+ * have it, and it is never shown to the renderer.
+ */
+const RETIRED_SECRET_FIELDS = ["licenseKey"] as const;
+
 export const redactConfigSecrets = (config: AppConfig): AppConfig => {
   const redacted = { ...config } as Record<string, unknown>;
+  for (const field of RETIRED_SECRET_FIELDS) delete redacted[field];
   for (const field of SECRET_FIELDS) {
     const value = redacted[field];
     if (typeof value === "string" && value) redacted[field] = SECRET_PLACEHOLDER;

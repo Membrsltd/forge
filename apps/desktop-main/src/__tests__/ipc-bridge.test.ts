@@ -78,6 +78,7 @@ jest.mock("../integrations/codex.js", () => ({
 }));
 
 import { registerIpcHandlers } from "../ipc.js";
+import { openWebLink, toWebUrl } from "../shell.js";
 import { createDatabase, createJob, createProject, getJob, listJobs, listProjects, saveReport } from "../db.js";
 import type { ReportPayload } from "../db.js";
 
@@ -321,14 +322,20 @@ describe("config and settings responses redact every key", () => {
     }
   });
 
-  it("has no licence key anywhere to redact", () => {
-    // Checked, not assumed: the config type and the handlers hold no licence
-    // key, so there is nothing of that kind to leak. If one is added, this fails
-    // and it must join SECRET_FIELDS.
-    const sources = ["env.ts", "ipc.ts", "db.ts"].map((file) =>
-      fs.readFileSync(path.resolve(__dirname, "..", file), "utf8")
-    );
-    for (const source of sources) expect(source).not.toMatch(/licen[cs]e_?key/i);
+  it("has no live licence key, and the one old builds stored is only ever dropped", () => {
+    // Corrected after the review of 7fa6497: this said "no licence key
+    // anywhere", but builds before 1b31a2f stored licenseKey in config.json and
+    // such files still exist. The only mention allowed is env.ts's list of
+    // retired fields, which are dropped before config reaches the renderer
+    // (QA-022 checks that at run time). A licence key anywhere else, or a new
+    // licence field, fails here and must be made a secret field.
+    for (const file of ["ipc.ts", "db.ts"]) {
+      expect(fs.readFileSync(path.resolve(__dirname, "..", file), "utf8")).not.toMatch(/licen[cs]e_?key/i);
+    }
+    const env = fs.readFileSync(path.resolve(__dirname, "..", "env.ts"), "utf8");
+    const mentions = env.split("\n").filter((line) => /licen[cs]e_?key/i.test(line));
+    expect(mentions.filter((line) => !/^const RETIRED_SECRET_FIELDS = \["licenseKey"\] as const;$/.test(line) && !/^ \* /.test(line))).toEqual([]);
+    expect(env).toMatch(/for \(const field of RETIRED_SECRET_FIELDS\) delete redacted\[field\];/);
   });
 });
 
@@ -565,5 +572,242 @@ describe("starting and cancelling an analysis reaches the pipeline", () => {
     finish();
     await new Promise((resolve) => setImmediate(resolve));
     await expect(invoke("analysis:cancel", job.id)).resolves.toEqual({ status: "not-running" });
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Review of 7fa6497: ids used in file names, more wrong types, legacy keys  */
+/* ------------------------------------------------------------------------ */
+
+describe("ids sent by the renderer never steer a file outside the app's folders (QA-020)", () => {
+  const escapeDir = () => `${mockUserDataDir}-escape`;
+  const hostileIds = () => [
+    `x/${"../".repeat(12)}${escapeDir().slice(1)}/pwn`, // ../ out to an absolute place
+    path.join(escapeDir(), "pwn"), // an absolute path
+    "a/b",
+    "a\\b",
+    "C:\\Windows\\System32\\pwn", // a drive letter
+    "",
+    42,
+    null,
+    {},
+    ["id"],
+  ];
+  const payloadFor = (channel: string, projectId: unknown, jobId: unknown) =>
+    channel === "media:save-video"
+      ? { projectId, jobId, mime: "video/webm", data: new Uint8Array([1, 2, 3]).buffer }
+      : channel === "report:export-bundle"
+        ? { projectId, jobId, format: "zip", includePdf: false }
+        : { projectId, jobId, prompt: "p", label: "l" };
+  const filesUnder = (dir: string): string[] =>
+    fs.existsSync(dir)
+      ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+          entry.isDirectory() ? filesUnder(path.join(dir, entry.name)) : [path.join(dir, entry.name)]
+        )
+      : [];
+
+  afterEach(() => fs.rmSync(escapeDir(), { recursive: true, force: true }));
+
+  it.each([
+    "media:save-video",
+    "media:generate-image",
+    "cad:export-stl",
+    "cad:generate-blueprint",
+    "cad:generate-preview",
+    "report:export-bundle",
+  ])("%s refuses a hostile or mismatched project or job id, and writes nothing outside", async (channel) => {
+    const { project, job } = seedReport();
+    const other = createProject(db!, "Other");
+    for (const hostile of hostileIds()) {
+      await expect(invoke(channel, payloadFor(channel, project.id, hostile))).rejects.toThrow(/project|job/i);
+      await expect(invoke(channel, payloadFor(channel, hostile, job.id))).rejects.toThrow(/project|job/i);
+    }
+    // Both real, but the job belongs to another project.
+    await expect(invoke(channel, payloadFor(channel, other.id, job.id))).rejects.toThrow(/project|job/i);
+    expect(filesUnder(escapeDir())).toEqual([]);
+    // Nothing named after the hostile id anywhere it could land: the app's folder and its siblings.
+    const siblings = fs
+      .readdirSync(path.dirname(mockUserDataDir))
+      .filter((name) => name.startsWith(path.basename(mockUserDataDir)))
+      .map((name) => path.join(path.dirname(mockUserDataDir), name));
+    expect(siblings.flatMap(filesUnder).filter((file) => /pwn/.test(file))).toEqual([]);
+  }, 30_000);
+
+  it("does not follow a symbolic link planted where an export is written", async () => {
+    const { project, job } = seedReport();
+    fs.mkdirSync(escapeDir(), { recursive: true });
+    const victim = path.join(escapeDir(), "victim.txt");
+    fs.writeFileSync(victim, "keep me");
+    const exportsDir = path.join(mockUserDataDir, "exports");
+    fs.mkdirSync(exportsDir, { recursive: true });
+    fs.symlinkSync(victim, path.join(exportsDir, `prototype-${job.id}.stl`));
+
+    await expect(invoke("cad:export-stl", { projectId: project.id, jobId: job.id })).rejects.toThrow(/link|outside/i);
+    expect(fs.readFileSync(victim, "utf8")).toBe("keep me");
+  });
+
+  it("still saves a video and exports a model for a real project and job", async () => {
+    const { project, job } = seedReport();
+    const video = (await invoke("media:save-video", payloadFor("media:save-video", project.id, job.id))) as { filePath: string };
+    expect(video.filePath.startsWith(path.join(mockUserDataDir, "media"))).toBe(true);
+    const stl = (await invoke("cad:export-stl", { projectId: project.id, jobId: job.id })) as { filePath?: string; stlPath?: string };
+    expect(JSON.stringify(stl)).toContain(path.join(mockUserDataDir, "exports"));
+  });
+});
+
+describe("more payloads of the wrong type are refused (QA-021)", () => {
+  it("does not start a job for a project id that is not text, even with the disclaimer accepted", async () => {
+    await invoke("config:save", { useMockAgents: true });
+    const project = (await invoke("project:create", "Kettle")) as { id: string };
+    await invoke("settings:accept-disclaimer", project.id);
+    for (const bad of [[project.id], { projectId: [project.id] }, { projectId: 7 }]) {
+      await expect(invoke("analysis:start", bad)).rejects.toThrow(/project id/i);
+    }
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(listJobs(db!, project.id)).toEqual([]);
+  });
+
+  it("refuses a decision with fields of the wrong type or an unknown status, and stores nothing", async () => {
+    const { project, job } = seedReport();
+    for (const bad of [
+      { decision: 42 },
+      { decision: { a: 1 } },
+      { decision: "Go", owner: ["x"] },
+      { decision: "Go", status: "bogus" },
+      { decision: "Go", rationale: 5 },
+    ]) {
+      await expect(invoke("decisions:add", { projectId: project.id, jobId: job.id, ...bad })).rejects.toThrow(/decision/i);
+    }
+    expect(await invoke("decisions:list", { projectId: project.id })).toEqual([]);
+    await expect(
+      invoke("decisions:add", { projectId: project.id, jobId: job.id, decision: "Go", owner: "Ana", status: "approved" })
+    ).resolves.toMatchObject({ decision: "Go", status: "approved" });
+  });
+
+  it("refuses an experiment with fields of the wrong type or an unknown status, and stores nothing", async () => {
+    const { project, job } = seedReport();
+    const base = { id: "e1", projectId: project.id, jobId: job.id, title: "Drop test", status: "planned" };
+    for (const bad of [{ title: 42 }, { status: "bogus" }, { costEstimate: "lots" }, { notes: { a: 1 } }, { title: "" }]) {
+      await expect(invoke("experiments:save", { ...base, ...bad })).rejects.toThrow(/experiment/i);
+    }
+    expect(await invoke("experiments:list", { projectId: project.id })).toEqual([]);
+    // What the renderer really sends, timestamps included.
+    await expect(
+      invoke("experiments:save", { ...base, costEstimate: 120, createdAt: "2026-12-17T00:00:00Z", updatedAt: "2026-12-17T00:00:00Z" })
+    ).resolves.toMatchObject({ title: "Drop test", status: "planned", costEstimate: 120 });
+  });
+
+  it("refuses a config that is not an object, and keeps the settings as they were", async () => {
+    await invoke("config:save", { llmProvider: "openai", openaiModel: "gpt-x", researchMode: "off" });
+    const before = await invoke("config:get");
+    for (const bad of ["hello", 42, ["a"], null]) {
+      await expect(invoke("config:save", bad)).rejects.toThrow(/settings/i);
+    }
+    expect(await invoke("config:get")).toEqual(before);
+  });
+
+  it("refuses to rename a project to something that is not text, and keeps its name", async () => {
+    const project = createProject(db!, "Kettle");
+    for (const bad of [42, null, { name: "x" }, ["x"]]) {
+      await expect(invoke("project:rename", project.id, bad)).rejects.toThrow(/name/i);
+    }
+    expect(listProjects(db!).find((p) => p.id === project.id)?.name).toBe("Kettle");
+  });
+});
+
+describe("a licence key left by an old build never reaches the renderer (QA-022)", () => {
+  it("does not return a legacy licenseKey from an old config.json", async () => {
+    const legacyKey = "FAI1.legacy-licence-key-from-0.2";
+    fs.writeFileSync(
+      path.join(mockUserDataDir, "config.json"),
+      JSON.stringify({ llmProvider: "openai", openaiModel: "gpt-x", licenseKey: legacyKey })
+    );
+    const read = await invoke("config:get");
+    expect(JSON.stringify(read)).not.toContain(legacyKey);
+    expect(read).toMatchObject({ llmProvider: "openai", openaiModel: "gpt-x" });
+    expect(JSON.stringify(await invoke("config:save", read))).not.toContain(legacyKey);
+  });
+});
+
+describe("what the review found untested (item 5)", () => {
+  it("saves and reads back a valid draft and a valid parsed idea through the handlers", async () => {
+    const project = createProject(db!, "Kettle");
+    const draft = {
+      title: "Kettle",
+      summary: "A kettle that boils faster",
+      description: "d".repeat(280_000), // long, but a real brief
+      constraints: "Under 2 kW",
+      assumptions: "Mains power",
+      targetUsers: "Home cooks",
+      environment: "Kitchen",
+    };
+    await invoke("draft:save", project.id, draft);
+    expect(await invoke("draft:get", project.id)).toMatchObject(draft);
+
+    const parsed = {
+      title: "Kettle",
+      summary: "A kettle that boils faster",
+      constraints: ["Under 2 kW"],
+      assumptions: ["Mains power"],
+      targetUsers: ["Home cooks"],
+      environment: ["Kitchen"],
+      risks: ["Scale build-up"],
+    };
+    await invoke("parsed:save", project.id, parsed);
+    expect(await invoke("parsed:get", project.id)).toMatchObject(parsed);
+  });
+
+  it("refuses an oversized text field on every registered channel, before its handler runs", async () => {
+    const channels = [...mockHandlers.keys()];
+    expect(channels.length).toBeGreaterThan(70);
+    const notRefused: string[] = [];
+    for (const channel of channels) {
+      for (const args of [[HUGE], [{ projectId: "p", nested: { note: HUGE } }]]) {
+        const outcome = await invoke(channel, ...args).then(
+          () => "resolved",
+          (error: Error) => (/too large/.test(error.message) ? "refused" : `other: ${error.message.slice(0, 60)}`)
+        );
+        if (outcome !== "refused") notRefused.push(`${channel}: ${outcome}`);
+      }
+    }
+    expect(notRefused).toEqual([]);
+    expect(listProjects(db!)).toEqual([]); // nothing ran
+    expect(mockOpenExternal).not.toHaveBeenCalled();
+  });
+
+  describe("links the window opens (main.ts, through shell.ts)", () => {
+    it.each([
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "forge-app://index.html",
+      "forge-media:///etc/passwd",
+      "smb://attacker.example/share",
+      "vscode://file/etc/passwd",
+      "ms-settings:",
+      "not a url",
+      "",
+    ])("never opens %s", async (target) => {
+      const open = jest.fn(async (_url: string) => undefined);
+      await expect(openWebLink(target, open)).resolves.toBe(false);
+      expect(open).not.toHaveBeenCalled();
+      expect(toWebUrl(target)).toBeNull();
+    });
+
+    it("opens http and https pages, and reports an opener that fails", async () => {
+      const open = jest.fn(async (_url: string) => undefined);
+      await expect(openWebLink("https://forge.example/docs", open)).resolves.toBe(true);
+      await expect(openWebLink("http://localhost:3000/", open)).resolves.toBe(true);
+      expect(open.mock.calls).toEqual([["https://forge.example/docs"], ["http://localhost:3000/"]]);
+      await expect(openWebLink("https://x.example", async () => Promise.reject(new Error("no")))).resolves.toBe(false);
+    });
+
+    it("is what main.ts uses for page links, new windows and menu items", () => {
+      const main = fs.readFileSync(path.resolve(__dirname, "..", "main.ts"), "utf8");
+      expect(main).toMatch(/const openExternalUrl = \(target: string\) => openWebLink\(target, \(url\) => shell\.openExternal\(url\)\);/);
+      // Every openExternal in main.ts goes through that one helper.
+      expect(main.match(/shell\.openExternal\(/g)).toHaveLength(1);
+      expect(main.match(/openExternalUrl\(url\)/g)?.length).toBeGreaterThanOrEqual(3);
+    });
   });
 });

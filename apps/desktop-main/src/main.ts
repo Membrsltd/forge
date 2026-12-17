@@ -23,6 +23,7 @@ import {
   type ShellCommand,
   type ShellState,
   type ThemeChoice,
+  openWebLink,
 } from "./shell.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -65,16 +66,8 @@ const isPathWithin = (root: string, candidate: string) => {
   );
 };
 
-const openExternalUrl = async (target: string) => {
-  try {
-    const url = new URL(target);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      await shell.openExternal(url.toString());
-    }
-  } catch {
-    return;
-  }
-};
+// Links from the page, new-window requests and menu items: web pages only (shell.ts).
+const openExternalUrl = (target: string) => openWebLink(target, (url) => shell.openExternal(url));
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");

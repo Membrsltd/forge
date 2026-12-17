@@ -94,6 +94,7 @@ import {
   showResearchBrowser,
 } from "./research-browser.js";
 import { checkForUpdate } from "./updates.js";
+import { toWebUrl } from "./shell.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 
@@ -133,6 +134,9 @@ const ipcMain = {
       return handler(event, ...args);
     }),
 };
+
+const DECISION_STATUSES: unknown[] = ["approved", "hold", "rejected", "needs-review"];
+const EXPERIMENT_STATUSES: unknown[] = ["planned", "running", "passed", "failed"];
 
 const DRAFT_FIELDS = ["title", "summary", "description", "constraints", "assumptions", "targetUsers", "environment"] as const;
 const PARSED_TEXT_FIELDS = ["title", "summary"] as const;
@@ -178,18 +182,39 @@ const isInsideDirectory = (root: string, target: string) => {
   return relative === "" || (!!relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
-/** Only an ordinary web address may be handed to the system to open. */
-const assertWebUrl = (target: unknown, what: string) => {
-  let url: URL | null = null;
+/**
+ * The one place a file name built from renderer input becomes a path. The
+ * resolved path must stay inside root, by path segments and by real path (so
+ * a symlinked folder cannot lead out), and must not be a symbolic link that a
+ * write would follow to somewhere else.
+ */
+export const confinedPath = (root: string, fileName: string) => {
+  const resolvedRoot = path.resolve(root);
+  const target = path.resolve(resolvedRoot, fileName);
+  if (target === resolvedRoot || !isInsideDirectory(resolvedRoot, target)) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  const realRoot = fs.existsSync(resolvedRoot) ? fs.realpathSync(resolvedRoot) : resolvedRoot;
+  let existing = path.dirname(target);
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
+  if (!isInsideDirectory(realRoot, fs.realpathSync(existing))) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  let isLink = false;
   try {
-    url = typeof target === "string" ? new URL(target) : null;
+    isLink = fs.lstatSync(target).isSymbolicLink();
   } catch {
-    url = null;
+    isLink = false; // nothing there yet
   }
-  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
-    throw new Error(`${what} must be an http(s) address.`);
-  }
-  return url.toString();
+  if (isLink) throw new Error(`Refusing to write through a symbolic link at ${target}.`);
+  return target;
+};
+
+/** Only an ordinary web address may be handed to the system to open (the rule lives in shell.ts). */
+const assertWebUrl = (target: unknown, what: string) => {
+  const url = toWebUrl(target);
+  if (!url) throw new Error(`${what} must be an http(s) address.`);
+  return url;
 };
 
 export type IpcHooks = {
@@ -209,6 +234,22 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
   // written only there or to the app's own folder, never to a path the
   // renderer made up, which could otherwise overwrite any file.
   const pickedExportDestinations = new Set<string>();
+
+  /**
+   * Ids from the renderer end up in file names. Accept only a project and a
+   * job that exist and belong together: real ids are UUIDs made here, so
+   * nothing with "..", a separator or a drive letter can pass.
+   */
+  const requireProjectJob = (projectId: unknown, jobId: unknown) => {
+    if (typeof projectId !== "string" || !projectId || typeof jobId !== "string" || !jobId) {
+      throw new Error("Project and job id are required, as text.");
+    }
+    const job = getJobById(db, jobId);
+    if (!job || job.projectId !== projectId) {
+      throw new Error("Unknown project or job.");
+    }
+    return { projectId, jobId };
+  };
   const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
@@ -1490,7 +1531,7 @@ Keep code short and parametric. Use mm units.`;
 
     if (format === "folder") {
       const { parentDir, filePath } = resolveDestination();
-      const folderPath = filePath ? filePath : path.join(parentDir, baseName);
+      const folderPath = filePath ? filePath : confinedPath(parentDir, baseName);
       fs.mkdirSync(folderPath, { recursive: true });
       fs.writeFileSync(path.join(folderPath, "report.json"), reportJson, "utf8");
       if (roadmapSopsJson) {
@@ -1545,7 +1586,7 @@ Keep code short and parametric. Use mm units.`;
     const { parentDir, filePath } = resolveDestination();
     const zipPath = filePath.endsWith(".zip")
       ? filePath
-      : path.join(parentDir, `${baseName}.zip`);
+      : confinedPath(parentDir, `${baseName}.zip`);
     fs.mkdirSync(parentDir, { recursive: true });
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     const record = saveExportBundle(database, {
@@ -1578,7 +1619,7 @@ Keep code short and parametric. Use mm units.`;
     const writeFallback = () => {
       const svg = buildFallbackSvg("Concept render", fallbackTitle);
       const fileName = `concept-${payload.jobId}-${Date.now()}.svg`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      filePath = confinedPath(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, svg, "utf8");
       mime = "image/svg+xml";
     };
@@ -1594,7 +1635,7 @@ Keep code short and parametric. Use mm units.`;
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
         const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        filePath = confinedPath(ensureMediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       } catch (error) {
@@ -1614,7 +1655,7 @@ Keep code short and parametric. Use mm units.`;
         signal: options?.signal,
       });
       const fileName = `concept-${payload.jobId}-${Date.now()}.png`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      filePath = confinedPath(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, image.buffer);
       mime = image.mime;
     } else if (imageProvider === "openai") {
@@ -1633,7 +1674,7 @@ Keep code short and parametric. Use mm units.`;
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
         const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        filePath = confinedPath(ensureMediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       }
@@ -1669,6 +1710,10 @@ Keep code short and parametric. Use mm units.`;
   ipcMain.handle("project:rename", (_event, projectId: string, name: string) => {
     if (!projectId) {
       throw new Error("Project id is required");
+    }
+    if (typeof name !== "string") {
+      // Coercing it to "Untitled project" silently lost the real name.
+      throw new Error("A project name must be text.");
     }
     return renameProject(db, projectId, name);
   });
@@ -2177,6 +2222,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Settings must be sent as an object.");
+    }
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
     // A key saved for one server must not follow a change of address.
@@ -2605,9 +2653,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
 
       return generateReportImageInternal(db, {
         projectId,
@@ -2632,9 +2678,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const data = payload?.data;
       if (!data) {
         throw new Error("Missing video payload.");
@@ -2643,7 +2687,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       const mime = payload?.mime ?? "video/webm";
       const buffer = Buffer.from(new Uint8Array(data));
       const fileName = `simulation-${jobId}-${Date.now()}.webm`;
-      const filePath = path.join(ensureMediaDir(), fileName);
+      const filePath = confinedPath(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, buffer);
 
       return saveReportMedia(db, {
@@ -3658,9 +3702,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateBlueprintMedia(projectId, jobId, payload?.label);
     }
   );
@@ -3695,7 +3737,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     });
     const svg = buildBlueprintSvg(spec ?? fallbackSpec);
     const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const filePath = confinedPath(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3717,8 +3759,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const exportDir = path.join(app.getPath("userData"), "exports");
     fs.mkdirSync(exportDir, { recursive: true });
     const fileName = `preview-${jobId}-${Date.now()}.png`;
-    const filePath = path.join(ensureMediaDir(), fileName);
-    const scadPath = path.join(exportDir, `preview-${jobId}.scad`);
+    const filePath = confinedPath(ensureMediaDir(), fileName);
+    const scadPath = confinedPath(exportDir, `preview-${jobId}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3932,9 +3974,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return exportPrototypeStlInternal(projectId, jobId, Boolean(payload?.forceOpenScad));
     }
   );
@@ -3948,8 +3988,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const primitive = inferPrimitive(projectId);
     const exportDir = path.join(app.getPath("userData"), "exports");
     fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
-    const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
+    const filePath = confinedPath(exportDir, `prototype-${jobId}.stl`);
+    const scadPath = confinedPath(exportDir, `prototype-${jobId}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3990,9 +4030,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const preview = await generateCadPreviewMedia(projectId, jobId, payload?.label);
       if (!preview) {
         throw new Error("3D preview unavailable. Install OpenSCAD to enable preview renders.");
@@ -4444,6 +4482,23 @@ ${evidenceList || "No evidence"}\n`;
       if (!payload?.projectId || !payload?.jobId || !payload?.id) {
         throw new Error("Project id, job id, and experiment id are required.");
       }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.id !== "string" ||
+        typeof payload.title !== "string" ||
+        !payload.title.trim() ||
+        !EXPERIMENT_STATUSES.includes(payload.status) ||
+        !(payload.costEstimate === undefined || (typeof payload.costEstimate === "number" && Number.isFinite(payload.costEstimate))) ||
+        !["hypothesis", "approach", "successCriteria", "outcome", "impact", "notes"].every((field) =>
+          isOptionalText((payload as Record<string, unknown>)[field])
+        )
+      ) {
+        throw new Error(
+          "An experiment needs a title, a status of planned, running, passed or failed, text for its notes, and a number for its cost."
+        );
+      }
       return saveExperiment(db, {
         id: payload.id,
         projectId: payload.projectId,
@@ -4487,6 +4542,19 @@ ${evidenceList || "No evidence"}\n`;
     ) => {
       if (!payload?.projectId || !payload?.jobId || !payload?.decision) {
         throw new Error("Project id, job id, and decision are required.");
+      }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.decision !== "string" ||
+        !isOptionalText(payload.owner) ||
+        !isOptionalText(payload.rationale) ||
+        !(payload.status === undefined || DECISION_STATUSES.includes(payload.status))
+      ) {
+        throw new Error(
+          "A decision needs text for the decision, owner and rationale, and a status of approved, hold, rejected or needs-review."
+        );
       }
       return addDecisionLogEntry(db, {
         projectId: payload.projectId,
@@ -4552,9 +4620,7 @@ ${evidenceList || "No evidence"}\n`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project id and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       if (
         payload.destination !== undefined &&
         (typeof payload.destination !== "string" || !pickedExportDestinations.has(path.resolve(payload.destination)))
@@ -4577,13 +4643,13 @@ ${evidenceList || "No evidence"}\n`;
       _event,
       payload: string | { projectId: string; forceReparse?: boolean }
     ) => {
-      const projectId =
+      const projectId: unknown =
         typeof payload === "string" ? payload : payload?.projectId ?? "";
       const forceReparse = Boolean(
         typeof payload === "object" && payload?.forceReparse
       );
-      if (!projectId) {
-        throw new Error("Project id is required");
+      if (typeof projectId !== "string" || !projectId) {
+        throw new Error("Project id is required, as text.");
       }
 
       const settings = getProjectSettings(db, projectId);
