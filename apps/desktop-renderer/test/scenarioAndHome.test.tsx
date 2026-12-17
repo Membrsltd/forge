@@ -64,7 +64,7 @@ describe("scenario view: the current stage in plain words", () => {
     const first = sim({ telemetry: { attempts: 0, bestViability: null, focus: null, status: "queued" } });
     expect(text(findAll(first, (x) => hasClass(x, "sim-visual__now"))[0]!)).toBe("Now: exploring scenarios. Getting the first one ready.");
     const paused = sim({ active: false });
-    expect(text(findAll(paused, (x) => hasClass(x, "sim-visual__now"))[0]!)).toBe("Scenarios paused. They pick up again on the next run.");
+    expect(text(findAll(paused, (x) => hasClass(x, "sim-visual__now"))[0]!)).toBe("Scenarios aren't running right now. The page above shows where the run is.");
   });
 
   it("shows no technical readout names in plain sight", () => {

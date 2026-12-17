@@ -58,3 +58,8 @@
   text-underline-offset: var(--space-2xs);
   cursor: help;
 }
+
+/* Two example chips up front; the rest in a closed "More examples". */
+.home__more-examples {
+  margin-top: var(--space-xs);
+}

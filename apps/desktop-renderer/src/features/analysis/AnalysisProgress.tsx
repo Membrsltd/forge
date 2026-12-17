@@ -1134,7 +1134,11 @@ export const AnalysisProgress = ({
     mode === "simulation"
       ? done
         ? "Scenario run finished"
-        : "Exploring scenarios"
+        : cancelled
+          ? "Scenario run stopped"
+          : failed
+            ? "The scenario run could not finish"
+            : "Exploring scenarios"
       : done
         ? "Analysis finished"
         : cancelled
@@ -1240,7 +1244,7 @@ export const AnalysisProgress = ({
         <div className="run__outcome">
           <Icon name="stop" size={22} />
           <div>
-            <strong>You stopped this analysis.</strong>
+            <strong>{mode === "simulation" ? "You stopped this scenario run." : "You stopped this analysis."}</strong>
             <p>Nothing was lost. Earlier results for this idea are still available.</p>
             <div className="run__outcome-actions">
               <button type="button" className="btn btn--primary" onClick={() => setRunNonce((value) => value + 1)}>

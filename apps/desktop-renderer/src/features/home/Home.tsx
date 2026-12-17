@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { Details } from "../common/Details";
 import { Icon } from "../common/Icon";
 import { useDialog } from "../common/useDialog";
 import type { Project, ProjectSummary } from "../../App";
@@ -44,6 +45,9 @@ const EXAMPLES: { label: string; text: string }[] = [
     text: "A foldable floating dock for kayaks that packs into a car boot and inflates in under five minutes, so paddlers can launch from steep or muddy banks without getting in the water.",
   },
 ];
+
+/** Example chips shown straight away; the rest sit in "More examples". */
+const SHOWN_EXAMPLES = 2;
 
 // The tools behind "real engineering, science and cost tools", for the tooltip.
 const TOOLS =
@@ -162,6 +166,21 @@ export const Home = ({
     }
   };
 
+  const exampleChip = (example: { label: string; text: string }) => (
+    <button
+      key={example.label}
+      type="button"
+      className="chip"
+      onClick={() => {
+        setIdea(example.text);
+        setFormError(null);
+        inputRef.current?.focus();
+      }}
+    >
+      {example.label}
+    </button>
+  );
+
   const runDemo = async () => {
     setDemoBusy(true);
     setFormError(null);
@@ -234,22 +253,10 @@ export const Home = ({
 
         <div className="home__examples">
           <span className="home__examples-label">Not sure what to write? Start from an example:</span>
-          <div className="chips">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example.label}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setIdea(example.text);
-                  setFormError(null);
-                  inputRef.current?.focus();
-                }}
-              >
-                {example.label}
-              </button>
-            ))}
-          </div>
+          <div className="chips">{EXAMPLES.slice(0, SHOWN_EXAMPLES).map(exampleChip)}</div>
+          <Details className="home__more-examples" label="More examples" hint="Two more ideas to start from">
+            <div className="chips">{EXAMPLES.slice(SHOWN_EXAMPLES).map(exampleChip)}</div>
+          </Details>
         </div>
 
         {isFirstRun && !error && (

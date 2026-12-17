@@ -20,17 +20,24 @@ type SimulationVisualProps = {
   logEntries?: { message: string }[];
 };
 
+/** The scenario focus without its "(n/m)" counter or closing full stop; "Tried N" already counts. */
+export const plainFocus = (focus: string | null | undefined) =>
+  focus ? focus.replace(/\s*\(\d+\/\d+\)\s*$/, "").replace(/\.\s*$/, "") : focus ?? null;
+
 /** What the scenario run is doing, in one plain line. */
 export const scenarioStatus = (
   active: boolean,
   telemetry?: { attempts: number; bestViability: number | null; focus: string | null },
 ) => {
-  if (!active) return "Scenarios paused. They pick up again on the next run.";
+  // Not active means queued, finished, failed or stopped (nothing is ever
+  // paused); the progress summary above says which.
+  if (!active) return "Scenarios aren't running right now. The page above shows where the run is.";
   const attempts = telemetry?.attempts ?? 0;
   if (attempts === 0) return "Now: exploring scenarios. Getting the first one ready.";
   const best = telemetry?.bestViability;
   const tried = `Tried ${attempts} so far${best !== null && best !== undefined ? `; the best scores ${best}%` : ""}.`;
-  const focus = telemetry?.focus ? ` Looking at: ${telemetry.focus}.` : "";
+  const focusText = plainFocus(telemetry?.focus);
+  const focus = focusText ? ` Looking at: ${focusText}.` : "";
   return `Now: exploring scenarios. ${tried}${focus}`;
 };
 
@@ -446,7 +453,7 @@ export const SimulationVisual = ({
         <div>
           <span className="sim-visual__kicker">Live simulation</span>
           <h3 title={active ? "Rendering feasibility map" : "Simulation idle"}>
-            {active ? "Exploring scenarios" : "Scenarios paused"}
+            {active ? "Exploring scenarios" : "Scenarios not running"}
           </h3>
         </div>
         <div className="sim-visual__header-actions">
@@ -472,7 +479,7 @@ export const SimulationVisual = ({
             Lab camera
           </button>
           <span className={`sim-visual__status ${active ? "is-active" : ""}`}>
-            {active ? "Live" : "Paused"}
+            {active ? "Live" : "Not running"}
           </span>
         </div>
       </div>
@@ -494,7 +501,7 @@ export const SimulationVisual = ({
           </div>
           <div className="sim-visual__telemetry-card sim-visual__telemetry-card--wide">
             <span title="Current focus">Looking at</span>
-            <strong>{telemetry?.focus ?? "Waiting for the first scenario"}</strong>
+            <strong>{plainFocus(telemetry?.focus) ?? "Waiting for the first scenario"}</strong>
           </div>
       </div>
       <Details className="sim-visual__readouts" label="Live readouts" hint="Gauges and lanes from the scenario run">
@@ -694,7 +701,7 @@ export const SimulationVisual = ({
       >
         {active
           ? "This picture is an illustration; the scenario results go into the report."
-          : "Scenarios pick up again on the next analysis run."}
+          : "Scenarios show here while a run is in progress."}
       </div>
     </div>
   );
