@@ -636,3 +636,37 @@ and this change were compiled with `tsc` and diffed. `gpu-runtime.js` and
 removed local copy, or a rename; the moved bodies (`num`, `tidy`,
 `inferPrimitive`, `parseDimensions`) were diffed against the old copies and
 are identical.
+
+**Unit tests.** `__tests__/util-helpers.test.ts` (88 tests) covers every
+function in `helpers.ts` and `cad-shape.ts`: `num`, `tidy`, `round2`,
+`clampScore`, `extractJsonObject`, `parseJsonFromResponse`, `delay`,
+`buildAttemptSignature`, `inferPrimitive` and `parseDimensions`. Every expected
+value was produced by running the old copies, taken verbatim from `50ba280`,
+on the same inputs. They include the odd corners the old code had, which a
+later tidy-up could easily "fix":
+
+- `num("")`, `num(null)` and `num([])` are 0; `num("1,000")` is undefined;
+  `num(-0)` is -0.
+- `round2(1.005)` is 1, not 1.01.
+- `clampScore`, `tidy` and `round2` pass NaN through.
+- `extractJsonObject` throws "No JSON in reply" for a bare array, an
+  unclosed object or no braces, but JSON.parse's `SyntaxError` for two
+  objects in one reply. `parseJsonFromResponse` never throws "No JSON in
+  reply", and it accepts a bare array.
+- In `parseDimensions`, "1,500 mm" reads as 500 mm, more than three sizes
+  keep the first three, and everything is clamped to 20–500 mm.
+
+The cad-engine and pipeline copies of `inferPrimitive` and `parseDimensions`
+gave the same result on every input; only the pipeline's also accepted
+`null`.
+
+A planted mutation, `extractJsonObject` matching lazily (`/\{[\s\S]*?\}/`),
+failed 3 of the 88 tests (the fenced block, braces in strings, two objects).
+With `helpers.ts` restored (`cmp` identical), all 88 passed.
+
+**Casts left in explorer, lab-runner and pipeline.**
+`grep -nE 'as unknown as|: any|<any>|as any'` on the three files finds
+nothing. The only `any` left there is the `ModelProposal =
+Record<string, any>` alias in `explorer.ts`, which the grep does not match.
+It stays: it is the model's raw candidate, read defensively through
+40-odd nested optional paths, and typing it is a per-domain schema.

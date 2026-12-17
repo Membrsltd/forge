@@ -1,0 +1,267 @@
+/**
+ * The shared helpers in helpers.ts and cad-shape.ts.
+ *
+ * Each used to be a local copy in two or three files (see ENGINEERING_NOTES.md,
+ * "## Shared helpers and types"). Every expected value below was produced by
+ * running the OLD copies, taken verbatim from 50ba280, on the same inputs, so
+ * these tests pin that the consolidation changed nothing, including the odd
+ * corners (num("") is 0, round2(1.005) is 1, a two-object reply does not parse).
+ */
+import {
+  buildAttemptSignature,
+  clampScore,
+  delay,
+  extractJsonObject,
+  num,
+  parseJsonFromResponse,
+  round2,
+  tidy,
+} from "../helpers.js";
+import { inferPrimitive, parseDimensions } from "../cad-shape.js";
+import type { ParsedIdeaInput } from "../db.js";
+
+const idea = (fields: { title?: string; summary?: string; constraints?: string[] }) =>
+  ({ title: "", summary: "", ...fields }) as unknown as ParsedIdeaInput;
+
+describe("num (labs/margin, redesign, variation)", () => {
+  it.each<[string, unknown, number | undefined]>([
+    ["a number", 42, 42],
+    ["a numeric string", "3.5", 3.5],
+    ["an empty string", "", 0],
+    ["a blank string", "  ", 0],
+    ["null", null, 0],
+    ["true", true, 1],
+    ["an empty array", [], 0],
+    ["a one-element array", [7], 7],
+    ["hex", "0x10", 16],
+    ["exponent", "1e3", 1000],
+    ["undefined", undefined, undefined],
+    ["NaN", NaN, undefined],
+    ["Infinity", Infinity, undefined],
+    ["a thousands separator", "1,000", undefined],
+    ["words", "abc", undefined],
+  ])("%s", (_label, input, expected) => {
+    expect(num(input)).toBe(expected);
+  });
+
+  it("keeps -0 as -0, as the old copies did", () => {
+    expect(num(-0)).toBe(-0);
+  });
+});
+
+describe("tidy (labs/margin, redesign, stress-mix)", () => {
+  it.each<[number, number]>([
+    [0.1 + 0.2, 0.3],
+    [0.10500000000000001, 0.105],
+    [1.23456789, 1.234568],
+    [-1.0000005, -1.000001],
+    [1234567.1234567, 1234567.123457],
+    [0, 0],
+  ])("tidy(%p) is %p", (input, expected) => {
+    expect(tidy(input)).toBe(expected);
+  });
+
+  it("passes NaN through", () => {
+    expect(tidy(NaN)).toBeNaN();
+  });
+});
+
+describe("round2 (labs/build-route, constraints)", () => {
+  it.each<[number, number]>([
+    [1.005, 1], // binary floating point: 1.005 * 100 is 100.49999…
+    [2.675, 2.68],
+    [1.234, 1.23],
+    [-1.235, -1.24],
+    [0, 0],
+    [99.999, 100],
+  ])("round2(%p) is %p", (input, expected) => {
+    expect(round2(input)).toBe(expected);
+  });
+
+  it("passes NaN through", () => {
+    expect(round2(NaN)).toBeNaN();
+  });
+});
+
+describe("clampScore (labs/explorer, pipeline)", () => {
+  it.each<[number, number]>([
+    [-5, 0],
+    [0, 0],
+    [49.5, 50],
+    [50.4, 50],
+    [100, 100],
+    [100.4, 100],
+    [100.6, 100],
+    [250, 100],
+    [-0.6, 0],
+  ])("clampScore(%p) is %p", (input, expected) => {
+    expect(clampScore(input)).toBe(expected);
+  });
+
+  it("rounds -0.4 to a zero", () => {
+    expect(clampScore(-0.4)).toEqual(0);
+  });
+
+  it("passes NaN through rather than clamping it", () => {
+    expect(clampScore(NaN)).toBeNaN();
+  });
+});
+
+describe("extractJsonObject (labs/agent parseJson, build-route and explorer parseJsonLoose)", () => {
+  it("parses a bare object", () => {
+    expect(extractJsonObject('{"a":1}')).toEqual({ a: 1 });
+  });
+
+  it("finds the object inside prose", () => {
+    expect(extractJsonObject('Sure! Here it is: {"a":1,"b":[2,3]} Hope that helps.')).toEqual({ a: 1, b: [2, 3] });
+  });
+
+  it("finds the object inside a fenced block", () => {
+    expect(extractJsonObject('```json\n{"domain":"drug","data":{"x":1}}\n```')).toEqual({ domain: "drug", data: { x: 1 } });
+  });
+
+  it("keeps braces inside strings", () => {
+    expect(extractJsonObject('{"a":"}{"}')).toEqual({ a: "}{" });
+  });
+
+  it.each<[string, string]>([
+    ["empty", ""],
+    ["no braces", "no json here"],
+    ["a bare array", "[1,2,3]"],
+    ["an unclosed object", '{"a":1'],
+    ["a close brace before an open one", "} {"],
+  ])("throws 'No JSON in reply' for %s", (_label, reply) => {
+    expect(() => extractJsonObject(reply)).toThrow(new Error("No JSON in reply"));
+  });
+
+  it.each<[string, string]>([
+    ["malformed JSON", '{"a":1,}'],
+    ["two objects (first { to last } spans both)", '{"a":1} and {"b":2}'],
+  ])("throws JSON.parse's SyntaxError for %s", (_label, reply) => {
+    expect(() => extractJsonObject(reply)).toThrow(SyntaxError);
+  });
+});
+
+describe("parseJsonFromResponse (analysis-agents, simulation-manager)", () => {
+  it("parses a bare object", () => {
+    expect(parseJsonFromResponse('{"a":1}')).toEqual({ a: 1 });
+  });
+
+  it("finds the object inside prose", () => {
+    expect(parseJsonFromResponse('Sure! Here it is: {"a":1,"b":[2,3]} Hope that helps.')).toEqual({ a: 1, b: [2, 3] });
+  });
+
+  it("finds the object inside a fenced block", () => {
+    expect(parseJsonFromResponse('```json\n{"domain":"drug","data":{"x":1}}\n```')).toEqual({ domain: "drug", data: { x: 1 } });
+  });
+
+  it("keeps braces inside strings", () => {
+    expect(parseJsonFromResponse('{"a":"}{"}')).toEqual({ a: "}{" });
+  });
+
+  it("parses the whole reply when there is no object, so a bare array is accepted", () => {
+    expect(parseJsonFromResponse("[1,2,3]")).toEqual([1, 2, 3]);
+  });
+
+  it.each<[string, string]>([
+    ["empty", ""],
+    ["no braces", "no json here"],
+    ["malformed JSON", '{"a":1,}'],
+    ["an unclosed object", '{"a":1'],
+    ["a close brace before an open one", "} {"],
+    ["two objects", '{"a":1} and {"b":2}'],
+  ])("throws JSON.parse's SyntaxError, never 'No JSON in reply', for %s", (_label, reply) => {
+    expect(() => parseJsonFromResponse(reply)).toThrow(SyntaxError);
+  });
+});
+
+describe("delay (integrations/http, simulation-manager, research-browser sleep)", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("resolves with undefined only once the time has passed", async () => {
+    jest.useFakeTimers();
+    let settled = false;
+    const done = delay(500).then((value) => {
+      settled = true;
+      return value;
+    });
+    await jest.advanceTimersByTimeAsync(499);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    await expect(done).resolves.toBeUndefined();
+  });
+
+  it("resolves on the next timer tick for 0 ms", async () => {
+    jest.useFakeTimers();
+    let settled = false;
+    void delay(0).then(() => {
+      settled = true;
+    });
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+  });
+});
+
+describe("buildAttemptSignature (db, simulation-manager)", () => {
+  it.each<[string, string, string]>([
+    ["a", "b", "78f0be89237d77f7a70e94e0ce7a43935e8931af91b392a1e1917a7c7a6c00a4"],
+    ["beam", "fea", "04f66b40c5a35a3ff69ebbf21b34c6be9d0fa25178e7df38f99f7674406a9c87"],
+    ["", "", "71546855d6279ef70d20909b292c42c2dcb02cd06bde01485da52d13e304ebf4"],
+  ])("(%p, %p) hashes to the stored key", (label, approach, expected) => {
+    expect(buildAttemptSignature(label, approach)).toBe(expected);
+  });
+
+  it("lower-cases and trims the joined string, but keeps inner spaces", () => {
+    expect(buildAttemptSignature("  Beam  ", "FEA  ")).toBe(
+      "e293ee34c0064c9abf158463ae16bb03dd90216310fc51e58f32020dd649a9c1"
+    );
+    expect(buildAttemptSignature("BEAM", "FEA")).toBe(buildAttemptSignature("beam", "fea"));
+  });
+});
+
+describe("inferPrimitive (cad-engine, pipeline)", () => {
+  it.each<[string, ReturnType<typeof idea>, string]>([
+    ["a tube in the title", idea({ title: "Steel tube", summary: "a thing", constraints: [] }), "cylinder"],
+    ["a dome in the summary, constraints missing", idea({ title: "x", summary: "glass dome" }), "sphere"],
+    ["a panel in the constraints", idea({ title: "x", summary: "y", constraints: ["solar panel"] }), "plate"],
+    ["cylinder words win over sphere words", idea({ title: "ball in a pipe", summary: "", constraints: [] }), "cylinder"],
+    ["upper case", idea({ title: "ROD", summary: "", constraints: [] }), "cylinder"],
+    ["nothing recognised", idea({ title: "Widget", summary: "A gadget", constraints: [] }), "box"],
+  ])("%s", (_label, input, expected) => {
+    expect(inferPrimitive(input)).toBe(expected);
+  });
+
+  it("is a box when there is no parsed idea (the pipeline's case)", () => {
+    expect(inferPrimitive(null)).toBe("box");
+  });
+});
+
+describe("parseDimensions (cad-engine, pipeline)", () => {
+  const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
+
+  it.each<[string, ParsedIdeaInput | null, { width: number; height: number; depth: number; unit: string }]>([
+    ["no parsed idea", null, fallback],
+    ["no sizes", idea({ summary: "no sizes", constraints: [] }), fallback],
+    ["an empty summary and no constraints", idea({ summary: "" }), fallback],
+    ["one size: a cube", idea({ summary: "a 50 mm cube", constraints: [] }), { width: 50, height: 50, depth: 50, unit: "mm" }],
+    ["two sizes: depth is their mean", idea({ summary: "30cm by 200mm", constraints: [] }), { width: 300, height: 200, depth: 250, unit: "mm" }],
+    ["three sizes in m, cm and mm", idea({ summary: "1m x 2.5 cm x 7mm", constraints: [] }), { width: 500, height: 25, depth: 20, unit: "mm" }],
+    ["out of range both ways: clamped to 20–500", idea({ summary: "5 m wide, 1 mm thick, 10 mm", constraints: [] }), { width: 500, height: 20, depth: 20, unit: "mm" }],
+    ["sizes in the constraints", idea({ summary: "box", constraints: ["under 120 mm", "40mm deep"] }), { width: 120, height: 40, depth: 80, unit: "mm" }],
+    ["a thousands separator: only the part after the comma is read", idea({ summary: "1,500 mm long", constraints: [] }), { width: 500, height: 500, depth: 500, unit: "mm" }],
+    ["more than three sizes: the first three", idea({ summary: "10mm 20mm 30mm 40mm", constraints: [] }), { width: 20, height: 20, depth: 30, unit: "mm" }],
+    ["a fractional size is rounded", idea({ summary: "45.5 mm", constraints: [] }), { width: 46, height: 46, depth: 46, unit: "mm" }],
+  ])("%s", (_label, input, expected) => {
+    expect(parseDimensions(input)).toEqual(expected);
+  });
+
+  it("returns a fresh fallback each time", () => {
+    const first = parseDimensions(null);
+    first.width = 1;
+    expect(parseDimensions(null)).toEqual(fallback);
+  });
+});
