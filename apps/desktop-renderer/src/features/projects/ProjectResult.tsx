@@ -7,7 +7,7 @@ import { SummaryCard, type SummaryFact } from "../common/SummaryCard";
 import "./project-result.css";
 import type { Project } from "../../App";
 import { confidenceBand, resolveVerdict, verdictFromScore } from "../../lib/verdict";
-import { firstSentence } from "../../lib/text";
+import { takeaway } from "../../lib/text";
 
 type ProjectResultProps = {
   project: Project;
@@ -443,7 +443,7 @@ export const ProjectResult = ({
           </span>
         }
         title={verdict.meaning}
-        lede={firstSentence(why)}
+        lede={takeaway(why, verdict.meaning)}
         caveat={overrideNote}
         facts={keyFacts}
         action={

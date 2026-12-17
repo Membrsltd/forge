@@ -4,7 +4,7 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
 import { SummaryCard } from "../common/SummaryCard";
 import { resolveVerdict } from "../../lib/verdict";
-import { firstSentence } from "../../lib/text";
+import { takeaway } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { mediaUrl } from "../../web-helpers";
 import { notify } from "../../lib/toast";
@@ -1159,7 +1159,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
             <span className={`report__verdict-pill report__verdict-pill--${verdictTone}`}>{verdictStatus}</span>
           }
           title={verdict.meaning}
-          lede={whyText ? firstSentence(whyText) : undefined}
+          lede={whyText ? takeaway(whyText, verdict.meaning) : undefined}
           facts={[
             { label: "Overall score", value: `${verdictScore ?? "--"}/100`, note: "Go from 78 · Hold from 55" },
             {

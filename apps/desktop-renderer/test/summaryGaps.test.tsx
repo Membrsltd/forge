@@ -8,6 +8,7 @@ import { ReportViewer, type ReportViewerReport } from "../src/features/report/Re
 import { byClass, findAll, hasClass, render, text, visibleText, type El } from "./html";
 import { explorer, project, report as result } from "./fixtures/result";
 import { demoCircuitVariationReport } from "../src/features/projects/demoProject";
+import * as textLib from "../src/lib/text";
 import { firstSentence } from "../src/lib/text";
 import { formatSubsystemLabel } from "../src/features/projects/redesignFormat";
 import { report as fullReport } from "./fixtures/report";
@@ -264,5 +265,66 @@ describe("gap 9: a lone second-discipline not-modelled note names its discipline
     const at = visible.indexOf("Not modelled by anything here:");
     expect(at).toBeGreaterThan(-1);
     expect(visible.slice(Math.max(0, at - 60), at)).toContain(`${formatSubsystemLabel("circuit")}:`);
+  });
+});
+
+describe("gap 10: the takeaway ends only where a new sentence clearly starts", () => {
+  it.each<[string, string]>([
+    ["Figs. 2 and 3 show the loss. It is small.", "Figs. 2 and 3 show the loss."],
+    ["Eqs. 3-4 hold. Fine.", "Eqs. 3-4 hold."],
+    ["Refs. 5 and 6 agree. Good.", "Refs. 5 and 6 agree."],
+    ["Prof. Smith measured it. It holds.", "Prof. Smith measured it."],
+    ["Smith v. Jones set the rule. It applies.", "Smith v. Jones set the rule."],
+    ["It holds for 50 h. The target is 72 h.", "It holds for 50 h."],
+    ["It held at 40 °C. Étude data agrees.", "It held at 40 °C."],
+    ["The pack is too small. Övergång to a larger cell fixes it.", "The pack is too small."],
+  ])("%s", (input, expected) => {
+    expect(firstSentence(input)).toBe(expected);
+  });
+
+  it("caps a long run-on with an ellipsis at a word boundary", () => {
+    const long =
+      "The cooler uses a phase-change pack (see the U.S. and EU suppliers listed in the plan, e.g. PCM Products and Rubitherm) " +
+      "with a 10-litre chamber, a solar lid and a 12 V fan that cycles on when the chamber passes 7 °C, which keeps the vials in range for about fifty hours";
+    const line = firstSentence(long);
+    expect(line.endsWith("…")).toBe(true);
+    expect(line.length).toBeLessThanOrEqual(180);
+    expect(long.startsWith(line.slice(0, -1).trimEnd())).toBe(true);
+    expect(long.charAt(line.length - 1)).toMatch(/[\s,]/);
+  });
+});
+
+describe("gap 11: the offline scoring formula is not the takeaway", () => {
+  const formula =
+    "Weighted composite (technical 30%, novelty 25%, complexity 20%, cost 15%, assumptions 10%). Formula-based fallback — connect OpenAI API for AI-reasoned scoring.";
+  const plain = (meaning: string) => new RegExp(`^A rough score from the built-in checks alone.*${meaning.toLowerCase()}`, "i");
+
+  it("on the result page: a plain line from the verdict, with the formula kept in Details", () => {
+    const page = resultPage(
+      withPayload({
+        analysisMode: "offline",
+        scorecard: { ...result.payload.scorecard, rationale: { ...result.payload.scorecard.rationale, overall: formula } },
+      }),
+    );
+    expect(lede(page)).not.toMatch(/Weighted composite/);
+    expect(lede(page)).toMatch(plain("Promising, but resolve the open risks first"));
+    expect(visibleText(summaryOf(page))).not.toMatch(/Weighted composite/);
+    expect(text(summaryOf(page))).toContain(formula);
+  });
+
+  it("in the full report: the same", () => {
+    const r: ReportViewerReport = {
+      ...fullReport,
+      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: formula } },
+    };
+    const page = render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />);
+    expect(lede(page)).not.toMatch(/Weighted composite/);
+    expect(lede(page)).toMatch(/^A rough score from the built-in checks alone/);
+    expect(visibleText(summaryOf(page))).not.toMatch(/Weighted composite/);
+    expect(text(summaryOf(page))).toContain(formula);
+  });
+
+  it("both pages use one shared helper", () => {
+    expect(typeof (textLib as Record<string, unknown>).takeaway).toBe("function");
   });
 });
