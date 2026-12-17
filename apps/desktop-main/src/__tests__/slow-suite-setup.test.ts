@@ -101,6 +101,41 @@ describe("untrusted-input's formula checks (helpers/python-math.ts)", () => {
     }
   });
 
+  it("moves on to the next interpreter when the first has no SymPy", () => {
+    const withoutSympy = "forge-venv-without-sympy";
+    const calls: string[] = [];
+    const { spawn: works } = fakePython();
+    const spawn: SpawnLike = (command, args, options) => {
+      calls.push(command);
+      // The batch exits with 3 when SymPy or SciPy cannot be imported.
+      if (command === withoutSympy) return { status: 3, stdout: "" };
+      return works(command, args, options);
+    };
+    const saved = process.env.FORGE_PYTHON;
+    process.env.FORGE_PYTHON = withoutSympy;
+    try {
+      const checks = runMathChecks(LAB_RUNNER, EIGHT, spawn);
+      expect(checks?.python).toBe("python3");
+      expect(calls).toEqual([withoutSympy, "python3"]);
+      expect(checks?.result(EIGHT[0]!)).toEqual({ ok: true, value: `parsed:${EIGHT[0]}`, pid: 42 });
+    } finally {
+      if (saved === undefined) delete process.env.FORGE_PYTHON;
+      else process.env.FORGE_PYTHON = saved;
+    }
+  });
+
+  it("fails loudly when Python returns a different number of results than formulas", () => {
+    const { spawn: works } = fakePython();
+    // One result short: without the count check, the last formula would get no
+    // result and every later one would be read against the wrong formula.
+    const short: SpawnLike = (command, args, options) => {
+      const run = works(command, args, options);
+      const results = JSON.parse(String(run.stdout)) as unknown[];
+      return { status: 0, stdout: `${JSON.stringify(results.slice(0, -1))}\n` };
+    };
+    expect(() => runMathChecks(LAB_RUNNER, EIGHT, short)).toThrow(/returned 7 results for 8 expressions/);
+  });
+
   it("returns null, so the live tests skip, for a real Python that has SymPy but not SciPy", () => {
     // A scipy package that cannot be imported, first on the path: the real
     // interpreter then has SymPy but no usable SciPy.

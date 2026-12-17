@@ -993,6 +993,9 @@ Guards that pass both before and after:
 
 - Each formula gets its own result.
 - The suite returns null (skips) only when SymPy or SciPy is missing.
+- An interpreter without SymPy (the batch exits with 3) hands over to the
+  next candidate, which is then used.
+- Python returning a different number of results than formulas fails loudly.
 - A missing interpreter falls through to the next candidate (a fake Python
   that returns what `spawnSync` returns for a missing command: status `null`,
   `error.code` `ENOENT`).
@@ -1018,52 +1021,78 @@ Planted mutations, each caught:
   fails "returns null, so the live tests skip, for a real Python that has
   SymPy but not SciPy". `math_check` imports SciPy itself, so the batch then
   fails instead of skipping.
+- Returning null at the first interpreter without SymPy, instead of moving
+  on, fails "moves on to the next interpreter when the first has no SymPy".
+- Removing the result-count check fails "fails loudly when Python returns a
+  different number of results than formulas".
 
 ### Before and after (median of 3, s)
 
-**Method.** Every row is measured the same way:
+**Method.** Every figure in this subsection and in "What is left" comes from
+one session, measured the same way:
 
 - Each suite is run alone (`jest --runInBand <file>`), and timed as wall-clock
   time for the whole Jest process (`date` before and after), not Jest's own
   `Time:`.
 - Old (`d01cfad`, from `git archive`) and new are run alternately, three
-  rounds, in one session. Each round runs before/after untrusted-input,
-  before/after renderer-contract, then the new suite.
+  rounds. Each round runs before/after untrusted-input, before/after
+  renderer-contract, then the new suite.
+- In the same rounds:
+  - **Python time.** Each "after untrusted-input" run wraps `spawnSync`
+    (`node --require`) to time its two Python processes.
+  - **First-program time.** One program over the contract files is built
+    outside Jest and timed: 177 files parsed, nothing shared.
 - Machine: Intel Core i7-13700K, 24 logical CPUs, 31 GiB, WSL2. Node
   v22.22.2.
 
-**Load.** The machine was busy with other work: the load average was 11.7
-at the start and 13.9–15.5 after each round. A wait of 20 minutes for it to
-fall below 3 did not succeed. Old and new ran alternately in the same rounds,
-so they shared that load, and the before/after ratios hold. The absolute
-times are higher than on an idle machine.
+**Load.** The machine was busy with other sessions' work. The load average
+was 12.2 at the start, then 10.4, 15.9 and 19.4 after rounds 1, 2 and 3. A
+20-minute wait for it to fall below 3 did not succeed. Old and new ran
+alternately in the same rounds and shared the load, so the before/after
+ratios hold. The absolute times are higher than on an idle machine, and the
+later rounds ran under more load.
 
 | Suite | Before (runs) | Before median | After (runs) | After median |
 |---|---|---|---|---|
-| `untrusted-input.test.ts` | 17.42, 15.26, 16.33 | **16.33** | 1.77, 1.59, 1.73 | **1.73** |
-| `renderer-contract.test.ts` | 5.65, 6.28, 5.05 | **5.65** | 1.75, 2.48, 1.46 | **1.75** |
-| `slow-suite-setup.test.ts` (new) | — | — | 4.96, 9.61, 4.77 | **4.96** |
-| **Total** | | **21.98** | | **8.44** |
+| `untrusted-input.test.ts` | 12.36, 16.02, 15.77 | **15.77** | 1.78, 2.18, 4.13 | **2.18** |
+| `renderer-contract.test.ts` | 8.20, 7.97, 8.69 | **8.20** | 1.50, 2.47, 2.78 | **2.47** |
+| `slow-suite-setup.test.ts` (new) | — | — | 5.02, 7.16, 4.68 | **5.02** |
+| **Total** | | **23.97** | | **9.67** |
 
-- The runs are listed in round order.
-- The new suite's 9.61 s came in round 2, when the load had risen to 15.5.
-  The other two runs agree.
-- Its cost is mostly its own equivalence checks, which start three fresh
-  Pythons the old way and build a program from scratch, on purpose.
-- An earlier, quieter session, measured the same way but only for the two
-  original suites, gave 12.10 → 1.54 s and 4.97 → 1.47 s.
+The runs are listed in round order. Within the "after untrusted-input" runs,
+Python took:
+
+| Round | Wall-clock | Python (2 processes) |
+|---|---|---|
+| 1 | 1.78 s | 1.13 s |
+| 2 | 2.18 s | 1.32 s |
+| 3 | 4.13 s | 3.48 s |
+
+The first program took 0.93, 1.00 and 0.55 s (median 0.93 s).
+
+The new suite's cost is mostly its own equivalence checks, which start three
+fresh Pythons the old way and build a program from scratch, on purpose.
+
+Two earlier sessions, measured the same way, are kept for reference. They are
+not mixed into the tables above:
+
+- **A quieter session**, only for the two original suites: 12.10 → 1.54 s and
+  4.97 → 1.47 s.
+- **A session at load 11.7–15.5**, with the new suite: 16.33 → 1.73 s,
+  5.65 → 1.75 s and 4.96 s, for a total of 21.98 → 8.44 s.
 
 ### What is left
 
-- **The new suite has its own cost.** `slow-suite-setup.test.ts` takes about
-  5 s alone (median 4.96 s above). Net, the three suites take 8.44 s, against
-  21.98 s for the two before, measured in the same session.
-- **untrusted-input.** About 1.3 s of the 1.5 s is still the two Python
-  start-ups: the formula batch, and the physics script, which is kept in a
-  process of its own so the attack it runs cannot touch the formula checks.
-  The rest is Jest.
-- **renderer-contract.** The first program still parses all 177 files
-  (about 0.5 s), and each further one still type-checks what its test asks
-  about. Neither can be shared without sharing checker state, which would
-  let one test's override reach another.
+All figures are from the session above.
 
+- **The new suite has its own cost.** `slow-suite-setup.test.ts` takes 5.02 s
+  alone (median). Net, the three suites take 9.67 s, against 23.97 s for the
+  two before.
+- **untrusted-input.** In the median run, 1.32 s of the 2.18 s was the two
+  Python start-ups. One is the formula batch. The other is the physics
+  script, which is kept in a process of its own so the attack it runs cannot
+  touch the formula checks. The rest is Jest.
+- **renderer-contract.** The first program still parses all 177 files (0.93 s
+  median when built alone), and each further one still type-checks what its
+  test asks about. Neither can be shared without sharing checker state,
+  which would let one test's override reach another.
