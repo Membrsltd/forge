@@ -35,7 +35,9 @@ export const IPC_LIMITS = {
   url: 2_048,
   path: 4_096,
   secret: 4_096,
-  prompt: 8_000,
+  // Image prompts are built from the AI-written report summary, which can run to
+  // several thousand characters.
+  prompt: 32_000,
   text: 50_000,
   longText: 200_000,
   listItems: 1_000,

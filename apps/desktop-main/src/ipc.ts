@@ -1810,9 +1810,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (imageProvider === "local-sd-webui" && !imageBaseUrl) {
       throw new Error("Local image base URL is required for the GPU renderer.");
     }
-    if (patentBaseUrl && !patentApiKey) {
-      throw new Error("Patent API key is required when base URL is set.");
-    }
+    // A patent address with no key is allowed: it is what config:save leaves when
+    // the address changes without a new key (the old key is dropped), and the
+    // readers treat it as "patent search off" (analysis-agents.ts, pipeline.ts).
+    // Refusing it made every later save fail until the person fixed the fields.
     if (patentApiKey && !patentBaseUrl) {
       throw new Error("Patent API base URL is required when API key is set.");
     }

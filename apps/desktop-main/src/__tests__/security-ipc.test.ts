@@ -56,6 +56,17 @@ jest.mock("electron", () => {
 });
 
 (globalThis as any).__forgeSecIpcvRoot = tmp;
+
+// The default nano-banana program (used when nanoBananaBin is unset) is a stub,
+// so no test here can start the real program, which would spend the person's
+// Gemini key on a billed request if one were configured on this machine.
+const defaultNanoStub = path.join(tmp, "stub-bin", "nano-banana-stub.sh");
+const defaultNanoStubRan = path.join(tmp, "default-nano-stub-ran");
+fs.mkdirSync(path.dirname(defaultNanoStub), { recursive: true });
+fs.writeFileSync(defaultNanoStub, `#!/bin/sh\necho ran >> "${defaultNanoStubRan}"\nexit 1\n`, { mode: 0o755 });
+// Read once when nanoBananaImage.ts loads, which happens in beforeAll below.
+const previousNanoBin = process.env.NANO_BANANA_BIN;
+process.env.NANO_BANANA_BIN = defaultNanoStub;
 (globalThis as any).__forgeSecIpcvHandlers = handlers;
 
 const userData = path.join(tmp, "userData");
@@ -146,6 +157,8 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  if (previousNanoBin === undefined) delete process.env.NANO_BANANA_BIN;
+  else process.env.NANO_BANANA_BIN = previousNanoBin;
   await new Promise((resolve) => server.close(resolve));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -293,6 +306,18 @@ describe("oversized input is refused", () => {
   });
 });
 
+describe("real prompts fit the prompt limit", () => {
+  it("accepts a report-summary prompt of about 9,000 characters and still refuses 1,000,001", async () => {
+    // The renderer builds image prompts from the AI-written report summary.
+    const summary = "A clip-on tyre pressure sensor for road bikes. ".repeat(190);
+    const prompt = `Photorealistic product hero render of: ${summary}. Clean studio lighting, 3/4 view.`;
+    expect(prompt.length).toBeGreaterThan(9_000);
+    const media = await call("media:generate-image", { projectId, jobId, prompt });
+    expect(media).toBeTruthy();
+    await expectInputRefusal(call("media:generate-image", { projectId, jobId, prompt: "x".repeat(1_000_001) }), /too long/);
+  });
+});
+
 describe("ids that look like paths or SQL are refused", () => {
   const BAD_IDS: unknown[] = [
     "../../../etc/passwd",
@@ -425,6 +450,20 @@ describe("addresses with a stored key: file:// is refused, and no key follows a 
     expect([stored.simulationApiKey, stored.patentApiKey, stored.omnirouteApiKey]).toEqual([undefined, undefined, undefined]);
   });
 
+  it("changing only the patent address drops its key, and later ordinary saves still succeed", async () => {
+    await saveKeys();
+    await call("config:save", { ...(await call("config:get")), patentBaseUrl: serverUrl });
+    expect(envModule.loadConfig().patentApiKey).toBeUndefined();
+    expect(envModule.loadConfig().patentBaseUrl).toBe(serverUrl);
+    const saved = await call("config:save", { ...(await call("config:get")), openaiModel: "gpt-ordinary-save" });
+    expect(saved.openaiModel).toBe("gpt-ordinary-save");
+    expect(envModule.loadConfig().patentApiKey).toBeUndefined();
+    // A key typed with the address is kept, and a key with no address is still refused.
+    await call("config:save", { ...(await call("config:get")), patentApiKey: "patent-typed-now" });
+    expect(envModule.loadConfig().patentApiKey).toBe("patent-typed-now");
+    await refusal(call("config:save", { ...(await call("config:get")), patentBaseUrl: undefined, patentApiKey: "patent-orphan" }));
+  });
+
   it("media:generate-image sends no stored key to a renderer-set imageBaseUrl", async () => {
     await saveKeys();
     const rendererCopy = await call("config:get");
@@ -451,8 +490,11 @@ describe("programs are not the renderer's to choose (SR-01)", () => {
     const rendererCopy = await call("config:get");
     await call("config:save", { ...rendererCopy, imageProvider: "nano-banana", nanoBananaBin: script }).catch(() => undefined);
     expect(envModule.loadConfig().nanoBananaBin).toBeUndefined();
+    fs.rmSync(defaultNanoStubRan, { force: true });
     await call("media:generate-image", { projectId, jobId, prompt: "anything" }).catch(() => undefined);
     expect(fs.existsSync(marker)).toBe(false);
+    // The default program that ran was the stub, not the real nano-banana.
+    expect(fs.readFileSync(defaultNanoStubRan, "utf8")).toBe("ran\n");
   });
 
   it("keeps a nanoBananaBin the person set in config.json when the renderer saves other settings", async () => {
