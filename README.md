@@ -168,7 +168,10 @@ Two things worth knowing before you rely on it:
 - **Nothing leaves your machine, and Forge will not pretend otherwise.** If
   Local AI is selected with no address set, it refuses outright rather than
   quietly falling back to a public API. Online research is a separate switch;
-  with it off, no part of an analysis reaches the internet.
+  with it off, nothing is looked up online: no web search, patents, papers or
+  public databases. A service you set up yourself, such as an external
+  simulation engine, has its own switch, and research mode does not turn it
+  off.
 
 ### The science tools need Python
 

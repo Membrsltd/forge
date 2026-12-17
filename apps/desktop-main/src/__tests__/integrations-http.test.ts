@@ -201,6 +201,8 @@ type ProviderCase = {
   url: string;
   authHeader: [string, string];
   reply: (text: string) => unknown;
+  /** The reply when the provider stopped at its token limit. */
+  cutOff: (text: string) => unknown;
   label: RegExp;
 };
 
@@ -212,6 +214,7 @@ const PROVIDERS: ProviderCase[] = [
     url: "https://api.anthropic.com/v1/messages",
     authHeader: ["x-api-key", KEYS.anthropic],
     reply: (t) => ({ content: [{ type: "text", text: t }], stop_reason: "end_turn" }),
+    cutOff: (t) => ({ content: [{ type: "text", text: t }], stop_reason: "max_tokens" }),
     label: /Anthropic/,
   },
   {
@@ -222,6 +225,7 @@ const PROVIDERS: ProviderCase[] = [
     url: "http://127.0.0.1:3456/messages",
     authHeader: ["x-api-key", "meridian"],
     reply: (t) => ({ content: [{ type: "text", text: t }], stop_reason: "end_turn" }),
+    cutOff: (t) => ({ content: [{ type: "text", text: t }], stop_reason: "max_tokens" }),
     label: /Anthropic/,
   },
   {
@@ -231,6 +235,7 @@ const PROVIDERS: ProviderCase[] = [
     url: "https://api.openai.com/v1/chat/completions",
     authHeader: ["authorization", `Bearer ${KEYS.openai}`],
     reply: (t) => ({ choices: [{ message: { content: t }, finish_reason: "stop" }] }),
+    cutOff: (t) => ({ choices: [{ message: { content: t }, finish_reason: "length" }] }),
     label: /OpenAI/,
   },
   {
@@ -241,6 +246,7 @@ const PROVIDERS: ProviderCase[] = [
     url: "http://127.0.0.1:11434/v1/chat/completions",
     authHeader: ["authorization", `Bearer ${KEYS.omniroute}`],
     reply: (t) => ({ choices: [{ message: { content: t }, finish_reason: "stop" }] }),
+    cutOff: (t) => ({ choices: [{ message: { content: t }, finish_reason: "length" }] }),
     label: /OpenAI/,
   },
 ];
@@ -323,6 +329,15 @@ describe.each(PROVIDERS)("$name", (p) => {
     expect(result.elapsed).toBeLessThan(200);
     expect(calls).toHaveLength(1);
     await staysAt(1);
+  });
+
+  it("refuses a reply the provider cut off at its token limit, rather than returning half of it", async () => {
+    respond(json(p.cutOff('{"verdict": "feasible", "risks": ["glare", ')));
+    const result = await settle(ask(p), 100);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({ name: "TruncatedResponseError" });
+    expect(errorText(result.error)).toMatch(p.label);
+    expect(calls).toHaveLength(1);
   });
 
   it("retries a 529 (overloaded) after backing off, then answers", async () => {
@@ -460,6 +475,20 @@ describe("no key", () => {
 /* Connection tests                                                          */
 /* ------------------------------------------------------------------------ */
 
+describe("OpenAI's fallback to /responses", () => {
+  it("refuses a /responses reply cut off at its token limit, rather than returning half of it", async () => {
+    // The chat reply has no text, so the client asks /responses, which stops at its limit.
+    respond(
+      json({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+      json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output_text: '{"verdict": "feas', output: [{ type: "message", content: [{ type: "output_text", text: '{"verdict": "feas' }] }] })
+    );
+    const result = await settle(createOpenAIClient({ apiKey: KEYS.openai }).chat([{ role: "user", content: "hi" }]), 100);
+    expect(calls.map((call) => new URL(call.url).pathname)).toEqual(["/v1/chat/completions", "/v1/responses"]);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({ name: "TruncatedResponseError" });
+  });
+});
+
 describe("connection tests", () => {
   it.each([
     ["anthropic", { apiKey: KEYS.anthropic }, "https://api.anthropic.com/v1/messages", "POST"],
@@ -477,6 +506,28 @@ describe("connection tests", () => {
     expect(errorText(error)).toMatch(/401/);
     expect(leaks(errorText(error))).toEqual([]);
     expect(calls).toHaveLength(1);
+  });
+
+  describe("the OpenAI connection test, when the service fails", () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+    it("retries a 5xx once, then fails naming the status, without the key", async () => {
+      respond(text(`upstream error for ${KEYS.openai}`, 502));
+      const result = await settle(testOpenAIConnection({ apiKey: KEYS.openai }), 100);
+      expect(errorText(result.error)).toMatch(/OpenAI connectivity check failed: 502/);
+      expect(leaks(errorText(result.error))).toEqual([]);
+      expect(calls).toHaveLength(2);
+      expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(600);
+    });
+
+    it("times out a service that never answers, after its one retry", async () => {
+      respond(hang);
+      const result = await settle(testOpenAIConnection({ apiKey: KEYS.openai, timeoutMs: 2_000 }), 100);
+      expect(result.error).toMatchObject({ name: "TimeoutError" });
+      expect(errorText(result.error)).toMatch(/timed out after 2000ms/);
+      expect(calls).toHaveLength(2);
+      expect(result.elapsed).toBeGreaterThanOrEqual(4_000 + 600);
+    });
   });
 
   describe("the Anthropic connection test, when the service fails", () => {
@@ -618,8 +669,9 @@ describe("patent search", () => {
     const pending = client().search("x", { signal: controller.signal });
     await jest.advanceTimersByTimeAsync(100);
     controller.abort();
-    result = await settle(pending);
+    result = await settle(pending, 10);
     expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(100);
     expect(calls).toHaveLength(1);
     await staysAt(1);
   });
@@ -747,8 +799,9 @@ describe("external simulation engine", () => {
     const pending = runExternalSimulation({ idea }, { ...config, signal: controller.signal });
     await jest.advanceTimersByTimeAsync(100);
     controller.abort();
-    result = await settle(pending);
+    result = await settle(pending, 10);
     expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(100);
     expect(calls).toHaveLength(1);
     await staysAt(1);
   });
@@ -777,7 +830,7 @@ describe("external simulation engine", () => {
   });
 
   describe("its progress connection (whose address carries the key)", () => {
-    type Socket = { url: string; closed: boolean };
+    type Socket = { url: string; closed: boolean; errorOnClose?: boolean };
     let sockets: Socket[] = [];
     let original: unknown;
     const events: string[] = [];
@@ -795,6 +848,8 @@ describe("external simulation engine", () => {
         }
         close() {
           this.record.closed = true;
+          // A real socket closed while still connecting reports an error, later.
+          if (this.record.errorOnClose) setTimeout(() => this.onerror?.(), 0);
         }
       };
     });
@@ -823,6 +878,34 @@ describe("external simulation engine", () => {
       expect(sockets[0].closed).toBe(true);
       expect(leaks(errorText(result.error))).toEqual([]);
       expect(events.flatMap(leaks)).toEqual([]);
+    });
+
+    it("is closed when the run is cancelled", async () => {
+      respond(hang);
+      const controller = new AbortController();
+      const pending = runExternalSimulation({ idea }, { ...config, signal: controller.signal, onEvent: (message: string) => events.push(message) });
+      await jest.advanceTimersByTimeAsync(100);
+      expect(sockets[0].closed).toBe(false); // open while the run is going
+      controller.abort();
+      const result = await settle(pending, 10);
+      expect(result.error).toMatchObject({ name: "AbortError" });
+      expect(sockets[0].closed).toBe(true);
+    });
+
+    it("a closing socket's late error is not reported as a stream error once the run is over", async () => {
+      const OriginalSocket = (globalThis as unknown as { WebSocket: unknown }).WebSocket;
+      (globalThis as { WebSocket?: unknown }).WebSocket = class extends (OriginalSocket as never as new (url: string) => { record: Socket }) {
+        constructor(url: string) {
+          super(url);
+          this.record.errorOnClose = true;
+        }
+      };
+      respond(json({ detail: "bad token" }, 401));
+      const result = await run();
+      expect(result.error).toBeDefined();
+      await jest.advanceTimersByTimeAsync(1_000); // let the late error arrive
+      expect(sockets[0].closed).toBe(true);
+      expect(events).not.toContain("External stream error.");
     });
 
     it("is closed when the run succeeds", async () => {
@@ -1308,6 +1391,28 @@ describe.each(LAB_CASES)("$name (labs)", (lab) => {
     expect(new Set(calls.map((call) => call.url)).size).toBe(calls.length);
   });
 
+  it.each([401, 403, 429, 500, 503])("finds nothing on %i with a JSON error body, without retrying", async (status) => {
+    // What these services really send: a JSON error, which parses as an empty answer.
+    respond(json({ message: "API rate limit exceeded", error: { code: status, message: "Service unavailable" }, results: [], items: [], hits: [], data: null }, status));
+    const result = await settle(lab.call());
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual(lab.nothing);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(new Set(calls.map((call) => call.url)).size).toBe(calls.length);
+  });
+
+  it.each([429, 500, 503])("finds nothing on %i even when the error reply carries an answer", async (status) => {
+    // A cache or gateway can serve a stale answer with an error status: it is not used.
+    respond((call) => {
+      const answer = byUrl(lab.ok)(call);
+      return new Response(answer.body, { status, headers: answer.headers });
+    });
+    const result = await settle(lab.call());
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual(lab.nothing);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
   it.each([
     ["an HTML page", "<html>maintenance</html>"],
     ["an empty body", ""],
@@ -1318,6 +1423,8 @@ describe.each(LAB_CASES)("$name (labs)", (lab) => {
     expect(calls.length).toBeGreaterThan(0); // the reply was really read
     expect(result.error).toBeUndefined();
     expect(result.value).toEqual(lab.nothing);
+    // One request per endpoint the lookup uses: an unreadable reply is not retried.
+    expect(new Set(calls.map((call) => call.url)).size).toBe(calls.length);
   });
 
   it("stops when cancelled, finding nothing and sending nothing more", async () => {
@@ -1587,6 +1694,23 @@ describe("off switches", () => {
     expect(stages.evidence).toBe("skipped");
   }, 120_000);
 
+  it("research off covers lookups, not the simulation engine: an external engine is still asked; its own switch turns it off", async () => {
+    // Decided: research mode governs online lookups (search, patents, papers,
+    // the labs' databases). The external simulation engine is a service the
+    // person set up and has its own switch (simulationEngine).
+    const sim = { simulationBaseUrl: "https://sim.example.test", simulationApiKey: KEYS.simulation, simulationTimeoutMs: 5000 };
+    respond(() => json({ simulation: { summary: "Holds up", findings: [], confidence: 60 } }));
+    saveConfig({ researchMode: "off", simulationEngine: "external", ...sim } as AppConfig);
+    expect(await runWholeAnalysis()).toBe("completed");
+    expect(hosts()).toEqual(["sim.example.test"]);
+
+    calls = [];
+    fetchMock.mockClear();
+    saveConfig({ researchMode: "off", simulationEngine: "disabled", ...sim } as AppConfig);
+    expect(await runWholeAnalysis()).toBe("completed");
+    expect(fetchMock).not.toHaveBeenCalled();
+  }, 120_000);
+
   it("research off: the numerical stage looks no compound up on PubChem; research on, it does", async () => {
     const ai = { llmProvider: "openai", openaiApiKey: KEYS.openai };
     const model = JSON.stringify({ compounds: ["caffeine", "aspirin"], inputs: [] });
@@ -1834,6 +1958,7 @@ describe("a request refused outright", () => {
     const patent = await settle(createPatentSearchClient({ apiKey: KEYS.patent, baseUrl: "https://patents.example.test" }).search("x"), 250);
     expect(patent.error).toMatchObject({ name: "NetworkError" });
     expect(leaks(errorText(patent.error))).toEqual([]);
+    expect(calls).toHaveLength(3); // after its retries
   });
 });
 

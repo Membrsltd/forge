@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (304 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (394 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1233,8 +1233,10 @@ written to the console is checked for each test key.
 
 ### QA-037: research mode "off" still sent the idea's words to public databases
 
-- **Severity:** high. Settings and the README promise that with research off
-  no part of an analysis reaches the internet beyond the chosen AI provider.
+- **Severity:** high. Settings promises that with research off "nothing is
+  looked up". (This line first said "no part of an analysis reaches the
+  internet beyond the chosen AI provider", which was broader than the code: see
+  "Corrections (review of f37e8a4)".)
 - **Status:** fixed.
 - **Description:** the real-world stage and the explorer ran the labs as
   normal with research off. Depending on the idea, they asked the World Bank,
@@ -1427,7 +1429,8 @@ These passed at once. Each was shown to bite by breaking the code it guards
 - "retries 429, and names the status when it lasts through every retry"
   (simulation engine), and "names the status when 429 lasts through every
   retry" (each provider). With 429 not retried, those fail, along with older
-  429 tests: 12 in all.
+  429 tests: 12 in all. (At f37e8a4, with the tests added since, the same
+  broken copy fails 14.)
 - "stops at once when cancelled during the download" and "… during the
   download's body". With the cancel signal left off the download, both fail.
 
@@ -1474,7 +1477,10 @@ it.
   provider's three cancel tests, patent search's two, the simulation engine's
   three, OpenAI images' three, and requestWithRetry's. Against the broken copy,
   21 of them failed ("Expected length: 1, Received length: 2"); restored, they
-  pass.
+  pass. (That count was for that broken copy at 7f6e954. Re-measured after the
+  review of f37e8a4, a broken copy that sends one more request a second after
+  the cancel fails 18 tests; it is a different broken copy, so the numbers are
+  not comparable.)
 - **"429 and 5xx are retried" was broader than the code.** The list is 408,
   409, 425, 429, 500, 502, 503 and 504. The line above and E-29 now say so, and
   529 is added (QA-043).
@@ -1582,4 +1588,81 @@ fail by breaking that code (then restoring it):
   is not JSON, an engine that never answers, an unknown host). All five
   failed before the fix. "is closed when the run succeeds" passed before and
   after.
+
+### Corrections (review of f37e8a4)
+
+- **"Truncated responses" covered only bodies cut off in transit.** A reply
+  the provider stopped at its token limit was never sent through the mocked
+  fetch. "refuses a reply the provider cut off at its token limit, rather than
+  returning half of it" now covers it for each provider (Anthropic
+  `stop_reason: "max_tokens"`, OpenAI `finish_reason: "length"`). With the
+  check broken, the Anthropic pair or the OpenAI pair fails. Testing it also
+  found QA-046.
+- **The labs' error-status tests could not tell when the status check was
+  gone.** Their body, "no", is not JSON, so it gave "nothing found" either
+  way. "finds nothing on %i with a JSON error body, without retrying" sends a
+  realistic JSON error. "finds nothing on %i even when the error reply carries
+  an answer" serves the lookup's real answer with an error status. With every
+  `response.ok` check removed from external-data.ts and biomed.ts, 55 tests
+  fail. All 30 "carries an answer" cases fail, so every lookup is caught. The
+  JSON-error cases fail for half the lookups (25), for the ones where that
+  body parses as an empty answer.
+- **E-30 and J-38 said more than their tests checked.**
+  - Patent search on an unknown host now counts 3 tries. With one retry, the
+    test fails.
+  - The patent and simulation "cancelled before the reply" checks now require
+    the call to end within 100 ms. With the cancel passed on 500 ms late, both
+    fail.
+  - "is closed when the run is cancelled" covers the progress connection. With
+    nothing closing it, the test fails.
+  - The labs' "finds nothing in %s" (HTML, empty, cut-off) now checks one
+    request per endpoint. With every lookup asking twice, all 30 fail.
+- **Research off and the external simulation engine.** The README said "with
+  it off, no part of an analysis reaches the internet", and QA-037 said the
+  same "beyond the chosen AI provider". Both were broader than the code: an
+  external simulation engine on a remote host is still asked with research
+  off. Decision: the code stays as it is. Research mode covers lookups (web
+  search, patents, papers, the labs' databases). The simulation engine is a
+  service the person set up, and has its own switch (`simulationEngine`). The
+  README and QA-037 now say so, and E-34 and E-35 state it. "research off
+  covers lookups, not the simulation engine: an external engine is still
+  asked; its own switch turns it off" pins this down. With research off made
+  to stop the engine as well, it fails.
+- **The OpenAI connection test's 5xx and timeout paths had no tests.** "retries
+  a 5xx once, then fails naming the status, without the key" and "times out a
+  service that never answers, after its one retry" now cover them. With its
+  retry removed, both fail.
+- **Old counts:** see the notes added to "12 in all" and "21 of them failed"
+  above.
+
+### QA-046: OpenAI's fallback to /responses returned a reply cut off at its token limit as if it were whole
+
+- **Severity:** medium. When a chat reply has no text, the client asks
+  `/responses`. If that reply stopped at its limit (`status: "incomplete"`,
+  `incomplete_details.reason: "max_output_tokens"`), its partial text was
+  returned as the answer. The stage then read half a JSON document. The direct
+  chat path already refused such replies.
+- **Status:** fixed.
+- **Repro:** the chat reply is `{"choices":[{"message":{"content":""}}]}`. The
+  `/responses` reply is `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output_text":"{\"verdict\": \"feas"}`.
+  Before the fix, chat() returned `{"verdict": "feas`.
+- **Fix:** both `/responses` fallbacks check for truncation before using the
+  text, and throw TruncatedResponseError. The catch around the first fallback
+  passes that error on, rather than treating it as a refused parameter.
+- **Regression test:** "refuses a /responses reply cut off at its token
+  limit, rather than returning half of it". It failed before the fix
+  (Received: "{\"verdict\": \"feas") and passes after.
+
+### QA-047: a failed simulation run could log "External stream error." after it ended
+
+- **Severity:** low. A progress connection closed while still connecting
+  reports an error afterwards (seen with Node's WebSocket in the review). The
+  handler was still attached, so a run that had already failed added a
+  misleading "External stream error." to its events.
+- **Status:** fixed.
+- **Fix:** `closeStream` takes the handlers off before closing. This applies
+  both when the run ends and when it is cancelled.
+- **Regression test:** "a closing socket's late error is not reported as a
+  stream error once the run is over". It failed before the fix (Received
+  array: ["External stream error."]) and passes after.
 

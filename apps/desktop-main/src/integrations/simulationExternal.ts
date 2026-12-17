@@ -68,6 +68,27 @@ const toWsUrl = (baseUrl: string, streamId: string, apiKey?: string) => {
   return url.toString();
 };
 
+type ProgressSocket = {
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onerror: (() => void) | null;
+  close: () => void;
+};
+
+/**
+ * Closes the progress connection. Its handlers are taken off first: a socket
+ * closed while still connecting reports an error afterwards, which is not a
+ * stream failure once the run is over.
+ */
+const closeStream = (ws: ProgressSocket) => {
+  ws.onmessage = null;
+  ws.onerror = null;
+  try {
+    ws.close();
+  } catch {
+    // Ignore close errors.
+  }
+};
+
 const openStream = (
   baseUrl: string,
   streamId: string,
@@ -103,13 +124,7 @@ const openStream = (
   if (signal) {
     signal.addEventListener(
       "abort",
-      () => {
-        try {
-          ws.close();
-        } catch {
-          // Ignore close errors.
-        }
-      },
+      () => closeStream(ws),
       { once: true }
     );
   }
@@ -185,13 +200,7 @@ export const runExternalSimulation = async (
       attempts,
     };
   } finally {
-    if (ws) {
-      try {
-        ws.close();
-      } catch {
-        // Ignore close errors.
-      }
-    }
+    if (ws) closeStream(ws);
   }
 };
 

@@ -413,18 +413,26 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
         signal: options?.signal ?? config.signal,
       });
       const fallbackSummary = summarizeResponse(fallbackResponse);
+      // A /responses reply that stopped at its limit is half an answer too.
+      if (wasTruncated(fallbackResponse)) {
+        throw new TruncatedResponseError("OpenAI", options?.maxTokens ?? config.maxTokens);
+      }
       const fallbackContent = extractTextFromResponse(fallbackResponse);
       if (fallbackContent) {
         return fallbackContent;
       }
       responseSummary = `${responseSummary} | responses:${fallbackSummary}`;
     } catch (error) {
+      if (error instanceof TruncatedResponseError) throw error;
       const message = error instanceof Error ? error.message : "";
       if (message.includes("max_output_tokens") || message.includes("unsupported_parameter")) {
         const fallbackResponse = await request("/responses", buildResponsesPayload(false), {
           signal: options?.signal ?? config.signal,
         });
         const fallbackSummary = summarizeResponse(fallbackResponse);
+        if (wasTruncated(fallbackResponse)) {
+          throw new TruncatedResponseError("OpenAI", options?.maxTokens ?? config.maxTokens);
+        }
         const fallbackContent = extractTextFromResponse(fallbackResponse);
         if (fallbackContent) {
           return fallbackContent;
