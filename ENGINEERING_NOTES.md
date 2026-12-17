@@ -599,6 +599,8 @@ then found three copies under other names and two named helpers not moved
 | `buildAttemptSignature` | `db.ts:2299`, `simulation-manager.ts:160` | `labs/util.ts`; one definition, since db writes the key and the simulation manager matches against it |
 | `inferPrimitive`, `parseDimensions` | `cad-engine.ts:7`, `:23`; `pipeline.ts:581`, `:600`; `ipc.ts:236`, `:256` (keyed by project id, found in the review) | `labs/util.ts`, the pipeline's copies, which also accept `null`. `ipc.ts` keeps its project-keyed names as one-line wrappers, `inferPrimitiveOf(getParsedIdea(db, projectId))`, so each still reads the idea once |
 | `makeRandom` | `labs/stress-mix.ts:156`, `__bench__/fixtures.ts:15` | the bench re-exports stress-mix's |
+| `words` / `queryWords` | `research.ts:57`, `research-parse.ts:25` (found in the fourth review) | `labs/util.ts` `significantWords`, imported under the old local names |
+| FNV-1a hash | `__bench__/fixtures.ts:19` `hashString`, `labs/stress-mix.ts:146` `seedFromId` (found in the fourth review) | the bench imports stress-mix's `seedFromId` |
 | `toNumber` | `integrations/simulationExternal.ts:32` (only copy) | `labs/util.ts`, same name |
 | `clamp`, `round1` | `scoring.ts:141`, `:142` (only copies) | `labs/util.ts`, same names |
 
@@ -814,4 +816,40 @@ assertions were erased and `analysis: analysis` for the shorthand
 `grep -nE '\bany\b' labs/explorer.ts` now matches only English in comments
 and prompt strings. The TypeScript parser finds 0 `any` type nodes and 0
 `as unknown as` in `explorer.ts`, `lab-runner.ts` and `pipeline.ts`.
+
+#### Follow-up: the last two duplicate pairs
+
+A fourth review verified every requirement. It then found two duplicate
+pairs that did not copy any `labs/util.ts` export:
+
+- **`research.ts` `words` and `research-parse.ts` `queryWords`.** They had
+  identical bodies: lower-case, split on anything that is not a letter or
+  digit, keep words longer than three characters. They are now
+  `significantWords` in `labs/util.ts`, imported under the old local names.
+- **`__bench__/fixtures.ts` `hashString`.** It was the same FNV-1a hash as
+  `labs/stress-mix.ts` `seedFromId` (`2166136261` is `0x811c9dc5`, and
+  `16777619` is `0x01000193`). The bench now imports `seedFromId`, as it
+  already did `makeRandom`.
+
+`research-parse.ts` is shared with `apps/web`. That is a Node (Fastify)
+server, which also loads `ipc.ts` and `db.ts`, both already importing
+`labs/util.ts`. So the new import, and `labs/util.ts`'s `node:crypto`
+import, run on Node there too. The web app's own typecheck has one
+pre-existing error (`labs/redesign.ts:1085`, from before `50ba280`). Its
+output was identical before and after this change.
+
+**Red and green.** Two kinds of test were added first:
+
+- **7 `significantWords` cases**, pinned to what both old copies returned
+  (they agreed on every input). All 7 failed with "significantWords is not
+  a function".
+- **6 `seedFromId` values**, pinned to what the bench's `hashString`
+  returned. These passed, because the two are the same hash; that is what
+  makes the swap safe. A source check that the bench imports `seedFromId`
+  and defines no `hashString` failed on the old code ("Expected pattern:
+  not /const hashString\b/").
+
+After the move, all 175 util tests pass. The emitted JavaScript against
+`36da201` differs only in the moved bodies, the imports and the bench's two
+calls.
 

@@ -21,10 +21,12 @@ import {
   parseJsonFromResponse,
   round1,
   round2,
+  significantWords,
   tidy,
   toNumber,
 } from "../labs/util.js";
 import type { ParsedIdeaInput } from "../db.js";
+import { seedFromId } from "../labs/stress-mix.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -440,5 +442,40 @@ describe("parseJsonFromResponse as ipc.ts's blueprint reply reader", () => {
     const source = readFileSync(join(__dirname, "..", "ipc.ts"), "utf8");
     expect(source).not.toMatch(/extractJsonBlock/);
     expect(source).toMatch(/const parsedJson = parseJsonFromResponse<\{/);
+  });
+});
+
+describe("significantWords (research.ts words, research-parse.ts queryWords)", () => {
+  // Pinned to what both old copies returned; they agreed on every input.
+  it.each<[string, string[]]>([
+    ["Solar-powered water purifier for rural clinics", ["solar", "powered", "water", "purifier", "rural", "clinics"]],
+    ["A low-cost COX-2 inhibitor (celecoxib analogue) for arthritis", ["cost", "inhibitor", "celecoxib", "analogue", "arthritis"]],
+    ["Graphene supercapacitor: 3x energy density, 10,000 cycles", ["graphene", "supercapacitor", "energy", "density", "cycles"]],
+    ["  Lithium–ion battery recycling via hydrometallurgy  ", ["lithium", "battery", "recycling", "hydrometallurgy"]],
+    ["UAV drone delivery 2024 version2 plan", ["drone", "delivery", "2024", "version2", "plan"]],
+    ["the and for with", ["with"]],
+    ["", []],
+  ])("%p", (input, expected) => {
+    expect(significantWords(input)).toEqual(expected);
+  });
+});
+
+describe("the bench seeds its fakes with stress-mix's seedFromId", () => {
+  // The values the bench's own hashString gave; seedFromId is the same FNV-1a hash.
+  it.each<[string, number]>([
+    ["r1c1", 3657815940],
+    ["x1", 274927234],
+    ["beam-steel-01", 2438542880],
+    ["", 2166136261],
+    ["Candidate A: celecoxib sulfone analogue", 1896363807],
+    ["CC(=O)Oc1ccccc1C(=O)O", 1425559358],
+  ])("seedFromId(%p) is %p, as the bench's hash was", (id, expected) => {
+    expect(seedFromId(id)).toBe(expected);
+  });
+
+  it("is what __bench__/fixtures.ts imports; its own hashString copy is gone", () => {
+    const source = readFileSync(join(__dirname, "..", "__bench__", "fixtures.ts"), "utf8");
+    expect(source).not.toMatch(/const hashString\b/);
+    expect(source).toMatch(/import \{[^}]*\bseedFromId\b[^}]*\} from "\.\.\/labs\/stress-mix\.js";/);
   });
 });

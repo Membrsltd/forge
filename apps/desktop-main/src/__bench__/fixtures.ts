@@ -10,20 +10,11 @@
 import type { ParsedIdeaInput } from "../db.js";
 import type { ExplorerCandidate, ExplorerLabs } from "../labs/explorer.js";
 import type { VariationLabs } from "../labs/variation.js";
-import { makeRandom } from "../labs/stress-mix.js";
+import { makeRandom, seedFromId } from "../labs/stress-mix.js";
 
 /** mulberry32: tiny, fast and fully deterministic. */
 // Same generator the stress mix samples with; one definition, re-exported for the bench.
 export { makeRandom };
-
-const hashString = (text: string): number => {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-};
 
 export const idea: ParsedIdeaInput = {
   title: "A lighter wall-mounted shelf bracket with a subscription fitting service",
@@ -128,7 +119,7 @@ const materialLookup = async ({ name }: { name: string }) => {
 
 /** Deterministic RDKit/Vina stand-ins keyed on the SMILES string. */
 const cheminfoFor = (smiles: string) => {
-  const r = makeRandom(hashString(smiles));
+  const r = makeRandom(seedFromId(smiles));
   return {
     smilesCanonical: smiles,
     molecularWeight: 150 + r() * 350,
@@ -182,7 +173,7 @@ export const explorerLabs = (): ExplorerLabs =>
     }),
     runCheminfo: async (smiles: string) => cheminfoFor(smiles),
     runDock: async (smiles: string) => {
-      const affinity = -5 - makeRandom(hashString(`dock:${smiles}`))() * 6;
+      const affinity = -5 - makeRandom(seedFromId(`dock:${smiles}`))() * 6;
       return {
         target: { key: COX2.key, label: COX2.label, uniprot: COX2.uniprot, pdb: COX2.pdb },
         smiles,

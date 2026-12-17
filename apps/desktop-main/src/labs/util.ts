@@ -10,7 +10,8 @@
 // research-challenge.ts; buildAttemptSignature from db.ts and
 // simulation-manager.ts; inferPrimitive and parseDimensions from cad-engine.ts,
 // pipeline.ts and ipc.ts; toNumber from integrations/simulationExternal.ts;
-// clamp and round1 from scoring.ts; numIgnoringCommas from quant-sim.ts; num
+// clamp and round1 from scoring.ts; numIgnoringCommas from quant-sim.ts;
+// significantWords from research.ts and research-parse.ts; num
 // also from compound-check.ts (named `number` there). Callers that wrap these
 // rather than copy them: cad-engine's parseCadJson and pipeline's boundScore.
 // Unit tests: __tests__/util-helpers.test.ts.
@@ -94,6 +95,17 @@ export const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math
 
 /** One decimal place. */
 export const round1 = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * The words worth matching in a query or a result: lower-cased, split on
+ * anything that is not a letter or digit, and longer than three characters.
+ * From research.ts (words) and research-parse.ts (queryWords).
+ */
+export const significantWords = (text: string) =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((word) => word.length > 3);
 
 /**
  * A number from model output, ignoring thousands separators ("1,500" is 1500).
