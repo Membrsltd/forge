@@ -25,11 +25,23 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.9"
+          cache: pip
+          cache-dependency-path: tests/python/requirements.txt
+
+      - name: Install Python test dependencies
+        run: python3 -m pip install -r tests/python/requirements.txt
+
       - name: Install dependencies
         run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Python lab tests
+        run: python3 -m unittest discover -s tests/python -p 'test_*.py'
 
       - name: Test
         run: npm test
