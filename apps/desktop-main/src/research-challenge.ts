@@ -11,6 +11,8 @@
 // Nothing here solves or sidesteps a check. The browser waits, or a person
 // answers it themselves.
 
+import { delay } from "./labs/util.js";
+
 export type ClearOptions = {
   /** Reads the page as it stands now, without loading it again. */
   read: () => Promise<string>;
@@ -27,7 +29,7 @@ export type ClearOptions = {
 
 /** Waits for a check to clear. Returns the page once it has, or null if it did not in time. */
 export const waitForClear = async (options: ClearOptions): Promise<string | null> => {
-  const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? delay;
   const now = options.now ?? Date.now;
   const deadline = now() + options.timeoutMs;
   while (now() < deadline) {

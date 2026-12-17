@@ -15,7 +15,7 @@
 //    `walkable-with-gaps`, or `blocked`), name the blocking constraint, and
 //    produce the cheapest step order that respects the limits.
 
-import { round2 } from "../helpers.js";
+import { round2 } from "./util.js";
 
 export type ConstraintKind = "money" | "time" | "equipment" | "skills" | "jurisdiction";
 

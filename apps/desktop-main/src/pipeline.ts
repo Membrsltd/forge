@@ -16,8 +16,7 @@ import { createAnalysisAgents } from "./analysis-agents.js";
 import type { TechnicalAnalysis, NoveltyAnalysis, AgentScorecard } from "./analysis-agents.js";
 import { loadConfig } from "./env.js";
 import { effectiveResearchMode } from "./research.js";
-import { clampScore } from "./helpers.js";
-import { inferPrimitive, parseDimensions } from "./cad-shape.js";
+import { clampScore, inferPrimitive, parseDimensions } from "./labs/util.js";
 
 export type AnalysisStage = {
   id: string;

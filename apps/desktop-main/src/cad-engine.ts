@@ -1,7 +1,7 @@
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { loadConfig } from "./env.js";
 import type { CadSummary, ParsedIdeaInput } from "./db.js";
-import { inferPrimitive, parseDimensions } from "./cad-shape.js";
+import { inferPrimitive, parseDimensions } from "./labs/util.js";
 
 type CadProvider = "primitive" | "text-to-cad" | "trellis-2" | "disabled";
 

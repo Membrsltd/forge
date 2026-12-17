@@ -34,7 +34,7 @@ import {
   type TargetSite,
   type MathSolution,
 } from "./lab-runner.js";
-import { clampScore, extractJsonObject as parseJsonLoose, type LabChatClient } from "../helpers.js";
+import { clampScore, extractJsonObject as parseJsonLoose, type LabChatClient } from "./util.js";
 
 type LLMClient = LabChatClient;
 

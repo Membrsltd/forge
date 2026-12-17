@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { app } from "electron";
 import { protectLocalSecret, revealLocalSecret } from "./env.js";
 import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
-import { buildAttemptSignature } from "./helpers.js";
+import { buildAttemptSignature } from "./labs/util.js";
 
 export type DraftInput = {
   title: string;

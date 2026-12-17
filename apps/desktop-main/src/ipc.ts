@@ -85,6 +85,7 @@ import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf } from "./labs/util.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
@@ -233,67 +234,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
 </svg>`;
   };
 
-  const inferPrimitive = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    if (!parsed) {
-      return "box";
-    }
-    const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
-      .join(" ")
-      .toLowerCase();
-    if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
-      return "cylinder";
-    }
-    if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
-      return "sphere";
-    }
-    if (/(panel|plate|sheet|screen|slab)/.test(text)) {
-      return "plate";
-    }
-    return "box";
-  };
+  // The shape helpers, keyed by project: one read of the parsed idea each, as before.
+  const inferPrimitive = (projectId: string) => inferPrimitiveOf(getParsedIdea(db, projectId));
 
-  const parseDimensions = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
-    if (!parsed) {
-      return fallback;
-    }
-    const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
-    const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
-    const values: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text))) {
-      const raw = Number.parseFloat(match[1]);
-      const unit = match[2].toLowerCase();
-      if (Number.isNaN(raw)) {
-        continue;
-      }
-      const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
-      values.push(raw * scale);
-    }
-    if (values.length === 0) {
-      return fallback;
-    }
-    const clamp = (value: number) =>
-      Math.max(20, Math.min(500, Math.round(value)));
-    if (values.length === 1) {
-      const size = clamp(values[0]);
-      return { width: size, height: size, depth: size, unit: "mm" };
-    }
-    if (values.length === 2) {
-      const width = clamp(values[0]);
-      const height = clamp(values[1]);
-      const depth = clamp((width + height) / 2);
-      return { width, height, depth, unit: "mm" };
-    }
-    return {
-      width: clamp(values[0]),
-      height: clamp(values[1]),
-      depth: clamp(values[2]),
-      unit: "mm",
-    };
-  };
+  const parseDimensions = (projectId: string) => parseDimensionsOf(getParsedIdea(db, projectId));
 
   const clampBlueprintNumber = (value: number, min: number, max: number) =>
     Math.max(min, Math.min(max, Math.round(value)));

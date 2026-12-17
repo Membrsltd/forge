@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { requestWithRetry } from "./http.js";
 import type { ParsedIdeaInput, SimulationSummary } from "../db.js";
+import { toNumber } from "../labs/util.js";
 
 export type ExternalSimulationConfig = {
   baseUrl: string;
@@ -28,9 +29,6 @@ type ExternalSimulationRequest = {
 };
 
 const normalizeBaseUrl = (value: string) => (value.endsWith("/") ? value.slice(0, -1) : value);
-
-const toNumber = (value: unknown, fallback: number) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 const parseAttempts = (value: unknown) => {
   if (!Array.isArray(value)) {

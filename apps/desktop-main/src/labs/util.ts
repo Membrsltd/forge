@@ -1,0 +1,155 @@
+// Small helpers that several modules used to define for themselves.
+//
+// The one shared module for numeric, text and shape helpers. Each body here is
+// an earlier local copy, unchanged, so every caller behaves exactly as before:
+// num, tidy, round2 and clampScore came from labs/margin, redesign, variation,
+// stress-mix, build-route, constraints, explorer, pipeline.ts and
+// simulation-manager.ts (clampConfidence); the JSON readers from labs/agent,
+// build-route, explorer, analysis-agents.ts and simulation-manager.ts; delay
+// from integrations/http.ts, simulation-manager.ts, research-browser.ts and
+// research-challenge.ts; buildAttemptSignature from db.ts and
+// simulation-manager.ts; inferPrimitive and parseDimensions from cad-engine.ts,
+// pipeline.ts and ipc.ts; toNumber from integrations/simulationExternal.ts;
+// clamp and round1 from scoring.ts. Unit tests: __tests__/util-helpers.test.ts.
+
+import crypto from "node:crypto";
+import type { ParsedIdeaInput } from "../db.js";
+
+/** A finite number read from a lab reply or model output, or undefined. */
+export const num = (value: unknown): number | undefined => {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+/** Rounds to a sane number of places so a report does not print 0.10500000000000001. */
+export const tidy = (value: number): number => Number(value.toFixed(6));
+
+/** Two decimal places, for figures quoted in prose. */
+export const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** A 0–100 score, rounded to a whole number. */
+export const clampScore = (value: number): number => Math.max(0, Math.min(100, Math.round(value)));
+
+/**
+ * The first `{` to the last `}` of a model reply, parsed. Throws "No JSON in
+ * reply" when there is no object at all; callers report that message.
+ */
+export const extractJsonObject = <T>(reply: string): T => {
+  const match = reply.match(/\{[\s\S]*\}/);
+  if (!match) throw new Error("No JSON in reply");
+  return JSON.parse(match[0]) as T;
+};
+
+/**
+ * Like extractJsonObject, but with no braces it parses the whole reply, so the
+ * error is JSON.parse's own. Kept separate because callers' messages differ.
+ */
+export const parseJsonFromResponse = <T>(response: string): T => {
+  let parsedJson = response;
+  const firstBrace = response.indexOf("{");
+  const lastBrace = response.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+    parsedJson = response.slice(firstBrace, lastBrace + 1);
+  }
+  return JSON.parse(parsedJson) as T;
+};
+
+export const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * The key a simulation attempt is stored and deduplicated under. db.ts writes
+ * it and simulation-manager.ts compares against it, so the two must agree:
+ * one definition makes that structural rather than a matter of keeping two
+ * copies in step.
+ */
+export const buildAttemptSignature = (label: string, approach: string) => {
+  const normalized = `${label}::${approach}`.toLowerCase().trim();
+  return crypto.createHash("sha256").update(normalized).digest("hex");
+};
+
+/** A chat message as both LLM clients (OpenAI-style and Anthropic) take it. */
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+
+/**
+ * The slice of an LLM client the labs call. Both real clients and every test
+ * double satisfy it; it replaces three local `(messages: any, options?: any)`
+ * copies.
+ */
+export type LabChatClient = {
+  chat: (messages: ChatMessage[], options?: { signal?: AbortSignal; maxTokens?: number; temperature?: number }) => Promise<string>;
+};
+
+/**
+ * A finite number as given, or the fallback. Unlike num, a numeric string is
+ * not coerced: "72" gives the fallback.
+ */
+export const toNumber = (value: unknown, fallback: number) =>
+  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+
+/** Clamp to [low, high], 0–100 by default, without rounding (see clampScore). */
+export const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math.max(low, value));
+
+/** One decimal place. */
+export const round1 = (value: number) => Math.round(value * 10) / 10;
+
+// What shape and size a quick CAD primitive should be, read from the idea's
+// own words. A missing idea gives a box of the default size.
+export const inferPrimitive = (parsed: ParsedIdeaInput | null) => {
+  if (!parsed) {
+    return "box";
+  }
+  const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
+    .join(" ")
+    .toLowerCase();
+  if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
+    return "cylinder";
+  }
+  if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
+    return "sphere";
+  }
+  if (/(panel|plate|sheet|screen|slab)/.test(text)) {
+    return "plate";
+  }
+  return "box";
+};
+
+export const parseDimensions = (parsed: ParsedIdeaInput | null) => {
+  const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
+  if (!parsed) {
+    return fallback;
+  }
+  const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
+  const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
+  const values: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text))) {
+    const raw = Number.parseFloat(match[1]);
+    const unit = match[2].toLowerCase();
+    if (Number.isNaN(raw)) {
+      continue;
+    }
+    const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
+    values.push(raw * scale);
+  }
+  if (values.length === 0) {
+    return fallback;
+  }
+  const clamp = (value: number) =>
+    Math.max(20, Math.min(500, Math.round(value)));
+  if (values.length === 1) {
+    const size = clamp(values[0]);
+    return { width: size, height: size, depth: size, unit: "mm" };
+  }
+  if (values.length === 2) {
+    const width = clamp(values[0]);
+    const height = clamp(values[1]);
+    const depth = clamp((width + height) / 2);
+    return { width, height, depth, unit: "mm" };
+  }
+  return {
+    width: clamp(values[0]),
+    height: clamp(values[1]),
+    depth: clamp(values[2]),
+    unit: "mm",
+  };
+};

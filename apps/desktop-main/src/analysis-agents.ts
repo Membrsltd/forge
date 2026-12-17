@@ -26,7 +26,7 @@ import type { DraftRecord, ParsedIdeaInput } from "./db.js";
 import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
-import { parseJsonFromResponse } from "./helpers.js";
+import { parseJsonFromResponse } from "./labs/util.js";
 
 /**
  * POLICY. Temperature for the stages whose output is numbers.

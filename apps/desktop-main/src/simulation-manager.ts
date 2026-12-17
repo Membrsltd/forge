@@ -2,7 +2,7 @@ import { createOpenAIClient, testOpenAIConnection } from "./integrations/openai.
 import { createLLMClient, resolveLlm, testLLMConnection, type LLMProvider } from "./integrations/llm.js";
 import { runExternalSimulation } from "./integrations/simulationExternal.js";
 import type { ParsedIdeaInput, SimulationSummary } from "./db.js";
-import { buildAttemptSignature, delay, parseJsonFromResponse } from "./helpers.js";
+import { buildAttemptSignature, clampScore, delay, parseJsonFromResponse } from "./labs/util.js";
 
 export type SimulationEngineId = "auto" | "openai" | "mock" | "external" | "disabled";
 export type SimulationProfile =
@@ -53,9 +53,6 @@ type SimulationMaterial = {
   notes?: string;
   criticality?: "low" | "medium" | "high";
 };
-
-const clampConfidence = (value: number) =>
-  Math.max(0, Math.min(100, Math.round(value)));
 
 const truncate = (value: string, max: number) => {
   if (!value) {
@@ -696,9 +693,9 @@ const runSimulationWithLLM = async (
         (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
         0
       );
-      const riskScore = clampConfidence(blockerCount * 15 + (100 - avgViability) * 0.4);
+      const riskScore = clampScore(blockerCount * 15 + (100 - avgViability) * 0.4);
       rows.push(category.name);
-      values.push([clampConfidence(avgViability), clampConfidence(riskScore)]);
+      values.push([clampScore(avgViability), clampScore(riskScore)]);
     }
     if (rows.length === 0) {
       return undefined;
@@ -723,7 +720,7 @@ const runSimulationWithLLM = async (
       (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
       0
     );
-    const score = clampConfidence(
+    const score = clampScore(
       inputs.assumptions.length * 6 +
         inputs.risks.length * 7 +
         blockersCount * 5 +
@@ -838,7 +835,7 @@ Environment: ${environmentText || "none"}`;
   const previousAttempts = options?.previousAttempts ?? [];
   const previousSignatures = new Set(previousAttempts.map((item) => item.signature));
   const searchMode = guaranteeMode ? "extended" : options?.searchMode ?? "bounded";
-  const targetConfidence = clampConfidence(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
+  const targetConfidence = clampScore(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
   const viabilityThreshold = targetConfidence;
   const startedAt = Date.now();
   const maxAttempts = searchMode === "extended" ? (guaranteeMode ? 60 : 20) : attemptsToRun.length;
@@ -1028,7 +1025,7 @@ Environment: ${environmentText || "none"}`;
     if (parsedAttempt && Number.isFinite(Number(parsedAttempt.viability))) {
       usableAttempts += 1;
     }
-    const viability = clampConfidence(Number(parsedAttempt?.viability ?? 45));
+    const viability = clampScore(Number(parsedAttempt?.viability ?? 45));
     const attemptRecord = {
       label: parsedAttempt?.label ?? seed.label,
       hypothesis:
@@ -1148,7 +1145,7 @@ Environment: ${environmentText || "none"}`;
             : "."
         }`,
     findings,
-    confidence: clampConfidence(best.viability),
+    confidence: clampScore(best.viability),
     attempts,
     success,
     recommendedPath: success ? best.approach : undefined,

@@ -1,7 +1,7 @@
 import type { LabResults } from "../db.js";
 import { realVariationLabs, type VariationLabs } from "./variation.js";
 import type { CircuitComponent } from "./lab-runner.js";
-import { num, tidy } from "../helpers.js";
+import { num, tidy } from "./util.js";
 
 /**
  * How much room a design has before it breaks, and what breaks it together.

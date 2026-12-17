@@ -36,7 +36,7 @@ import {
   type TimeEstimate,
   type TypedConstraints,
 } from "./constraints.js";
-import { extractJsonObject as parseJsonLoose, round2, type LabChatClient } from "../helpers.js";
+import { extractJsonObject as parseJsonLoose, round2, type LabChatClient } from "./util.js";
 
 export type {
   ConstraintViolation,

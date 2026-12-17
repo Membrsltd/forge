@@ -12,7 +12,7 @@ import {
   type MarginResult,
   type VerdictReader,
 } from "./margin.js";
-import { tidy } from "../helpers.js";
+import { tidy } from "./util.js";
 
 /**
  * Everything going wrong at once, and how often that matters.

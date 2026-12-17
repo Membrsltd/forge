@@ -61,7 +61,7 @@ import {
   type StatsPowerKind,
   type TargetSite,
 } from "./lab-runner.js";
-import { extractJsonObject as parseJson, type LabChatClient } from "../helpers.js";
+import { extractJsonObject as parseJson, type LabChatClient } from "./util.js";
 
 type LLMClient = LabChatClient;
 

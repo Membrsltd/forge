@@ -24,7 +24,7 @@ import path from "node:path";
 import type { ResearchHit } from "./research.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
 import { PERSON_WAIT_MS, SELF_CLEAR_MS, createPersonPolicy, waitForClear } from "./research-challenge.js";
-import { delay as sleep } from "./helpers.js";
+import { delay as sleep } from "./labs/util.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
 type PageLoader = {

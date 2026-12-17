@@ -1,23 +1,28 @@
 /**
- * The shared helpers in helpers.ts and cad-shape.ts.
+ * The shared helpers in labs/util.ts.
  *
- * Each used to be a local copy in two or three files (see ENGINEERING_NOTES.md,
+ * Each used to be a local copy in one or more files (see ENGINEERING_NOTES.md,
  * "## Shared helpers and types"). Every expected value below was produced by
- * running the OLD copies, taken verbatim from 50ba280, on the same inputs, so
+ * running the OLD copies, taken verbatim from 50ba280 (toNumber, clamp and
+ * round1 from 23f9f92, where they were still local), on the same inputs, so
  * these tests pin that the consolidation changed nothing, including the odd
  * corners (num("") is 0, round2(1.005) is 1, a two-object reply does not parse).
  */
 import {
   buildAttemptSignature,
+  clamp,
   clampScore,
   delay,
   extractJsonObject,
+  inferPrimitive,
   num,
+  parseDimensions,
   parseJsonFromResponse,
+  round1,
   round2,
   tidy,
-} from "../helpers.js";
-import { inferPrimitive, parseDimensions } from "../cad-shape.js";
+  toNumber,
+} from "../labs/util.js";
 import type { ParsedIdeaInput } from "../db.js";
 
 const idea = (fields: { title?: string; summary?: string; constraints?: string[] }) =>
@@ -83,7 +88,7 @@ describe("round2 (labs/build-route, constraints)", () => {
   });
 });
 
-describe("clampScore (labs/explorer, pipeline)", () => {
+describe("clampScore (labs/explorer, pipeline, simulation-manager clampConfidence)", () => {
   it.each<[number, number]>([
     [-5, 0],
     [0, 0],
@@ -175,7 +180,7 @@ describe("parseJsonFromResponse (analysis-agents, simulation-manager)", () => {
   });
 });
 
-describe("delay (integrations/http, simulation-manager, research-browser sleep)", () => {
+describe("delay (integrations/http, simulation-manager, research-browser sleep, research-challenge default sleep)", () => {
   afterEach(() => {
     jest.useRealTimers();
   });
@@ -223,7 +228,30 @@ describe("buildAttemptSignature (db, simulation-manager)", () => {
   });
 });
 
-describe("inferPrimitive (cad-engine, pipeline)", () => {
+describe("inferPrimitive: one test per shape keyword", () => {
+  it.each<[string, string]>([
+    ["cylinder", "cylinder"],
+    ["tube", "cylinder"],
+    ["pipe", "cylinder"],
+    ["bottle", "cylinder"],
+    ["rod", "cylinder"],
+    ["column", "cylinder"],
+    ["sphere", "sphere"],
+    ["ball", "sphere"],
+    ["dome", "sphere"],
+    ["orb", "sphere"],
+    ["bubble", "sphere"],
+    ["panel", "plate"],
+    ["plate", "plate"],
+    ["sheet", "plate"],
+    ["screen", "plate"],
+    ["slab", "plate"],
+  ])("%p alone is a %p", (keyword, expected) => {
+    expect(inferPrimitive(idea({ title: keyword, summary: "", constraints: [] }))).toBe(expected);
+  });
+});
+
+describe("inferPrimitive (cad-engine, pipeline, ipc)", () => {
   it.each<[string, ReturnType<typeof idea>, string]>([
     ["a tube in the title", idea({ title: "Steel tube", summary: "a thing", constraints: [] }), "cylinder"],
     ["a dome in the summary, constraints missing", idea({ title: "x", summary: "glass dome" }), "sphere"],
@@ -240,7 +268,7 @@ describe("inferPrimitive (cad-engine, pipeline)", () => {
   });
 });
 
-describe("parseDimensions (cad-engine, pipeline)", () => {
+describe("parseDimensions (cad-engine, pipeline, ipc)", () => {
   const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
 
   it.each<[string, ParsedIdeaInput | null, { width: number; height: number; depth: number; unit: string }]>([
@@ -263,5 +291,65 @@ describe("parseDimensions (cad-engine, pipeline)", () => {
     const first = parseDimensions(null);
     first.width = 1;
     expect(parseDimensions(null)).toEqual(fallback);
+  });
+});
+
+describe("toNumber (integrations/simulationExternal)", () => {
+  it.each<[string, unknown, number]>([
+    ["a number", 72, 72],
+    ["a negative fraction", -3.5, -3.5],
+    ["zero, not the fallback", 0, 0],
+    ["a numeric string: not coerced", "72", 7],
+    ["null", null, 7],
+    ["undefined", undefined, 7],
+    ["NaN", NaN, 7],
+    ["Infinity", Infinity, 7],
+    ["true", true, 7],
+    ["an object", {}, 7],
+  ])("%s", (_label, input, expected) => {
+    expect(toNumber(input, 7)).toBe(expected);
+  });
+});
+
+describe("clamp (scoring)", () => {
+  it.each<[number, number]>([
+    [50, 50],
+    [-10, 0],
+    [150, 100],
+    [100.5, 100],
+    [0, 0],
+  ])("clamp(%p) with the default 0–100 is %p, unrounded", (input, expected) => {
+    expect(clamp(input)).toBe(expected);
+  });
+
+  it.each<[number, number, number, number]>([
+    [0.5, 0, 1, 0.5],
+    [1.5, 0, 1, 1],
+    [-0.2, 0, 1, 0],
+    [5, 10, 20, 10],
+  ])("clamp(%p, %p, %p) is %p", (value, low, high, expected) => {
+    expect(clamp(value, low, high)).toBe(expected);
+  });
+
+  it("passes NaN through", () => {
+    expect(clamp(NaN)).toBeNaN();
+  });
+});
+
+describe("round1 (scoring)", () => {
+  it.each<[number, number]>([
+    [0.05, 0.1],
+    [0.15, 0.2],
+    [0.25, 0.3],
+    [1.25, 1.3],
+    [2.35, 2.4],
+    [-1.25, -1.2], // Math.round rounds halves up, towards +infinity
+    [-1.35, -1.3],
+    [12.345, 12.3],
+    [0, 0],
+    [33.333333, 33.3],
+    [9.99, 10],
+  ])("round1(%p) is %p", (input, expected) => {
+    expect(round1(input)).toBe(expected);
   });
 });

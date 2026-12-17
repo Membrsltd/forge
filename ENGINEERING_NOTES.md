@@ -446,7 +446,7 @@ before calling it.
 | `lab-runner.ts:481` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
 | `lab-runner.ts:410` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
 | `explorer.ts:377` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
-| `helpers.ts:33` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1448`, `:1602`) are inside `try` and log the failure for that round. |
+| `labs/util.ts:40` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1448`, `:1602`) are inside `try` and log the failure for that round. |
 
 Unchecked inputs: none found with a realistic failure, but this was not
 tested input by input, so it is not a claim that none exist. Unguarded
@@ -486,7 +486,7 @@ sentence word for word. The pipeline stage and the job still complete.
 | 8 | **agent.ts, the domain router.** A reply with no JSON, or a router call that threw (rate limit, network), fell through a bare `catch {}` into "general" mode. Every domain lab was then skipped with nothing said. | `agent.ts:275` → `:288`; recorded at `:308` (`:297` before fix 13 added one line above it) | The message is kept, and `skipped` gets "Domain routing failed (…), so only the general checks ran." A run stopped by its signal is not recorded as a routing failure. | "records a reply with no JSON in it"; "records a router call that failed outright" |
 | 9 | **gpu-runtime.ts.** `readRuntimeState` was one bare `catch { return null }`. "Never installed", "state file unreadable", "state file corrupt" and "interpreter deleted since" were all the same null, so Settings showed an installed runtime as absent. | `gpu-runtime.ts:222` → `:230`–`259` | A new type, `RuntimeStateProblem { kind: "unreadable" \| "corrupt" \| "stale", path, message }`, passed through an optional `onProblem`. A missing file (ENOENT) is not a problem. Callers: `ipc.ts` `gpu:detect` adds `stateProblem` to its reply only when there is one; `main.ts` logs it at startup. Both now go through `labs/gpu-runtime-status.ts` (fix 14). The renderer does not show it yet. | `gpu-runtime-error-handling.test.ts` (8): not JSON, no interpreter path, JSON `null`, deleted interpreter, unreadable (EISDIR); guards: no file, a good file, no options |
 | 10 | **stress-mix.ts, the trial loop.** A refused trial was counted in `notRun` and its error dropped, so "The lab refused all N sampled combinations" never said why. | `stress-mix.ts:533` → catch at `:539`, first refusal kept at `:541`; message at `:559` | The first refusal's message (cut to 140 characters, as the corner's is) is kept. Only the all-refused `error` carries it: " The lab said: …." is appended, and the existing sentence is unchanged. | `stress-mix-error-handling.test.ts`: "says why the lab refused, in the record and in the text"; "gives the first refusal's message when the messages differ"; "cuts a very long lab message to the same 140 characters the corner uses"; guard: "is reported exactly as before: counts only, no reason field" |
-| 11 | **pipeline.ts, report images.** Each concept render sat in a bare `catch {}`. The job log, which the user and the export read, showed a clean run with no images and no reason. | `pipeline.ts:537` | Each failed image adds one `warning` entry to the job log: `Report image "<label>" was not generated: <reason>`. The stage and the job still complete. A cancelled run stops the loop without a warning, and the next cancellation check reports it as cancelled, as before. | `pipeline-image-error-handling.test.ts`: "logs one warning per failed image, with its label and reason, and still completes"; "logs only the images that failed"; guards: "logs nothing extra when every image is generated", "does not log a cancelled render as a failed image" |
+| 11 | **pipeline.ts, report images.** Each concept render sat in a bare `catch {}`. The job log, which the user and the export read, showed a clean run with no images and no reason. | `pipeline.ts:536` | Each failed image adds one `warning` entry to the job log: `Report image "<label>" was not generated: <reason>`. The stage and the job still complete. A cancelled run stops the loop without a warning, and the next cancellation check reports it as cancelled, as before. | `pipeline-image-error-handling.test.ts`: "logs one warning per failed image, with its label and reason, and still completes"; "logs only the images that failed"; guards: "logs nothing extra when every image is generated", "does not log a cancelled render as a failed image" |
 
 **Red and green.** All 61 new tests were run against the unchanged code
 (commit `946476f`, copied out with `git archive`).
@@ -573,46 +573,57 @@ inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
 | `gpu-runtime.ts:152`, `:555` (was 520) | `withRetries`, and PyTorch import during verification. | Both rethrow. |
 | `agent.ts`, the 23 `catch (error)` blocks around lab calls | Each lab call's failure. | Already written to `skipped`, with the message. |
 | `stress-mix.ts:444`, `:489` | The nominal read and the corner. | Already recorded as `entry.error` and `corner.error`. |
-| `pipeline.ts:297`, `:1067` (was 1118), `:1083` (was 1134) | Stage failure, bundle export, whole run. | Each already writes a log entry with the message. |
+| `pipeline.ts:296`, `:1066` (was 1118), `:1082` (was 1134) | Stage failure, bundle export, whole run. | Each already writes a log entry with the message. |
 | `explorer.ts:508`–`648` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |
 
 ## Shared helpers and types
 
-Duplicated local helpers in `apps/desktop-main/src`, found with
+All shared numeric, text and shape helpers live in one module,
+`apps/desktop-main/src/labs/util.ts`. Duplicates were first found with
 `grep -rnE '^(export )?const <name> = '` per name and a sweep for every
-top-level `const` defined in more than one file. Lines are at `50ba280`.
+top-level `const` defined in more than one file (lines at `50ba280`). That
+first pass put them in `src/helpers.ts` and `src/cad-shape.ts`. A review
+then found three copies under other names and two named helpers not moved
+(see "Follow-up: one module in labs" below). Both files are now folded into
+`labs/util.ts` and deleted.
 
 | Helper | Copies (identical bodies) | Now |
 |---|---|---|
-| `num` | `labs/margin.ts:50`, `labs/redesign.ts:141`, `labs/variation.ts:151` | `helpers.ts` |
-| `tidy` | `labs/margin.ts:55`, `labs/redesign.ts:147`, `labs/stress-mix.ts:56` | `helpers.ts` |
-| `round2` | `labs/build-route.ts:232`, `labs/constraints.ts:140` | `helpers.ts` |
-| `clampScore` | `labs/explorer.ts:204`, `pipeline.ts:579` | `helpers.ts` |
-| `parseJson` / `parseJsonLoose` (first `{` to last `}`, throws "No JSON in reply") | `labs/agent.ts:129`, `labs/build-route.ts:496`, `labs/explorer.ts:198` | `helpers.ts` `extractJsonObject`, imported under the old local names |
-| `parseJsonFromResponse` | `analysis-agents.ts:383`, `simulation-manager.ts:96` | `helpers.ts` |
-| `delay` / `sleep` | `integrations/http.ts:10`, `simulation-manager.ts:80`, `research-browser.ts:48` | `helpers.ts` `delay` |
-| `buildAttemptSignature` | `db.ts:2299`, `simulation-manager.ts:160` | `helpers.ts`; one definition, since db writes the key and the simulation manager matches against it |
-| `inferPrimitive`, `parseDimensions` | `cad-engine.ts:7`, `:23`; `pipeline.ts:581`, `:600` | `cad-shape.ts`, the pipeline's copies, which also accept `null` (cad-engine always passes an idea) |
+| `num` | `labs/margin.ts:50`, `labs/redesign.ts:141`, `labs/variation.ts:151` | `labs/util.ts` |
+| `tidy` | `labs/margin.ts:55`, `labs/redesign.ts:147`, `labs/stress-mix.ts:56` | `labs/util.ts` |
+| `round2` | `labs/build-route.ts:232`, `labs/constraints.ts:140` | `labs/util.ts` |
+| `clampScore` | `labs/explorer.ts:204`, `pipeline.ts:579`, `simulation-manager.ts:57` (`clampConfidence`, found in the review) | `labs/util.ts` |
+| `parseJson` / `parseJsonLoose` (first `{` to last `}`, throws "No JSON in reply") | `labs/agent.ts:129`, `labs/build-route.ts:496`, `labs/explorer.ts:198` | `labs/util.ts` `extractJsonObject`, imported under the old local names |
+| `parseJsonFromResponse` | `analysis-agents.ts:383`, `simulation-manager.ts:96` | `labs/util.ts` |
+| `delay` / `sleep` | `integrations/http.ts:10`, `simulation-manager.ts:80`, `research-browser.ts:48`, the inline default `sleep` in `research-challenge.ts:30` (found in the review) | `labs/util.ts` `delay` |
+| `buildAttemptSignature` | `db.ts:2299`, `simulation-manager.ts:160` | `labs/util.ts`; one definition, since db writes the key and the simulation manager matches against it |
+| `inferPrimitive`, `parseDimensions` | `cad-engine.ts:7`, `:23`; `pipeline.ts:581`, `:600`; `ipc.ts:236`, `:256` (keyed by project id, found in the review) | `labs/util.ts`, the pipeline's copies, which also accept `null`. `ipc.ts` keeps its project-keyed names as one-line wrappers, `inferPrimitiveOf(getParsedIdea(db, projectId))`, so each still reads the idea once |
 | `makeRandom` | `labs/stress-mix.ts:156`, `__bench__/fixtures.ts:15` | the bench re-exports stress-mix's |
+| `toNumber` | `integrations/simulationExternal.ts:32` (only copy) | `labs/util.ts`, same name |
+| `clamp`, `round1` | `scoring.ts:141`, `:142` (only copies) | `labs/util.ts`, same names |
 
 Two `num`s were different functions under the same name, so they were
 renamed rather than merged: `quant-sim.ts:229` strips thousands separators
 and passes `NaN` through (now `numIgnoringCommas`), and the bench's
 `__bench__/fixtures.ts:58` takes the first finite of several keys (now
 `firstFiniteArg`). `grep -rhE '^(export )?const num =' apps/desktop-main/src`
-now finds only `helpers.ts`.
+now finds only `labs/util.ts`.
 
 Left alone: same name, different code. `wasTruncated`, `summarizeResponse`
 and `extractTextFromResponse` in `integrations/anthropic.ts` and `openai.ts`
 read two different response shapes; `normalizeBaseUrl` in `local-image.ts`
 has a default that `simulationExternal.ts` does not; `percentile` in
-`quant-sim.ts` and `__bench__/harness.ts` use different index rules; scoring's
-`clamp` takes bounds.
+`quant-sim.ts` and `__bench__/harness.ts` use different index rules. Also kept
+local because each differs from every shared helper: `ipc.ts`
+`clampBlueprintNumber` and `clampNumber` (custom bounds, a fallback),
+`extractJsonBlock` (returns the substring, does not parse),
+`analysis-agents.ts` `clampInt` (0 on NaN), `simulation-manager.ts`
+`truncate`, and `quant-sim.ts` `round` (`toPrecision(4)`).
 
 **Types in labs and pipeline.** `pipeline.ts` had no `any`. In labs:
 
 - The three `LLMClient = { chat: (messages: any, options?: any) }` copies are
-  one `LabChatClient` in `helpers.ts`, with the message and option types both
+  one `LabChatClient` in `labs/util.ts`, with the message and option types both
   real clients take.
 - `agent.ts`: the router's data is `Record<string, unknown>` (`RouterItem`)
   instead of `Record<string, any>`; each `as any` became the lab's real
@@ -637,12 +648,14 @@ removed local copy, or a rename; the moved bodies (`num`, `tidy`,
 `inferPrimitive`, `parseDimensions`) were diffed against the old copies and
 are identical.
 
-**Unit tests.** `__tests__/util-helpers.test.ts` (88 tests) covers every
-function in `helpers.ts` and `cad-shape.ts`: `num`, `tidy`, `round2`,
+**Unit tests.** `__tests__/util-helpers.test.ts` (135 tests) imports from
+`labs/util` and covers every function in it: `num`, `tidy`, `round2`,
 `clampScore`, `extractJsonObject`, `parseJsonFromResponse`, `delay`,
-`buildAttemptSignature`, `inferPrimitive` and `parseDimensions`. Every expected
-value was produced by running the old copies, taken verbatim from `50ba280`,
-on the same inputs. They include the odd corners the old code had, which a
+`buildAttemptSignature`, `toNumber`, `clamp`, `round1`, `inferPrimitive` and
+`parseDimensions`, plus one test for each of the 16 shape keywords. Every
+expected value was produced by running the old copies on the same inputs:
+verbatim from `50ba280`, and for `toNumber`, `clamp` and `round1`, from
+`23f9f92`, where they were still local. They include the odd corners the old code had, which a
 later tidy-up could easily "fix":
 
 - `num("")`, `num(null)` and `num([])` are 0; `num("1,000")` is undefined;
@@ -653,6 +666,9 @@ later tidy-up could easily "fix":
   unclosed object or no braces, but JSON.parse's `SyntaxError` for two
   objects in one reply. `parseJsonFromResponse` never throws "No JSON in
   reply", and it accepts a bare array.
+- `toNumber` does not coerce: `toNumber("72", 7)` is 7, and 0 stays 0.
+- `clamp` does not round (`clamp(100.5)` is 100, `clamp(0.5, 0, 1)` is
+  0.5), and `round1(-1.25)` is -1.2, because `Math.round` rounds halves up.
 - In `parseDimensions`, "1,500 mm" reads as 500 mm, more than three sizes
   keep the first three, and everything is clamped to 20–500 mm.
 
@@ -662,7 +678,8 @@ gave the same result on every input; only the pipeline's also accepted
 
 A planted mutation, `extractJsonObject` matching lazily (`/\{[\s\S]*?\}/`),
 failed 3 of the 88 tests (the fenced block, braces in strings, two objects).
-With `helpers.ts` restored (`cmp` identical), all 88 passed.
+With `helpers.ts` restored (`cmp` identical), all 88 passed. (That ran on
+`helpers.ts` before the follow-up folded it into `labs/util.ts`.)
 
 **Casts left in explorer, lab-runner and pipeline.**
 `grep -nE 'as unknown as|: any|<any>|as any'` on the three files finds
@@ -670,3 +687,33 @@ nothing. The only `any` left there is the `ModelProposal =
 Record<string, any>` alias in `explorer.ts`, which the grep does not match.
 It stays: it is the model's raw candidate, read defensively through
 40-odd nested optional paths, and typing it is a per-domain schema.
+
+#### Follow-up: one module in labs
+
+A review against the spec found the module outside `labs`, split across two
+files, three duplicates under other names, and the named `toNumber` and
+`clamp` not moved. All of it is fixed:
+
+- `src/helpers.ts` and `src/cad-shape.ts` are folded into `labs/util.ts` and
+  deleted. Every import is updated (16 files).
+- `toNumber`, `clamp` and `round1` moved in under their own names.
+- `simulation-manager.ts` `clampConfidence` became `clampScore`, which has
+  the same body (7 calls).
+- `ipc.ts`'s copy of `inferPrimitive` and `parseDimensions` became wrappers
+  over the shared functions.
+- `research-challenge.ts`'s inline default `sleep` became `delay`.
+
+**Red and green.** The tests were rewritten first to import from
+`labs/util` and to add `toNumber`, `clamp`, `round1` and one test per shape
+keyword. Before the move, the suite failed to run ("Cannot find module").
+To show that the pins are the old values and not the new ones, the same test
+file, unchanged, was also run in a scratch copy of `23f9f92`. There,
+`labs/util.ts` was a shim that re-exported the old `helpers.ts`,
+`cad-shape.ts` and the verbatim local `toNumber`/`clamp`/`round1`. All 135
+passed. After the move, all 135 pass against the real `labs/util.ts`.
+
+**Emitted JavaScript, `23f9f92` against this change.** Every difference is an
+import path, a removed copy, or a call renamed from `clampConfidence` to
+`clampScore`. `util.js` is exactly the old `helpers.js` plus `cad-shape.js`,
+with the three moved bodies added verbatim.
+

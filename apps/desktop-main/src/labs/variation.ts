@@ -41,7 +41,7 @@ import {
   type CircuitComponent,
 } from "./lab-runner.js";
 import type { LabResults } from "../db.js";
-import { num } from "../helpers.js";
+import { num } from "./util.js";
 
 /**
  * The lab tools this module needs, injectable the same way the explorer's are,

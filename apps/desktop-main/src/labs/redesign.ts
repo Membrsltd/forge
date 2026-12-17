@@ -6,7 +6,7 @@ import {
   type VariationLabs,
   type VariationReport,
 } from "./variation.js";
-import { num, tidy } from "../helpers.js";
+import { num, tidy } from "./util.js";
 
 /**
  * One design change, tried against the real tools.
