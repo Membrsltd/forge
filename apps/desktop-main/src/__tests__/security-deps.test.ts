@@ -187,3 +187,55 @@ describe("SECURITY.md's Status cells cite the right finding (SR-76, SR-80)", () 
     }
   });
 });
+
+/**
+ * npm's audit answer for the jest chain varies between runs on the same lockfile.
+ * fixtures/npm-audit-2026-12-17-variants.json holds two unedited `npm audit --json` runs from
+ * 2026-12-17 that differ from the main fixture: one gives ts-jest the range `>=20.0.0` and
+ * proposes jest@19.0.2 and ts-jest@19.0.14, the other proposes ts-jest@29.1.2.
+ */
+describe("SECURITY.md covers every answer npm gave across runs (SR-06)", () => {
+  const variants = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "npm-audit-2026-12-17-variants.json"), "utf8")) as Audit[];
+  const review = fs.readFileSync(path.join(repoRoot, "SECURITY_REVIEW.md"), "utf8").replace(/\s+/g, " ");
+  const flat = advisories.replace(/\s+/g, " ");
+
+  it("the saved variant runs are the same packages and totals as the main run", () => {
+    for (const run of variants) {
+      expect(Object.keys(run.vulnerabilities).sort()).toEqual(Object.keys(audit.vulnerabilities).sort());
+      expect(run.metadata.vulnerabilities).toEqual(audit.metadata.vulnerabilities);
+    }
+  });
+
+  it("every fix a variant run proposes appears in its package's fix cell", () => {
+    for (const run of variants) {
+      for (const [name, v] of Object.entries(run.vulnerabilities)) {
+        const fixCell = cellsOf(rows.get(name)?.rest ?? "")[1] ?? "";
+        expect({ name, fix: fixText(v.fixAvailable), listed: fixCell.includes(fixText(v.fixAvailable)) }).toEqual({
+          name,
+          fix: fixText(v.fixAvailable),
+          listed: true,
+        });
+      }
+    }
+  });
+
+  it("the variant runs include the answers the docs must cover (jest@19.0.2, ts-jest@19.0.14, ts-jest@29.1.2)", () => {
+    const seen = new Set(variants.flatMap((run) => Object.values(run.vulnerabilities).map((v) => fixText(v.fixAvailable))));
+    for (const fix of ["`jest@19.0.2`", "`ts-jest@19.0.14`", "`ts-jest@29.1.2`"]) expect(seen).toContain(fix);
+  });
+
+  it("both docs say the ts-jest range varies between >=25.10.0-alpha.1 and >=20.0.0", () => {
+    const ranges = new Set([audit, ...variants].map((run) => run.vulnerabilities["ts-jest"].range));
+    expect([...ranges].sort()).toEqual([">=20.0.0", ">=25.10.0-alpha.1"]);
+    const phrase = "`>=25.10.0-alpha.1` or `>=20.0.0`";
+    expect(cellsOf(rows.get("ts-jest")?.rest ?? "")[3] ?? "").toContain(phrase);
+    expect(flat).toContain(phrase);
+    expect(review).toContain(phrase);
+  });
+
+  it("neither doc claims the range was the same on every run", () => {
+    for (const [doc, text] of [["SECURITY.md", flat], ["SECURITY_REVIEW.md", review]] as const) {
+      expect({ doc, claim: /range[^.]*same on every run/i.test(text) }).toEqual({ doc, claim: false });
+    }
+  });
+});

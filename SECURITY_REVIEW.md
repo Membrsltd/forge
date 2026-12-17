@@ -806,11 +806,20 @@ with its packaging chain) and `electron` (41.10.7 to 45.8.1, a major upgrade,
 SR-76); it downgrades neither `jest` nor `ts-jest` (its plan drops the
 workspace's jest packages from the tree instead) and still reports 30; `glob` 7 and
 `minimatch` 9 and 10 have no patched release in their majors (SR-80).
-npm's proposed fix is not stable for three packages: across 22 runs of
-`npm audit --json` on 2026-12-17, `@jest/reporters` and `babel-jest` each got two
-different answers and `ts-jest` three (`ts-jest@25.5.1`, `ts-jest@27.0.3` and
-`ts-jest@29.1.2`), so those cells list every answer seen. The package list,
-totals, severities, ranges and advisories were the same on every run. The table
+npm's answer for the jest chain is not stable: across 68 saved runs of
+`npm audit --json` on 2026-12-17 on this lockfile (24 before the `semver` fix,
+44 after, including three reviews' runs), npm proposed `jest@25.0.0` or
+`jest@19.0.2` for 15 jest rows, sometimes `ts-jest@25.5.1` for `babel-jest`,
+`babel-plugin-istanbul` and `test-exclude`, `npm audit fix` or `jest@25.0.0` for
+`@jest/reporters`, and `ts-jest@19.0.14`, `ts-jest@25.5.1`, `ts-jest@27.0.3` or
+`ts-jest@29.1.2` for `ts-jest`; those cells list every answer seen. The ts-jest
+range varies as well: `>=25.10.0-alpha.1` or `>=20.0.0` (about 1 run in 9 after
+the fix gave the second, always together with `jest@19.0.2`). The installed
+ts-jest 29.4.15 is inside both, and every answer is a breaking downgrade, so
+SR-80's decision does not change. After the fix the package list, totals,
+severities, advisories and every other range were the same in every run (before
+it, `app-builder-lib`'s range also included the `semver` advisory). Two variant
+runs are saved unedited as `fixtures/npm-audit-2026-12-17-variants.json`. The table
 has a Ships column: runtime-shipped for `electron` (a devDependency to npm, but
 electron-builder packages it as the app's runtime); build-only for the other 29.
 Packaging the app with `electron-builder --dir --linux` confirmed it: the
@@ -833,7 +842,7 @@ Packaging the app with `electron-builder --dir --linux` confirmed it: the
 | **SR-77** | Low | `semver` ReDoS (GHSA-rfgr-cjwv-66j6) in the shipped `fastify` and `node-abi` copies, and 12 build-only copies (14 vulnerable of 16) | `npm audit fix` plus the `semver@~7.7.3` override | Fixed (`security-deps.test.ts` › semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)) |
 | **SR-80** | Low | The 29 moderates: `glob`, `minimatch` and 27 packages reported through them, all build tooling | None in their majors | Accepted |
 
-**Red/green.** `security-deps.test.ts` has 48 tests and reads the saved
+**Red/green.** `security-deps.test.ts` has 53 tests and reads the saved
 `npm audit --json` and `npm audit --omit=dev --json` output. On the committed `SECURITY.md` 35 failed: the totals,
 the package list, the 31 per-package rows, the advisory links, and the
 installed-Electron control (no Electron row to name SR-76). The one that
@@ -854,7 +863,13 @@ cite SR-80 and none cites SR-77, the Electron row cites SR-76, every cited
 finding has the same outcome here, no cell names `semver`, and no row whose only
 proposed fix is `npm audit fix` calls it a downgrade. Four failed on the table as
 it was (29 cells citing SR-77, 9 naming `semver`, 5 calling `npm audit fix` a
-downgrade); after the fix all 48 pass. The Electron control pins
+downgrade); after the fix all 48 pass. Five more read the saved variant runs:
+they match the main run's packages and totals, every fix they propose is in its
+row, they include `jest@19.0.2`, `ts-jest@19.0.14` and `ts-jest@29.1.2`, both
+docs give the ts-jest range as `>=25.10.0-alpha.1` or `>=20.0.0`, and neither
+doc still calls that range constant across runs. Three failed on the docs as they were
+(15 rows missing `jest@19.0.2`, `ts-jest` missing `ts-jest@19.0.14`, no range
+variant, and two sentences calling severity and range constant across runs); after the fix all 53 pass. The Electron control pins
 41.10.7, so an Electron upgrade fails it until SR-76 and the table are
 updated with a new audit.
 
