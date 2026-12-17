@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (432 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (441 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1816,4 +1816,74 @@ fail by breaking that code (then restoring it):
   of a key, which for some services are a shared prefix such as
   `sk-ant-api03`, and any word of 4 or more characters in a key with a space
   in it. Both appear in text only when it quotes that key.
+
+### Corrections (review of 2013833)
+
+- **Parts of QA-050's masking rule had no test.** "the masking rule's limits"
+  now covers them. Each was shown to fail on a broken copy, and each copy
+  fails only its own test:
+  - "masks the whole echoed start of a key, not only its first 12
+    characters": fails when only the first 12 characters are masked.
+  - "masks an echoed start of exactly 12 characters, and leaves 11 alone":
+    fails with the limit at 13 and at 11.
+  - "masks a word of exactly 4 characters from a key with a space in it, and
+    leaves 3 alone": fails with the limit at 5 and at 3.
+  - "keeps 'Bearer' readable in a network error that quotes the header":
+    fails when `headerSecrets` keeps the scheme, so "Bearer" is masked as a
+    word.
+- **J-37 said results are read from the shapes each service sends, but three
+  fields were never checked.** "reads the engine's attempts and its recommended
+  path" (the simulation engine) fails if either is dropped. "reads each
+  result's link, wherever the service puts it" (patent search) fails if the
+  link is dropped.
+- **docs/architecture.md's "complete list" of outbound destinations left out
+  the online lookups.** That is the research sources, web search, the labs'
+  databases, PubChem and the MSA server, plus the package indexes the lab
+  runner installs from. Its patent row also lacked "and online research is
+  on". All are listed now, with when each is contacted.
+- **Stale comments:** openai.ts pointed to TruncatedResponseError "in
+  anthropic.ts"; it is in http.ts. A doc block in http.ts had been left
+  orphaned above `PLACEHOLDER_KEYS` and is now merged into `redactSecrets`'s
+  comment.
+- **Process note:** in this round's mutation runs, two broken copies failed to
+  restore by text replacement, so later runs ran on top of them. Those runs
+  were discarded. Each mutation was run again, restoring from the backup after
+  each one, and the counts above come from those clean runs. Every file was
+  then confirmed byte-for-byte equal to its backup.
+
+### QA-051: openFDA reported zero adverse-event reports when the count could not be read
+
+- **Severity:** medium. The adverse-event lookup makes two requests: the top
+  reactions, then the total number of reports. When the second failed
+  (429, 5xx), the total was read as 0, and the lookup returned
+  `totalReports: 0`. The explorer then recorded the drug as having no
+  adverse-event reports (`faersReports = 0`). That is a finding the service
+  never made, in place of "lookup failed".
+- **Status:** fixed.
+- **Repro:** openFDA's label and reaction-count requests answer, and the total
+  request answers 503. `fetchOpenFda("Ibuprofen")` returned
+  `adverse: { totalReports: 0, topReactions: [...] }`.
+- **Fix:** a failed total request makes the adverse-event lookup fail
+  (null). The label lookup still counts, as before.
+- **Regression test:** "reports the adverse-event lookup as failed on %i, not
+  as zero reports" (429, 500, 503). All three failed before the fix
+  (Received `totalReports: 0`) and pass after.
+
+### Open (known, not fixed)
+
+These were found in reviews and left as they are by decision:
+- A word of 3 characters or fewer in a key with a space in it is not masked,
+  and neither is part of a word shorter than 12 characters (by the decided
+  rule).
+- A dummy key a person types for a local server (`ollama`, `lm-studio`,
+  `none`), or a key pasted with "Bearer " in front, masks that word wherever it
+  appears in that server's messages. For example, "••••••••: model 'llama3'
+  not found". The placeholders the app fills in itself (meridian, omniroute,
+  local) are not masked (QA-039).
+- A real network failure shows only "Network error: fetch failed". Node keeps
+  the reason (for example ENOTFOUND) in the error's `cause`, which is dropped.
+  The mocked "unknown host" tests put the reason in the message, which real
+  fetch does not.
+- The simulation engine's numbers must be JSON numbers. A viability or
+  confidence sent as a string ("40") is read as 0.
 

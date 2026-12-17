@@ -146,12 +146,18 @@ calls.
 
 ## Outbound network calls
 
-The complete list of destinations the main process can contact:
+The complete list of destinations the main process (and the lab runner it starts) can contact. With online research off, none of the lookups is contacted, and neither is patent search; the AI provider and the other services the person set up still are:
 
 | Destination | When |
 | --- | --- |
 | The selected AI provider (table above) | During analysis and AI-assisted features |
-| Patent search API (`patentBaseUrl`) | Evidence stage, only if key and URL are configured |
+| Patent search API (`patentBaseUrl`) | Evidence stage, only if key and URL are configured and online research is on (it is sent the idea's summary) |
+| Wikipedia and Crossref | Online research "basic" and above: short search phrases only |
+| Web search: the built-in research browser, or Tavily (`api.tavily.com`, the person's key) | Online research "browser" or "web" respectively |
+| The labs' public databases: UniProt, AlphaFold (EBI), openFDA, Crossref and arXiv, World Bank, SEC EDGAR, GitHub Search, Europe PMC, ChEMBL (EBI), ClinicalTrials.gov, Open Targets, Wikidata (material lookup) | Real-world stage and explorer, only while online research is on; short named terms only |
+| PubChem | Numerical stage, compound names only, only while online research is on |
+| The public MSA server (ColabFold) | Boltz-2, only while online research is on |
+| Python package indexes (PyPI, `download.pytorch.org`) | Only when the lab runner installs its packages or the GPU runtime |
 | OpenAI images API | Concept renders, only if OpenAI is the image provider |
 | Stable Diffusion WebUI (default `http://127.0.0.1:7860`) | Only if selected as image provider |
 | `nano-banana` CLI (spawned locally; it calls Google Gemini with the user's key) | Only if selected as image provider |

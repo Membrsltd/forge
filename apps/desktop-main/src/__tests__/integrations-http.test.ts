@@ -600,6 +600,21 @@ describe("patent search", () => {
     expect(headerOf(calls[0], "authorization")).toBe(`Bearer ${KEYS.patent}`);
   });
 
+  it("reads each result's link, wherever the service puts it", async () => {
+    respond(json({ results: [
+      { patent: { publication_number: "US123", title: "Solar lock", abstract: "A lock.", patent_url: "https://patents.example.test/US123" }, score: 0.9 },
+      { id: "EP9", title: "Bike lock", snippet: "Another.", url: "https://patents.example.test/EP9" },
+      { id: "WO7", title: "No link", snippet: "None." },
+    ] }));
+    const result = await settle(client().search("solar bike lock"));
+    expect(result.value).toEqual([
+      { id: "US123", title: "Solar lock", snippet: "A lock.", url: "https://patents.example.test/US123", score: 0.9 },
+      { id: "EP9", title: "Bike lock", snippet: "Another.", url: "https://patents.example.test/EP9", score: undefined },
+      { id: "WO7", title: "No link", snippet: "None.", score: undefined },
+    ].map((hit) => expect.objectContaining(Object.fromEntries(Object.entries(hit).filter(([, v]) => v !== undefined)))));
+    expect((result.value as Array<{ url?: string }>)[2].url).toBeUndefined();
+  });
+
   it("returns no results for an empty list or an unknown shape", async () => {
     respond(json({ results: [] }));
     expect((await settle(client().search("x"))).value).toEqual([]);
@@ -720,6 +735,28 @@ describe("external simulation engine", () => {
   } as unknown as ParsedIdeaInput;
   const config = { baseUrl: "https://sim.example.test/", apiKey: KEYS.simulation, timeoutMs: 2_000 };
   beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  it("reads the engine's attempts and its recommended path", async () => {
+    respond(json({ simulation: {
+      summary: "Works",
+      confidence: 70,
+      recommendedPath: "Prototype the latch first",
+      attempts: [
+        { label: "A1", hypothesis: "Solar keeps it charged", approach: "Bench test", viability: 72.4, blockers: ["Shade", 3], nextSteps: ["Field test"] },
+        { viability: 40 },
+        "not an attempt",
+      ],
+    } }));
+    const result = await settle(runExternalSimulation({ idea }, config));
+    expect(result.value).toMatchObject({
+      recommendedPath: "Prototype the latch first",
+      attempts: [
+        { label: "A1", hypothesis: "Solar keeps it charged", approach: "Bench test", viability: 72.4, blockers: ["Shade"], nextSteps: ["Field test"] },
+        { label: "Attempt", hypothesis: "", approach: "", viability: 40, blockers: [], nextSteps: [] },
+      ],
+    });
+    expect((result.value as { attempts: unknown[] }).attempts).toHaveLength(2);
+  });
 
   it("posts the idea and reads the result, clamping confidence", async () => {
     respond(json({ simulation: { summary: "Works", findings: ["a", 3], confidence: 140, success: true, attempts: [{ label: "A1", viability: 70 }] } }));
@@ -1430,6 +1467,22 @@ const LAB_CASES: LabCase[] = [
     nothing: null,
   },
 ];
+
+describe("openFDA when only the count of reports fails", () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  it.each([429, 500, 503])("reports the adverse-event lookup as failed on %i, not as zero reports", async (status) => {
+    respond(byUrl([
+      [/label\.json/, () => json({ results: [{ openfda: { brand_name: ["Advil"], generic_name: ["IBUPROFEN"] } }] })],
+      [/count=/, () => json({ results: [{ term: "NAUSEA", count: 120 }] })],
+      [/event\.json/, () => json({ error: { code: "SERVER_ERROR", message: "Check your request and try again" } }, status)],
+    ]));
+    const result = await settle(fetchOpenFda("Ibuprofen"));
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({ label: { brandName: "Advil" } }); // the label lookup still counts
+    expect((result.value as { adverse?: unknown }).adverse).toBeUndefined(); // failed, so no figures at all
+  });
+});
 
 describe.each(LAB_CASES)("$name (labs)", (lab) => {
   beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
@@ -2232,5 +2285,37 @@ describe("an awkward key the server echoes back", () => {
       expect(shown).toMatch(/401/); // the failure is reported
       expect(formsShown(key, shown)).toEqual([]);
     });
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* The masking rule's limits                                                  */
+/* ------------------------------------------------------------------------ */
+
+describe("the masking rule's limits", () => {
+  const KEY = "sk-proj-PREFIXTE5t9Q2w7Z0LmNbVcXz";
+
+  it("masks the whole echoed start of a key, not only its first 12 characters", () => {
+    expect(redactSecrets(`Incorrect API key provided: ${KEY.slice(0, 20)}...`, [KEY])).toBe("Incorrect API key provided: ••••••••...");
+  });
+
+  it("masks an echoed start of exactly 12 characters, and leaves 11 alone", () => {
+    expect(redactSecrets(`key ${KEY.slice(0, 12)} rejected`, [KEY])).toBe("key •••••••• rejected");
+    expect(redactSecrets(`key ${KEY.slice(0, 11)} rejected`, [KEY])).toBe(`key ${KEY.slice(0, 11)} rejected`);
+  });
+
+  it("masks a word of exactly 4 characters from a key with a space in it, and leaves 3 alone", () => {
+    expect(redactSecrets("unexpected text after the key: ab4z", [`${KEY} ab4z`])).toBe("unexpected text after the key: ••••••••");
+    expect(redactSecrets("unexpected text after the key: x9z", [`${KEY} x9z`])).toBe("unexpected text after the key: x9z");
+  });
+
+  it("keeps 'Bearer' readable in a network error that quotes the header", async () => {
+    fetchMock.mockRestore(); // the real (guarded) fetch: it quotes a header it refuses
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] });
+    const pasted = "sk-PASTEDHALF0123456789\nSECONDHALF9876543210";
+    const result = await settle(createOpenAIClient({ apiKey: pasted, baseUrl: "http://127.0.0.1:9/v1" }).chat([{ role: "user", content: "hi" }]), 100);
+    expect(result.error).toMatchObject({ name: "NetworkError" });
+    expect(errorText(result.error)).toContain('"Bearer ••••••••"');
+    expect(errorText(result.error)).not.toMatch(/PASTEDHALF|SECONDHALF/);
   });
 });

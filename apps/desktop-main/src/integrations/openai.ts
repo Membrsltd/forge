@@ -131,7 +131,7 @@ const extractTextFromResponse = (response: unknown) => {
  * Checked before the text is used, not only when there is none. A reply cut
  * off at the ceiling used to be returned as if complete, so a simulation model
  * truncated halfway could be parsed, run over 20,000 trials, and reported as a
- * finished result. See TruncatedResponseError in anthropic.ts.
+ * finished result. See TruncatedResponseError in http.ts.
  */
 const wasTruncated = (response: unknown): boolean => {
   if (!response || typeof response !== "object") return false;

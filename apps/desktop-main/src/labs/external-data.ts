@@ -126,7 +126,10 @@ export const fetchOpenFda = async (
         if (!response.ok) return null;
         const body = (await response.json()) as { results?: { term: string; count: number }[]; meta?: { results?: { total?: number } } };
         const totalResponse = await fetchImpl(`https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&limit=1`, { signal: options?.signal });
-        const totalBody = totalResponse.ok ? ((await totalResponse.json()) as { meta?: { results?: { total?: number } } }) : undefined;
+        // A failed count is a failed lookup: reading it as 0 would tell the
+        // explorer the drug has no adverse-event reports at all.
+        if (!totalResponse.ok) return null;
+        const totalBody = (await totalResponse.json()) as { meta?: { results?: { total?: number } } };
         const total = Number(totalBody?.meta?.results?.total ?? 0);
         const top = (body.results ?? []).map((row) => ({ term: String(row.term).slice(0, 80), count: Number(row.count) })).slice(0, 8);
         return { totalReports: total, topReactions: top, queryUrl: `https://fis.fda.gov/extensions/FPD-QDE-FAERS/FPD-QDE-FAERS.html` } as OpenFdaAdverseEvents;

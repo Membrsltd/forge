@@ -41,11 +41,6 @@ const retryAfterMs = (response: Response): number | undefined => {
 const MASK = "••••••••";
 
 /**
- * Text from a server with the given secrets masked. Some servers (proxies,
- * local gateways, self-hosted engines) echo the key they were sent in their
- * error, and those errors reach logs and the renderer.
- */
-/**
  * What the app sends in place of a key to local servers that need none
  * (integrations/llm.ts, setup.ts). They are not secrets, and masking them hid
  * ordinary words such as "local" in every error those servers sent back.
@@ -54,7 +49,9 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set(["meridian", "omnir
 
 /**
  * Text with the given keys masked: the one rule every call path uses, for
- * error bodies, network errors and the simulation engine's messages.
+ * error bodies, network errors and the simulation engine's messages. Some
+ * servers (proxies, local gateways, self-hosted engines) echo the key they
+ * were sent, and those messages reach logs and the renderer.
  *
  * A key is masked in every form a server or a log can show it in:
  * - whole;
