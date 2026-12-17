@@ -261,7 +261,37 @@ const OutcomesTable = ({ outcomes }: { outcomes: ForgeVariationOutcome[] }) => {
  * subsystem when attributed, a clear survives/breaks (or no-line-drawn) badge
  * per number, untested subsystems named plainly, and unmodelled conditions.
  */
-export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }) => {
+/**
+ * What no lab tool could represent. Exported so a page that folds the rest of
+ * the panel away can keep this in view: a gap must stay as loud as a result.
+ */
+export const NotModelledNote = ({ variation }: { variation: ForgeVariationReport }) =>
+  variation.notModelled.length > 0 ? (
+    <div style={{ marginTop: 10 }}>
+      <p style={{ margin: "0 0 6px" }}>
+        <span className="badge badge--nogo badge--overlap-high">not modelled</span>{" "}
+        <strong>Not modelled by anything here:</strong> these conditions were not tested because the lab tools cannot
+        represent them — untested is not fine, and no line drawn is not a pass.
+      </p>
+      <ul className="overlap-list">
+        {variation.notModelled.map((item) => (
+          <li key={item.key}>
+            <strong>{item.label}</strong>
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{item.why}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null;
+
+export const SurvivalPanel = ({
+  variation,
+  showNotModelled = true,
+}: {
+  variation: ForgeVariationReport;
+  /** Off when the caller already shows NotModelledNote outside a fold. */
+  showNotModelled?: boolean;
+}) => {
   const baselineEntries = Object.entries(variation.baseline);
   const grouped = hasSubsystemAttribution(variation) ? groupVariationBySubsystem(variation) : [];
   const summaries = summarizeWatchedFigures(variation.outcomes, variation.broke, variation.survived);
@@ -285,23 +315,7 @@ export const SurvivalPanel = ({ variation }: { variation: ForgeVariationReport }
     </div>
   );
 
-  const notModelledSection = variation.notModelled.length > 0 && (
-    <div style={{ marginTop: 10 }}>
-      <p style={{ margin: "0 0 6px" }}>
-        <span className="badge badge--nogo badge--overlap-high">not modelled</span>{" "}
-        <strong>Not modelled by anything here:</strong> these conditions were not tested because the lab tools cannot
-        represent them — untested is not fine, and no line drawn is not a pass.
-      </p>
-      <ul className="overlap-list">
-        {variation.notModelled.map((item) => (
-          <li key={item.key}>
-            <strong>{item.label}</strong>
-            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{item.why}</p>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  const notModelledSection = showNotModelled && <NotModelledNote variation={variation} />;
 
   if (variation.error) {
     return (

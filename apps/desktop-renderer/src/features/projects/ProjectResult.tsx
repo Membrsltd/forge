@@ -6,7 +6,8 @@ import { Details } from "../common/Details";
 import { SummaryCard, type SummaryFact } from "../common/SummaryCard";
 import "./project-result.css";
 import type { Project } from "../../App";
-import { confidenceBand, resolveVerdict } from "../../lib/verdict";
+import { confidenceBand, resolveVerdict, verdictFromScore } from "../../lib/verdict";
+import { firstSentence } from "../../lib/text";
 
 type ProjectResultProps = {
   project: Project;
@@ -100,12 +101,6 @@ const bandLabel = (value: number) => (value >= 75 ? "Strong" : value >= 55 ? "Fa
 
 const formatDate = (value: string) =>
   new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-
-/** The first sentence, for a summary line; the whole text goes in a Details. */
-const firstSentence = (value: string) => {
-  const match = value.trim().match(/^.+?[.!?](?=\s|$)/);
-  return match ? match[0] : value.trim();
-};
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -350,11 +345,18 @@ export const ProjectResult = ({
           <button type="button" className="link-button" onClick={onOpenSettings}>
             Turn on online research
           </button>
-        ) : (
-          confidence ?? undefined
-        ),
+        ) : undefined,
     },
+    // Its own fact, as the old verdict panel showed it: tucked under sources it
+    // read as a note about them, and vanished when none were checked.
+    ...(confidence ? [{ label: "Confidence", value: confidence }] : []),
   ];
+  // The analysis writes a note exactly when its verdict departs from the score
+  // band (a No-go on 82, say). Folded away, the top of the page would contradict
+  // itself with no visible reason, so it stays in view whenever that happens.
+  const verdictOverridesScore =
+    typeof score === "number" && verdict.tone !== verdictFromScore(score).tone;
+  const overrideNote = verdictOverridesScore ? payload.decision?.note?.trim() : undefined;
 
   return (
     <div className="result">
@@ -442,6 +444,7 @@ export const ProjectResult = ({
         }
         title={verdict.meaning}
         lede={firstSentence(why)}
+        caveat={overrideNote}
         facts={keyFacts}
         action={
           nextSteps.length > 0
@@ -467,7 +470,7 @@ export const ProjectResult = ({
           hint={nextSteps.length > 1 ? `Reasoning and ${count(nextSteps.slice(0, 4).length, "step")}` : "Reasoning"}
         >
           <p className="verdict__why">{why}</p>
-          {payload.decision?.note && <p className="verdict__note">{payload.decision.note}</p>}
+          {payload.decision?.note && !overrideNote && <p className="verdict__note">{payload.decision.note}</p>}
           {nextSteps.length > 0 && (
             <h3 className="review__sub">{settleFirst ? "What to settle before building anything" : "What to do next"}</h3>
           )}

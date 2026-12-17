@@ -21,6 +21,8 @@ type SummaryCardProps = {
   title: React.ReactNode;
   /** One sentence on why. Longer reasoning belongs in a Details below. */
   lede?: React.ReactNode;
+  /** A short warning that must not be folded away, e.g. why a verdict overrides its score. */
+  caveat?: React.ReactNode;
   /** Two to four key numbers. */
   facts?: SummaryFact[];
   /** The one thing to do next. */
@@ -42,6 +44,7 @@ export const SummaryCard = ({
   eyebrow,
   title,
   lede,
+  caveat,
   facts = [],
   action,
   children,
@@ -52,6 +55,7 @@ export const SummaryCard = ({
       {title}
     </h2>
     {lede && <p className="summary-card__lede">{lede}</p>}
+    {caveat && <p className="summary-card__caveat">{caveat}</p>}
     {facts.length > 0 && (
       <dl className="summary-card__facts">
         {facts.map((fact) => (

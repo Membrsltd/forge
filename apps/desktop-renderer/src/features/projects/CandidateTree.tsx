@@ -26,7 +26,7 @@
 
 import { Details } from "../common/Details";
 import "./candidate-tree.css";
-import { SurvivalPanel } from "./SurvivalPanel.js";
+import { NotModelledNote, SurvivalPanel } from "./SurvivalPanel.js";
 import { RedesignPanel } from "./RedesignPanel.js";
 import {
   formatSecondaryDisciplineStatus,
@@ -349,13 +349,17 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
             `${explorer.variation.survived.length} held`,
             `${explorer.variation.broke.length} broke`,
             explorer.variation.untested?.length ? `${count(explorer.variation.untested.length, "part")} untested` : "",
+            explorer.variation.notModelled.length ? `${explorer.variation.notModelled.length} not modelled` : "",
           ]
             .filter(Boolean)
             .join(" · ")}
         >
-          <SurvivalPanel variation={explorer.variation} />
+          <SurvivalPanel variation={explorer.variation} showNotModelled={false} />
         </Details>
       )}
+      {/* Outside the fold: what nothing could model is a gap, and a gap stays as
+          loud as the results the fold summarises. */}
+      {explorer.variation && <NotModelledNote variation={explorer.variation} />}
       {(explorer.redesign || explorer.redesignPath) && (
         <Details
           className="candidate-tree__fold"

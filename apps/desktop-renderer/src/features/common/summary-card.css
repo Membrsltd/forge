@@ -36,6 +36,18 @@
   color: var(--color-ink);
 }
 
+.summary-card__caveat {
+  margin: 0;
+  max-width: 64ch;
+  padding: var(--space-xs) var(--space-sm);
+  border-left: 3px solid var(--color-warn);
+  border-radius: var(--radius-md);
+  background: var(--color-warn-soft);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  color: var(--color-ink-hi);
+}
+
 .summary-card__facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));

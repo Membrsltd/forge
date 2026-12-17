@@ -4,6 +4,7 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
 import { SummaryCard } from "../common/SummaryCard";
 import { resolveVerdict } from "../../lib/verdict";
+import { firstSentence } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { mediaUrl } from "../../web-helpers";
 import { notify } from "../../lib/toast";
@@ -496,7 +497,6 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
     [];
   const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const firstSentence = (text: string) => text.trim().match(/^.+?[.!?](?=\s|$)/)?.[0] ?? text.trim();
   const whyText =
     report?.payload.decision?.rationale?.trim() ||
     report?.payload.executiveBrief?.verdictSummary?.trim() ||
