@@ -8,6 +8,7 @@ import "./project-result.css";
 import type { Project } from "../../App";
 import { confidenceBand, resolveVerdict, verdictFromScore } from "../../lib/verdict";
 import { takeaway, takeawayReason } from "../../lib/text";
+import { exportReportData } from "../report/reportData";
 
 type ProjectResultProps = {
   project: Project;
@@ -375,6 +376,21 @@ export const ProjectResult = ({
           <button type="button" className="btn btn--secondary" onClick={() => void exportPdf()} disabled={exporting}>
             <Icon name="file" size={16} />
             {exporting ? "Creating PDF…" : "Export PDF"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            title="The brief, verdict, scores, risks, next steps and sources as data, to keep or use in other tools"
+            onClick={() => {
+              try {
+                setExportNote({ tone: "good", text: exportReportData(report, project.name) });
+              } catch {
+                setExportNote({ tone: "bad", text: "Couldn't save the data file. Try again." });
+              }
+            }}
+          >
+            <Icon name="file" size={16} />
+            Data (JSON)
           </button>
           <button type="button" className="btn btn--ghost" onClick={onEditIdea}>
             <Icon name="edit" size={16} />

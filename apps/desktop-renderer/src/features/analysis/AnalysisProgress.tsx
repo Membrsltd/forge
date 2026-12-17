@@ -57,6 +57,8 @@ type AnalysisProgressProps = {
   /** Show a run that is already in progress instead of starting a new one. */
   attachJobId?: string;
   onBack: () => void;
+  /** Where the back link goes, in words. */
+  backLabel?: string;
   onComplete: () => void;
   onViewResult?: () => void;
   onEditIdea?: () => void;
@@ -128,6 +130,7 @@ export const AnalysisProgress = ({
   mode = "analysis",
   attachJobId,
   onBack,
+  backLabel = "Back to your idea",
   onComplete,
   onViewResult,
   onEditIdea,
@@ -1159,6 +1162,18 @@ export const AnalysisProgress = ({
   const advice = explainFailure(rawFailure);
 
   return (
+    <>
+    {/* The same back link as every other page. It stays during a run: the
+        check carries on, and opening the idea again comes back here. */}
+    <button
+      type="button"
+      className="back-link"
+      onClick={onBack}
+      title={isActive ? "The check keeps running while you are away. Open the idea again to come back to it." : undefined}
+    >
+      <Icon name="arrowLeft" size={16} />
+      {backLabel}
+    </button>
     <section className="progress run">
       <header className="page-head">
         <div>
@@ -1173,12 +1188,6 @@ export const AnalysisProgress = ({
             <button type="button" className="btn btn--ghost" onClick={handleCancel} disabled={canceling}>
               <Icon name="x" size={15} />
               {canceling ? "Stopping…" : "Stop analysis"}
-            </button>
-          )}
-          {!isActive && (
-            <button type="button" className="btn btn--ghost" onClick={onBack}>
-              <Icon name="arrowLeft" size={15} />
-              Back
             </button>
           )}
         </div>
@@ -1812,5 +1821,6 @@ export const AnalysisProgress = ({
       )}
 
     </section>
+    </>
   );
 };

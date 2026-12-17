@@ -25,6 +25,7 @@ import { createDemoProject } from "./features/projects/demoProject";
 import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
 import { ensureProjectDisclaimer, acceptDisclaimerFor } from "./lib/disclaimer";
 import { resolveVerdict, Verdict } from "./lib/verdict";
+import { backLabel, projectBackTarget } from "./features/shell/backPaths";
 
 export type Project = {
   id: string;
@@ -128,6 +129,10 @@ export const App = () => {
   } | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [reportReturn, setReportReturn] = useState<"details" | "workshop">("details");
+  // Where Settings' back link goes (the page it was opened from), and where
+  // setup returns to (Settings when it was opened from there).
+  const [settingsReturn, setSettingsReturn] = useState<View>("home");
+  const [setupReturn, setSetupReturn] = useState<View>("home");
   // Analyses keep running in the main process when you navigate away, so the
   // shell tracks them: the sidebar shows what is running and re-opening the
   // idea shows the same run instead of starting another.
@@ -209,7 +214,8 @@ export const App = () => {
       // Private browsing: the setup may be offered again next time.
     }
     setSetupFirstRun(false);
-    setView("home");
+    setView(setupReturn);
+    setSetupReturn("home");
   };
 
   useEffect(() => {
@@ -300,11 +306,32 @@ export const App = () => {
   };
 
   const openSettings = (section: SettingsSection = "ai") => {
+    // A finished check has nothing to come back to: return to the idea instead.
+    const from: View =
+      view === "progress" && !(activeProject && activeRuns[activeProject.id])
+        ? projectBackTarget(Boolean(activeProject?.lastRunAt))
+        : view;
     navigate(() => {
+      if (view !== "settings" && view !== "setup") setSettingsReturn(from);
       setSettingsSection(section);
       setView("settings");
     });
   };
+
+  const leaveSettings = () => {
+    // Going back to a check reattaches to the run, rather than starting one.
+    if (settingsReturn === "progress" && activeProject) {
+      openProject(activeProject);
+      return;
+    }
+    navigate(() => setView(activeProject || settingsReturn === "home" ? settingsReturn : "home"));
+  };
+
+  const openSetupFromSettings = () =>
+    navigate(() => {
+      setSetupReturn("settings");
+      setView("setup");
+    });
 
   const beginRun = (projectId: string, options: AnalysisOptions, skipAutoConcept = false) => {
     navigate(() => {
@@ -470,6 +497,8 @@ export const App = () => {
                 await handleDemo();
               }}
               onSkip={closeSetup}
+              onBack={setupReturn === "settings" ? closeSetup : undefined}
+              backLabel={backLabel("settings")}
               onOpenSettings={() => {
                 closeSetup();
                 openSettings("ai");
@@ -483,7 +512,9 @@ export const App = () => {
                 connection={connection}
                 onConnectionChanged={reloadConnection}
                 onTryDemo={handleDemo}
-                onGuidedSetup={() => navigate(() => setView("setup"))}
+                onGuidedSetup={openSetupFromSettings}
+                onBack={leaveSettings}
+                backLabel={backLabel(settingsReturn)}
               />
             ) : (
               <Home
@@ -507,7 +538,9 @@ export const App = () => {
               connection={connection}
               onConnectionChanged={reloadConnection}
               onTryDemo={handleDemo}
-              onGuidedSetup={() => navigate(() => setView("setup"))}
+              onGuidedSetup={openSetupFromSettings}
+              onBack={leaveSettings}
+              backLabel={backLabel(settingsReturn)}
             />
           ) : view === "brief" ? (
             <IdeaBrief
@@ -587,6 +620,7 @@ export const App = () => {
               mode={analysisOptions.mode}
               attachJobId={attachJobId}
               onBack={backToProject}
+              backLabel={backLabel(projectBackTarget(Boolean(activeProject.lastRunAt)))}
               onViewResult={() => {
                 void reloadProjects();
                 navigate(() => setView("details"));
@@ -602,6 +636,8 @@ export const App = () => {
               projectId={reportTarget.projectId}
               jobId={reportTarget.jobId}
               onBack={() => navigate(() => setView(reportReturn))}
+              backLabel={backLabel(reportReturn)}
+              projectName={activeProject.name}
             />
           ) : null}
         </div>

@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { notify } from "../../lib/toast";
+import { isWebMode } from "../../web-helpers";
+import { savedMessage } from "../common/download";
 import {
   extractJobExplorer,
   formatSecondaryDisciplineStatus,
@@ -454,7 +456,7 @@ export const JobExportPdf = ({
       });
       const filename = `run-${jobId}.pdf`;
       downloadPdfBytes(filename, pdfBytes);
-      notify(`PDF exported as ${filename}`);
+      notify(savedMessage(filename, isWebMode()));
     } catch {
       notify("Unable to export PDF.");
     } finally {
@@ -465,11 +467,12 @@ export const JobExportPdf = ({
   return (
     <button
       type="button"
-      className="ghost"
+      className="primary export-choice"
       onClick={handleExport}
       disabled={isExporting}
     >
-      {isExporting ? "Exporting..." : "This run as PDF"}
+      <span className="export-choice__label">{isExporting ? "Exporting..." : "Run log (PDF)"}</span>
+      <span className="export-choice__what">Steps and messages from this run, ready to share</span>
     </button>
   );
 };

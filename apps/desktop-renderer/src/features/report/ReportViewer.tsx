@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import "./report-viewer.css";
+import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
 import { SummaryCard } from "../common/SummaryCard";
@@ -8,6 +9,7 @@ import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { mediaUrl } from "../../web-helpers";
 import { notify } from "../../lib/toast";
+import { exportReportData } from "./reportData";
 
 type EvidenceHit = {
   id: string;
@@ -274,6 +276,10 @@ type ReportViewerProps = {
   projectId: string;
   jobId?: string;
   onBack: () => void;
+  /** Where the back link goes, in words: "Back to result" or "Back to workshop". */
+  backLabel?: string;
+  /** The idea's name, for the data file's name. */
+  projectName?: string;
   /** A saved report to show instead of loading one: for previews and tests. */
   initialReport?: ReportSnapshot;
   /** The tab to open on, and whether "Show all detail" starts on: for previews and tests. */
@@ -449,7 +455,16 @@ export const reportVoiceText = (report: ReportSnapshot, summarizeText: (text: st
     .join(" ");
 };
 
-export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialTab, initialDetail }: ReportViewerProps) => {
+export const ReportViewer = ({
+  projectId,
+  jobId,
+  onBack,
+  backLabel = "Back to result",
+  projectName,
+  initialReport,
+  initialTab,
+  initialDetail,
+}: ReportViewerProps) => {
   const [report, setReport] = useState<ReportSnapshot | null>(initialReport ?? null);
   const [media, setMedia] = useState<
     {
@@ -1239,7 +1254,8 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
   return (
     <section className={`report ${executiveMode ? "report--executive" : ""}`}>
       <button type="button" className="back-link" onClick={onBack}>
-        ← Back
+        <Icon name="arrowLeft" size={16} />
+        {backLabel}
       </button>
       <header className="report__header">
         <div>
@@ -1351,6 +1367,22 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
       <div className="report__export" role="group" aria-label="Export">
         <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
           {exporting ? "Exporting..." : "Export PDF"}
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          title="The brief, verdict, scores, risks, next steps and sources as data, to keep or use in other tools"
+          onClick={() => {
+            if (!report) return;
+            try {
+              notify(exportReportData(report, projectName ?? "Forge result"));
+            } catch {
+              notify("Couldn't save the data file. Try again.");
+            }
+          }}
+          disabled={!report}
+        >
+          Data (JSON)
         </button>
         <button type="button" className="ghost" onClick={handlePickDestination}>
           Choose export folder

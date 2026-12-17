@@ -12,6 +12,8 @@ type SettingsProps = {
   onConnectionChanged: () => Promise<void>;
   onTryDemo: () => Promise<void>;
   onGuidedSetup?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
 };
 
 type CodexStatus = {
@@ -440,6 +442,8 @@ export const Settings = ({
   onConnectionChanged,
   onTryDemo,
   onGuidedSetup,
+  onBack,
+  backLabel = "All ideas",
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
   const [searchKey, setSearchKey] = useState("");
@@ -486,7 +490,7 @@ export const Settings = ({
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference);
+  const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference, getThemePreference);
 
 
   const selected: Provider | null = config.useMockAgents
@@ -672,6 +676,12 @@ export const Settings = ({
 
   return (
     <div className="settings">
+      {onBack && (
+        <button type="button" className="back-link" onClick={onBack}>
+          <Icon name="arrowLeft" size={16} />
+          {backLabel}
+        </button>
+      )}
       <header className="page-head">
         <div>
           <h1>Settings</h1>

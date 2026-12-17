@@ -25,6 +25,7 @@ import { RunHistoryPanel } from "./workshop/RunHistoryPanel";
 import { MissionDialog } from "./workshop/MissionDialog";
 import { ExecSnapshotDialog } from "./workshop/ExecSnapshotDialog";
 import { RoadmapStepDialog } from "./workshop/RoadmapStepDialog";
+import { Icon } from "../common/Icon";
 
 export type Project = {
   id: string;
@@ -2980,10 +2981,16 @@ export const ProjectDetails = ({
 
   return (
     <section className={`details ${executiveMode ? "details--simple" : "details--full"}`}>
-      <div className="details__header">
-        <button type="button" className="back-link" onClick={onBack}>
-          ← Back to result
-        </button>
+      <button type="button" className="back-link" onClick={onBack}>
+        <Icon name="arrowLeft" size={16} />
+        Back to result
+      </button>
+
+      <header className="page-head details__header">
+        <div className="details__intro">
+          <h1 className="details__title">Prototype workshop</h1>
+          <p>Everything behind the verdict for {project.name}: build plan, parts, concept images, 3D model, exports and advanced settings.</p>
+        </div>
         <div className="details__header-actions">
           <button type="button" className="ghost danger details__advanced-action" onClick={handleDelete}>
             Delete idea
@@ -2992,12 +2999,7 @@ export const ProjectDetails = ({
             Edit idea
           </button>
         </div>
-      </div>
-
-      <div className="details__intro">
-        <h1 className="details__title">Prototype workshop</h1>
-        <p>Everything behind the verdict for {project.name}: build plan, parts, concept images, 3D model, exports and advanced settings.</p>
-      </div>
+      </header>
 
       <WorkshopSummary
         projectName={project.name}

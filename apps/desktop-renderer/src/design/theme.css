@@ -285,6 +285,8 @@ body {
   font-size: 0.875rem;
 }
 .back-link:hover { color: var(--color-ink-hi); background: var(--color-surface-3); }
+/* Pages laid out as grids keep the back link its own size, above the title. */
+:is(.details, .setup, .settings) > .back-link { justify-self: start; margin-bottom: calc(var(--space-xs) * -1); }
 
 /* One focus treatment everywhere: 2px ring, clear of the element. */
 .shell :is(button, a, input, textarea, select, summary, [tabindex]):focus-visible,

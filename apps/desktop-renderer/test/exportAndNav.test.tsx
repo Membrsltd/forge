@@ -171,6 +171,7 @@ const fold = (root: El, name: string) =>
   );
 const EXPORT_LABELS = [
   "Export PDF",
+  "Data (JSON)",
   "Choose export folder",
   "Executive PDF",
   "Executive brief with images (zip)",
@@ -208,7 +209,7 @@ describe("report: one place to export", () => {
     const more = fold(group!, "More exports");
     expect(more).toBeDefined();
     expect(more!.attrs.open).toBeUndefined();
-    expect(findAll(more!, (x) => x.tag === "button").map(text)).toEqual(EXPORT_LABELS.slice(2));
+    expect(findAll(more!, (x) => x.tag === "button").map(text)).toEqual(EXPORT_LABELS.slice(3));
     // Still hidden while showing highlights, as before.
     expect(hasClass(more!, "report__advanced-action")).toBe(true);
     expect(words(visibleText(group!))).toBeLessThanOrEqual(14);
@@ -283,8 +284,9 @@ describe("run history: the per-run exports say what they export", () => {
   it("labels them as this run's PDF, Markdown and data", () => {
     const pdf = render(<JobExportPdf jobId="job-1" job={job as React.ComponentProps<typeof JobExportPdf>["job"]} />);
     const others = render(<JobExport job={job} />);
-    expect(findAll(pdf, (x) => x.tag === "button").map(text)).toEqual(["This run as PDF"]);
-    expect(findAll(others, (x) => x.tag === "button").map(text)).toEqual(["This run as Markdown", "This run's data (JSON)"]);
+    const label = (b: El) => text(findAll(b, (x) => hasClass(x, "export-choice__label"))[0] ?? b);
+    expect(findAll(pdf, (x) => x.tag === "button").map(label)).toEqual(["Run log (PDF)"]);
+    expect(findAll(others, (x) => x.tag === "button").map(label)).toEqual(["Run log (Markdown)", "Run data (JSON)"]);
   });
 
   it("groups them under 'Export this run' in the run history", () => {

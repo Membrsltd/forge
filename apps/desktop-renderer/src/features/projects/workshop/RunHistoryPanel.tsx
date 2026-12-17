@@ -108,7 +108,14 @@ export const RunHistoryPanel = ({
                 >
                   View report
                 </button>
-                <div className="details__run-export" role="group" aria-label="Export this run">
+              </div>
+            </div>
+            <div className="details__run-export" role="group" aria-label="Export this run">
+                <p className="details__run-export-hint">
+                  These files hold this run&apos;s steps and technical messages, not the report. For the verdict
+                  and findings, use Export PDF or Data (JSON) on the result page or the full report.
+                </p>
+                <div className="details__run-export-buttons">
                 <JobExportPdf
                   jobId={selectedJob.id}
                   job={selectedJob}
@@ -125,7 +132,6 @@ export const RunHistoryPanel = ({
                   explorer={selectedJobExplorer ?? undefined}
                 />
                 </div>
-              </div>
             </div>
             <div className="details__log-body">
               {selectedJob.logs.length === 0 ? (
