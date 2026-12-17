@@ -419,6 +419,9 @@ const runStages = async (
           evidenceHits: result.hits,
         };
       }
+      if (effectiveResearchMode(config) === "off") {
+        return { status: "skipped", message: result.message, evidenceHits: result.hits };
+      }
     }
     return { status: "completed", message: result.message, evidenceHits: result.hits };
   });

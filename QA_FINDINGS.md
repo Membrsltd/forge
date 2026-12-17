@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (219 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (251 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1152,10 +1152,12 @@ written to the console is checked for each test key.
   configured, but addresses are often written to server and proxy logs.
   Changing it needs the engine to accept the key another way.
 - **The OpenAI image download has no timeout** (`fetch(item.url)` directly). It
-  ends on cancel, not on a stalled server.
+  ends on cancel, not on a stalled server. *Fixed later: QA-041.*
 - **The timeout covers the wait for the response's headers, not its body.** A
-  server that sends headers and then stalls is not timed out; cancel still
-  works. (The labs' own lookups now time out on the body too: QA-035.)
+  server that sends headers and then stalls is not timed out. ~~Cancel still
+  works.~~ Cancel did not work either: see "Corrections (review of 14cc1ee)".
+  *Fixed later: QA-040.* (The labs' own lookups time out on the body too:
+  QA-035.)
 
 ### Corrections (review of c77b9ec)
 
@@ -1331,3 +1333,98 @@ URL each have two guards, and both had to be removed for the test to fail.
   It caches only when it is given the real lookup, and the offline one is a
   wrapper, so the catalogue is read again for each design. It is slower, not
   wrong.
+
+### Corrections (review of 14cc1ee)
+
+- **"Cancel still works" was false.** The observation above said a server
+  that sends headers and then stalls is not timed out, but that "cancel still
+  works". It did not: `requestWithRetry` stopped listening for the cancel once
+  the headers arrived, so the call hung through both. A real server on
+  127.0.0.1 that sent headers and stopped was still pending 2 seconds after
+  the cancel. Fixed as QA-040.
+- **TEST_PLAN E-30 said a cancel during a request ends the call at once.** It
+  did only before the headers arrived. E-30 now covers the body, and it is
+  true (QA-040).
+- **TEST_PLAN E-29 said the last 429 names its status, but only 5xx was
+  tested.** "names the status when 429 lasts through every retry" (each
+  provider) and the simulation engine's 429 test now check it.
+- **One test's control changed with the patent-search decision.** In "a patent
+  key with no patent URL: the patent service is not asked; with a URL it is",
+  the second half set research to "off" and expected patent search to run.
+  Research off now skips patent search (QA-042), so that half sets research to
+  "basic". It still checks that a patent URL turns patent search on, the thing
+  it is there to check.
+
+### QA-040: a reply that stalled after its headers was never timed out or cancelled
+
+- **Severity:** medium. An AI provider, patent search or the external
+  simulation engine that sent headers and then stopped held the stage for
+  ever. Cancelling the analysis did not end it.
+- **Status:** fixed.
+- **Description:** `requestWithRetry` cleared its timer and stopped listening
+  for a cancel as soon as the headers arrived, and returned the response. The
+  body was read later, by the caller, with neither guard.
+- **Repro:** a server on 127.0.0.1 that answers 200, writes `{"partial": ` and
+  stops: `requestWithRetry(url, {}, { timeoutMs: 300 })` never settles, and
+  neither does a call cancelled at 200 ms.
+- **Fix:** `requestWithRetry` reads the whole body itself, under the same time
+  limit and cancel, and returns a response built from it. A body that stalls
+  is a timeout, which is retried like one; a cancel ends the call at once.
+  Nothing in the app streams a reply through it, so nothing loses by this.
+- **Regression tests:** "times out a reply whose body stalls after the
+  headers, after its retries" and "stops at once when cancelled while the body
+  is arriving, and sends nothing more" (Anthropic, Meridian, OpenAI,
+  OmniRoute); "times out a reply whose body stalls after the headers, and stops
+  when cancelled during it" (patent search, external simulation engine);
+  "times out" and "stops when cancelled" (a real server on 127.0.0.1 that
+  sends headers and then stops).
+
+### QA-041: the OpenAI image download had no time limit
+
+- **Severity:** low. A stalled download held the concept render until the
+  person cancelled.
+- **Status:** fixed (it was listed above as an observation).
+- **Description:** the image was downloaded with a bare `fetch(item.url)`,
+  with no time limit and no retry.
+- **Fix:** the download goes through `requestWithRetry` with the image
+  request's own limit (`imageTimeoutMs`), retries and cancel. It still sends no
+  key to the download address.
+- **Regression tests:** "times out a download that never answers", "times out
+  a download that stalls after the headers"; with "stops at once when
+  cancelled during %s" (the image request, the download, the download's body),
+  "fails on 401 at once and on 429 and 5xx after its retries, never showing
+  the key" and "names the service when the image reply is not JSON".
+
+### QA-042: research off still sent the idea's summary to the patent service
+
+- **Severity:** high. The README and Settings say research off means no
+  online lookup. With patent search set up, the evidence stage still sent the
+  idea's summary to the patent service.
+- **Status:** fixed. Decision: patent search is an online lookup, so research
+  off skips it.
+- **Fix:** with research off the evidence stage skips patent search and says
+  so ("Research is off in Settings, so patents were not searched."). The
+  pipeline marks evidence as skipped. The patent client takes the research
+  mode too, and finds nothing without a request when it is off.
+- **Regression tests:** "research off, with patent search fully set up: the
+  patent service is not asked"; "research off with patent search set up: a
+  whole analysis sends nothing, and says evidence was skipped"; "with research
+  off, finds nothing and sends nothing" (patent search).
+
+### Tests added where the code was right
+
+These passed at once. Each was shown to bite by breaking the code it guards
+(then restoring it):
+
+- "research off: the numerical stage looks no compound up on PubChem; research
+  on, it does". With the research-off gate removed, it fails; before, the whole
+  suite passed without that gate.
+- "names the service when the reply is %s" (empty body, cut-off JSON) for
+  patent search and for the simulation engine. With `readJson` replaced by
+  `response.json()`, those fail.
+- "retries 429, and names the status when it lasts through every retry"
+  (simulation engine), and "names the status when 429 lasts through every
+  retry" (each provider). With 429 not retried, those fail, along with older
+  429 tests: 12 in all.
+- "stops at once when cancelled during the download" and "… during the
+  download's body". With the cancel signal left off the download, both fail.

@@ -493,7 +493,14 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     }
 
     if (item.url) {
-      const imageResponse = await fetch(item.url, { signal });
+      // Under the same time limit, retries and cancel as the image request:
+      // a bare fetch here had no time limit, so a stalled download hung.
+      // No key is sent: the image lives at another address.
+      const imageResponse = await requestWithRetry(
+        item.url,
+        { method: "GET" },
+        { timeoutMs: imageTimeoutMs, retries: imageRetries, signal }
+      );
       if (!imageResponse.ok) {
         throw new Error(`Image download failed: ${imageResponse.status}`);
       }

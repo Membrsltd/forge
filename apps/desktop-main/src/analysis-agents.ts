@@ -313,9 +313,10 @@ const fetchEvidence = async (
   summary: string,
   apiKey: string,
   baseUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  researchMode?: string
 ) => {
-  const client = createPatentSearchClient({ apiKey, baseUrl });
+  const client = createPatentSearchClient({ apiKey, baseUrl, researchMode });
   return client.search(summary, { signal });
 };
 
@@ -1364,12 +1365,17 @@ If something important is still missing (the closest competing product by name, 
             : `Online research found nothing relevant.${trouble}`,
       };
     }
+    if (effectiveResearchMode(config) === "off") {
+      // Patent search is an online lookup too: off means none at all.
+      return { hits: [], message: "Research is off in Settings, so patents were not searched." };
+    }
     try {
       const hits = await fetchEvidence(
         parsedIdea.summary,
         config.patentApiKey,
         config.patentBaseUrl,
-        signal
+        signal,
+        effectiveResearchMode(config)
       );
       if (cache?.set) {
         cache.set(query, hits);

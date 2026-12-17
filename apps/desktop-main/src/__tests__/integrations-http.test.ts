@@ -120,6 +120,23 @@ const hang = (call: Call) =>
     signal?.addEventListener("abort", fail, { once: true });
   });
 
+/**
+ * Headers arrive, then the body stops partway, as from a server that stalls.
+ * Like real fetch, the body fails only when the request's own signal aborts.
+ */
+const stallAfterHeaders = (call: Call) => {
+  const signal = call.init.signal;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"partial": '));
+      const fail = () => controller.error(new DOMException("The operation was aborted.", "AbortError"));
+      if (signal?.aborted) fail();
+      else signal?.addEventListener("abort", fail, { once: true });
+    },
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
+};
+
 const headerOf = (call: Call, name: string) => new Headers(call.init.headers).get(name);
 
 beforeEach(() => {
@@ -273,6 +290,33 @@ describe.each(PROVIDERS)("$name", (p) => {
     const result = await settle(ask(p, { timeoutMs: 5_000 }), 250);
     expect(result.error).toMatchObject({ name: "TimeoutError" });
     expect(errorText(result.error)).toMatch(/timed out after 5000ms/);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("times out a reply whose body stalls after the headers, after its retries", async () => {
+    respond(stallAfterHeaders);
+    const result = await settle(ask(p, { timeoutMs: 5_000 }), 250, 120_000);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(errorText(result.error)).toMatch(/timed out after 5000ms/);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("stops at once when cancelled while the body is arriving, and sends nothing more", async () => {
+    respond(stallAfterHeaders);
+    const controller = new AbortController();
+    const pending = ask(p, { timeoutMs: 60_000 }, controller.signal);
+    await jest.advanceTimersByTimeAsync(100);
+    controller.abort();
+    const result = await settle(pending, 50, 120_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("names the status when 429 lasts through every retry", async () => {
+    respond(json({ error: { message: "slow down" } }, 429));
+    const result = await settle(ask(p), 250);
+    expect(errorText(result.error)).toMatch(/429/);
     expect(calls).toHaveLength(3);
   });
 
@@ -463,6 +507,39 @@ describe("patent search", () => {
     expect(errorText(result.error)).toMatch(/not valid JSON|could not be read/i);
   });
 
+  it.each([
+    ["an empty body", ""],
+    ["cut-off JSON", '{"results": [{"patent": {"tit'],
+  ])("names the service when the reply is %s", async (_label, body) => {
+    respond(text(body, 200, { "Content-Type": "application/json" }));
+    const result = await settle(client().search("x"));
+    expect(result.value).toBeUndefined();
+    expect(errorText(result.error)).toMatch(/Patent search sent a reply that could not be read: (it was empty|it is not valid JSON)/);
+  });
+
+  it("times out a reply whose body stalls after the headers, and stops when cancelled during it", async () => {
+    respond(stallAfterHeaders);
+    let result = await settle(client().search("x"), 500, 300_000);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    calls = [];
+    const controller = new AbortController();
+    const pending = client().search("x", { signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(100);
+    controller.abort();
+    result = await settle(pending, 50, 300_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("with research off, finds nothing and sends nothing", async () => {
+    const off = createPatentSearchClient({ apiKey: KEYS.patent, baseUrl: "https://patents.example.test/v1/", researchMode: "off" });
+    const result = await settle(off.search("solar bike lock"));
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("times out, and stops when cancelled", async () => {
     respond(hang);
     let result = await settle(client().search("x"), 500);
@@ -520,6 +597,43 @@ describe("external simulation engine", () => {
     respond(text("null", 200, { "Content-Type": "application/json" }));
     result = await settle(runExternalSimulation({ idea }, config));
     expect(result.value).toMatchObject({ summary: "External simulation response received.", confidence: 0 });
+  });
+
+  it("retries 429, and names the status when it lasts through every retry", async () => {
+    respond(json({}, 429), json({ simulation: { summary: "Works", confidence: 50 } }));
+    let result = await settle(runExternalSimulation({ idea }, config));
+    expect(result.value).toMatchObject({ summary: "Works", confidence: 50 });
+    expect(calls).toHaveLength(2);
+    calls = [];
+    respond(json({ detail: "rate limited" }, 429));
+    result = await settle(runExternalSimulation({ idea }, config));
+    expect(errorText(result.error)).toMatch(/External simulation error: 429/);
+    expect(calls).toHaveLength(3);
+  });
+
+  it.each([
+    ["an empty body", ""],
+    ["cut-off JSON", '{"simulation": {"summary": "Wo'],
+  ])("names the service when the reply is %s", async (_label, body) => {
+    respond(text(body, 200, { "Content-Type": "application/json" }));
+    const result = await settle(runExternalSimulation({ idea }, config));
+    expect(result.value).toBeUndefined();
+    expect(errorText(result.error)).toMatch(/External simulation sent a reply that could not be read: (it was empty|it is not valid JSON)/);
+  });
+
+  it("times out a reply whose body stalls after the headers, and stops when cancelled during it", async () => {
+    respond(stallAfterHeaders);
+    let result = await settle(runExternalSimulation({ idea }, config), 100, 120_000);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    calls = [];
+    const controller = new AbortController();
+    const pending = runExternalSimulation({ idea }, { ...config, timeoutMs: 60_000, signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(100);
+    controller.abort();
+    result = await settle(pending, 50, 120_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
+    expect(calls).toHaveLength(1);
   });
 
   it("times out and stops when cancelled", async () => {
@@ -582,6 +696,56 @@ describe("OpenAI images", () => {
     expect(calls.map((c) => c.url)).toEqual(["https://api.openai.com/v1/images/generations", "https://files.example.test/i.png"]);
     // The download does not carry the key to the other address.
     expect(headerOf(calls[1], "authorization")).toBeNull();
+  });
+
+  it("fails on 401 at once and on 429 and 5xx after its retries, never showing the key", async () => {
+    respond(json({ error: { message: `Incorrect API key provided: ${KEYS.openai}` } }, 401));
+    let result = await settle(images().generateImage("x"));
+    expect(errorText(result.error)).toMatch(/OpenAI error: 401/);
+    expect(leaks(errorText(result.error))).toEqual([]);
+    expect(calls).toHaveLength(1);
+    for (const status of [429, 503]) {
+      calls = [];
+      respond(text("busy", status));
+      result = await settle(images().generateImage("x"), 250);
+      expect(errorText(result.error)).toMatch(new RegExp(String(status)));
+      expect(calls).toHaveLength(2); // imageRetries defaults to 1
+    }
+  });
+
+  it("names the service when the image reply is not JSON", async () => {
+    respond(text("<html>bad gateway</html>"));
+    const result = await settle(images().generateImage("x"));
+    expect(errorText(result.error)).toMatch(/OpenAI/);
+    expect(errorText(result.error)).toMatch(/not valid JSON|could not be read/i);
+  });
+
+  it.each([
+    ["never answers", hang],
+    ["stalls after the headers", stallAfterHeaders],
+  ])("times out a download that %s", async (_label, stall) => {
+    const client = createOpenAIClient({ apiKey: KEYS.openai, imageTimeoutMs: 2_000 });
+    respond(json({ data: [{ url: "https://files.example.test/i.png" }] }), stall);
+    const result = await settle(client.generateImage("x"), 100, 120_000);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(errorText(result.error)).toMatch(/timed out after 2000ms/);
+    // The download, too, does not carry the key.
+    expect(calls.slice(1).every((call) => headerOf(call, "authorization") === null)).toBe(true);
+  });
+
+  it.each([
+    ["the image request", [hang]],
+    ["the download", [json({ data: [{ url: "https://files.example.test/i.png" }] }), hang]],
+    ["the download's body", [json({ data: [{ url: "https://files.example.test/i.png" }] }), stallAfterHeaders]],
+  ] as const)("stops at once when cancelled during %s", async (_label, responders) => {
+    respond(...(responders as unknown as Parameters<typeof respond>));
+    const controller = new AbortController();
+    const pending = images().generateImage("x", { signal: controller.signal });
+    await jest.advanceTimersByTimeAsync(100);
+    controller.abort();
+    const result = await settle(pending, 50, 120_000);
+    expect(result.error).toMatchObject({ name: "AbortError" });
+    expect(result.elapsed).toBeLessThan(200);
   });
 
   it("fails clearly when there is no image, or the download fails", async () => {
@@ -1123,7 +1287,7 @@ describe("off switches", () => {
   afterEach(() => fs.rmSync(mockUserDataDir, { recursive: true, force: true }));
 
   /** A whole analysis, as the app runs it, with no AI configured. */
-  const runWholeAnalysis = async () => {
+  const runWholeAnalysis = async (seeStages?: (stages: Record<string, string>, logs: JobLogEntry[]) => void) => {
     const db = createDatabase();
     try {
       const project = createProject(db, "Solar lock");
@@ -1158,6 +1322,7 @@ describe("off switches", () => {
         saveReport: () => undefined,
         isCancelled: () => false,
       } as unknown as Parameters<typeof runAnalysisPipeline.execute>[0]);
+      seeStages?.(jobRecord.stages, jobRecord.logs);
       return finalStatus;
     } finally {
       db.close();
@@ -1186,10 +1351,47 @@ describe("off switches", () => {
     await createAnalysisAgents().evidence(IDEA);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    saveConfig({ researchMode: "off", patentApiKey: KEYS.patent, patentBaseUrl: "https://patents.example.test" } as AppConfig);
+    // Research on: research off now skips patent search too (next test).
+    saveConfig({ researchMode: "basic", patentApiKey: KEYS.patent, patentBaseUrl: "https://patents.example.test" } as AppConfig);
     respond(json({ results: [] }));
     await createAnalysisAgents().evidence(IDEA);
     expect(hosts()).toEqual(["patents.example.test"]);
+  }, 60_000);
+
+  it("research off, with patent search fully set up: the patent service is not asked", async () => {
+    saveConfig({ researchMode: "off", patentApiKey: KEYS.patent, patentBaseUrl: "https://patents.example.test" } as AppConfig);
+    const outcome = await createAnalysisAgents().evidence(IDEA);
+    expect(outcome.hits).toEqual([]);
+    expect(outcome.message).toMatch(/research is off/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("research off with patent search set up: a whole analysis sends nothing, and says evidence was skipped", async () => {
+    saveConfig({ researchMode: "off", patentApiKey: KEYS.patent, patentBaseUrl: "https://patents.example.test" } as AppConfig);
+    let stages: Record<string, string> = {};
+    expect(await runWholeAnalysis((seen) => (stages = seen))).toBe("completed");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(stages.evidence).toBe("skipped");
+  }, 120_000);
+
+  it("research off: the numerical stage looks no compound up on PubChem; research on, it does", async () => {
+    const ai = { llmProvider: "openai", openaiApiKey: KEYS.openai };
+    const model = JSON.stringify({ compounds: ["caffeine", "aspirin"], inputs: [] });
+    const answer = () =>
+      respond((call) =>
+        /api\.openai\.com/.test(call.url) ? chat(model) : json({ PropertyTable: { Properties: [] } })
+      );
+    saveConfig({ ...ai, researchMode: "off" } as AppConfig);
+    answer();
+    await createAnalysisAgents().modelling(IDEA, [], null);
+    expect(calls.length).toBeGreaterThan(0); // the AI was asked
+    expect(hosts()).toEqual(["api.openai.com"]);
+
+    calls = [];
+    saveConfig({ ...ai, researchMode: "basic" } as AppConfig);
+    answer();
+    await createAnalysisAgents().modelling(IDEA, [], null);
+    expect(hosts()).toContain("pubchem.ncbi.nlm.nih.gov");
   }, 60_000);
 
   it.each(["disabled", "mock"])("simulation engine %s with an external engine set up: it is not asked; set to external it is", async (engine) => {
@@ -1320,4 +1522,45 @@ describe("placeholder keys", () => {
       "local server: key •••••••• rejected; omniroute and meridian are fine"
     );
   });
+});
+
+/* ------------------------------------------------------------------------ */
+/* A real server on this computer that stalls after its headers              */
+/* ------------------------------------------------------------------------ */
+
+describe("a real server on 127.0.0.1 that sends headers and then stops", () => {
+  let server: import("node:http").Server;
+  let base = "";
+  beforeEach(async () => {
+    fetchMock.mockRestore(); // the real (guarded) fetch
+    const http = await import("node:http");
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.write('{"partial": '); // and nothing more
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it("times out", async () => {
+    const started = Date.now();
+    const error = await requestWithRetry(`${base}/`, { method: "GET" }, { timeoutMs: 300, retries: 0 })
+      .then(() => null, (e: Error) => e);
+    expect(error?.name).toBe("TimeoutError");
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 10_000);
+
+  it("stops when cancelled", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 200);
+    const started = Date.now();
+    const error = await requestWithRetry(`${base}/`, { method: "GET" }, { timeoutMs: 60_000, retries: 0, signal: controller.signal })
+      .then(() => null, (e: Error) => e);
+    expect(error?.name).toBe("AbortError");
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 10_000);
 });

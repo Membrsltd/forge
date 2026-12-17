@@ -114,27 +114,45 @@ export const requestWithRetry = async (
       timeoutFired = true;
       controller.abort();
     }, timeoutMs);
+    /*
+     * The reply returned is read in full here, under the same time limit and
+     * cancel as the request. Returning it once its headers arrived left the
+     * body unguarded: a server that sent headers and then stalled held the
+     * call for ever, through the timeout and through a cancel.
+     */
+    const stopped = new Promise<never>((_resolve, reject) => {
+      const fail = () => reject(createAbortError());
+      if (controller.signal.aborted) fail();
+      else controller.signal.addEventListener("abort", fail, { once: true });
+    });
+    stopped.catch(() => undefined);
+    const readWhole = async (response: Response) => {
+      const body = await Promise.race([response.arrayBuffer(), stopped]).catch((error: unknown) => {
+        void response.body?.cancel().catch(() => undefined);
+        throw error;
+      });
+      const noBody = [101, 103, 204, 205, 304].includes(response.status);
+      return new Response(noBody ? null : body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    };
     try {
       const response = await fetch(url, {
         ...init,
         signal: controller.signal,
       });
       if (response.ok) {
-        clearTimeout(timeout);
-        externalSignal?.removeEventListener("abort", onAbort);
-        return response;
+        return await readWhole(response);
       }
       if (attempt === retries || !retryOn(response.status)) {
-        clearTimeout(timeout);
-        externalSignal?.removeEventListener("abort", onAbort);
-        return response;
+        return await readWhole(response);
       }
       // A server that says when to come back is believed, within reason.
       serverAskedMs = retryAfterMs(response);
       if (serverAskedMs !== undefined && serverAskedMs > maxRetryAfterMs) {
-        clearTimeout(timeout);
-        externalSignal?.removeEventListener("abort", onAbort);
-        return response;
+        return await readWhole(response);
       }
       // Not read: let the connection go. Not awaited, since a body that is
       // shared (a cloned response) finishes cancelling only with its twin.
