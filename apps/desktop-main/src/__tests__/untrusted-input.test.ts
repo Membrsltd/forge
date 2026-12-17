@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runMathChecks } from "./helpers/python-math.js";
 
 /**
  * Three places where text from outside reached something that executes or
@@ -22,41 +23,22 @@ const root = resolve(__dirname, "..", "..", "..", "..");
 const labRunner = resolve(root, "tools", "lab-runner");
 const read = (...parts: string[]) => readFileSync(resolve(root, ...parts), "utf8");
 
-const pythonWithSympy = (): string | null => {
-  const candidates = [process.env.FORGE_PYTHON, "python3", "python"].filter(
-    (value): value is string => Boolean(value)
-  );
-  for (const candidate of candidates) {
-    const probe = spawnSync(candidate, ["-c", "import sympy, scipy"], { timeout: 30000 });
-    if (probe.status === 0) return candidate;
-  }
-  return null;
-};
-
-const parse = (python: string, expression: string) => {
-  const script = [
-    "import json, os, sys",
-    `sys.path.insert(0, ${JSON.stringify(labRunner)})`,
-    "import math_check",
-    "expression = sys.stdin.read()",
-    "try:",
-    "    value = math_check._parse_math(expression)",
-    "    print(json.dumps({'ok': True, 'value': str(value), 'pid': os.getpid()}))",
-    "except Exception as error:",
-    "    print(json.dumps({'ok': False, 'error': str(error), 'pid': os.getpid()}))",
-  ].join("\n");
-  const run = spawnSync(python, ["-c", script], { input: expression, timeout: 60000 });
-  return JSON.parse(run.stdout.toString().trim().split("\n").pop() ?? "{}") as {
-    ok: boolean;
-    value?: string;
-    error?: string;
-    pid: number;
-  };
-};
+// Every formula the tests below parse. They are parsed up front, in
+// helpers/python-math.ts, and each test reads its results from there.
+const EXPRESSIONS = [
+  "__import__(chr(111)+chr(115)).getpid()",
+  "open(x)", "eval(x)", "exec(x)", "print(x)", "chr(111)",
+  "x.real", "(1).real", "_x + 1", "x__class__",
+  "x^2 - 5x + 6", "sqrt(2)*pi", "5!", "1/2 + 1/3", ".5x",
+  "atan2.diff", "factorial2.expand", "x1.diff",
+  "x1 + v0*t2",
+];
 
 describe("formulas from the model are data, not code", () => {
-  const python = pythonWithSympy();
+  const checks = runMathChecks(labRunner, EXPRESSIONS);
+  const python = checks?.python ?? null;
   const live = python ? it : it.skip;
+  const parse = (_python: string, expression: string) => checks!.result(expression);
 
   live("does not run a call disguised as a formula", () => {
     // Harmless by construction: the payload only asks for the process id, which

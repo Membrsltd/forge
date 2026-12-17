@@ -901,3 +901,141 @@ emitted JavaScript against `2260d37` differs only in the moved bodies,
 imports, stress-mix's re-export, quant-sim's one call, and the two clamps'
 calls to `clampRounded`. The `apps/web` typecheck output is unchanged.
 
+## Slow test suites: untrusted-input and renderer-contract
+
+Measured 2026-12-17 on the baseline machine (Intel Core i7-13700K, 24 logical
+CPUs, 31 GiB, WSL2), Node v22.22.2, Jest 29, TypeScript 5.9.3, Python 3.12.9
+with SymPy 1.13.1 and SciPy 1.15.2. "Before" is `d01cfad`.
+
+### Where the time went
+
+Both suites were slow because of **test setup that repeated work**, not
+production code.
+
+**`untrusted-input.test.ts`.** `jest --runInBand --verbose` put almost all of
+the time in the live SymPy tests:
+
+- "still does the mathematics it is for": 2.9 s.
+- "reads the names of Python built-ins": 2.8 s.
+- "refuses attribute access and reserved names": 2.3 s.
+- "refuses a dot after a name that ends in a digit": 1.6 s.
+- Three more tests: about 0.5 s each.
+- The six source checks: 1 ms each.
+
+`node --cpu-prof`, with `spawnSync` wrapped to count its calls, showed:
+
+- **21 `spawnSync` calls took 13.4 s of the 13.6 s run**, and 95.4% of the
+  CPU samples were spent blocked in `spawnSync`.
+- The calls were one probe (`import sympy, scipy`), one Python per formula
+  (19), and the physics script (1). Each started Python and imported SymPy,
+  SciPy and `math_check` again, about 0.6 s apiece.
+
+The production parser is not the cost. In one process, `_parse_math` takes
+well under a millisecond per formula, after an 11.5 ms first call while
+SymPy warms up. Its time grows about linearly with the input (0.1, 0.4 and
+2.8 ms for 1, 8 and 64 terms), so there is no regex backtracking or repeated
+parsing to fix there.
+
+**`renderer-contract.test.ts`.** The 10 tests that build their own
+`createContractProgram` took 320–380 ms each. The other 24 took 1–4 ms. In
+the CPU profile:
+
+- 65.5% of samples were in `typescript.js` (`scan`, `doJSDocScan`,
+  `internIdentifier`, `createSymbolTable`, `bind`).
+- 17.8% was garbage collection.
+
+Counting at the compiler host showed that **every program parsed all 177 of
+its source files again**: the six contract files, what they import, the
+TypeScript libs and `@types/node`. Yet the drift tests only replace
+`global.d.ts`, or for the Milestone 7 tests three files.
+
+### Change
+
+The setup moved, verbatim, into two helpers under `src/__tests__/helpers/`.
+The suites call the helpers; their assertions are unchanged.
+
+- **`python-math.ts` `runMathChecks`.** One Python parses every formula the
+  suite uses. The batch script makes the same `math_check._parse_math` call
+  and returns `str()` of the value or the error, in a separate `try` for
+  each formula. The suite parses its 19 formulas up front, and each test
+  reads its results. The physics script still runs in its own process.
+  - Python processes per run drop from 21 to 2.
+  - The suite skips its live tests only when SymPy or SciPy cannot be
+    imported (the batch exits with code 3) or the interpreter is missing.
+    Any other failure throws, so a broken `math_check` still fails the
+    suite instead of quietly skipping it.
+- **`contract-program.ts` `createContractProgram`.** Parsed `SourceFile`s are
+  shared between the programs it builds, keyed by path and language version.
+  Overridden files are always parsed fresh and never cached, so an override
+  is seen only by the program it was given to. TypeScript's language service
+  shares source files between programs in the same way: a file is bound once,
+  and each program's checker keeps its own symbol links and merged globals.
+  - Files parsed for each further program drop from 177 to the 1 to 3 that
+    are overridden.
+  - Measured outside Jest, 10 programs took 461 ms instead of 3,229 ms, and
+    gave identical answers.
+
+### Tests
+
+`src/__tests__/slow-suite-setup.test.ts` counts work, so it does not depend on
+the machine's speed.
+
+**Red first.** The setup was moved into the helpers unchanged, and both
+suites passed from them. Then the two tests that encode the findings failed:
+
+- **One Python however many formulas, 1× and 8×.** 1 formula started 2
+  processes, a probe plus a parse, where 1 was expected. 8 formulas would
+  have started 9.
+- **After the first program, only the overridden file is parsed, 1× and
+  8×.** One more program parsed 177 files, where 1 was expected.
+
+Guards that pass both before and after:
+
+- Each formula gets its own result.
+- The suite returns null (skips) only when SymPy or SciPy is missing.
+- A broken parser throws.
+- The batch's results equal those of a fresh Python per formula, running
+  the old script verbatim, apart from the process id.
+- A shared-file program answers exactly as a program parsed from scratch.
+- An override never leaks into a later program.
+
+Planted mutations, each caught:
+
+- Caching override files fails "answers exactly as a program parsed from
+  scratch" and "never in a later one".
+- Treating any failed batch as "no SymPy" fails "fails loudly".
+- Dropping the per-formula `try` makes `untrusted-input` fail to load, with
+  the Python traceback.
+
+### Before and after (median of 3, s)
+
+Each suite was run alone (`jest --runInBand <file>`), timed as wall-clock time
+for the whole Jest process. Old (`d01cfad`, from `git archive`) and new were
+run alternately, three rounds.
+
+| Suite | Before (runs) | Before median | After (runs) | After median |
+|---|---|---|---|---|
+| `untrusted-input.test.ts` | 11.66, 12.10, 14.07 | **12.10** | 1.47, 1.54, 1.56 | **1.54** |
+| `renderer-contract.test.ts` | 4.84, 4.97, 5.78 | **4.97** | 1.42, 1.47, 4.15 | **1.47** |
+
+- The first "after" run of renderer-contract (4.15 s) followed restoring the
+  helpers after the mutation runs. I think its ts-jest transform cache was
+  cold. The other two runs agree.
+- Inside the full parallel `npm test` the suites read slower (about 16.5 s
+  and 5.3 s before), because they share the CPU with the other workers.
+
+### What is left
+
+- **The new suite has its own cost.** `slow-suite-setup.test.ts` takes about
+  3.6 s alone. Most of that is its equivalence checks, which start three fresh
+  Pythons the old way and build a program from scratch on purpose. Net, the
+  three suites take about 6.6 s alone, against 17.1 s for the two before.
+- **untrusted-input.** About 1.3 s of the 1.5 s is still the two Python
+  start-ups: the formula batch, and the physics script, which is kept in a
+  process of its own so the attack it runs cannot touch the formula checks.
+  The rest is Jest.
+- **renderer-contract.** The first program still parses all 177 files
+  (about 0.5 s), and each further one still type-checks what its test asks
+  about. Neither can be shared without sharing checker state, which would
+  let one test's override reach another.
+
