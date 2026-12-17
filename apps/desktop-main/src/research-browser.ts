@@ -19,7 +19,10 @@ import * as electron from "electron";
 import { app } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import type { ResearchHit } from "./research.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
@@ -74,17 +77,149 @@ const isPublicWebAddress = (raw: string) => {
       host === "localhost" ||
       // Chromium sends every *.localhost name to this computer without asking DNS.
       host.endsWith(".localhost") ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      host.endsWith(".home.arpa") ||
+      // A single-label name ("nas", "intranet") is answered by a home router or a
+      // company resolver, never by the public web.
+      !host.includes(".") ||
+      // Suffixes used only inside local networks; none is a public top-level domain.
+      /\.(local|internal|home\.arpa|lan|corp|home|localdomain|intranet|private)$/.test(host) ||
       /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
       // 100.64.0.0/10, carrier-grade NAT: the private side of someone else's network.
       /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      // 192.0.0.0/24 (protocol assignments) and 198.18.0.0/15 (benchmarking networks).
+      /^(192\.0\.0\.|198\.1[89]\.)/.test(host) ||
+      // 224.0.0.0/4 multicast, and 240.0.0.0/4 reserved, which holds the broadcast address.
+      /^(22[4-9]|2[3-5]\d)\./.test(host) ||
       host.startsWith("[")
     );
   } catch {
     return false;
   }
+};
+
+/**
+ * The address a request may be sent to, or null when it must be refused.
+ *
+ * The name is checked first, then every IPv4 address it resolves to. The
+ * caller connects to the address returned here, not to the name, so a name
+ * cannot resolve to a public address for the check and a private one for the
+ * connection (DNS rebinding).
+ */
+const publicAddressFor = async (hostname: string): Promise<string | null> => {
+  const literal = hostname.replace(/^\[|\]$/g, "");
+  const asUrl = net.isIPv6(literal) ? `http://[${literal}]/` : `http://${hostname}/`;
+  if (!isPublicWebAddress(asUrl)) return null;
+  if (net.isIP(literal)) return literal;
+  try {
+    const found = await dns.promises.lookup(hostname, { all: true, family: 4 });
+    if (found.length === 0) return null;
+    return found.every((entry) => isPublicWebAddress(`http://${entry.address}/`)) ? found[0].address : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * SR-16: a proxy on this computer that every request from the headless Chrome
+ * goes through, whatever made it: the page, an iframe, a dedicated, shared or
+ * service worker, a WebSocket, a prefetch. CDP's Fetch interception sees only
+ * some of these, so this is the check that covers all of them. Requests to
+ * this computer or the local network are refused.
+ *
+ * Chrome is started with --proxy-bypass-list=<-loopback>, so even 127.0.0.1
+ * and localhost go to the proxy instead of straight to the address.
+ */
+const startAddressGuardProxy = async (): Promise<http.Server> => {
+  const refuse = (socket: net.Socket) => {
+    if (!socket.destroyed) socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  };
+  const tunnel = async (target: URL, client: net.Socket, onOpen: (upstream: net.Socket) => void) => {
+    const address = await publicAddressFor(target.hostname);
+    if (!address) return refuse(client);
+    const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+    const upstream = net.connect({ host: address, port }, () => {
+      onOpen(upstream);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on("error", () => client.destroy());
+    client.on("error", () => upstream.destroy());
+    client.on("close", () => upstream.destroy());
+  };
+
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      let target: URL;
+      try {
+        target = new URL(req.url ?? "");
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const address = target.protocol === "http:" ? await publicAddressFor(target.hostname) : null;
+      if (!address) {
+        res.writeHead(403, { connection: "close" }).end();
+        return;
+      }
+      const headers = { ...req.headers };
+      delete headers["proxy-connection"];
+      delete headers["proxy-authorization"];
+      const upstream = http.request(
+        {
+          method: req.method,
+          path: `${target.pathname}${target.search}`,
+          headers,
+          setHost: false,
+          createConnection: () => net.connect({ host: address, port: Number(target.port || 80) }),
+        },
+        (reply) => {
+          res.writeHead(reply.statusCode ?? 502, reply.headers);
+          reply.pipe(res);
+        }
+      );
+      upstream.on("error", () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      });
+      req.pipe(upstream);
+    })();
+  });
+  // https://, wss:// and (through an HTTP proxy) ws:// arrive as CONNECT host:port.
+  server.on("connect", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    let target: URL;
+    try {
+      target = new URL(`https://${req.url ?? ""}`);
+    } catch {
+      return refuse(client);
+    }
+    void tunnel(target, client, (upstream) => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+    });
+  });
+  // A ws:// upgrade sent to the proxy as an absolute URL.
+  server.on("upgrade", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    let target: URL;
+    try {
+      target = new URL(req.url ?? "");
+    } catch {
+      return refuse(client);
+    }
+    if (target.protocol !== "http:" && target.protocol !== "ws:") return refuse(client);
+    void tunnel(new URL(`http://${target.host}${target.pathname}${target.search}`), client, (upstream) => {
+      const lines = [`${req.method} ${target.pathname}${target.search} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        if (!/^proxy-/i.test(req.rawHeaders[i])) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+      }
+      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+      if (head.length) upstream.write(head);
+    });
+  });
+  server.on("clientError", (_error, socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  return server;
 };
 
 // ---------------------------------------------------------------- desktop app
@@ -179,6 +314,8 @@ const createDesktopLoader = (): PageLoader => {
     contents.session.setPermissionRequestHandler((_contents: unknown, _permission: unknown, callback: (ok: boolean) => void) =>
       callback(false)
     );
+    // Checks are asked separately from requests, without a prompt; answer them no as well.
+    contents.session.setPermissionCheckHandler(() => false);
     contents.session.on("will-download", (event: { preventDefault: () => void }) => event.preventDefault());
     contents.on("will-navigate", (event: { preventDefault: () => void }, url: string) => {
       if (!isPublicWebAddress(url)) event.preventDefault();
@@ -310,6 +447,12 @@ const createChromeLoader = (executable: string): PageLoader => {
   let nextId = 1;
   let buffer = "";
   let session: string | null = null;
+  let proxy: http.Server | null = null;
+  const closeProxy = () => {
+    proxy?.close();
+    proxy?.closeAllConnections?.();
+    proxy = null;
+  };
   const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
 
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> =>
@@ -364,6 +507,9 @@ const createChromeLoader = (executable: string): PageLoader => {
     if (child && child.exitCode === null && session) return;
     const profile = path.join(app.getPath("userData"), "research-browser");
     fs.mkdirSync(profile, { recursive: true });
+    closeProxy();
+    proxy = await startAddressGuardProxy();
+    const proxyPort = (proxy.address() as net.AddressInfo).port;
     child = spawn(
       executable,
       [
@@ -376,6 +522,11 @@ const createChromeLoader = (executable: string): PageLoader => {
         "--mute-audio",
         "--disable-extensions",
         "--window-size=1200,900",
+        // SR-16: every request goes through the address guard, loopback included,
+        // and WebRTC may not send UDP around it.
+        `--proxy-server=http://127.0.0.1:${proxyPort}`,
+        "--proxy-bypass-list=<-loopback>",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       ],
       { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true }
     );
@@ -413,6 +564,7 @@ const createChromeLoader = (executable: string): PageLoader => {
       waiting.clear();
       child = null;
       session = null;
+      closeProxy();
     };
     child.on("exit", stopped);
     child.on("error", stopped);
@@ -461,6 +613,7 @@ const createChromeLoader = (executable: string): PageLoader => {
     },
     dispose: () => {
       if (child && child.exitCode === null) child.kill();
+      closeProxy();
       child = null;
       session = null;
     },

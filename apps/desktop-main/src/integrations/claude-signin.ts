@@ -76,10 +76,16 @@ export const ensureClaudeGateway = async (baseUrl = CLAUDE_GATEWAY_URL): Promise
       "Claude sign-in needs the Meridian helper, which is not installed. Install it with: npm install -g @rynfar/meridian"
     );
   }
+  // SR-20: meridianBaseUrl comes from the renderer. Start the gateway only on the
+  // port this app will poll, and only on an ordinary user port.
+  const url = new URL(baseUrl);
+  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  if (url.protocol !== "http:" || !Number.isInteger(port) || port < 1024 || port > 65535) {
+    throw new Error("The Claude gateway address must be http://127.0.0.1 with a port from 1024 to 65535.");
+  }
   if (!child || child.exitCode !== null) {
-    const url = new URL(baseUrl);
     child = spawn("meridian", [], {
-      env: { ...process.env, MERIDIAN_HOST: "127.0.0.1", MERIDIAN_PORT: url.port || "3456" },
+      env: { ...process.env, MERIDIAN_HOST: "127.0.0.1", MERIDIAN_PORT: String(port) },
       stdio: "ignore",
       shell: process.platform === "win32",
       windowsHide: true,

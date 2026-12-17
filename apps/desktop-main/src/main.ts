@@ -209,6 +209,10 @@ const createWindow = () => {
   mainWindow.webContents.session.setPermissionRequestHandler(
     (_webContents, _permission, callback) => callback(false)
   );
+  // Electron asks this separately from requests, when a page queries a
+  // permission without prompting (navigator.permissions.query, device labels).
+  // With no handler many of those answer "granted". Forge's page needs none.
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void openExternalUrl(url);
     return { action: "deny" };

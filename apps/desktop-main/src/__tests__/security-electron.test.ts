@@ -277,6 +277,18 @@ describe("main window (SR-14 positive controls)", () => {
     }
     expect(mainWindow.webContents.fire("will-attach-webview", {}, {}, {})).toBe(true);
   });
+
+  // Permission checks are a separate path from requests: Electron asks the check
+  // handler when a page queries a permission without prompting (for example
+  // navigator.permissions.query, or enumerateDevices device labels), and with no
+  // handler it answers "granted" for many of them.
+  it("answers every permission check with no (SR-18)", () => {
+    const check = mainWindow.webContents.session.permissionCheck;
+    expect(check).toEqual(expect.any(Function));
+    for (const permission of ["media", "geolocation", "notifications", "clipboard-read", "clipboard-sanitized-write", "hid", "serial", "usb"]) {
+      expect(check!(mainWindow.webContents, permission, "forge-app://renderer", {})).toBe(false);
+    }
+  });
 });
 
 describe("forge-app: and forge-media: protocols (SR-14 positive controls)", () => {
@@ -353,6 +365,10 @@ describe("research browser (SR-16)", () => {
     const callback = jest.fn();
     page.session.permissionRequest!(page, "media", callback);
     expect(callback).toHaveBeenCalledWith(false);
+    expect(page.session.permissionCheck).toEqual(expect.any(Function));
+    for (const permission of ["media", "geolocation", "notifications", "clipboard-read"]) {
+      expect(page.session.permissionCheck!(page, permission, "https://example.com", {})).toBe(false);
+    }
     expect(page.session.fire("will-download", {})).toBe(true);
   });
 
@@ -383,6 +399,26 @@ describe("research browser (SR-16)", () => {
     "http://[::ffff:127.0.0.1]/",
     "http://[0:0:0:0:0:0:0:1]/",
     "http://[fd00::1]/",
+    // Names that only make sense on a local network: single-label names a
+    // home router or company resolver answers, and the usual private suffixes.
+    "http://nas/",
+    "http://nas./",
+    "http://intranet:8080/",
+    "http://router.lan/",
+    "http://printer.corp/",
+    "http://git.corp.internal/",
+    "http://media.home/",
+    "http://box.localdomain/",
+    "http://wiki.intranet/",
+    "http://files.private/",
+    // Addresses that are never a public web server.
+    "http://224.0.0.251/", // multicast (mDNS)
+    "http://239.255.255.250:1900/", // multicast (SSDP)
+    "http://255.255.255.255/", // broadcast
+    "http://240.0.0.1/", // reserved 240.0.0.0/4
+    "http://198.18.0.1/", // benchmarking 198.18.0.0/15
+    "http://198.19.255.254/",
+    "http://192.0.0.1/", // IETF protocol assignments 192.0.0.0/24
   ];
 
   it.each(privateTargets)("refuses a link-click navigation to %s", (target) => {
@@ -402,7 +438,20 @@ describe("research browser (SR-16)", () => {
   });
 
   it("still follows ordinary public addresses, including ones next to the private ranges", () => {
-    for (const target of ["http://100.63.255.255/", "http://100.128.0.1/", "http://172.32.0.1/", "https://localhost-tools.example.com/", "https://local.example.org/"]) {
+    for (const target of [
+      "http://100.63.255.255/",
+      "http://100.128.0.1/",
+      "http://172.32.0.1/",
+      "https://localhost-tools.example.com/",
+      "https://local.example.org/",
+      "https://corp.example.com/",
+      "https://lan.example.org/",
+      "https://home.example.net/",
+      "http://198.17.255.255/",
+      "http://198.20.0.1/",
+      "http://192.0.1.1/",
+      "http://223.255.255.254/",
+    ]) {
       expect(page.fire("will-redirect", { url: target, isMainFrame: true }, target)).toBe(false);
     }
   });

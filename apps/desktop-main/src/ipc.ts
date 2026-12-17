@@ -1913,6 +1913,22 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     return null;
   };
 
+  // SR-17: the key for a simulation server. A provider sends its own key. The
+  // key in settings belongs to the settings' simulation address, so a provider
+  // without a key gets it only when it is that same server. Otherwise a
+  // renderer could save a provider at an address of its own choosing and
+  // receive the saved key.
+  const simulationKeyFor = (
+    config: AppConfig,
+    provider: { baseUrl: string; apiKey?: string } | null
+  ): string | undefined => {
+    if (!provider) return config.simulationApiKey;
+    if (provider.apiKey) return provider.apiKey;
+    const sameServer = (a?: string, b?: string) =>
+      Boolean(a && b) && a!.trim().replace(/\/+$/, "").toLowerCase() === b!.trim().replace(/\/+$/, "").toLowerCase();
+    return sameServer(provider.baseUrl, config.simulationBaseUrl) ? config.simulationApiKey : undefined;
+  };
+
   // Real (non-mock) analysis jobs currently running; counted against the free limit.
 
   // Claude sign-in: make sure the local helper is answering before an AI call.
@@ -2233,7 +2249,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       return checkExternalSimulation({
         baseUrl,
-        apiKey: resolved?.apiKey ?? config.simulationApiKey,
+        apiKey: simulationKeyFor(config, resolved),
       });
     }
   );
@@ -4054,16 +4070,28 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   // folders this app writes exports to.
   ipcMain.handle("shell:show-export", (_event, filePath: string) => {
     if (typeof filePath !== "string" || !filePath) return false;
-    const resolved = path.resolve(filePath);
+    // SR-19: compare real paths, so a link inside an export folder that points
+    // elsewhere is judged by where it points.
+    const real = (target: string) => {
+      try {
+        return fs.realpathSync(target);
+      } catch {
+        return null;
+      }
+    };
+    const resolved = real(path.resolve(filePath));
+    if (!resolved) return false;
     const roots = [
       path.join(app.getPath("documents"), "Forge"),
       path.join(app.getPath("userData"), "exports"),
-    ];
+    ]
+      .map(real)
+      .filter((root): root is string => Boolean(root));
     const inside = roots.some((root) => {
-      const relative = path.relative(path.resolve(root), resolved);
+      const relative = path.relative(root, resolved);
       return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
     });
-    if (!inside || !fs.existsSync(resolved)) return false;
+    if (!inside) return false;
     shell.showItemInFolder(resolved);
     return true;
   });
@@ -4640,7 +4668,7 @@ ${evidenceList || "No evidence"}\n`;
             useMockAgents: currentConfig.useMockAgents,
             simulationEngine: currentConfig.simulationEngine,
             simulationBaseUrl: externalProvider?.baseUrl ?? currentConfig.simulationBaseUrl,
-            simulationApiKey: externalProvider?.apiKey ?? currentConfig.simulationApiKey,
+            simulationApiKey: simulationKeyFor(currentConfig, externalProvider),
             simulationModel: currentConfig.simulationModel,
             simulationSearchMode: currentConfig.simulationSearchMode,
             simulationTimeBudgetMinutes: currentConfig.simulationTimeBudgetMinutes,
