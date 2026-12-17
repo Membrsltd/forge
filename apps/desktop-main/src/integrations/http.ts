@@ -45,10 +45,17 @@ const MASK = "••••••••";
  * local gateways, self-hosted engines) echo the key they were sent in their
  * error, and those errors reach logs and the renderer.
  */
+/**
+ * What the app sends in place of a key to local servers that need none
+ * (integrations/llm.ts, setup.ts). They are not secrets, and masking them hid
+ * ordinary words such as "local" in every error those servers sent back.
+ */
+export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set(["meridian", "omniroute", "local"]);
+
 export const redactSecrets = (text: string, secrets: Array<string | undefined>) =>
   secrets
     .map((secret) => secret?.trim())
-    .filter((secret): secret is string => Boolean(secret && secret.length >= 4))
+    .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !PLACEHOLDER_KEYS.has(secret.toLowerCase())))
     .sort((a, b) => b.length - a.length)
     .reduce((masked, secret) => masked.split(secret).join(MASK), text);
 

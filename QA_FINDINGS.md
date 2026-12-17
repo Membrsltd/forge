@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (85 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (219 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1014,7 +1014,10 @@ global fetch in every test and runs the real clients:
   local Claude gateway's health check;
 - the HTTP calls ipc.ts makes itself: `openai:list-models`, `cad:check-trellis`
   and `cad:check-trellis-auth`;
-- a whole analysis in demo mode, with every online service configured.
+- a whole analysis in demo mode, with every online service configured;
+- the public databases the labs read (labs/external-data.ts, labs/biomed.ts),
+  the labs with research off, each feature's off switch, the token budget a
+  local model is asked for, and the network guard every test runs under.
 
 Retries and timeouts run in virtual time (Jest's fake timers), so the waits
 between attempts are measured, not slept. After every test, everything
@@ -1152,4 +1155,179 @@ written to the console is checked for each test key.
   ends on cancel, not on a stalled server.
 - **The timeout covers the wait for the response's headers, not its body.** A
   server that sends headers and then stalls is not timed out; cancel still
-  works.
+  works. (The labs' own lookups now time out on the body too: QA-035.)
+
+### Corrections (review of c77b9ec)
+
+- **The "sends nothing" checks could not fail.** The fetch mock's default,
+  used when a test sets no reply, threw without recording the call, so
+  `expect(calls).toEqual([])` passed whether or not a request was made. That
+  covered the eight "%s refuses without a key and sends nothing" tests,
+  "refuses to list OpenAI models with no key, sending nothing" and the demo-mode
+  run. The default now records the call before refusing, and each of those
+  tests also asserts `expect(fetchMock).not.toHaveBeenCalled()`. Shown by
+  planting a request in demo mode and in the Anthropic no-key path: the
+  committed tests all passed (10 of 10); the corrected ones failed on every
+  planted path (5 of 10, the other five being providers with no plant).
+- **"Checked and found correct" said demo mode "makes no fetch call".** That
+  was true, but the test could not have told; it now can, and still passes.
+- **labs/external-data.ts was in the spec but not in the file, and research
+  mode "off" was not tested.** Both are below (QA-034 to QA-037).
+
+### QA-034: the labs' lookups kept their own copy of fetch, so no mock could see them
+
+- **Severity:** medium. Tests and probes of the labs reached the live
+  services, sending the idea's words to them: a review's probes reached the
+  World Bank, SEC EDGAR, GitHub, CrossRef and arXiv.
+- **Status:** fixed.
+- **Description:** labs/external-data.ts and labs/biomed.ts copied `fetch`
+  when they loaded (`const defaultFetch = fetch`). A test that replaces the
+  global fetch afterwards, as every test here does, did not replace theirs.
+- **Repro:** `jest.spyOn(globalThis, "fetch")`, then `fetchWorldBankIndicator`:
+  the spy is not called and the request goes out.
+- **Fix:** `labFetch` in the new labs/lab-fetch.ts looks fetch up when the
+  request is made. A network guard,
+  `apps/desktop-main/src/__tests__/setup/no-network.ts`, now runs before every
+  test file (jest.config.cjs `setupFiles`). It refuses fetch and raw sockets to
+  anything but this computer, and points Python's proxy settings at a dead
+  local port, so lab scripts started by a test cannot go online either. Run
+  across the whole suite with a logger in front of it, the only outside
+  attempts were the guard test's own two, to the reserved address 192.0.2.1.
+- **Regression tests:** "reads a real reply, through whatever fetch is in
+  place when it is called" (each of the ten lookups: UniProt, openFDA, CrossRef
+  and arXiv, World Bank, SEC EDGAR, GitHub, Europe PMC, ChEMBL,
+  ClinicalTrials.gov, Open Targets); "refuses fetch to any address that is not
+  this computer, before anything is sent", "refuses a raw socket to any address
+  that is not this computer", "sends Python's web requests to a proxy that does
+  not exist, so a lab script cannot go online either".
+
+### QA-035: a public database that stalled held up the real-world stage
+
+- **Severity:** medium. The real-world stage makes up to a dozen of these
+  lookups one after another; one stalled service held the stage until the
+  person cancelled the analysis.
+- **Status:** fixed.
+- **Description:** none of the lab lookups had a time limit, for the response
+  or for its body.
+- **Repro:** answer a lookup with a request that never completes, or with
+  headers and a body that never ends.
+- **Fix:** `labFetch` gives each request 15 seconds (`LAB_LOOKUP_TIMEOUT_MS`),
+  body included: it reads the body itself within the limit. On timeout the
+  lookup finds nothing, as on any other failure.
+- **Regression test:** "gives up on a server that never answers, or stalls
+  partway through its reply" (each lookup).
+
+### QA-036: a cancel between two requests of one lookup still sent the second
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** the scholarly search asks CrossRef, then arXiv. Cancelled
+  during the CrossRef request, it still sent the arXiv one.
+- **Fix:** `labFetch` sends nothing once the signal is aborted.
+- **Regression test:** "stops when cancelled, finding nothing and sending
+  nothing more" (CrossRef and arXiv; it passes for every lookup).
+
+### QA-037: research mode "off" still sent the idea's words to public databases
+
+- **Severity:** high. Settings and the README promise that with research off
+  no part of an analysis reaches the internet beyond the chosen AI provider.
+- **Status:** fixed.
+- **Description:** the real-world stage and the explorer ran the labs as
+  normal with research off. Depending on the idea, they asked the World Bank,
+  SEC EDGAR, GitHub, CrossRef, arXiv, Europe PMC, UniProt, openFDA, ChEMBL,
+  ClinicalTrials.gov and Open Targets, with the idea's title and terms in the
+  query. The material lookup asked Wikidata, AlphaFold structures and UniProt
+  sequences were downloaded, and Boltz-2 could use the public MSA server.
+- **Repro:** research off, an AI provider set, an idea the router puts in
+  business: eight lookups go out.
+- **Fix:** with research off, analysis-agents.ts hands the labs
+  `withoutOnlineLookups(...)` (new labs/offline.ts), which:
+  - makes every database lookup find nothing, without calling it;
+  - runs the material lookup on the curated table only (`offline: true`, which
+    materials.py now honours by not asking Wikidata);
+  - makes UniProt and AlphaFold downloads refuse, saying research is off;
+  - runs Boltz-2 without the MSA server, and the explorer's own MSA switch is
+    off too.
+  Everything that runs on this computer is passed through.
+- **Regression tests:** "looks nothing up online when research is off" (with
+  its control, "does look them up when research is on (so the check above can
+  see them)"), "gives the labs a set of tools with every online lookup turned
+  into 'nothing found', without calling it", "materials.py with offline=true:
+  asked wikidata 0 time(s)" (and its control with offline=false).
+
+### QA-038: a local model's context limit was read from the status code
+
+- **Severity:** medium. Every local model that refused a large request was
+  asked again for 512 tokens, the floor, whatever its real context. A
+  4096-token model could have taken 2703. Stages that need a long reply (the
+  numerical model asks for 9000) then came back cut off.
+- **Status:** fixed.
+- **Description:** `budgetFromRefusal` in openai.ts took the smallest number of
+  three or more digits in the error. The error starts "OpenAI error: 400", so
+  that was always 400, raised to the floor of 512. A refusal that named no
+  limit at all was retried at 512 too.
+- **Repro:** answer 400 with "This model's maximum context length is 4096
+  tokens. However, you requested 9000 tokens…": the retry asks for 512.
+- **Fix:** only a figure the server labels as its context ("maximum context
+  length is N", "context size (N tokens)", `"n_ctx": N`, "n_ctx is N") is
+  read. Two thirds of it is asked for, as before. With no such figure the
+  server's own error is returned instead of a guess.
+- **Regression tests:** "%s: retries asking for two thirds of the real limit,
+  not of the status code" (vLLM/LM Studio, llama.cpp server, a plain n_ctx
+  message); "gives up, with the server's message, when the refusal names no
+  limit".
+
+### QA-039: the words the app uses in place of a key were masked in errors
+
+- **Severity:** low. Errors from local servers became hard to read.
+- **Status:** fixed.
+- **Description:** with no key set, the app sends "meridian", "omniroute" or
+  "local" to local servers that need none. QA-029's masking treated those as
+  secrets, so "meridian gateway: not signed in" read "•••••••• gateway: not
+  signed in", and every "local" in a message was masked.
+- **Fix:** `redactSecrets` skips those placeholder values
+  (`PLACEHOLDER_KEYS` in http.ts); real keys are masked as before.
+- **Regression tests:** "%s: an error from %s keeps its words" (OmniRoute and
+  Meridian, set up as the app sets them up), "masks real keys and leaves the
+  placeholder words the app fills in itself".
+
+### Tests added for each feature's off switch
+
+Each test checks that the feature, switched off with its service fully set up,
+sends nothing (`fetchMock` never called). A control then switches it on and
+sees the request go out:
+
+- no AI provider and research off: "no AI provider, research off, nothing else
+  set up: a whole analysis sends nothing";
+- research off: "research off with a search key set: evidence searches
+  nothing; research on searches";
+- patent search: "a patent key with no patent URL: the patent service is not
+  asked; with a URL it is";
+- simulation engine: "simulation engine %s with an external engine set up: it
+  is not asked; set to external it is" (disabled, mock);
+- CAD: "CAD set to %s, with an AI and Trellis set up: the CAD stage sends
+  nothing; set to text-to-cad it asks the AI" (primitive, disabled);
+- second opinion: "second opinion off, with both AI keys set: the review asks
+  only the main AI; on, it asks the second";
+- image provider: "image provider mock, with an OpenAI key set: no image is
+  requested; set to openai one is".
+
+The code behind these switches was already right, so these tests passed at
+once. To show they are not hollow, each switch was broken in turn in the
+source (then restored), and its test failed: 7 of 7. Research and the patent
+URL each have two guards, and both had to be removed for the test to fail.
+
+### More observations, not fixed
+
+- **The Trellis button converts whatever the CAD setting.** The automatic
+  conversion runs only when CAD is set to Trellis; the button on the project
+  page sends the concept image to the Trellis address whenever one is set. It
+  is an explicit request, so this is noted, not changed.
+- **materials.py's Wikidata lookup lets an OSError through.** It catches
+  URLError, HTTPError, TimeoutError and bad JSON. A connection reset while the
+  body is read raises a bare OSError and fails the material lookup instead of
+  finding nothing.
+- **With research off, the redesign stage's material catalogue is not cached.**
+  It caches only when it is given the real lookup, and the offline one is a
+  wrapper, so the catalogue is read again for each design. It is slower, not
+  wrong.

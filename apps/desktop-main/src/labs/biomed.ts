@@ -10,13 +10,13 @@
 // Only short, named terms are sent (compound name, target gene symbol, disease
 // EFO id) - never the full idea.
 
+import { labFetch } from "./lab-fetch.js";
+
 type FetchLike = (url: string, init?: { signal?: AbortSignal; method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
   ok: boolean;
   status: number;
   json: () => Promise<unknown>;
 }>;
-
-const defaultFetch: FetchLike = fetch as unknown as FetchLike;
 
 const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
   try {
@@ -53,7 +53,7 @@ export const fetchChemblBioactivity = async (
   compoundName: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
 ): Promise<ChemblBioactivity | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const lookup = await safe(
     async () => {
       const response = await fetchImpl(
@@ -121,7 +121,7 @@ export const fetchClinicalTrials = async (
   terms: string[],
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
 ): Promise<ClinicalTrialsSummary | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const clean = terms.filter(Boolean).map((term) => term.trim()).filter((term) => term.length > 0 && term.length < 80);
   if (clean.length === 0) return null;
   const query = clean.map((term) => `"${term}"`).join(" AND ");
@@ -186,7 +186,7 @@ export const fetchDiseaseTargets = async (
   diseaseName: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
 ): Promise<DiseaseResolution | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const searchQuery = `query($q: String!){ search(queryString: $q, entityNames: ["disease"]) { hits { id name entity } } }`;
   const search = await safe(
     async () => {

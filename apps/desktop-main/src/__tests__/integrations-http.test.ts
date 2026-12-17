@@ -40,15 +40,33 @@ jest.mock("electron", () => ({
   },
 }));
 
-import { requestWithRetry } from "../integrations/http.js";
+import net from "node:net";
+import { spawnSync } from "node:child_process";
+import { redactSecrets, requestWithRetry } from "../integrations/http.js";
 import { createAnthropicClient, testAnthropicConnection } from "../integrations/anthropic.js";
 import { createOpenAIClient, testOpenAIConnection } from "../integrations/openai.js";
-import { createLLMClient, testLLMConnection, type LLMProvider } from "../integrations/llm.js";
+import { createLLMClient, resolveLlm, testLLMConnection, type LLMProvider } from "../integrations/llm.js";
 import { createPatentSearchClient } from "../integrations/patentSearch.js";
 import { checkExternalSimulation, runExternalSimulation } from "../integrations/simulationExternal.js";
 import { createLocalImageClient } from "../integrations/local-image.js";
 import { isClaudeGatewayRunning } from "../integrations/claude-signin.js";
 import { saveConfig, type AppConfig } from "../env.js";
+import {
+  fetchEuropePmc,
+  fetchGithubRepos,
+  fetchOpenFda,
+  fetchScholarlyPapers,
+  fetchSecEdgar,
+  fetchUniProtTarget,
+  fetchWorldBankIndicator,
+} from "../labs/external-data.js";
+import { fetchChemblBioactivity, fetchClinicalTrials, fetchDiseaseTargets } from "../labs/biomed.js";
+import { LAB_LOOKUP_TIMEOUT_MS } from "../labs/lab-fetch.js";
+import { withoutOnlineLookups } from "../labs/offline.js";
+import { realLabTools } from "../labs/agent.js";
+import { realLabs } from "../labs/explorer.js";
+import { createAnalysisAgents } from "../analysis-agents.js";
+import { runSimulation } from "../simulation-manager.js";
 import { createDatabase, createJob, createProject } from "../db.js";
 import type { DraftRecord, JobLogEntry, JobRecord, ParsedIdeaInput } from "../db.js";
 import { registerIpcHandlers } from "../ipc.js";
@@ -106,7 +124,9 @@ const headerOf = (call: Call, name: string) => new Headers(call.init.headers).ge
 
 beforeEach(() => {
   calls = [];
-  fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async () => {
+  fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    // Recorded before refusing, so a test that expects no request sees this one.
+    calls.push({ url: String(input), init, at: Date.now() });
     throw new Error("fetch called without a responder in this test");
   });
   consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
@@ -352,6 +372,7 @@ describe("no key", () => {
   ])("%s refuses without a key and sends nothing", async (_name, call) => {
     await expect(call()).rejects.toThrow(/key/i);
     expect(calls).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("local servers that need no key still work without one", async () => {
@@ -621,6 +642,7 @@ describe("HTTP calls made by the IPC handlers", () => {
     configure({});
     await expect(invoke("openai:list-models")).rejects.toThrow(/key/i);
     expect(calls).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("checks Trellis and its token without returning either key", async () => {
@@ -721,9 +743,581 @@ describe("demo mode", () => {
       expect(finalStatus).toBe("completed");
       expect(report).not.toBeNull();
       expect(calls.map((call) => call.url)).toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
       expect(sockets).toEqual([]);
     } finally {
       (globalThis as { WebSocket?: unknown }).WebSocket = originalWebSocket;
     }
   }, 120_000);
+});
+
+/* ------------------------------------------------------------------------ */
+/* No test can reach the live network                                        */
+/* ------------------------------------------------------------------------ */
+
+describe("the network guard every test runs under (setup/no-network.ts)", () => {
+  // 192.0.2.1 is TEST-NET-1, reserved for documentation: nothing answers there,
+  // so even without the guard these checks reach no real service.
+  const OUTSIDE = "192.0.2.1";
+
+  it("refuses fetch to any address that is not this computer, before anything is sent", async () => {
+    fetchMock.mockRestore(); // the guarded fetch underneath every test's mock
+    const error = await fetch(`http://${OUTSIDE}/`, { signal: AbortSignal.timeout(3000) }).catch((e: Error) => e);
+    expect(String((error as Error).message)).toMatch(/network access is blocked in tests/i);
+    // This computer is still reachable: a refused connection, not the guard.
+    const local = await fetch("http://127.0.0.1:9/", { signal: AbortSignal.timeout(3000) }).catch((e: Error) => e);
+    expect(String((local as Error).message)).not.toMatch(/blocked in tests/i);
+  });
+
+  it("refuses a raw socket to any address that is not this computer", async () => {
+    const error = await new Promise<Error | null>((resolve) => {
+      const socket = net.connect({ host: OUTSIDE, port: 80 });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(null);
+      }, 3000);
+      socket.on("error", (e) => {
+        clearTimeout(timer);
+        resolve(e);
+      });
+      socket.on("connect", () => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(null);
+      });
+    });
+    expect(error?.message ?? "no error: the socket was not refused").toMatch(/network access is blocked in tests/i);
+  });
+
+  it("sends Python's web requests to a proxy that does not exist, so a lab script cannot go online either", () => {
+    const started = Date.now();
+    const run = spawnSync(
+      "python3",
+      ["-c", `import urllib.request\ntry:\n  urllib.request.urlopen("http://${OUTSIDE}/", timeout=3)\nexcept Exception as e:\n  print(repr(e))`],
+      { encoding: "utf8", env: process.env, timeout: 10_000 }
+    );
+    expect(run.stdout).toMatch(/Connection refused|Errno 111|ConnectionRefused/);
+    expect(Date.now() - started).toBeLessThan(2500); // refused at once, not timed out
+    expect(process.env.NO_PROXY).toMatch(/127\.0\.0\.1/);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* The public databases the labs read (labs/external-data.ts, labs/biomed.ts) */
+/* ------------------------------------------------------------------------ */
+
+/** Answers by address, so lookups that make several requests get the right reply to each. */
+const byUrl = (routes: Array<[RegExp, (call: Call) => Response]>) => (call: Call) => {
+  const route = routes.find(([pattern]) => pattern.test(call.url));
+  if (!route) throw new Error(`no route for ${call.url}`);
+  return route[1](call);
+};
+
+const ARXIV = `<feed><entry><id>http://arxiv.org/abs/2401.00001</id><published>2024-01-02</published><title>Solar
+  locks</title><author><name>A. Author</name></author></entry></feed>`;
+
+type LabCase = {
+  name: string;
+  host: RegExp;
+  call: (signal?: AbortSignal) => Promise<unknown>;
+  ok: Array<[RegExp, (call: Call) => Response]>;
+  expected: unknown;
+  nothing: null | [];
+};
+
+const LAB_CASES: LabCase[] = [
+  {
+    name: "UniProt",
+    host: /rest\.uniprot\.org/,
+    call: (signal) => fetchUniProtTarget("insulin", { signal }),
+    ok: [[/uniprot/, () => json({ results: [{ primaryAccession: "P01308", uniProtkbId: "INS_HUMAN", proteinDescription: { recommendedName: { fullName: { value: "Insulin" } } }, genes: [{ geneName: { value: "INS" } }], organism: { scientificName: "Homo sapiens" }, sequence: { length: 110 } }] })]],
+    expected: { accession: "P01308", id: "INS_HUMAN", name: "Insulin", geneSymbol: "INS", organism: "Homo sapiens", length: 110, url: "https://www.uniprot.org/uniprotkb/P01308" },
+    nothing: null,
+  },
+  {
+    name: "openFDA",
+    host: /api\.fda\.gov/,
+    call: (signal) => fetchOpenFda("Ibuprofen", { signal }),
+    ok: [
+      [/label\.json/, () => json({ results: [{ openfda: { brand_name: ["Advil"], generic_name: ["IBUPROFEN"] }, indications_and_usage: ["Pain  relief"] }] })],
+      [/count=/, () => json({ results: [{ term: "NAUSEA", count: 120 }] })],
+      [/event\.json/, () => json({ meta: { results: { total: 5000 } } })],
+    ],
+    expected: { label: { brandName: "Advil", genericName: "IBUPROFEN", indications: "Pain relief" }, adverse: { totalReports: 5000, topReactions: [{ term: "NAUSEA", count: 120 }] } },
+    nothing: null,
+  },
+  {
+    name: "CrossRef and arXiv",
+    host: /crossref|arxiv/,
+    call: (signal) => fetchScholarlyPapers("solar lock", { signal, limit: 2 }),
+    ok: [
+      [/crossref/, () => json({ message: { items: [{ DOI: "10.1/x", title: ["A lock"], author: [{ given: "Ann", family: "Lee" }], issued: { "date-parts": [[2021]] }, "is-referenced-by-count": 4 }] } })],
+      [/arxiv/, () => text(ARXIV)],
+    ],
+    expected: [
+      { title: "A lock", authors: ["Ann Lee"], year: 2021, doi: "10.1/x", url: "https://doi.org/10.1/x", citationCount: 4, source: "crossref" },
+      { title: "Solar locks", authors: ["A. Author"], year: 2024, url: "http://arxiv.org/abs/2401.00001", source: "arxiv" },
+    ],
+    nothing: [],
+  },
+  {
+    name: "World Bank",
+    host: /api\.worldbank\.org/,
+    call: (signal) => fetchWorldBankIndicator("gbr", "SP.POP.TOTL", { signal }),
+    ok: [[/worldbank/, () => json([{ page: 1 }, [{ country: { value: "United Kingdom" }, indicator: { value: "Population, total" }, date: "2023", value: 68350000 }]])]],
+    expected: { country: "United Kingdom", indicatorId: "SP.POP.TOTL", indicatorName: "Population, total", year: 2023, value: 68350000 },
+    nothing: null,
+  },
+  {
+    name: "SEC EDGAR",
+    host: /efts\.sec\.gov/,
+    call: (signal) => fetchSecEdgar("solar lock", { signal }),
+    ok: [[/sec\.gov/, () => json({ hits: { total: { value: 12 }, hits: [{ _id: "0001-23:a.htm", _source: { display_names: ["Acme Corp"], ciks: ["0001"], file_date: "2024-01-01", root_forms: ["10-K"] } }] } })]],
+    expected: { totalMatches: 12, hits: [{ companyName: "Acme Corp", cik: "0001", form: "10-K", fileDate: "2024-01-01" }] },
+    nothing: null,
+  },
+  {
+    name: "GitHub",
+    host: /api\.github\.com/,
+    call: (signal) => fetchGithubRepos("solar lock", { signal }),
+    ok: [[/github/, () => json({ total_count: 3, items: [{ full_name: "a/lock", description: "d", stargazers_count: 10, language: "C", html_url: "https://github.com/a/lock" }] })]],
+    expected: { total: 3, repos: [{ fullName: "a/lock", description: "d", stars: 10, language: "C", url: "https://github.com/a/lock" }] },
+    nothing: null,
+  },
+  {
+    name: "Europe PMC",
+    host: /ebi\.ac\.uk\/europepmc/,
+    call: (signal) => fetchEuropePmc("insulin", { signal }),
+    ok: [[/europepmc/, () => json({ hitCount: 1, resultList: { result: [{ title: "T", pubType: "article", authorString: "A B", pubYear: "2020", journalTitle: "J", doi: "10.1/y" }] } })]],
+    expected: { total: 1, hits: [{ title: "T", type: "article", author: "A B", year: 2020, venue: "J", url: "https://doi.org/10.1/y" }] },
+    nothing: null,
+  },
+  {
+    name: "ChEMBL",
+    host: /chembl/,
+    call: (signal) => fetchChemblBioactivity("aspirin", { signal }),
+    ok: [
+      [/molecule\/search/, () => json({ molecules: [{ molecule_chembl_id: "CHEMBL25", pref_name: "ASPIRIN" }] })],
+      [/activity\.json/, () => json({ activities: [{ target_pref_name: "COX-1", standard_type: "IC50", standard_value: "1.5", standard_units: "uM", activity_id: 7 }] })],
+    ],
+    expected: { chemblId: "CHEMBL25", compoundName: "ASPIRIN", activityCount: 1, topTargets: [{ target: "COX-1", measurement: "IC50", value: 1.5, units: "uM", chemblActivityId: "7" }] },
+    nothing: null,
+  },
+  {
+    name: "ClinicalTrials.gov",
+    host: /clinicaltrials\.gov/,
+    call: (signal) => fetchClinicalTrials(["aspirin", "stroke"], { signal }),
+    ok: [[/clinicaltrials/, () => json({ totalCount: 1, studies: [{ protocolSection: { identificationModule: { nctId: "NCT1", briefTitle: "Trial" }, statusModule: { overallStatus: "NOT_YET_RECRUITING" }, designModule: { phases: ["PHASE2"] }, conditionsModule: { conditions: ["Stroke"] } } }] })]],
+    expected: { totalCount: 1, trials: [{ nctId: "NCT1", title: "Trial", phase: "PHASE2", status: "NOT YET RECRUITING", conditions: ["Stroke"] }] },
+    nothing: null,
+  },
+  {
+    name: "Open Targets",
+    host: /opentargets/,
+    call: (signal) => fetchDiseaseTargets("asthma", { signal }),
+    ok: [
+      [/opentargets/, (call) =>
+        /search\(/.test(String(call.init.body))
+          ? json({ data: { search: { hits: [{ id: "EFO_1", name: "asthma" }] } } })
+          : json({ data: { disease: { name: "asthma", associatedTargets: { count: 40, rows: [{ target: { approvedSymbol: "IL13", approvedName: "interleukin 13" }, score: 0.812 }] } } } })],
+    ],
+    expected: { efoId: "EFO_1", name: "asthma", targetCount: 40, topTargets: [{ symbol: "IL13", name: "interleukin 13", score: 0.81 }] },
+    nothing: null,
+  },
+];
+
+describe.each(LAB_CASES)("$name (labs)", (lab) => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  it("reads a real reply, through whatever fetch is in place when it is called", async () => {
+    respond(byUrl(lab.ok));
+    const result = await settle(lab.call());
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject(lab.expected as object);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => lab.host.test(call.url))).toBe(true);
+  });
+
+  it.each([401, 403, 429, 500, 503])("finds nothing on %i, without retrying", async (status) => {
+    respond(text("no", status));
+    const result = await settle(lab.call());
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual(lab.nothing);
+    expect(calls.length).toBeGreaterThan(0);
+    // One request per endpoint the lookup uses: a failure is not retried.
+    expect(new Set(calls.map((call) => call.url)).size).toBe(calls.length);
+  });
+
+  it.each([
+    ["an HTML page", "<html>maintenance</html>"],
+    ["an empty body", ""],
+    ["cut-off JSON", '{"results": [{"primaryAcc'],
+  ])("finds nothing in %s", async (_label, body) => {
+    respond(text(body, 200, { "Content-Type": "application/json" }));
+    const result = await settle(lab.call());
+    expect(calls.length).toBeGreaterThan(0); // the reply was really read
+    expect(result.error).toBeUndefined();
+    expect(result.value).toEqual(lab.nothing);
+  });
+
+  it("stops when cancelled, finding nothing and sending nothing more", async () => {
+    respond(hang);
+    const controller = new AbortController();
+    const pending = lab.call(controller.signal);
+    await jest.advanceTimersByTimeAsync(100);
+    const sent = calls.length;
+    expect(sent).toBeGreaterThan(0); // cancelled mid-request, not before one
+    controller.abort();
+    const result = await settle(pending);
+    expect(result.value).toEqual(lab.nothing);
+    expect(result.elapsed).toBeLessThan(200);
+    expect(calls.length).toBe(sent);
+  });
+
+  it("gives up on a server that never answers, or stalls partway through its reply", async () => {
+    respond(hang);
+    let result = await settle(lab.call(), 500);
+    expect(result.value).toEqual(lab.nothing);
+    expect(result.elapsed).toBeGreaterThanOrEqual(LAB_LOOKUP_TIMEOUT_MS);
+    expect(result.elapsed).toBeLessThan(LAB_LOOKUP_TIMEOUT_MS * 3 + 2000); // at most three requests in a row
+    calls = [];
+    respond(() => new Response(new ReadableStream({ start: () => undefined }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    result = await settle(lab.call(), 500);
+    expect(result.value).toEqual(lab.nothing);
+    expect(result.elapsed).toBeLessThan(LAB_LOOKUP_TIMEOUT_MS * 3 + 2000);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Research mode "off": the labs stay on this computer                       */
+/* ------------------------------------------------------------------------ */
+
+const LAB_HOSTS = /worldbank|sec\.gov|github\.com|crossref|arxiv|europepmc|uniprot|alphafold|fda\.gov|chembl|clinicaltrials|opentargets|wikidata|colabfold|ebi\.ac\.uk/;
+
+describe("research mode off (labs)", () => {
+  beforeEach(() => {
+    mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-http-research-"));
+  });
+  afterEach(() => fs.rmSync(mockUserDataDir, { recursive: true, force: true }));
+
+  // The router puts the idea in business: the labs then look up the World Bank,
+  // SEC EDGAR, GitHub, CrossRef and arXiv. None of it needs Python.
+  const ROUTE = JSON.stringify({ domain: "business", data: { country_iso3: "GBR", competitors_search_term: "solar bike lock" } });
+  const idea = {
+    title: "Solar-powered bike lock",
+    summary: "A bike lock that charges from a small solar panel.",
+    problem: "Locks run flat",
+    solution: "Solar charging",
+    targetUsers: ["Commuters"],
+    environment: ["Outdoors"],
+    risks: [],
+    constraints: [],
+    assumptions: [],
+    keywords: ["solar", "lock"],
+  } as unknown as ParsedIdeaInput;
+
+  const runRealworld = async (researchMode: string) => {
+    saveConfig({ llmProvider: "openai", openaiApiKey: KEYS.openai, researchMode, explorerDepth: "fast" } as AppConfig);
+    respond((call) =>
+      /api\.openai\.com/.test(call.url)
+        ? json({ choices: [{ message: { content: ROUTE }, finish_reason: "stop" }] })
+        : text("not found", 404)
+    );
+    const outcome = await createAnalysisAgents().realworld(idea, []);
+    return { outcome, lookups: calls.map((call) => call.url).filter((url) => !/api\.openai\.com/.test(url)) };
+  };
+
+  it("looks nothing up online when research is off", async () => {
+    const { outcome, lookups } = await runRealworld("off");
+    expect(outcome.labResults?.domain).toBe("business"); // the labs did run
+    expect(lookups).toEqual([]);
+  }, 60_000);
+
+  it("does look them up when research is on (so the check above can see them)", async () => {
+    const { lookups } = await runRealworld("basic");
+    expect(lookups.some((url) => /worldbank/.test(url))).toBe(true);
+    expect(lookups.some((url) => /sec\.gov/.test(url))).toBe(true);
+    expect(lookups.some((url) => /crossref|arxiv/.test(url))).toBe(true);
+    expect(lookups.every((url) => LAB_HOSTS.test(url))).toBe(true);
+  }, 60_000);
+
+  it("gives the labs a set of tools with every online lookup turned into 'nothing found', without calling it", async () => {
+    const used: string[] = [];
+    const spyOn = <T extends Record<string, unknown>>(labs: T) =>
+      Object.fromEntries(
+        Object.keys(labs).map((name) => [name, async (...args: unknown[]) => { used.push(name); return { name, args }; }])
+      ) as unknown as T;
+    const tools = withoutOnlineLookups(spyOn(realLabTools as unknown as Record<string, unknown>)) as unknown as typeof realLabTools;
+    await expect(tools.fetchWorldBankIndicator("GBR", "SP.POP.TOTL")).resolves.toBeNull();
+    await expect(tools.fetchSecEdgar("lock")).resolves.toBeNull();
+    await expect(tools.fetchGithubRepos("lock")).resolves.toBeNull();
+    await expect(tools.fetchScholarlyPapers("lock")).resolves.toEqual([]);
+    await expect(tools.fetchEuropePmc("lock")).resolves.toBeNull();
+    await expect(tools.fetchUniProtTarget("insulin")).resolves.toBeNull();
+    await expect(tools.fetchOpenFda("aspirin")).resolves.toBeNull();
+    await expect(tools.fetchChemblBioactivity("aspirin")).resolves.toBeNull();
+    await expect(tools.fetchClinicalTrials(["aspirin"])).resolves.toBeNull();
+    await expect(tools.fetchDiseaseTargets("asthma")).resolves.toBeNull();
+    expect(used).toEqual([]);
+    // Local tools are untouched; the material lookup is told to stay offline.
+    await expect(tools.runBeamBending({} as never)).resolves.toMatchObject({ name: "runBeamBending" });
+    await expect(tools.runMaterialLookup({ name: "unobtainium" })).resolves.toMatchObject({ args: [{ name: "unobtainium", offline: true }] });
+
+    const labs = withoutOnlineLookups(spyOn(realLabs as unknown as Record<string, unknown>)) as unknown as typeof realLabs;
+    used.length = 0;
+    await expect(labs.runUniprotSequence({ query: "INS" } as never)).rejects.toThrow(/research is off/i);
+    await expect(labs.runAlphaFoldDock({} as never)).rejects.toThrow(/research is off/i);
+    await expect(labs.runBoltz2({ sequence: "MK", smiles: "C", allowMsaServer: true } as never)).resolves.toMatchObject({ args: [{ allowMsaServer: false }] });
+    expect(used).toEqual(["runBoltz2"]);
+  });
+
+  it.each([
+    [true, 0, "wikidata is not asked"],
+    [false, 1, "wikidata is asked (research on)"],
+  ])("materials.py with offline=%s: asked wikidata %i time(s)", (offline, expectedCalls) => {
+    const labRunner = path.resolve(__dirname, "../../../../tools/lab-runner");
+    const script = [
+      "import json, sys, urllib.error, urllib.request",
+      `sys.path.insert(0, ${JSON.stringify(labRunner)})`,
+      "asked = []",
+      "def refuse(*a, **k):",
+      "    asked.append(1)",
+      "    raise urllib.error.URLError('no network in this test')",
+      "urllib.request.urlopen = refuse",
+      "import materials",
+      `result = materials.material_lookup({"name": "unobtainium", "offline": ${offline ? "True" : "False"}})`,
+      "print(json.dumps({'asked': len(asked), 'result': result}))",
+    ].join("\n");
+    const run = spawnSync("python3", ["-I", "-c", script], { encoding: "utf8", timeout: 20_000 });
+    expect(run.stderr).toBe("");
+    const out = JSON.parse(run.stdout) as { asked: number; result: { error?: string } };
+    expect(out.asked).toBe(expectedCalls);
+    expect(out.result.error).toMatch(/unobtainium/);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Each feature's off switch: off sends nothing, on does (the control)       */
+/* ------------------------------------------------------------------------ */
+
+describe("off switches", () => {
+  const IDEA = {
+    title: "Solar-powered bike lock",
+    summary: "A bike lock that charges from a small solar panel.",
+    problem: "Locks run flat",
+    solution: "Solar charging",
+    targetUsers: ["Commuters"],
+    environment: ["Outdoors"],
+    risks: [],
+    constraints: ["Under 500 g"],
+    assumptions: ["Owner carries a phone"],
+    keywords: ["solar", "lock"],
+  } as unknown as ParsedIdeaInput;
+  const SCORECARD = { overall: 60, verdict: "promising", dimensions: [] } as never;
+  const chat = (content = "{}") => json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+  const hosts = () => [...new Set(calls.map((call) => new URL(call.url).host))].sort();
+
+  beforeEach(() => {
+    mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-http-off-"));
+  });
+  afterEach(() => fs.rmSync(mockUserDataDir, { recursive: true, force: true }));
+
+  /** A whole analysis, as the app runs it, with no AI configured. */
+  const runWholeAnalysis = async () => {
+    const db = createDatabase();
+    try {
+      const project = createProject(db, "Solar lock");
+      const job = createJob(db, project.id, ["parse"]);
+      const jobRecord = { ...job, logs: [] as JobLogEntry[], stages: {} as Record<string, string> };
+      const draft: DraftRecord = {
+        id: "d1",
+        projectId: project.id,
+        updatedAt: new Date().toISOString(),
+        title: "Solar-powered bike lock",
+        summary: "A bike lock that charges from a small solar panel and alerts the owner's phone if tampered with.",
+        description: "A bike lock that charges from a small solar panel.",
+        constraints: "Under 500 g",
+        assumptions: "Owner carries a phone",
+        targetUsers: "Urban commuters",
+        environment: "Outdoors",
+      };
+      let parsed: ParsedIdeaInput | null = null;
+      let finalStatus = "";
+      await runAnalysisPipeline.execute({
+        jobId: job.id,
+        projectId: project.id,
+        emitStatus: () => undefined,
+        appendJobLog: (entry: JobLogEntry) => (jobRecord.logs.push(entry), jobRecord),
+        updateJobStage: (stage: string, status: string) => ((jobRecord.stages[stage] = status), jobRecord),
+        completeJob: (status: string) => ((finalStatus = status), { ...jobRecord, status }),
+        recordRun: () => undefined,
+        loadDraft: () => draft,
+        loadParsedIdea: () => parsed,
+        persistParsedIdea: (input: ParsedIdeaInput) => (parsed = input),
+        saveEvidence: () => undefined,
+        saveReport: () => undefined,
+        isCancelled: () => false,
+      } as unknown as Parameters<typeof runAnalysisPipeline.execute>[0]);
+      return finalStatus;
+    } finally {
+      db.close();
+    }
+  };
+
+  it("no AI provider, research off, nothing else set up: a whole analysis sends nothing", async () => {
+    saveConfig({ researchMode: "off" } as AppConfig);
+    expect(await runWholeAnalysis()).toBe("completed");
+    expect(fetchMock).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("research off with a search key set: evidence searches nothing; research on searches", async () => {
+    saveConfig({ researchMode: "off", searchApiKey: KEYS.search } as AppConfig);
+    await createAnalysisAgents().evidence(IDEA);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    saveConfig({ researchMode: "basic", searchApiKey: KEYS.search } as AppConfig);
+    respond(() => text("no", 404));
+    await createAnalysisAgents().evidence(IDEA);
+    expect(calls.length).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("a patent key with no patent URL: the patent service is not asked; with a URL it is", async () => {
+    saveConfig({ researchMode: "off", patentApiKey: KEYS.patent } as AppConfig);
+    await createAnalysisAgents().evidence(IDEA);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    saveConfig({ researchMode: "off", patentApiKey: KEYS.patent, patentBaseUrl: "https://patents.example.test" } as AppConfig);
+    respond(json({ results: [] }));
+    await createAnalysisAgents().evidence(IDEA);
+    expect(hosts()).toEqual(["patents.example.test"]);
+  }, 60_000);
+
+  it.each(["disabled", "mock"])("simulation engine %s with an external engine set up: it is not asked; set to external it is", async (engine) => {
+    const external = { simulationBaseUrl: "https://sim.example.test", simulationApiKey: KEYS.simulation, simulationTimeoutMs: 5000 };
+    await runSimulation(IDEA, { simulationEngine: engine as never, ...external }, { attempts: 1 }).catch(() => undefined);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    respond(() => text("down", 500));
+    await runSimulation(IDEA, { simulationEngine: "external", ...external }, { attempts: 1 }).catch(() => undefined);
+    expect(hosts()).toContain("sim.example.test");
+  }, 60_000);
+
+  it.each(["primitive", "disabled"])("CAD set to %s, with an AI and Trellis set up: the CAD stage sends nothing; set to text-to-cad it asks the AI", async (provider) => {
+    const services = { llmProvider: "openai", openaiApiKey: KEYS.openai, trellisBaseUrl: "https://trellis.example.test", trellisApiKey: KEYS.trellis };
+    saveConfig({ cadProvider: provider, ...services } as AppConfig);
+    await createAnalysisAgents().cad(IDEA);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    saveConfig({ cadProvider: "text-to-cad", ...services } as AppConfig);
+    respond(chat());
+    await createAnalysisAgents().cad(IDEA);
+    expect(hosts()).toEqual(["api.openai.com"]);
+  });
+
+  it("second opinion off, with both AI keys set: the review asks only the main AI; on, it asks the second", async () => {
+    const keys = { llmProvider: "openai", openaiApiKey: KEYS.openai, anthropicApiKey: KEYS.anthropic };
+    saveConfig({ ...keys, reviewWithSecondAi: false } as AppConfig);
+    respond(() => chat());
+    await createAnalysisAgents().review(IDEA, [], null, null, SCORECARD, null).catch(() => undefined);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(hosts()).toEqual(["api.openai.com"]);
+
+    calls = [];
+    saveConfig({ ...keys, reviewWithSecondAi: true } as AppConfig);
+    respond((call) =>
+      /anthropic/.test(call.url) ? json({ content: [{ type: "text", text: "{}" }], stop_reason: "end_turn" }) : chat()
+    );
+    await createAnalysisAgents().review(IDEA, [], null, null, SCORECARD, null).catch(() => undefined);
+    expect(hosts()).toContain("api.anthropic.com");
+  }, 60_000);
+
+  describe("concept images", () => {
+    let db: ReturnType<typeof createDatabase> | null = null;
+    const generate = async () => {
+      const project = createProject(db!, "Solar lock");
+      const job = createJob(db!, project.id, ["parse"]);
+      return mockHandlers.get("media:generate-image")!({ sender: {} }, { projectId: project.id, jobId: job.id });
+    };
+    beforeEach(() => {
+      mockHandlers.clear();
+      db = createDatabase();
+      registerIpcHandlers(db);
+    });
+    afterEach(() => {
+      db?.close();
+      db = null;
+    });
+
+    it("image provider mock, with an OpenAI key set: no image is requested; set to openai one is", async () => {
+      saveConfig({ imageProvider: "mock", openaiApiKey: KEYS.openai } as AppConfig);
+      await generate();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      saveConfig({ imageProvider: "openai", openaiApiKey: KEYS.openai } as AppConfig);
+      respond(() => text("down", 500));
+      await generate().catch(() => undefined);
+      expect(hosts()).toEqual(["api.openai.com"]);
+      expect(calls[0].url).toMatch(/\/images\//);
+    }, 60_000);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* A local model's context is too small: lower the ask to its real limit     */
+/* ------------------------------------------------------------------------ */
+
+describe("lowering the token budget when a server says its context is too small", () => {
+  // Each refusal as the server really words it, with a 4096-token context and
+  // an ask of 8000 completion tokens. Two thirds of 4096 is 2703.
+  it.each([
+    [
+      "OpenAI-compatible (vLLM, LM Studio)",
+      { error: { message: "This model's maximum context length is 4096 tokens. However, you requested 9000 tokens (1000 in the messages, 8000 in the completion). Please reduce the length of the messages or completion.", type: "invalid_request_error", code: "context_length_exceeded" } },
+    ],
+    [
+      "llama.cpp server",
+      { error: { code: 400, message: "the request exceeds the available context size (4096 tokens), try increasing it", type: "exceed_context_size_error", n_prompt_tokens: 1000, n_ctx: 4096 } },
+    ],
+    ["a plain n_ctx message", { error: { message: "requested 9000 tokens but n_ctx is 4096" } }],
+  ])("%s: retries asking for two thirds of the real limit, not of the status code", async (_server, refusal) => {
+    respond(json(refusal, 400), json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
+    const client = createOpenAIClient({ apiKey: KEYS.openai, baseUrl: "http://127.0.0.1:1234/v1", model: "local" });
+    await expect(client.chat([{ role: "user", content: "hi" }], { maxTokens: 8000 })).resolves.toBe("ok");
+    expect(calls).toHaveLength(2);
+    const asked = JSON.parse(String(calls[1].init.body)) as Record<string, number>;
+    expect(asked.max_completion_tokens ?? asked.max_tokens).toBe(2703);
+  });
+
+  it("gives up, with the server's message, when the refusal names no limit", async () => {
+    respond(json({ error: { message: "context length exceeded" } }, 400));
+    const client = createOpenAIClient({ apiKey: KEYS.openai, baseUrl: "http://127.0.0.1:1234/v1", model: "local" });
+    await expect(client.chat([{ role: "user", content: "hi" }], { maxTokens: 8000 })).rejects.toThrow(/context length exceeded/);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Placeholder keys are not secrets: their words stay readable in errors     */
+/* ------------------------------------------------------------------------ */
+
+describe("placeholder keys", () => {
+  // Set up as the app sets them up: no key, so resolveLlm fills in the placeholder.
+  it.each([
+    ["omniroute", "Local AI (OmniRoute)", { llmProvider: "omniroute", omnirouteBaseUrl: "http://127.0.0.1:20128/v1" }, "omniroute: model 'auto' is not loaded"],
+    ["meridian", "the Claude gateway", { llmProvider: "meridian" }, "meridian gateway: not signed in"],
+  ])("%s: an error from %s keeps its words", async (placeholder, _service, config, serverSays) => {
+    respond(text(serverSays, 400));
+    const llm = resolveLlm(config as never)!;
+    expect(llm.apiKey).toBe(placeholder);
+    const client = createLLMClient({ provider: llm.provider, apiKey: llm.apiKey, baseUrl: llm.baseUrl, model: llm.model });
+    const error = await client.chat([{ role: "user", content: "hi" }]).catch((e: Error) => e);
+    expect(String((error as Error).message)).toContain(serverSays);
+  });
+
+  it("masks real keys and leaves the placeholder words the app fills in itself", () => {
+    const said = "local server: key sk-real-1234567890 rejected; omniroute and meridian are fine";
+    expect(redactSecrets(said, ["local", "omniroute", "meridian", "sk-real-1234567890"])).toBe(
+      "local server: key •••••••• rejected; omniroute and meridian are fine"
+    );
+  });
 });

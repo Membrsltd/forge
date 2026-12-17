@@ -291,9 +291,21 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
      * the context has to hold both sides.
      */
     const budgetFromRefusal = (message: string, current: number | undefined): number | undefined => {
-      const numbers = (message.match(/\d{3,6}/g) ?? []).map(Number).filter((value) => value >= 256);
+      // Only a figure the server names as its context limit. Taking the
+      // smallest number in the message took the HTTP status ("OpenAI error:
+      // 400 ..."), so every refusal lowered the ask to the 512 floor.
+      const labelled = [
+        /maximum context length is\s*(\d{3,7})/i,
+        /context (?:length|window|size)[^0-9]{0,24}?(\d{3,7})\s*tokens/i,
+        /"n_ctx"\s*:\s*(\d{3,7})/i,
+        /\bn_ctx\b[^0-9]{0,12}(\d{3,7})/i,
+      ];
+      const numbers = labelled
+        .map((pattern) => pattern.exec(message)?.[1])
+        .filter((value): value is string => Boolean(value))
+        .map(Number)
+        .filter((value) => value >= 256);
       if (numbers.length === 0) return undefined;
-      // The smallest plausible figure in the message is the limit, not the ask.
       const ceiling = Math.min(...numbers);
       if (current !== undefined && ceiling >= current) return undefined;
       // Two thirds, so the prompt still fits alongside the completion.

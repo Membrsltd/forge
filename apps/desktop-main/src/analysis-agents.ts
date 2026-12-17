@@ -1,8 +1,9 @@
 import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers } from "./quant-sim.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
-import { runLabAgent, describeLabResults } from "./labs/agent.js";
-import { runAutonomousExplorer, type ExplorerLabs } from "./labs/explorer.js";
+import { runLabAgent, describeLabResults, realLabTools } from "./labs/agent.js";
+import { runAutonomousExplorer, realLabs, type ExplorerLabs } from "./labs/explorer.js";
+import { withoutOnlineLookups } from "./labs/offline.js";
 import { planBuildRoute } from "./labs/build-route.js";
 import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
 import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
@@ -2172,12 +2173,16 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
       };
     }
     const client = createLLMClient({ provider: llm.provider, apiKey: llm.apiKey, model: llm.model, baseUrl: llm.baseUrl, signal });
+    // Research off promises no internet beyond the AI provider, and the labs
+    // read public databases: with it off they run on this computer alone.
+    const researchOff = effectiveResearchMode(config) === "off";
     const outcome = await runLabAgent({
       parsedIdea,
       compoundChecks,
       client,
       signal,
       pythonPath: config.pythonPath,
+      ...(researchOff ? { tools: withoutOnlineLookups(realLabTools) } : {}),
     });
 
     // Autonomous exploration: once the realworld labs picked a domain, try
@@ -2188,9 +2193,10 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
       parsedIdea,
       client,
       depth: config.explorerDepth ?? "fast",
-      allowMsaServer: config.allowMsaServer === true,
+      allowMsaServer: config.allowMsaServer === true && !researchOff,
       pythonPath: config.pythonPath,
       signal,
+      ...(researchOff ? { labs: withoutOnlineLookups(realLabs) } : {}),
     });
 
     return outcome;

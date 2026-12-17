@@ -187,6 +187,9 @@ def material_lookup(args: Dict[str, Any]) -> Dict[str, Any]:
             "bandgap_eV": record.get("bandgap") or None,
             "aliases": record.get("aliases", []),
         }
+    if args.get("offline"):
+        # Research is off in Settings: the curated table is all there is.
+        return {"error": f"'{name}' is not in Forge's curated table, and research is off, so Wikidata was not asked. Try: steel, aluminium, titanium, copper, PLA, PETG, CFRP, silicon, concrete, GaN, etc."}
     fallback = _wikidata_fallback(name)
     if fallback:
         return {"key": None, "query": name, "source": "wikidata", "wikidata": fallback, "error": "Material is not in Forge's curated table. Wikidata matched it but gives no engineering properties — supply a Materials Project API key in Settings to look up full data."}
