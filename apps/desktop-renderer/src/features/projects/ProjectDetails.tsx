@@ -26,6 +26,7 @@ import { MissionDialog } from "./workshop/MissionDialog";
 import { ExecSnapshotDialog } from "./workshop/ExecSnapshotDialog";
 import { RoadmapStepDialog } from "./workshop/RoadmapStepDialog";
 import { Icon } from "../common/Icon";
+import { latestReportForJob } from "../../lib/reports";
 
 export type Project = {
   id: string;
@@ -2541,7 +2542,7 @@ export const ProjectDetails = ({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
+      const refreshed = await latestReportForJob(window.forge, report.projectId, report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }
@@ -2749,7 +2750,7 @@ export const ProjectDetails = ({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
+      const refreshed = await latestReportForJob(window.forge, report.projectId, report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }
@@ -2827,7 +2828,7 @@ export const ProjectDetails = ({
           jobId: report.jobId,
         });
       }
-      const refreshed = await window.forge?.getReportByJob?.(report.jobId);
+      const refreshed = await latestReportForJob(window.forge, report.projectId, report.jobId);
       if (refreshed) {
         setReport(refreshed);
       }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import "./report-viewer.css";
+import { latestReportForJob } from "../../lib/reports";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
@@ -766,8 +767,9 @@ export const ReportViewer = ({
       }
 
       try {
+        // A run's newest report: later workshop actions save newer ones.
         const data = jobId
-          ? await window.forge.getReportByJob(jobId)
+          ? await latestReportForJob(window.forge, projectId, jobId)
           : await window.forge.getLatestReport(projectId);
         const mediaItems =
           data && data.jobId
@@ -1075,7 +1077,7 @@ export const ReportViewer = ({
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const updated = await window.forge.getReportByJob(report.jobId);
+      const updated = await latestReportForJob(window.forge, report.projectId, report.jobId);
       setReport(updated);
       setMediaMessage("Build roadmap generated.");
     } catch (error) {

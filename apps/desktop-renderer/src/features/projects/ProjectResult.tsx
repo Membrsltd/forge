@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CandidateTree, BuildRouteView } from "./CandidateTree.js";
+import { runFinishedAt } from "../../lib/reports";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
@@ -21,6 +22,8 @@ type ProjectResultProps = {
   onOpenSettings: () => void;
   /** A saved result to show instead of loading one: for previews and tests. */
   initialReport?: ResultReport;
+  /** When the run behind initialReport finished: for previews and tests. */
+  initialRunEndedAt?: string | null;
 };
 
 type Scorecard = {
@@ -125,8 +128,12 @@ export const ProjectResult = ({
   onOpenWorkshop,
   onOpenSettings,
   initialReport,
+  initialRunEndedAt,
 }: ProjectResultProps) => {
   const [report, setReport] = useState<Report | null>(initialReport ?? null);
+  // When the run finished: later workshop actions save newer reports, which
+  // must not move "Analysed" (UX-19).
+  const [runEndedAt, setRunEndedAt] = useState<string | null>(initialRunEndedAt ?? null);
   const [loading, setLoading] = useState(!initialReport);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -138,6 +145,8 @@ export const ProjectResult = ({
     try {
       const latest = await window.forge?.getLatestReport?.(project.id);
       setReport((latest as unknown as Report) ?? null);
+      const job = latest?.jobId ? await window.forge?.getJob?.(latest.jobId).catch(() => null) : null;
+      setRunEndedAt(job?.endedAt ?? null);
     } catch {
       setError("The result could not be loaded.");
     } finally {
@@ -368,7 +377,7 @@ export const ProjectResult = ({
         <div>
           <h1>{project.name}</h1>
           <p>
-            Analysed {formatDate(payload.generatedAt ?? report.createdAt)}
+            Analysed {formatDate(runFinishedAt({ endedAt: runEndedAt }, report))}
             {mode === "ai" && " · AI analysis"}
           </p>
         </div>

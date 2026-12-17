@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./analysis-progress.css";
+import { latestReportForJob } from "../../lib/reports";
 import { SimulationVisual } from "./SimulationVisual";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { mediaUrl } from "../../web-helpers";
@@ -920,7 +921,7 @@ export const AnalysisProgress = ({
     try {
       await window.forge.generateBuildPlan({ projectId, jobId });
       setReportLoading(true);
-      const latest = await window.forge.getReportByJob(jobId);
+      const latest = await latestReportForJob(window.forge, projectId, jobId);
       setReport(latest);
       setReportLoading(false);
       setRecordError("Build roadmap generated.");
