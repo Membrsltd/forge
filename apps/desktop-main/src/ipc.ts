@@ -2,7 +2,6 @@ import { app, BrowserWindow, ipcMain as electronIpcMain, dialog, shell } from "e
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
 import {
@@ -98,6 +97,7 @@ import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
 import { assertHttpUrl, checkedHandler, checkPythonPath } from "./ipc-validate.js";
+import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOption } from "./exec-guards.js";
 
 /**
  * Every channel below is registered through this, so its arguments are checked
@@ -682,9 +682,9 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
   };
 
   const getOpenScadInfo = () => {
-    const result = spawnSync("openscad", ["--version"], { encoding: "utf8" });
-    if (result.status === 0) {
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+    const result = runOpenScad(["--version"], { timeoutMs: OPENSCAD_VERSION_TIMEOUT_MS });
+    if (result.ok) {
+      const output = `${result.stdout}${result.stderr}`.trim();
       return { available: true, version: output || "OpenSCAD detected" };
     }
     const error =
@@ -813,7 +813,15 @@ Keep code short and parametric. Use mm units.`;
     if (!cleaned) {
       return null;
     }
-    return cleaned;
+    // The source can be chosen by a compromised renderer (through the parsed
+    // idea, or an LLM address it set). Source that reads other files is not
+    // run; the caller falls back to the app's own primitive (SR-58).
+    try {
+      return checkScadSource(cleaned);
+    } catch (error) {
+      console.warn("[openscad] generated source refused:", error instanceof Error ? error.message : error);
+      return null;
+    }
   };
 
   const escapeHtml = (value: unknown) =>
@@ -1717,12 +1725,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   const applyNetworkOverrides = (config?: AppConfig) => {
     if (config?.forceIpv4) {
-      process.env.NODE_OPTIONS = [
-        process.env.NODE_OPTIONS,
-        "--dns-result-order=ipv4first",
-      ]
-        .filter(Boolean)
-        .join(" ");
+      // Added once: this runs on every settings read and save (SR-61).
+      process.env.NODE_OPTIONS = withNodeOption(process.env.NODE_OPTIONS, "--dns-result-order=ipv4first");
       if ("setDefaultResultOrder" in dns) {
         try {
           dns.setDefaultResultOrder("ipv4first");
@@ -3691,15 +3695,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!openScadInfo.available) {
       return null;
     }
-    const render = spawnSync("openscad", [
-      "-o",
-      filePath,
-      "--imgsize",
-      "900,700",
-      "--viewall",
-      scadPath,
-    ]);
-    if (render.status !== 0) {
+    const render = runOpenScad(["-o", filePath, "--imgsize", "900,700", "--viewall", scadPath]);
+    if (!render.ok) {
       return null;
     }
     return saveReportMedia(db, {
@@ -3923,8 +3920,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("OpenSCAD not available. Install it or disable Force OpenSCAD.");
     }
     if (openScadInfo.available) {
-      const render = spawnSync("openscad", ["-o", filePath, scadPath]);
-      if (render.status === 0) {
+      const render = runOpenScad(["-o", filePath, scadPath]);
+      if (render.ok) {
         return { stlPath: filePath, scadPath, openScad: openScadInfo.version };
       }
       if (forceOpenScad) {

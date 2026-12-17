@@ -13,6 +13,7 @@ import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
 import { resolveForgeAppPath, resolveForgeMediaPath } from "./safe-paths.js";
 import { installWebContentsGuards } from "./web-guards.js";
+import { externalHttpUrl } from "./exec-guards.js";
 import {
   MIN_SIZE,
   contextMenuTemplate,
@@ -98,12 +99,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+// Only http(s) reaches the operating system's link handler (SR-64).
 const openExternalUrl = async (target: string) => {
+  const url = externalHttpUrl(target);
+  if (!url) return;
   try {
-    const url = new URL(target);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      await shell.openExternal(url.toString());
-    }
+    await shell.openExternal(url);
   } catch {
     return;
   }

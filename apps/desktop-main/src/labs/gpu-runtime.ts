@@ -20,6 +20,7 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { findLabRunner } from "./lab-runner.js";
+import { powershellExpandArchiveArgs } from "../exec-guards.js";
 
 const UV_VERSION = "0.13.13";
 const PYTHON_VERSION = "3.12";
@@ -295,7 +296,8 @@ const downloadUv = async (userDataPath: string, signal?: AbortSignal): Promise<s
 
   if (asset.endsWith(".zip")) {
     // PowerShell's Expand-Archive is present on every supported Windows build.
-    await exec("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${binDir}' -Force`], { signal });
+    // The paths are quoted with their own quotes doubled (SR-29).
+    await exec("powershell", powershellExpandArchiveArgs(archivePath, binDir), { signal });
   } else {
     await exec("tar", ["-xzf", archivePath, "-C", binDir, "--strip-components=1"], { signal });
   }

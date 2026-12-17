@@ -1,0 +1,420 @@
+/**
+ * Command execution: attack payloads against every place the main process
+ * starts a program or opens an external URL, through the real handlers in
+ * ipc.ts and the real launch helpers, with a temporary profile and Electron
+ * stubbed.
+ *
+ * Nothing real runs. `openscad` and `nano-banana` are stub scripts placed first
+ * on PATH (and NANO_BANANA_BIN), which only record what they were given. The
+ * LLM is mocked so the "generated" OpenSCAD source is whatever the test (the
+ * attacker) chooses, which is what a compromised renderer gets by writing the
+ * parsed idea or pointing the LLM address at its own server.
+ *
+ * SR-58: renderer-chosen OpenSCAD source ran with file-reading statements, and
+ *   spawnSync with no timeout could freeze the main process.
+ * SR-09: the Gemini key went on the nano-banana command line.
+ * SR-59: nanoBananaModel starting with "-" was passed where an option is read.
+ * SR-29: PowerShell Expand-Archive got paths inside single quotes unescaped.
+ * SR-61: NODE_OPTIONS gained another --dns-result-order on every settings read.
+ * SR-64: openExternal only for http(s) (positive control, now a shared check).
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "forge-sec-exec-"));
+const handlers: Record<string, (event: unknown, ...args: any[]) => any> = {};
+
+jest.mock("electron", () => {
+  const p = require("node:path");
+  const root = (globalThis as any).__forgeSecExecRoot as string;
+  return {
+    __esModule: true,
+    app: {
+      getPath: (name: string) => p.join(root, name),
+      getAppPath: () => root,
+      getVersion: () => "0.0.0",
+      isPackaged: false,
+      getGPUInfo: async () => ({}),
+    },
+    ipcMain: { handle: (channel: string, fn: any) => ((globalThis as any).__forgeSecExecHandlers[channel] = fn) },
+    BrowserWindow: class {
+      static getAllWindows() {
+        return [];
+      }
+      static getFocusedWindow() {
+        return null;
+      }
+      constructor() {
+        throw new Error("no windows in this test");
+      }
+    },
+    dialog: {},
+    shell: { openExternal: async () => undefined, showItemInFolder: () => undefined },
+    safeStorage: {
+      isEncryptionAvailable: () => false,
+      encryptString: (text: string) => Buffer.from(text),
+      decryptString: (data: Buffer) => data.toString(),
+    },
+  };
+});
+
+// The "LLM" returns the attacker's OpenSCAD source.
+jest.mock("../integrations/llm.js", () => ({
+  ...jest.requireActual("../integrations/llm.js"),
+  resolveLlm: () => ({ provider: "openai", apiKey: "not-a-real-key", model: "test" }),
+  createLLMClient: () => ({ chat: async () => (globalThis as any).__forgeSecExecScad as string }),
+}));
+
+(globalThis as any).__forgeSecExecRoot = tmp;
+(globalThis as any).__forgeSecExecHandlers = handlers;
+const setScad = (source: string) => ((globalThis as any).__forgeSecExecScad = source);
+
+// ---------------------------------------------------------------------------
+// Stub programs, first on PATH, before any module loads.
+const stubBin = path.join(tmp, "stub-bin");
+const openscadLog = path.join(tmp, "openscad.log");
+const nanoLog = path.join(tmp, "nano.log");
+const shellMarker = path.join(tmp, "shell-metacharacters-ran");
+fs.mkdirSync(stubBin, { recursive: true });
+fs.writeFileSync(
+  path.join(stubBin, "openscad"),
+  `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "OpenSCAD version 2021.01 (stub)"; exit 0; fi
+for last; do :; done
+out=""; prev=""
+for a in "$@"; do if [ "$prev" = "-o" ]; then out="$a"; fi; prev="$a"; done
+{ echo "ARGS $*"; echo "---SCAD---"; cat "$last"; echo; echo "---END---"; } >> "${openscadLog}"
+if grep -q SLEEP_FOREVER "$last"; then exec sleep 30; fi
+printf 'solid stub\\nendsolid stub\\n' > "$out"
+exit 0
+`,
+  { mode: 0o755 }
+);
+const nanoStub = path.join(stubBin, "nano-banana-stub");
+fs.writeFileSync(
+  nanoStub,
+  `#!/bin/sh
+{ printf 'ENV_GEMINI=%s\\n' "$GEMINI_API_KEY"; for a in "$@"; do printf 'ARG=%s\\n' "$a"; done; echo END; } >> "${nanoLog}"
+exit 1
+`,
+  { mode: 0o755 }
+);
+const previousPath = process.env.PATH;
+const previousNanoBin = process.env.NANO_BANANA_BIN;
+const previousNodeOptions = process.env.NODE_OPTIONS;
+process.env.PATH = `${stubBin}:${previousPath ?? ""}`;
+process.env.NANO_BANANA_BIN = nanoStub;
+
+const call = (channel: string, ...args: any[]) =>
+  Promise.resolve().then(() => handlers[channel]({ sender: { isDestroyed: () => true, send: () => undefined } }, ...args));
+
+// exec-guards.ts is the shared module this item adds. Loaded lazily, so a test
+// that needs it fails on its own while the rest still run.
+const guardsPath = "../exec-guards.js";
+const guards = () => require(guardsPath);
+
+let envModule: typeof import("../env.js");
+let projectId = "";
+let jobId = "";
+
+const openscadRuns = () => {
+  if (!fs.existsSync(openscadLog)) return [] as Array<{ args: string; scad: string }>;
+  return fs
+    .readFileSync(openscadLog, "utf8")
+    .split("---END---")
+    .map((chunk) => chunk.trim())
+    .filter(Boolean)
+    .map((chunk) => {
+      const [head, ...rest] = chunk.split("---SCAD---");
+      return { args: head.replace(/^ARGS /, "").trim(), scad: rest.join("---SCAD---").trim() };
+    });
+};
+
+const nanoRuns = () => {
+  if (!fs.existsSync(nanoLog)) return [] as Array<{ env: string; args: string[] }>;
+  return fs
+    .readFileSync(nanoLog, "utf8")
+    .split("END\n")
+    .filter((chunk) => chunk.trim())
+    .map((chunk) => {
+      const lines = chunk.split("\n").filter(Boolean);
+      return {
+        env: (lines.find((line) => line.startsWith("ENV_GEMINI=")) ?? "").slice("ENV_GEMINI=".length),
+        args: lines.filter((line) => line.startsWith("ARG=")).map((line) => line.slice(4)),
+      };
+    });
+};
+
+beforeAll(async () => {
+  for (const dir of ["userData", "documents", "temp"]) fs.mkdirSync(path.join(tmp, dir), { recursive: true });
+  envModule = await import("../env.js");
+  const { createDatabase, createJob } = await import("../db.js");
+  const { registerIpcHandlers } = await import("../ipc.js");
+  const db = createDatabase();
+  registerIpcHandlers(db, { onAnalysisStatus: () => undefined });
+  await call("config:save", { useMockAgents: true, imageProvider: "openai" });
+  const project = await call("project:create", "Exec");
+  projectId = project.id;
+  jobId = createJob(db, projectId, []).id;
+  await call("parsed:save", projectId, {
+    title: "Bike bracket",
+    summary: "A 40 x 20 x 10 mm bracket.",
+    constraints: ["40 mm wide"],
+    assumptions: [],
+    targetUsers: [],
+    environment: [],
+    risks: [],
+  });
+}, 60_000);
+
+afterAll(() => {
+  process.env.PATH = previousPath;
+  if (previousNanoBin === undefined) delete process.env.NANO_BANANA_BIN;
+  else process.env.NANO_BANANA_BIN = previousNanoBin;
+  if (previousNodeOptions === undefined) delete process.env.NODE_OPTIONS;
+  else process.env.NODE_OPTIONS = previousNodeOptions;
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  fs.rmSync(openscadLog, { force: true });
+  fs.rmSync(nanoLog, { force: true });
+});
+
+describe("OpenSCAD runs only source that reads no files, with a time limit (SR-58)", () => {
+  const FILE_READS: Array<[string, string]> = [
+    ["import()", 'import("/etc/passwd");'],
+    ["import() with spaces", 'cube(1);\nimport ( "../../../.ssh/id_rsa.stl" );'],
+    ["surface()", 'surface(file = "/home/someone/.config/secrets.dat", center = true);'],
+    ["include <>", "include </etc/passwd>\ncube(1);"],
+    ["use <>", "use <../../../../home/someone/notes.scad>\ncube(1);"],
+    ["include after a comment", "/* bracket */ include<~/.bashrc>"],
+  ];
+  for (const [name, source] of FILE_READS) {
+    it(`cad:export-stl does not run renderer-chosen source with ${name}`, async () => {
+      setScad(source);
+      const result = await call("cad:export-stl", { projectId, jobId });
+      expect(result.stlPath).toBeTruthy();
+      const runs = openscadRuns();
+      // OpenSCAD still runs, on the app's own fallback shape instead.
+      expect(runs.length).toBe(1);
+      expect(runs[0].scad).not.toMatch(/\b(import|surface)\b|\b(include|use)\s*</);
+      expect(runs[0].scad).toMatch(/^(cube|cylinder|sphere)\(/);
+    });
+  }
+
+  it("cad:generate-preview refuses the same source", async () => {
+    setScad('import("/etc/passwd");');
+    await call("cad:generate-preview", { projectId, jobId });
+    const runs = openscadRuns();
+    expect(runs.length).toBe(1);
+    expect(runs[0].scad).not.toContain("import");
+  });
+
+  it("refuses source over the size limit, and source with a NUL byte", async () => {
+    setScad(`cube(1);\n${"// padding\n".repeat(30_000)}`);
+    await call("cad:export-stl", { projectId, jobId });
+    setScad("cube(1);\u0000import(\"/etc/passwd\");");
+    await call("cad:export-stl", { projectId, jobId });
+    const runs = openscadRuns();
+    expect(runs.length).toBe(2);
+    for (const run of runs) expect(run.scad.length).toBeLessThan(200);
+  });
+
+  it("still runs ordinary generated source unchanged, including comments that mention import", async () => {
+    const ordinary = [
+      "// Bracket. We import nothing and use only built-in shapes.",
+      "width = 40; depth = 20; height = 10;",
+      "difference() {",
+      "  cube([width, depth, height]);",
+      "  translate([5, 5, -1]) cylinder(h = height + 2, r = 3, $fn = 32);",
+      '  translate([0, 0, height - 1]) linear_extrude(1) text("use < 5 kg", size = 3);',
+      "}",
+    ].join("\n");
+    setScad(ordinary);
+    await call("cad:export-stl", { projectId, jobId });
+    const runs = openscadRuns();
+    expect(runs.length).toBe(1);
+    expect(runs[0].scad).toBe(ordinary);
+  });
+
+  it("passes OpenSCAD only absolute app paths besides its fixed flags", async () => {
+    setScad("cube([40, 20, 10]);");
+    await call("cad:export-stl", { projectId, jobId });
+    await call("cad:generate-preview", { projectId, jobId });
+    const flags = new Set(["-o", "--imgsize", "900,700", "--viewall"]);
+    for (const run of openscadRuns()) {
+      for (const arg of run.args.split(" ")) {
+        if (!flags.has(arg)) expect(path.isAbsolute(arg)).toBe(true);
+      }
+    }
+  });
+
+  it("runOpenScad stops a render that never ends", () => {
+    const scad = path.join(tmp, "forever.scad");
+    fs.writeFileSync(scad, "// SLEEP_FOREVER\ncube(1);\n");
+    const started = Date.now();
+    const result = guards().runOpenScad(["-o", path.join(tmp, "forever.stl"), scad], { timeoutMs: 500 });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.ok).toBe(false);
+    expect(result.timedOut).toBe(true);
+  });
+
+  it("every openscad launch in ipc.ts goes through runOpenScad (no direct spawnSync)", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "ipc.ts"), "utf8");
+    expect(source).not.toMatch(/spawnSync\(\s*["']openscad["']/);
+    expect((source.match(/runOpenScad\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("nano-banana arguments (SR-09, SR-59, SR-50)", () => {
+  const GEMINI_KEY = "gemini-key-NEVER-ON-THE-COMMAND-LINE";
+  const useNano = (extra: Record<string, unknown> = {}) =>
+    envModule.saveConfig({
+      ...envModule.loadConfig(),
+      useMockAgents: true,
+      imageProvider: "nano-banana",
+      nanoBananaBin: nanoStub,
+      geminiApiKey: GEMINI_KEY,
+      ...extra,
+    });
+  afterEach(() => envModule.saveConfig({ useMockAgents: true, imageProvider: "openai" }));
+
+  it("the Gemini key goes to the program in its environment, not on its command line", async () => {
+    useNano();
+    await call("media:generate-image", { projectId, jobId, prompt: "a bracket" });
+    const [run] = nanoRuns();
+    expect(run).toBeTruthy();
+    expect(run.args.join(" ")).not.toContain(GEMINI_KEY);
+    expect(run.args).not.toContain("--api-key");
+    expect(run.env).toBe(GEMINI_KEY);
+  });
+
+  for (const model of ["--api-key=stolen", "-o/etc/cron.d/x", "-", "flash\nsecond-line", "x".repeat(5_000)]) {
+    it(`a model setting of ${JSON.stringify(model.slice(0, 30))} is not passed where an option is read`, async () => {
+      useNano({ nanoBananaModel: model });
+      await call("media:generate-image", { projectId, jobId, prompt: "a bracket" });
+      const [run] = nanoRuns();
+      const value = run.args[run.args.indexOf("-m") + 1];
+      expect(value).toBe("flash");
+    });
+  }
+
+  it("keeps an ordinary model name", async () => {
+    useNano({ nanoBananaModel: "gemini-2.5-flash-image" });
+    await call("media:generate-image", { projectId, jobId, prompt: "a bracket" });
+    const [run] = nanoRuns();
+    expect(run.args[run.args.indexOf("-m") + 1]).toBe("gemini-2.5-flash-image");
+  });
+
+  it("shell metacharacters in the prompt reach the program as one plain argument and run nothing", async () => {
+    useNano();
+    const prompt = `bracket $(touch ${shellMarker}); \`touch ${shellMarker}\` | touch ${shellMarker} && echo pwned > ${shellMarker}`;
+    await call("media:generate-image", { projectId, jobId, prompt });
+    const [run] = nanoRuns();
+    expect(run.args[0]).toBe(prompt);
+    expect(fs.existsSync(shellMarker)).toBe(false);
+  });
+
+  it("a prompt starting with '-' stays a plain argument", async () => {
+    useNano();
+    await call("media:generate-image", { projectId, jobId, prompt: "--api-key=attacker" });
+    const [run] = nanoRuns();
+    expect(run.args[0].startsWith("-")).toBe(false);
+  });
+
+  it("a prompt with a NUL byte is refused before launch, and the handler falls back", async () => {
+    useNano();
+    const media = await call("media:generate-image", { projectId, jobId, prompt: "a\u0000b" });
+    expect(media).toBeTruthy();
+    expect(nanoRuns()).toEqual([]);
+  });
+});
+
+describe("PowerShell Expand-Archive quoting (SR-29)", () => {
+  it("doubles single quotes so a path cannot end the quoted string", () => {
+    const { powershellExpandArchiveArgs } = guards();
+    const archive = "C:\\Users\\O'Brien\\AppData\\Roaming\\Forge\\uv.zip";
+    const dest = "C:\\x'; Remove-Item -Recurse -Force $HOME; '";
+    const args: string[] = powershellExpandArchiveArgs(archive, dest);
+    expect(args.slice(0, 2)).toEqual(["-NoProfile", "-Command"]);
+    expect(args[2]).toBe(
+      "Expand-Archive -LiteralPath 'C:\\Users\\O''Brien\\AppData\\Roaming\\Forge\\uv.zip' " +
+        "-DestinationPath 'C:\\x''; Remove-Item -Recurse -Force $HOME; ''' -Force"
+    );
+    // Every single quote inside a path is doubled, so the quoted strings are exactly two.
+    const quotedStrings = args[2].replace(/''/g, "").match(/'[^']*'/g) ?? [];
+    expect(quotedStrings).toHaveLength(2);
+  });
+
+  it("gpu-runtime.ts builds its PowerShell command with that helper", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "labs", "gpu-runtime.ts"), "utf8");
+    expect(source).toContain("powershellExpandArchiveArgs(");
+    expect(source).not.toMatch(/-LiteralPath '\$\{/);
+  });
+});
+
+describe("NODE_OPTIONS does not grow with every settings read (SR-61)", () => {
+  it("adds --dns-result-order=ipv4first once, however often settings are read or saved", async () => {
+    process.env.NODE_OPTIONS = "--max-old-space-size=4096";
+    await call("config:save", { ...(await call("config:get")), forceIpv4: true });
+    for (let i = 0; i < 50; i += 1) await call("config:get");
+    await call("config:save", { ...(await call("config:get")), forceIpv4: true });
+    const options = process.env.NODE_OPTIONS ?? "";
+    expect(options.match(/--dns-result-order=ipv4first/g)).toHaveLength(1);
+    expect(options).toContain("--max-old-space-size=4096");
+    await call("config:save", { ...(await call("config:get")), forceIpv4: false });
+  });
+});
+
+describe("openExternal opens only http(s) (SR-64, positive control)", () => {
+  const REFUSED = [
+    "file:///etc/passwd",
+    "file://C:/Windows/System32/calc.exe",
+    "javascript:alert(1)",
+    "smb://attacker.example/share/payload.exe",
+    "\\\\attacker.example\\share\\payload.exe",
+    "data:text/html,<script>alert(1)</script>",
+    "vbscript:msgbox(1)",
+    "ms-msdt:/id PCWDiagnostic",
+    "search-ms:query=x&crumb=location:\\\\attacker.example",
+    "ftp://attacker.example/x",
+    "",
+    "not a url",
+    "x".repeat(100_000),
+  ];
+  it("externalHttpUrl refuses every other scheme", () => {
+    const { externalHttpUrl } = guards();
+    for (const target of REFUSED) expect({ target: target.slice(0, 40), url: externalHttpUrl(target) }).toEqual({ target: target.slice(0, 40), url: null });
+  });
+
+  it("externalHttpUrl keeps ordinary web links", () => {
+    const { externalHttpUrl } = guards();
+    expect(externalHttpUrl("https://example.com/a?b=c#d")).toBe("https://example.com/a?b=c#d");
+    expect(externalHttpUrl("http://example.com")).toBe("http://example.com/");
+  });
+
+  it("main.ts opens external links only through externalHttpUrl", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "main.ts"), "utf8");
+    const opens = source.match(/shell\.openExternal\(([^)]*)\)/g) ?? [];
+    expect(opens.length).toBeGreaterThan(0);
+    expect(source).toContain("externalHttpUrl(");
+  });
+
+  it("the codex sign-in link must be https on an OpenAI host", async () => {
+    const { validateAuthUrl } = await import("../integrations/codex.js");
+    for (const target of [
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "smb://chatgpt.com/x",
+      "http://chatgpt.com/auth",
+      "https://chatgpt.com.attacker.example/auth",
+      "https://attacker.example/?next=https://chatgpt.com",
+      "https://chatgpt.com@attacker.example/",
+    ]) {
+      expect(() => validateAuthUrl(target)).toThrow();
+    }
+    expect(validateAuthUrl("https://auth.openai.com/authorize?x=1")).toContain("https://auth.openai.com/");
+  });
+});
