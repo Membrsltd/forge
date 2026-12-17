@@ -964,6 +964,22 @@ defect instead (then restored):
 - **Regression test:** none yet; the handler's side is covered by "saves a
   video only from real bytes of a sane size, and writes nothing otherwise".
 
+### QA-028: loading a model follows a link that leads out of the app's folder
+
+- **Severity:** low. It only reads, the file must be a model the app can
+  parse, and the renderer cannot create links: someone would need to place
+  the link on disk first.
+- **Status:** open.
+- **Description:** `media:load-model` checks that the path it is given is
+  inside the app's data folder by name (QA-017), but not where the file
+  really is. A symbolic link inside the folder that points to a file outside
+  it is read and returned. `shell:show-export` checks the real path since the
+  review of 553e422; `media:load-model` does not yet.
+- **Repro:** create `<userData>/media/link.stl` as a link to an `.stl` file
+  outside the app's folder, then invoke `media:load-model` with that path. The
+  outside file's contents are returned (found by the review of 83c4e84).
+- **Regression test:** none yet. TEST_PLAN E-27 says so.
+
 ### Observations, not fixed
 
 - **Base URLs are returned as entered.** If someone typed credentials into a
@@ -977,8 +993,7 @@ defect instead (then restored):
   Neither changes anything it should not, which the tests check.
   `project:rename` no longer coerces (QA-021).
 - **`media:load-model` follows a link inside the app's folder that leads
-  out.** Found by the review of 553e422 (optional). It only reads, and the
-  renderer cannot create links.
+  out.** Now logged as QA-028 (open).
 - **The three later channels' other file names still use the time in
   milliseconds** (BOM, infographic, Trellis): two in the same millisecond
   would collide. Not seen in use; only videos were asked for (QA-025).
