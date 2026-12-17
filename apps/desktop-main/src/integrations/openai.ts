@@ -228,6 +228,7 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     body: unknown,
     options?: { timeoutMs?: number; retries?: number; signal?: AbortSignal }
   ) => {
+    requireKey(config.apiKey);
     const response = await requestWithRetry(
       `${baseUrl}${path}`,
       {
@@ -246,11 +247,11 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.apiKey]);
       throw new Error(`OpenAI error: ${response.status} ${errorText}`);
     }
 
-    return response.json() as Promise<unknown>;
+    return readJson(response, "OpenAI");
   };
 
   const chat = async (
@@ -497,7 +498,12 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
 
   return { chat, generateImage };
 };
-import { requestWithRetry, TruncatedResponseError } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry, TruncatedResponseError } from "./http.js";
+
+/** A request is not sent without a key: it would carry the idea to the provider only to be refused. */
+const requireKey = (apiKey: string | undefined) => {
+  if (!apiKey?.trim()) throw new Error("No OpenAI API key is set. Add one in Settings.");
+};
 
 export const testOpenAIConnection = async (config: {
   apiKey: string;
@@ -505,6 +511,7 @@ export const testOpenAIConnection = async (config: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }) => {
+  requireKey(config.apiKey);
   const baseUrl = config.baseUrl ?? "https://api.openai.com/v1";
   const response = await requestWithRetry(
     `${baseUrl}/models`,
@@ -521,7 +528,7 @@ export const testOpenAIConnection = async (config: {
     }
   );
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await readErrorBody(response, [config.apiKey]);
     throw new Error(`OpenAI connectivity check failed: ${response.status} ${errorText}`);
   }
   return true;

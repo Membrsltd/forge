@@ -3,11 +3,80 @@ type RetryOptions = {
   timeoutMs?: number;
   backoffMs?: number;
   maxBackoffMs?: number;
+  /** The longest Retry-After this call will sit out; asked for longer, it answers with the response at once. */
+  maxRetryAfterMs?: number;
   retryOn?: (status: number) => boolean;
   signal?: AbortSignal;
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const createAbortError = () => new DOMException("The operation was aborted.", "AbortError");
+
+/** Waits, but stops the moment the signal aborts: a cancel must not sit out a backoff. */
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(createAbortError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+
+/** Retry-After in milliseconds, from seconds or an HTTP date; undefined when absent or unreadable. */
+const retryAfterMs = (response: Response): number | undefined => {
+  const value = response.headers.get("retry-after")?.trim();
+  if (!value) return undefined;
+  if (/^\d+(\.\d+)?$/.test(value)) return Number(value) * 1000;
+  const date = Date.parse(value);
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
+};
+
+const MASK = "••••••••";
+
+/**
+ * Text from a server with the given secrets masked. Some servers (proxies,
+ * local gateways, self-hosted engines) echo the key they were sent in their
+ * error, and those errors reach logs and the renderer.
+ */
+export const redactSecrets = (text: string, secrets: Array<string | undefined>) =>
+  secrets
+    .map((secret) => secret?.trim())
+    .filter((secret): secret is string => Boolean(secret && secret.length >= 4))
+    .sort((a, b) => b.length - a.length)
+    .reduce((masked, secret) => masked.split(secret).join(MASK), text);
+
+/** The body of a failed response, safe to put in an error: secrets masked. */
+export const readErrorBody = async (response: Response, secrets: Array<string | undefined>) => {
+  let body = "";
+  try {
+    body = await response.text();
+  } catch {
+    body = "";
+  }
+  return redactSecrets(body, secrets);
+};
+
+/**
+ * The JSON body of a successful response, or an error that names the service.
+ * A bare "Unexpected token '<'" told nobody which of several services had
+ * answered with an error page.
+ */
+export const readJson = async <T = unknown>(response: Response, service: string): Promise<T> => {
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    const kind = body.trim() ? "is not valid JSON" : "was empty";
+    throw new Error(`${service} sent a reply that could not be read: it ${kind} (status ${response.status}).`);
+  }
+};
 
 const defaultRetryStatus = (status: number) =>
   [408, 409, 425, 429, 500, 502, 503, 504].includes(status);
@@ -21,11 +90,10 @@ export const requestWithRetry = async (
   const timeoutMs = options.timeoutMs ?? 15000;
   const backoffMs = options.backoffMs ?? 600;
   const maxBackoffMs = options.maxBackoffMs ?? 4000;
+  const maxRetryAfterMs = options.maxRetryAfterMs ?? 30_000;
   const retryOn = options.retryOn ?? defaultRetryStatus;
   const externalSignal = options.signal;
-
-  const createAbortError = () =>
-    new DOMException("The operation was aborted.", "AbortError");
+  let serverAskedMs: number | undefined;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     if (externalSignal?.aborted) {
@@ -54,6 +122,16 @@ export const requestWithRetry = async (
         externalSignal?.removeEventListener("abort", onAbort);
         return response;
       }
+      // A server that says when to come back is believed, within reason.
+      serverAskedMs = retryAfterMs(response);
+      if (serverAskedMs !== undefined && serverAskedMs > maxRetryAfterMs) {
+        clearTimeout(timeout);
+        externalSignal?.removeEventListener("abort", onAbort);
+        return response;
+      }
+      // Not read: let the connection go. Not awaited, since a body that is
+      // shared (a cloned response) finishes cancelling only with its twin.
+      void response.body?.cancel().catch(() => undefined);
     } catch (error) {
       if (externalSignal?.aborted) {
         clearTimeout(timeout);
@@ -84,7 +162,8 @@ export const requestWithRetry = async (
     }
     const backoff = Math.min(maxBackoffMs, backoffMs * 2 ** attempt);
     const jitter = Math.random() * backoff * 0.25;
-    await delay(backoff + jitter);
+    await delay(Math.max(backoff + jitter, serverAskedMs ?? 0), externalSignal);
+    serverAskedMs = undefined;
   }
 
   throw new Error("Request failed after retries.");

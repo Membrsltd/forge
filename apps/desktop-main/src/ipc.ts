@@ -81,7 +81,7 @@ import {
   registerManagedPython,
 } from "./labs/lab-runner.js";
 import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
-import { requestWithRetry } from "./integrations/http.js";
+import { readErrorBody, readJson, requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
@@ -2526,10 +2526,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       { timeoutMs: 20000, retries: 1 }
     );
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.openaiApiKey]);
       throw new Error(`OpenAI models error: ${response.status} ${errorText}`);
     }
-    const data = (await response.json()) as { data?: { id?: string }[] };
+    const data = await readJson<{ data?: { id?: string }[] }>(response, "OpenAI");
     const models = (data.data ?? [])
       .map((item) => item.id)
       .filter((id): id is string => Boolean(id))
@@ -3940,10 +3940,10 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       }
     );
     if (!response.ok) {
-      const text = await response.text();
+      const text = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       throw new Error(`Trellis error: ${response.status} ${text}`);
     }
-    const data = (await response.json()) as Record<string, unknown>;
+    const data = await readJson<Record<string, unknown>>(response, "Trellis");
     const meshBase64 =
       (typeof data.meshBase64 === "string" && data.meshBase64) ||
       (typeof data.mesh === "string" && data.mesh) ||
@@ -4131,7 +4131,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
           retries: 0,
         }
       );
-      const body = await response.text();
+      const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       if (response.ok) {
         let message = body || "Trellis online.";
         try {
@@ -4186,7 +4186,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         retries: 0,
       }
     );
-    const body = await response.text();
+    const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
     if (response.ok) {
       let message = "Token accepted.";
       let details = "";

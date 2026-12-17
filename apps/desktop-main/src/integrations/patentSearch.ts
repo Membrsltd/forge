@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { requestWithRetry } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry } from "./http.js";
 
 export type PatentSearchConfig = {
   apiKey: string;
@@ -86,6 +86,9 @@ export const createPatentSearchClient = (config: PatentSearchConfig) => {
     if (!endpoint) {
       throw new Error("Patent API base URL missing.");
     }
+    if (!config.apiKey?.trim()) {
+      throw new Error("Patent search needs an API key. Add one in Settings.");
+    }
     const response = await requestWithRetry(
       endpoint,
       {
@@ -100,11 +103,11 @@ export const createPatentSearchClient = (config: PatentSearchConfig) => {
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.apiKey]);
       throw new Error(`Patent search error: ${response.status} ${errorText}`);
     }
 
-    const data = (await response.json()) as
+    const data = (await readJson(response, "Patent search")) as
       | {
           results?: unknown[];
           data?: unknown[];

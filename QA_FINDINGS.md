@@ -997,3 +997,159 @@ defect instead (then restored):
 - **The three later channels' other file names still use the time in
   milliseconds** (BOM, infographic, Trellis): two in the same millisecond
   would collide. Not seen in use; only videos were asked for (QA-025).
+
+## HTTP integrations (AI providers and online services)
+
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (85 tests) replaces
+global fetch in every test and runs the real clients:
+
+- the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
+  Anthropic's API; OpenAI; and OmniRoute, the OpenAI-compatible route used for
+  Ollama, llama.cpp and other local servers. There is no separate Gemini or
+  Ollama client in this codebase; Codex talks to its app server over stdio,
+  not HTTP, so it is not here;
+- the connection tests for each provider;
+- patent search, the external simulation engine (run and health check), the
+  local image server (SD WebUI), OpenAI images (base64 and download), and the
+  local Claude gateway's health check;
+- the HTTP calls ipc.ts makes itself: `openai:list-models`, `cad:check-trellis`
+  and `cad:check-trellis-auth`;
+- a whole analysis in demo mode, with every online service configured.
+
+Retries and timeouts run in virtual time (Jest's fake timers), so the waits
+between attempts are measured, not slept. After every test, everything
+written to the console is checked for each test key.
+
+### Checked and found correct
+
+- each provider sends one request to the right address with the key in the
+  right header, and returns the reply's text;
+- 401 and 403 fail at once, without a retry, naming the status;
+- 429 and 5xx are retried, waiting 600 ms and then 1,200 ms or more (plus
+  jitter), and the last failure names the status;
+- a server that never answers times out on each attempt and fails with
+  "Request timed out after …ms" after the retries;
+- a cancel during a request stops it at once and sends nothing more;
+- a reply with no text fails as "missing content";
+- demo mode runs a whole analysis with an Anthropic and an OpenAI key, a second
+  opinion, web research, patent search, an external simulation engine, OpenAI
+  images and Trellis all configured, and makes no fetch call and opens no
+  socket;
+- nothing in these modules writes a key to the console.
+
+### QA-029: a key the server echoed back ended up in errors and in what the renderer was sent
+
+- **Severity:** medium. Errors from these calls are shown in the app, written
+  to job logs, and returned to the renderer.
+- **Status:** fixed.
+- **Description:** every client put the server's error body into its error
+  message as received: Anthropic, OpenAI and their connection tests, patent
+  search, the external simulation engine and its health check, the OpenAI model
+  list, and the Trellis checks, which also return the body to the renderer as
+  `message`. Proxies, local gateways and self-hosted engines often echo the key
+  they were sent ("Incorrect API key provided: sk-…", "token … rejected"), so
+  the full key reached the error.
+- **Repro:** answer any of these calls with 401 and a body containing the key.
+  The key appears in the thrown message (or in `message` for the health checks).
+- **Fix:** `readErrorBody(response, secrets)` in http.ts reads the body and masks
+  each key the call sent; every call site above uses it with its own keys
+  (both Trellis keys for the Trellis calls).
+- **Regression tests:** "never returns a key in an error, even when the server
+  echoes it back" (each provider), "%s: passes on 200, fails on 401 without the
+  key in the message" (connection tests), "fails on 401 at once, retries 429 and
+  5xx, and never shows the key" (patent search), "fails on 401 at once and on
+  5xx after retries, never showing the key" and "the health check reports up or
+  down without the key in what it returns" (external simulation), "lists OpenAI
+  models, and never returns the key in an error", "checks Trellis and its token
+  without returning either key".
+
+### QA-030: a request went out with no key, carrying the idea with it
+
+- **Severity:** medium. The idea's text was sent to the provider in a request
+  certain to be refused.
+- **Status:** fixed.
+- **Description:** the Anthropic and OpenAI clients (chat and images), both
+  connection tests and patent search sent their request with an empty or
+  blank key (`x-api-key: ""`, `Bearer `). The usual path resolves no provider
+  without a key, but these clients are also built directly (second opinion,
+  connection tests, patent search), and each retried the refusal.
+- **Repro:** `createAnthropicClient({ apiKey: "" }).chat([...])`: fetch is called
+  with the prompt.
+- **Fix:** each refuses before sending: "No Anthropic API key is set. Add one in
+  Settings.", and the same for OpenAI and patent search. Local servers that need
+  no key (Meridian, OmniRoute, SD WebUI) are unchanged and tested.
+- **Regression tests:** "%s refuses without a key and sends nothing" (eight
+  cases), and as a control "local servers that need no key still work without
+  one".
+
+### QA-031: a cancel during the wait before a retry was ignored until the wait ended
+
+- **Severity:** low. Cancelling an analysis while a provider was rate-limiting
+  or failing took up to four seconds per call to take effect.
+- **Status:** fixed.
+- **Description:** `requestWithRetry` checked the cancel signal before and after
+  the backoff wait, but the wait itself (`setTimeout`) did not listen to it.
+- **Repro:** answer 503, cancel 50 ms later: the call ends 600 ms later, not at
+  once.
+- **Fix:** the wait rejects with an AbortError the moment the signal aborts.
+- **Regression test:** "stops at once when cancelled while waiting to retry"
+  (each provider).
+
+### QA-032: Retry-After was ignored
+
+- **Severity:** low. A rate-limited provider that asks for more than about two
+  seconds was retried too early, and the call failed with 429 when waiting
+  would have worked.
+- **Status:** fixed.
+- **Description:** on 429 and 503 the backoff was always 600 ms, then 1,200 ms,
+  whatever the server's Retry-After said.
+- **Repro:** answer 429 with `Retry-After: 3`, then 200: the second request
+  came 600 ms later.
+- **Fix:** the wait is the larger of the backoff and Retry-After, in seconds or
+  as an HTTP date. Asked to wait more than 30 seconds (`maxRetryAfterMs`), the
+  call returns the 429 at once instead of sitting there.
+- **Regression test:** "waits as long as the server asks, in seconds or as a
+  date, and gives up at once when that is too long".
+
+### QA-033: a reply that was not JSON failed without saying which service sent it
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** a 200 with an HTML error page, an empty body or cut-off JSON
+  failed with the parser's own message ("Unexpected token '<', \"<html>…\" is
+  not valid JSON", "Unexpected end of JSON input"), which named no service and
+  quoted the start of the body. An analysis calls several services, so the log
+  did not say which one had failed.
+- **Repro:** answer a provider call with 200 and `<html>…</html>`.
+- **Fix:** `readJson(response, service)` in http.ts: "Anthropic sent a reply
+  that could not be read: it is not valid JSON (status 200)." Used by every
+  client above and by the OpenAI model list and Trellis in ipc.ts.
+- **Regression tests:** "rejects %s sent as a success, naming the service"
+  (three bodies, each provider), "names the service when the reply is not
+  JSON" (patent search), "names the service when the reply is not JSON, and
+  treats JSON null as no result" (external simulation), "fails clearly on a
+  missing image, a 5xx and a reply that is not JSON" (local image server).
+
+### Mistakes in the new tests, corrected before the fixes
+
+- `respond()` first chose a reply by the number of calls in the whole test, so
+  a second `respond()` in one test started part-way through its list; each
+  `respond()` now counts its own calls.
+- `Math.random` was fixed at 0 to remove jitter, which sent source-map's
+  quicksort into endless recursion while building a stack trace. It was
+  removed: the backoff checks are lower bounds, which jitter only raises.
+- `toBeInstanceOf(Error)` failed for Node's own SyntaxError, which comes from a
+  different realm than Jest's Error; the tests check that the call failed and
+  what the message says instead.
+
+### Observations, not fixed
+
+- **The external simulation engine's progress stream puts the key in the
+  address** (`…/stream?apiKey=…`). It goes only to the engine the person
+  configured, but addresses are often written to server and proxy logs.
+  Changing it needs the engine to accept the key another way.
+- **The OpenAI image download has no timeout** (`fetch(item.url)` directly). It
+  ends on cancel, not on a stalled server.
+- **The timeout covers the wait for the response's headers, not its body.** A
+  server that sends headers and then stalls is not timed out; cancel still
+  works.

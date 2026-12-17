@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { requestWithRetry } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry } from "./http.js";
 import type { ParsedIdeaInput, SimulationSummary } from "../db.js";
 
 export type ExternalSimulationConfig = {
@@ -153,11 +153,11 @@ export const runExternalSimulation = async (
   );
 
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await readErrorBody(response, [config.apiKey]);
     throw new Error(`External simulation error: ${response.status} ${errorText}`);
   }
 
-  const data = (await response.json()) as Record<string, unknown> | null;
+  const data = await readJson<Record<string, unknown> | null>(response, "External simulation");
   const raw = data && typeof data === "object" && "simulation" in data
     ? (data.simulation as Record<string, unknown>)
     : (data as Record<string, unknown>);
@@ -209,7 +209,7 @@ export const checkExternalSimulation = async (
         signal: config.signal,
       }
     );
-    const body = await response.text();
+    const body = await readErrorBody(response, [config.apiKey]);
     if (response.ok) {
       return {
         ok: true,

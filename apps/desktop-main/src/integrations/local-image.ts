@@ -1,4 +1,4 @@
-import { requestWithRetry } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry } from "./http.js";
 
 export type LocalImageConfig = {
   baseUrl?: string;
@@ -68,11 +68,11 @@ export const createLocalImageClient = (config: LocalImageConfig) => {
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, []);
       throw new Error(`Local image error: ${response.status} ${errorText}`);
     }
 
-    const data = (await response.json()) as { images?: string[] };
+    const data = await readJson<{ images?: string[] }>(response, "Local image server");
     const image = data.images?.[0];
     if (!image) {
       throw new Error("Local image response missing images.");
