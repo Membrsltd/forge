@@ -47,7 +47,37 @@ const declaredType = (filePath: string, name: string): ts.Type => {
   return found;
 };
 
-/** Every member, with its printed type and whether it is optional. */
+/**
+ * A printed type with its top-level union members in sorted order. TypeScript
+ * prints a union's members in the order the checker first created them, which
+ * depends on what else was resolved on the same program first, so the same
+ * type can print as `"complete" | "budget"` or `"budget" | "complete"` (QA-001
+ * in QA_FINDINGS.md). Only the order changes: every member is kept, and only
+ * separators outside brackets, braces, parentheses and angle brackets split.
+ */
+const sortUnion = (printed: string): string => {
+  const members: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < printed.length; i += 1) {
+    const ch = printed[i];
+    if (quote) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if ("([{<".includes(ch)) depth += 1;
+    else if (")]}".includes(ch) || (ch === ">" && printed[i - 1] !== "=")) depth -= 1;
+    else if (ch === "|" && depth === 0) {
+      members.push(printed.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  members.push(printed.slice(start).trim());
+  return members.sort().join(" | ");
+};
+
+/** Every member, with its printed type (union order normalised) and whether it is optional. */
 const membersOf = (type: ts.Type): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const symbol of checker.getPropertiesOfType(type)) {
@@ -56,9 +86,9 @@ const membersOf = (type: ts.Type): Record<string, string> => {
       ? checker.getTypeOfSymbolAtLocation(symbol, declaration)
       : checker.getDeclaredTypeOfSymbol(symbol);
     const optional = (symbol.flags & ts.SymbolFlags.Optional) !== 0;
-    out[`${symbol.name}${optional ? "?" : ""}`] = checker
-      .typeToString(propertyType)
-      .replace(/\s*\|\s*undefined$/, "");
+    out[`${symbol.name}${optional ? "?" : ""}`] = sortUnion(
+      checker.typeToString(propertyType).replace(/\s*\|\s*undefined$/, "")
+    );
   }
   return out;
 };
@@ -83,7 +113,7 @@ describe("the stored stress-mix types match what the module emits", () => {
     // And the types themselves, allowing the sub-type names to differ by the
     // Stored prefix, which is the only difference the two families may have.
     for (const key of Object.keys(stored)) {
-      expect(stored[key]!.replace(/StoredStressMix/g, "StressMix")).toBe(runtime[key]);
+      expect(sortUnion(stored[key]!.replace(/StoredStressMix/g, "StressMix"))).toBe(runtime[key]);
     }
   });
 
@@ -129,7 +159,7 @@ describe("the stored stress-mix types match what the module emits", () => {
        * while the two stay consistent with each other -- is caught here.
        */
       for (const [field, type] of Object.entries(fields)) {
-        expect(`${name}.${field}: ${actual[field]}`).toBe(`${name}.${field}: ${type}`);
+        expect(`${name}.${field}: ${actual[field]}`).toBe(`${name}.${field}: ${sortUnion(type)}`);
       }
     }
   });
