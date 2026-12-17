@@ -44,6 +44,12 @@ const crc32 = (data: Buffer) => {
   return (crc ^ 0xffffffff) >>> 0;
 };
 
+// General-purpose flag bit 11: the entry's name is UTF-8. Without it, readers
+// fall back to the old DOS code page (CP437) and a non-ASCII name comes out
+// garbled ("résumé" as "r├⌐sum├⌐"). ASCII names are valid UTF-8, so it is
+// always set.
+const UTF8_NAME_FLAG = 0x0800;
+
 const writeUInt32LE = (value: number) => {
   const buf = Buffer.alloc(4);
   buf.writeUInt32LE(value >>> 0, 0);
@@ -72,7 +78,7 @@ export const createZipWriter = () => {
     const localHeader = Buffer.concat([
       writeUInt32LE(0x04034b50),
       writeUInt16LE(20),
-      writeUInt16LE(0),
+      writeUInt16LE(UTF8_NAME_FLAG),
       writeUInt16LE(0),
       writeUInt16LE(modTime),
       writeUInt16LE(modDate),
@@ -108,7 +114,7 @@ export const createZipWriter = () => {
         writeUInt32LE(0x02014b50),
         writeUInt16LE(20),
         writeUInt16LE(20),
-        writeUInt16LE(0),
+        writeUInt16LE(UTF8_NAME_FLAG),
         writeUInt16LE(0),
         writeUInt16LE(entry.modTime),
         writeUInt16LE(entry.modDate),

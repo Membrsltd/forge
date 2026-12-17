@@ -2022,3 +2022,153 @@ These were found in reviews and left as they are by decision:
   fetches Hunspell dictionaries from Google's CDN by default. Not verified
   here, and not in docs/architecture.md's list.
 
+## Simulation, research browser and report export
+
+Three new suites: `simulation-manager.test.ts` (24 tests),
+`research-browser.test.ts` (21) and `zip-writer.test.ts` (10). None starts a
+process or reaches the network:
+- The simulation manager talks to a fake AI provider and a fake external
+  engine behind a mocked global fetch. The engine's progress connection is a
+  stub WebSocket. simulation-manager.ts itself spawns nothing.
+- The research browser is driven through its installed-Chrome path. `spawn`
+  returns a fake Chrome that answers the debugging protocol over its two pipes
+  from fixture pages. The browser never uses fetch: global fetch is mocked to
+  throw. The tests for reading DuckDuckGo's results, for the fallback between
+  engines and for research off or basic check it was not called.
+- The zip is read back by a parser written in the test from the zip format,
+  not by the writer's own code. CRC-32 is checked against `node:zlib`'s.
+
+Each test that passed as soon as it was written was shown failing against a
+broken copy of the code, and the file was restored byte for byte (`cmp`)
+after each copy:
+- **zip-writer:** 10 broken copies. Among them: the CRC not inverted; the
+  central directory size off by one; the entry count capped at 1,000; sizes
+  cut to 20 bits; a wrong CRC for empty files; no back-slash fix; a zero-based
+  month; toBuffer moving the offset; a zeroed local-header time.
+- **simulation-manager:** 20 broken copies, in simulation-manager.ts and, for
+  the engine's key, simulationExternal.ts. Among them: no connection check;
+  the worst path first; duplicates kept; success below the target;
+  useMockAgents or the mock engine ignored; switched off running the mock; no
+  AI still trying the AI; an empty idea sent to the engine; no address check;
+  the engine's error unmasked; an unreachable AI still run; 401 not
+  recognised; three network retries; prose scored; the engine name dropped
+  from failures; an empty answer not restricted; every answer counted as
+  usable; no materials fallback; a cancel turned into a result.
+- **research-browser:** 20 broken copies, in research-browser.ts,
+  research-parse.ts and research.ts. Among them: DuckDuckGo's redirect not
+  unwrapped; local results kept; not headless; a new browser each search;
+  never closed when idle; a failed load not counted as blocked; agreement
+  not counted; Bing not strict; no second try; no wait for a check to clear;
+  the cancel ignored; another no-browser message; the page not reduced to
+  text; local pages or files read; a check page read as text; research off
+  not off; basic using the browser; browser mode not using it; blocked read
+  as no results.
+
+Each test failed under at least one of these. Two copies survived the first
+run, and both were the tests' own weakness, not the code's:
+- The fake Chrome reported a page that fails to load on reading it, which the
+  loader turns into an empty page. It now fails at navigation, as Chrome does.
+- The check page used for "read as nothing" had no sentence long enough to
+  be kept as text, so it read as nothing even without the check. It now has
+  one.
+
+Both copies then failed. Two other tests were tightened before they were
+committed:
+- One compared the engines list with a filter of itself, which could not
+  fail.
+- One returned early when the machine had Chrome on its PATH, which hid a
+  skip. It now fakes `fs.existsSync`, so no browser is found anywhere the
+  module looks.
+- "a robot check that clears by itself is read once it has" now also checks
+  that DuckDuckGo was read on the first visit. Without that, it passed with
+  the wait for the check removed, because the second try at the end found
+  the results instead.
+
+Two simulation expectations were wrong about the code and were corrected
+before commit; the code's behaviour is the right one in both:
+- An attempt that repeats an earlier run's is replaced by one more attempt
+  (four asked for, three kept), not just dropped.
+- A refusal comes back from the OpenAI client as text, so it never reaches
+  the "restricted" branch. It is reported as not run, and that branch is now
+  tested with an empty answer on both of OpenAI's endpoints (see the Open
+  list for the log lines).
+
+### QA-053: a cancelled scenario check could end as a result, and be saved
+
+- **Severity:** medium. `runSimulation` turned some cancels into results:
+  - Cancelled during the AI connection check, or before it started, it
+    logged "OpenAI could not be reached: This operation was aborted. Skipping
+    the scenario check." and returned a "did not run" result.
+  - Cancelled while the materials were being asked for, it fell back to the
+    built-in materials and returned the whole finished result.
+
+  The "Run simulation again" job (ipc.ts) marks itself cancelled only when
+  `runSimulation` throws. So a cancel at those points saved the returned
+  result over the report's simulation, then marked the stage and the job
+  "completed" and recorded the run as completed.
+- **Also:** a cancel during the pause before a network retry waited the pause
+  out (1.5 s, 3 s, up to 9 s in guarantee mode) before it took effect.
+- **Status:** fixed.
+- **Repro:** OpenAI connected. Hold the connection check (`/models`) open,
+  then cancel: `runSimulation` resolved with
+  `{ message: "Simulation generated with Not run. This operation was aborted", … }`.
+  Or let the attempts answer, hold the materials request open and cancel: it
+  resolved with "Simulation generated with OpenAI." and the built-in
+  materials.
+- **Fix:**
+  - A cancel always ends as AbortError: before anything is sent, in the
+    connection check's catch, in the materials request's catch, and in
+    `runSimulation`'s own catch (checked by the error's name and by the
+    signal).
+  - The retry pause ends at once on a cancel.
+- **Regression tests (simulation-manager.test.ts):**
+  - "cancelled during the connection check: AbortError, not a skipped check"
+  - "cancelled while the materials are being asked for: AbortError, not a
+    finished result"
+  - "cancelled while waiting to retry after a network drop: stops at once,
+    does not wait out the pause"
+  - "already cancelled before it starts: AbortError and nothing sent"
+
+  All four failed before the fix and pass after. Each checks AbortError,
+  that the run settles within 100 ms of the cancel, and that nothing is sent
+  after it.
+- **Note on the first red run:** at first the fake fetch made its AbortError
+  as a `DOMException`. In Jest that class comes from another realm, where
+  `instanceof Error` is false. That made two more cancel tests fail with
+  "Unknown error", and that failure was the harness, not the app (in the app,
+  `DOMException` is an `Error`). The fake now makes the error in the app's own
+  realm, and those two passed before the fix. The fix checks the error's name,
+  so it holds in either realm.
+
+### QA-054: the zip writer did not mark file names as UTF-8
+
+- **Severity:** low. The writer left the general-purpose flag at 0 in both
+  headers, so readers read a non-ASCII name in the old DOS code page (CP437).
+  The app's own exports use ASCII names today, `media/NN-<label>` with the
+  label reduced to a-z and 0-9, so no export shipped a garbled name. Any
+  other name would have been garbled.
+- **Status:** fixed.
+- **Repro:** `createZipWriter()`, `addFile("résumé-日本.txt", …)`. Python's
+  `zipfile` listed it as `r├⌐sum├⌐-µùÑµ£¼.txt`. After the fix it lists
+  `résumé-日本.txt`, and `unzip -t` reports no errors.
+- **Fix:** bit 11 (0x0800, "name is UTF-8") is set in the local and central
+  headers. ASCII names are valid UTF-8, so it is always set.
+- **Regression test (zip-writer.test.ts):** "unicode file names come back
+  intact, with the UTF-8 flag (bit 11) set in both headers". It failed before
+  the fix (Expected 2048, Received 0) and passes after.
+
+### Open (simulation, research browser, report export)
+
+- The OpenAI client hands a refusal back as the reply's text. The scenario
+  check therefore logs it as an attempt ("Attempt 1 result: … viability
+  45/100", "Approach: I can't help with that.") before reporting the check as
+  not run. The result is right; the job log's lines for that run are not.
+- The zip writer has no zip64. More than 65,535 entries, or an archive or
+  offset past 4 GB, would be written with wrapped counts. A report export is
+  far smaller.
+- The research browser's desktop-app window (the Electron loader:
+  `askPerson`, Skip, the status bar) is not covered by research-browser.test.ts,
+  which drives the installed-Chrome loader. research-challenge.test.ts covers
+  the waiting and asking policy.
+- J-27's export handlers (names, refusal without a report, the bundle record)
+  are still a gap; only the zip format is tested.

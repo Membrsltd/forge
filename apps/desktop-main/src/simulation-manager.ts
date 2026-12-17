@@ -77,7 +77,29 @@ const isTimeoutError = (error: unknown) => {
   return name === "TimeoutError" || message.toLowerCase().includes("timed out");
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * A cancelled run ends as a cancellation, never as a result: the caller saves
+ * a result over the report's last one and marks the job finished. Checked by
+ * name, so an AbortError made in another realm still counts.
+ */
+const cancelled = () => Object.assign(new Error("The simulation was cancelled."), { name: "AbortError" });
+const isAbortError = (error: unknown) =>
+  Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "AbortError");
+
+/** A pause that a cancel ends at once (it used to run to the end, up to 9 seconds). */
+const delay = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(cancelled());
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelled());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 const isNetworkError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -830,6 +852,8 @@ Environment: ${environmentText || "none"}`;
         return materials;
       }
     } catch (error) {
+      // Cancelled while asking: not a reason to fall back to the built-in plan.
+      if (signal?.aborted) throw isAbortError(error) ? error : cancelled();
       const message = error instanceof Error ? error.message : "";
       if (allowFallbackModel && (message.includes("OpenAI response missing content") || message.includes("OpenAI refused"))) {
         try {
@@ -1006,7 +1030,7 @@ Environment: ${environmentText || "none"}`;
               );
             }
             const backoff = Math.min(9000, 1500 * networkRetries);
-            await delay(backoff);
+            await delay(backoff, signal);
             continue;
           }
           throw error;
@@ -1481,6 +1505,9 @@ export const runSimulation = async (
     },
   };
 
+  // Already cancelled: nothing is sent.
+  if (options?.signal?.aborted) throw cancelled();
+
   const requested = (config.simulationEngine ?? "auto").toLowerCase() as SimulationEngineId;
   let selected: SimulationEngine;
   let fallbackNote = "";
@@ -1517,6 +1544,8 @@ export const runSimulation = async (
         });
         options?.onAttempt?.(`${providerLabel} connectivity check: OK.`);
       } catch (error) {
+        // A cancel during the check is not an AI that "could not be reached".
+        if (options?.signal?.aborted) throw isAbortError(error) ? error : cancelled();
         const message = error instanceof Error ? error.message : "Unknown error";
         fallbackNote = message;
         if (guaranteeMode) {
@@ -1557,8 +1586,11 @@ export const runSimulation = async (
       },
     };
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
+    if (isAbortError(error)) {
       throw error;
+    }
+    if (options?.signal?.aborted) {
+      throw cancelled();
     }
     if (selected.id === "openai" && isNetworkError(error)) {
       const message = error instanceof Error ? error.message : "Network error";
