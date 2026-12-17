@@ -1251,6 +1251,7 @@ export const createDatabase = () => {
 
   runMigrations(db);
   verifySchema(db);
+  protectStoredProviderKeys(db);
 
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
@@ -1482,6 +1483,27 @@ const runMigrations = (db: Database.Database) => {
   }
 };
 
+/**
+ * Encrypts simulation provider keys that were saved in plain text, because the
+ * OS keychain was unavailable at the time, now that it is. config.json gets
+ * the same treatment in loadConfig. secure_delete overwrites the freed bytes,
+ * so the old plain text does not linger in the file.
+ */
+const protectStoredProviderKeys = (db: Database.Database) => {
+  const rows = db
+    .prepare("SELECT id, api_key FROM simulation_providers WHERE api_key IS NOT NULL AND api_key != ''")
+    .all() as { id: string; api_key: string }[];
+  const pending = rows
+    .map((row) => ({ id: row.id, stored: row.api_key, protectedKey: protectLocalSecret(row.api_key) }))
+    .filter((row) => row.protectedKey && row.protectedKey !== row.stored);
+  if (pending.length === 0) return;
+  db.pragma("secure_delete = ON");
+  const update = db.prepare("UPDATE simulation_providers SET api_key = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const row of pending) update.run(row.protectedKey, row.id);
+  })();
+};
+
 export const applyMigrationsForTest = (db: Database.Database) => {
   runMigrations(db);
   verifySchema(db);
@@ -1694,12 +1716,24 @@ export const updateJobStage = (
   return { ...job, stages: nextStages };
 };
 
+/** The statuses a job can finish with. A finished job keeps its status. */
+const FINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 export const completeJob = (
   db: Database.Database,
   jobId: string,
   status: string
 ): JobRecord => {
+  if (!FINAL_JOB_STATUSES.has(status)) {
+    throw new Error(`"${status}" is not a final status for a job (completed, failed or cancelled).`);
+  }
   const job = getJob(db, jobId);
+  // Once finished, a job is not rewritten. The pipeline finishes a job and then
+  // records and announces it in the same try; if that announcement threw, the
+  // catch used to turn a completed analysis, with its report saved, into a failed one.
+  if (FINAL_JOB_STATUSES.has(job.status)) {
+    return job;
+  }
   const now = new Date().toISOString();
   db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ? WHERE id = ?").run(
     status,
@@ -1752,7 +1786,7 @@ export const getLatestJob = (
       `SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC
+       ORDER BY started_at DESC, rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -1783,7 +1817,7 @@ export const listJobs = (
       `SELECT id, project_id, status, started_at, ended_at
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC`
+       ORDER BY started_at DESC, rowid DESC`
     )
     .all(projectId) as {
     id: string;
@@ -2077,7 +2111,7 @@ export const getLatestReport = (
       `SELECT id, job_id, data_json, created_at
        FROM analysis_reports
        WHERE project_id = ?
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -2108,7 +2142,12 @@ export const getReportByJob = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      "SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports WHERE job_id = ?"
+      // A job's report is updated by saving it again (build plan, SOPs,
+      // assumption map), which adds a row. The newest one is the report.
+      `SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports
+       WHERE job_id = ?
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1`
     )
     .get(jobId) as
     | {

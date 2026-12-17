@@ -997,4 +997,150 @@ describe("database persistence on disk", () => {
       expect(fs.readFileSync(file, "utf8")).not.toContain(KEY);
     });
   });
+
+  describe("review gaps: reports updated more than once (QA-006)", () => {
+    it("returns the newest report for a job whose report was saved again with more in it", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      saveReport(db, project.id, job.id, report("original"));
+      jest.setSystemTime(new Date("2026-12-16T09:05:00.000Z"));
+      saveReport(db, project.id, job.id, report("updated with build plan"));
+      quit(db);
+
+      db = startApp();
+      expect(getReportByJob(db, job.id)?.payload.summary).toBe("updated with build plan");
+      expect(getLatestReport(db, project.id)?.payload.summary).toBe("updated with build plan");
+    });
+
+    it("returns the one saved last when two reports for a job share a millisecond", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      saveReport(db, project.id, job.id, report("first"));
+      saveReport(db, project.id, job.id, report("second"));
+      expect(getReportByJob(db, job.id)?.payload.summary).toBe("second");
+      expect(getLatestReport(db, project.id)?.payload.summary).toBe("second");
+    });
+
+    it("reads a job's report for the view and every export through getReportByJob, never the table directly", () => {
+      const ipc = fs.readFileSync(path.resolve(__dirname, "../ipc.ts"), "utf8");
+      // The report view returns what getReportByJob returns.
+      expect(ipc).toMatch(/ipcMain\.handle\("report:by-job"[\s\S]{0,160}?return getReportByJob\(db, jobId\);/);
+      // The PDF export, and the PDF and pack builders it and the exports use, read the report the same way.
+      for (const builder of ["buildExecutivePdfBuffer", "buildPitchPackPdfBuffer", "exportCompliancePackInternal", "exportRfqPackInternal"]) {
+        expect(ipc).toMatch(new RegExp(`const ${builder} = async \\([^)]*\\) => \\{[\\s\\S]{0,200}?getReportByJob\\(db, jobId\\)`));
+      }
+      expect(ipc).toMatch(/const exportReport = getReportByJob\(db, jobId\);/);
+      // Nothing outside db.ts queries the reports table, so no path can bypass the ordering.
+      expect(ipc).not.toMatch(/analysis_reports/);
+    });
+  });
+
+  describe("review gaps: a finished job stays finished (QA-007)", () => {
+    it("keeps a completed job completed when something later tries to fail it", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      const done = completeJob(db, job.id, "completed");
+
+      const after = completeJob(db, job.id, "failed");
+      expect(after.status).toBe("completed");
+      expect(getJob(db, job.id)).toMatchObject({ status: "completed", endedAt: done.endedAt });
+    });
+
+    it("refuses to move a failed job back to running", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      const failed = completeJob(db, job.id, "failed");
+
+      expect(() => completeJob(db, job.id, "running")).toThrow(/not a final status/);
+      expect(getJob(db, job.id)).toMatchObject({ status: "failed", endedAt: failed.endedAt });
+    });
+
+    it("rejects a status it does not know, and leaves the job as it was", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+
+      expect(() => completeJob(db, job.id, "bogus")).toThrow(/not a final status/);
+      expect(getJob(db, job.id)).toMatchObject({ status: "running", endedAt: null });
+    });
+  });
+
+  describe("review gaps: provider keys saved before the keychain was available (QA-008)", () => {
+    const KEY = "sk-live-plaintext-era-0123456789";
+    const rawBytes = () =>
+      ["", "-wal", "-shm"]
+        .map((suffix) => path.join(mockUserDataDir, `${DATABASE_FILE}${suffix}`))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => fs.readFileSync(file).toString("latin1"))
+        .join("");
+
+    it("encrypts a key stored in plain text once the keychain is available, leaving no plain text in the file", () => {
+      mockEncryptionAvailable = false;
+      let db = startApp();
+      const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
+      quit(db);
+      expect(rawBytes()).toContain(KEY); // what an older start without a keychain left behind
+
+      mockEncryptionAvailable = true;
+      db = startApp();
+      quit(db);
+      expect(rawBytes()).not.toContain(KEY);
+
+      db = startApp();
+      const raw = db.prepare("SELECT api_key FROM simulation_providers WHERE id = ?").get(saved.id) as { api_key: string };
+      expect(raw.api_key.startsWith("safe:v1:")).toBe(true);
+      expect(getSimulationProvider(db, saved.id)?.apiKey).toBe(KEY);
+    });
+  });
+
+  describe("review gaps: jobs started in the same millisecond (QA-009)", () => {
+    it("lists jobs started in the same millisecond newest first, the same way every time", () => {
+      jest.useFakeTimers({ now: new Date("2026-12-16T09:00:00.000Z") });
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      const first = createJob(db, project.id, STAGES);
+      const second = createJob(db, project.id, STAGES);
+      const third = createJob(db, project.id, STAGES);
+
+      for (let i = 0; i < 3; i += 1) {
+        expect(listJobs(db, project.id).map((j) => j.id)).toEqual([third.id, second.id, first.id]);
+        expect(getLatestJob(db, project.id)?.id).toBe(third.id);
+      }
+    });
+  });
+
+  describe("review gaps: every configuration secret is encrypted at rest", () => {
+    /** The nine secret fields in env.ts, each given a distinct value. */
+    const ALL_SECRETS = {
+      anthropicApiKey: "sk-ant-secret-1",
+      openaiApiKey: "sk-openai-secret-2",
+      omnirouteApiKey: "omniroute-secret-3",
+      searchApiKey: "search-secret-4",
+      geminiApiKey: "gemini-secret-5",
+      patentApiKey: "patent-secret-6",
+      simulationApiKey: "simulation-secret-7",
+      trellisApiKey: "trellis-secret-8",
+      trellisHfToken: "hf_trellis-token-9",
+    };
+
+    it("writes all nine API keys and tokens to config.json encrypted, and reads every one back", () => {
+      mockEncryptionAvailable = true;
+      fs.mkdirSync(mockUserDataDir, { recursive: true });
+      saveConfig({ ...ALL_SECRETS, llmProvider: "openai" } as Parameters<typeof saveConfig>[0]);
+
+      const onDisk = fs.readFileSync(path.join(mockUserDataDir, "config.json"), "utf8");
+      const stored = JSON.parse(onDisk) as Record<string, string>;
+      for (const [field, value] of Object.entries(ALL_SECRETS)) {
+        expect(`${field}: ${onDisk.includes(value)}`).toBe(`${field}: false`);
+        expect(`${field}: ${stored[field]?.startsWith("safe:v1:")}`).toBe(`${field}: true`);
+      }
+      expect(loadConfig()).toMatchObject(ALL_SECRETS);
+    });
+  });
 });

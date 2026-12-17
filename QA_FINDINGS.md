@@ -159,18 +159,33 @@ first. Two failures were mistakes in the tests, not bugs, and were corrected:
 The other 9 failures were real bugs, QA-002 to QA-005 below. Each regression
 test failed before its fix and passes after it.
 
+**Correction (review of af1f6f2):** this section first said that create,
+read, update and delete for reports had been checked and were correct, with
+listing order correct for all of them. That was wrong. No test saved a
+report twice for the same job, which is how the app updates a report, and
+that path was broken (QA-006). The same review found QA-007 to QA-009 below.
+The suite then grew to 77 tests: 8 new regression tests, plus one coverage
+test that checks all nine configuration secrets, not three.
+
 Checked and found correct, no bug:
-- create, read, update and delete for drafts, jobs, job logs, reports, media,
-  export bundles, evidence, experiments, decisions and simulation providers;
-- listing order (newest first) for each of them;
+- create, read and update for drafts, jobs, job logs and reports, with
+  reports updated by saving again (correct since QA-006);
+- create, read and update for media, export bundles, evidence, experiments,
+  decisions and simulation providers;
+- delete through deleting the project, for every entity that has no delete
+  function of its own (drafts, jobs, job logs, reports, media, export
+  bundles); `deleteSimulationProvider` for providers;
+- listing order (newest first) for each of them, with ties broken by insertion
+  order for jobs and reports (since QA-006 and QA-009);
 - changes to a job that does not exist are refused;
 - a job for a project that does not exist is refused;
 - queued and running jobs are failed on restart;
 - migrations from every older `user_version` (0 to 12) to 13 keep every row,
   and re-running them changes nothing;
-- with the OS keychain available, simulation provider keys and configuration
-  secrets never reach the database, its journal or `config.json` in plain
-  text.
+- with the OS keychain available, simulation provider keys and all nine
+  configuration secrets never reach the database, its journal or
+  `config.json` in plain text. A key saved earlier without a keychain is
+  encrypted at the next start (since QA-008).
 
 ### QA-002: legacy drafts and parsed ideas read back with fields missing
 
@@ -242,18 +257,108 @@ Checked and found correct, no bug:
 - **Regression test:** "answers from the cache again once stale results have
   been replaced with fresh ones".
 
+### QA-006: a report updated by saving it again reads back as the original
+
+- **Severity:** high. Updates the person asked for silently disappear from
+  the report view and exports, and later updates build on the stale copy.
+- **Status:** fixed.
+- **Description:** the app updates a job's report by calling `saveReport`
+  again for the same job: adding the build plan (ipc.ts:3516), the SOPs
+  (ipc.ts:4223) and the assumption map (ipc.ts:4303). Each call adds a row.
+  `getReportByJob` selected `WHERE job_id = ?` with no `ORDER BY`, so it
+  returned the oldest row. The report view (`report:by-job`), the executive
+  and pitch-pack PDFs, and the compliance and RFQ exports all read through
+  `getReportByJob`, so all of them showed the original report. Each later
+  update started from that original, dropping the earlier update.
+  `getLatestReport` ordered by `created_at` alone, so two saves in the same
+  millisecond came back in no defined order.
+- **Repro:** save a report for a job, then save an updated one for the same
+  job. `getReportByJob(db, jobId).payload` is the first one.
+- **Fix:** `getReportByJob` takes the newest row, `ORDER BY created_at DESC,
+  rowid DESC LIMIT 1`. `getLatestReport` uses the same tie-break. Nothing
+  outside db.ts reads the reports table.
+- **Regression tests:** "returns the newest report for a job whose report
+  was saved again with more in it", "returns the one saved last when two
+  reports for a job share a millisecond", and "reads a job's report for the
+  view and every export through getReportByJob, never the table directly".
+  The last one checks the ipc.ts source; it passed before the fix, and fails
+  if the view stops using `getReportByJob`.
+
+### QA-007: a finished job could be given any status, including a made-up one
+
+- **Severity:** medium.
+- **Status:** fixed.
+- **Description:** `completeJob` wrote whatever status it was given over
+  whatever the job had: completed → failed, failed → running, or `"bogus"`.
+  This file first said no caller does that. That claim was too strong. In
+  pipeline.ts:1131-1146, `completeJob("completed")` is followed by
+  `recordRun` and `emit` in the same `try`, and the `catch` calls
+  `completeJob("failed")`. The simulation runner (ipc.ts:4842-4876) has the
+  same shape, around `ensureSimulationArtifacts`. If anything after the first
+  `completeJob` threw, a completed analysis with its report saved was turned
+  into a failed one.
+- **Repro:** `completeJob(db, id, "completed")`, then
+  `completeJob(db, id, "failed")`. The job reads back as failed.
+  `completeJob(db, id, "bogus")` is stored as given.
+- **Fix:** `completeJob` accepts only `completed`, `failed` or `cancelled`
+  and throws for anything else. Once a job has one of those statuses, it is
+  returned unchanged and not rewritten. Refusing a second final status by
+  returning, not throwing, keeps the pipeline's `catch` from failing in turn.
+- **Regression tests:** "keeps a completed job completed when something
+  later tries to fail it", "refuses to move a failed job back to running",
+  "rejects a status it does not know, and leaves the job as it was".
+
+### QA-008: a provider key saved without a keychain stayed in plain text for ever
+
+- **Severity:** medium.
+- **Status:** fixed.
+- **Description:** when the OS keychain is unavailable, a simulation
+  provider's key is stored as given, by design. When the keychain later
+  became available, `config.json` was encrypted on its next read, but the
+  provider key in the database never was. It stayed readable in `forge.db`.
+- **Repro:** with the keychain off, `saveSimulationProvider` with a key. Turn
+  the keychain on and restart: the key is still in the raw bytes of
+  `forge.db`.
+- **Fix:** at startup, `createDatabase` encrypts any provider key still
+  stored in plain text when the keychain is available, in one transaction.
+  It also turns on `secure_delete` for that update. The test passes without
+  `secure_delete`, which is kept as extra protection for the freed bytes.
+- **Regression test:** "encrypts a key stored in plain text once the keychain
+  is available, leaving no plain text in the file". It reads the raw bytes
+  of `forge.db`, its WAL and its SHM file.
+
+### QA-009: jobs started in the same millisecond had no defined order
+
+- **Severity:** low.
+- **Status:** fixed.
+- **Description:** `listJobs` and `getLatestJob` ordered by `started_at`
+  alone, so jobs started in the same millisecond came back oldest first, and
+  `getLatestJob` returned the oldest of them.
+- **Repro:** with the clock fixed, create three jobs. `listJobs` returns them
+  oldest first.
+- **Fix:** both order by `started_at DESC, rowid DESC`.
+- **Regression test:** "lists jobs started in the same millisecond newest
+  first, the same way every time".
+
+### Coverage gap closed: all nine configuration secrets
+
+Not a bug: the code already encrypted all nine `SECRET_FIELDS`, but the
+secrets test named only three. The test "writes all nine API keys and tokens
+to config.json encrypted, and reads every one back" covers each of them. It
+passes now, and fails if any one field is dropped from `SECRET_FIELDS`
+(checked with `trellisHfToken` removed, then restored).
+
 ### Observations, not fixed (no reachable bug)
 
-- **Finished jobs can be rewritten:** `completeJob` will overwrite a job that
-  has already finished. No caller does this today: each run writes its final
-  status once, and cancelling only sets a flag and adds a log line. Whether
-  `db.ts` should refuse it is a design decision, so no test asserts either
-  behaviour.
 - **A provider edit without a key would drop the stored key:**
   `saveSimulationProvider` with an existing `id` and no `apiKey` replaces the
   row with `api_key = null`. The renderer only ever creates providers and
   never sends an existing `id`, so this cannot happen from the UI today.
 - **Keys are plain text without a keychain:** when the OS keychain is
-  unavailable, `protectLocalSecret` stores keys as given, by design.
-  Encryption is only promised where the keychain is available, and that is
-  what the tests check.
+  unavailable, `protectLocalSecret` stores keys as given, by design. Since
+  QA-008 they are encrypted at the first start with a keychain.
+- **A damaged newest report hides older ones:** if the newest report row for
+  a job or project cannot be read, `getReportByJob` and `getLatestReport`
+  return nothing, even when an older readable report exists. Not fixed: it
+  needs a damaged row, and serving an older report silently could also
+  mislead.
