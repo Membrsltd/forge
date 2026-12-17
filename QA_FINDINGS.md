@@ -9,7 +9,10 @@ finding is a heading `QA-NNN: <title>` with these fields: Area, Severity,
 Status (fixed or open), Repro, Expected, Actual and Regression test(s). The
 regression field names each test exactly, as
 `` `apps/desktop-main/src/__tests__/<file>.test.ts` › "<describe> › <test>" ``,
-and the checker finds every part of that name in the file. It also fails if
+and the checker finds that test declared in the file's code (an `it`,
+`test` or `describe` title, not words in a comment, a string or an expected
+message), inside each describe named before it, in that order; outer
+describes may be left out of the name. It also fails if
 any test in `apps/desktop-main/src/__tests__` is marked `.skip`, `.only` or
 `.todo`, or written `xit`, `xtest` or `xdescribe`.
 
@@ -2445,11 +2448,23 @@ These were found in reviews. The bugs among them now have QA numbers (see each p
   Now QA-064, fixed.
 - **A cancel that arrives as fetch refuses a header.** Now QA-071, open, pinned
   with `it.failing`.
-- **Electron's spellchecker** is left on (`main.ts`). On Linux, Electron
-  fetches Hunspell dictionaries from Google's CDN by default. Kept as a note
-  because it is not verified here that this app's window does so; if it does,
-  it is a bug (a request the README's offline promise does not allow) and needs
-  a number.
+- **Electron's spellchecker: unverified.** Kept as an unverified note, not a
+  finding, until it is checked in the running app.
+  - What is known: the main window's `webPreferences` (`main.ts`) leave
+    `spellcheck` at Electron's default (on), and the context menu offers
+    "add to dictionary" (`session.addWordToSpellCheckerDictionary`), so the
+    spellchecker is used on purpose. Nothing calls
+    `session.setSpellCheckerDictionaryDownloadURL` or blocks that request.
+  - What is not known: Electron documents that on Windows and Linux it
+    downloads Hunspell dictionaries from Google's CDN when one is needed. That
+    has not been seen from this app: no test can show it, since every test
+    mocks Electron, and the app was not run under a network monitor.
+  - If the app does make that request, it is a bug against the README's list
+    of what leaves the machine, and it needs a QA number, every field and,
+    while open, an `it.failing` test.
+  - How to check: start the packaged app on Linux with an empty user-data
+    folder, type in a text field, and watch for a request to
+    `redirector.gvt1.com` (or any Google host) with a network monitor.
 
 ## Simulation, research browser and report export
 

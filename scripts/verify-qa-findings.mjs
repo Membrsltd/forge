@@ -20,7 +20,9 @@
 // test"). With it.failing, each test an open entry names must be declared with
 // it.failing or test.failing, with a comment naming the entry's ID in the lines
 // just above it. A name counts only where a test or describe declares it as
-// its title, not where the same words are an argument or a message. A fixed
+// its title, not where the same words are an argument or a message, a
+// comment or a string; and a name "describe › test" must be a test inside that
+// describe (outer describes may be left out of the name). A fixed
 // entry's tests must be ordinary tests, not it.failing.
 //
 // Review notes: bullets under "Open ..." and "Observations ..." headings carry
@@ -96,55 +98,128 @@ const sourceOf = (file) => {
   if (!sources.has(file)) sources.set(file, existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : null);
   return sources.get(file);
 };
+/**
+ * The source with every comment, and the contents of every string, template
+ * and regular expression literal, replaced by spaces of the same length, so
+ * positions stay the same. Only what is left is code: a test written in a
+ * comment, or the words "it(" inside a string, is not a declaration.
+ */
+const REGEX_BEFORE = /[(,=:[!&|?{};+\-*%<>~^]$|^$|\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|throw|new)$/;
+const maskOf = (source) => {
+  const out = source.split("");
+  const blank = (from, to) => {
+    for (let k = from; k < to; k += 1) if (out[k] !== "\n") out[k] = " ";
+  };
+  let i = 0;
+  let lastCode = "";
+  while (i < source.length) {
+    const c = source[i];
+    const next = source[i + 1];
+    if (c === "/" && next === "/") {
+      const end = source.indexOf("\n", i);
+      const stop = end === -1 ? source.length : end;
+      blank(i, stop);
+      i = stop;
+    } else if (c === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      const stop = end === -1 ? source.length : end + 2;
+      blank(i, stop);
+      i = stop;
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < source.length && source[j] !== c && !(c !== "`" && source[j] === "\n")) j += source[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+      lastCode = "x";
+    } else if (c === "/" && REGEX_BEFORE.test(lastCode.trimEnd())) {
+      let j = i + 1;
+      let inClass = false;
+      while (j < source.length && source[j] !== "\n" && (inClass || source[j] !== "/")) {
+        if (source[j] === "\\") j += 1;
+        else if (source[j] === "[") inClass = true;
+        else if (source[j] === "]") inClass = false;
+        j += 1;
+      }
+      blank(i + 1, j);
+      i = j + 1;
+      lastCode = "x";
+    } else {
+      if (!/\s/.test(c)) lastCode = (lastCode + c).slice(-12);
+      i += 1;
+    }
+  }
+  return out.join("");
+};
+/** The index just after the ")" that closes a "(" ending at `at`, in masked code. */
+const closeOf = (code, at) => {
+  let depth = 1;
+  for (let i = at; i < code.length; i += 1) {
+    if (code[i] === "(") depth += 1;
+    else if (code[i] === ")" && --depth === 0) return i + 1;
+  }
+  return -1;
+};
 /** The string literal starting at `at` (after spaces), as written between its quotes, or null. */
 const readString = (source, at) => {
   while (/\s/.test(source[at] ?? "")) at += 1;
   const quote = source[at];
-  if (!`"'\``.includes(quote) || quote === undefined) return null;
+  if (quote === undefined || !`"'\``.includes(quote)) return null;
   for (let i = at + 1; i < source.length; i += 1) {
     if (source[i] === "\\") i += 1;
     else if (source[i] === quote) return source.slice(at + 1, i);
   }
   return null;
 };
-/** The index just after the ")" that closes a "(" ending at `at`, skipping strings and comments. */
-const skipBalanced = (source, at) => {
-  let depth = 1;
-  for (let i = at; i < source.length; i += 1) {
-    const c = source[i];
-    if (c === "/" && source[i + 1] === "/") i = source.indexOf("\n", i) === -1 ? source.length : source.indexOf("\n", i);
-    else if (c === "/" && source[i + 1] === "*") i = source.indexOf("*/", i + 2) + 1;
-    else if (`"'\``.includes(c)) {
-      for (i += 1; i < source.length && source[i] !== c; i += 1) if (source[i] === "\\") i += 1;
-    } else if (c === "(") depth += 1;
-    else if (c === ")" && --depth === 0) return i + 1;
-  }
-  return -1;
-};
 /**
- * Every title a test file declares, with where and how: it("…", test("…",
- * describe("…", it.failing("…", and it.each(…)("…" or describe.each(…)("…".
- * A string anywhere else (an argument, an expected message) is not a title.
+ * Every title a test file declares in its code, with where and how: it("…",
+ * test("…", describe("…", it.failing("…", and it.each(…)("…" or
+ * describe.each(…)("…". Each has the span of its call, so what it contains
+ * (the tests inside a describe) is known.
  */
 const CALL = /(?<![.\w$])(it|test|describe)((?:\.(?:only|failing|concurrent|skip))*)(\.each)?\s*\(/g;
 const titlesOf = new Map();
 const declaredTitles = (source) => {
   if (titlesOf.has(source)) return titlesOf.get(source);
+  const code = maskOf(source);
   const found = [];
   CALL.lastIndex = 0;
-  for (let m; (m = CALL.exec(source)); ) {
-    let at = CALL.lastIndex;
+  for (let m; (m = CALL.exec(code)); ) {
+    let open = CALL.lastIndex;
     if (m[3]) {
-      at = skipBalanced(source, at);
-      const next = at === -1 ? null : /^\s*\(/.exec(source.slice(at));
+      const afterTable = closeOf(code, open);
+      const next = afterTable === -1 ? null : /^\s*\(/.exec(code.slice(afterTable));
       if (!next) continue;
-      at += next[0].length;
+      open = afterTable + next[0].length;
     }
-    const title = readString(source, at);
-    if (title !== null) found.push({ title, at: m.index, failing: /\.failing\b/.test(m[2]) });
+    const title = readString(source, open);
+    const end = closeOf(code, open);
+    if (title !== null && end !== -1) {
+      found.push({ title, at: m.index, end, kind: m[1], failing: /\.failing\b/.test(m[2]) });
+    }
   }
   titlesOf.set(source, found);
   return found;
+};
+/** The describes a declaration sits in, outermost first. */
+const ancestorsOf = (all, declaration) =>
+  all
+    .filter((d) => d.kind === "describe" && d.at < declaration.at && declaration.end <= d.end)
+    .sort((a, b) => a.at - b.at);
+/**
+ * The declarations a name "outer › … › title" refers to: the title, inside
+ * describes with the earlier parts, in that order. Outer describes may be left
+ * out of the name, but each one named must really contain the next.
+ */
+const resolvePath = (source, parts) => {
+  const all = declaredTitles(source);
+  return all
+    .filter((d) => d.title === parts.at(-1))
+    .filter((d) => {
+      const outer = ancestorsOf(all, d).map((a) => a.title);
+      let k = 0;
+      for (const title of outer) if (k < parts.length - 1 && title === parts[k]) k += 1;
+      return k === parts.length - 1;
+    });
 };
 const declarations = (source, title) => declaredTitles(source).filter((d) => d.title === title);
 
@@ -181,12 +256,15 @@ for (const entry of entries) {
       continue;
     }
     const parts = name.split(" › ").map((part) => part.trim());
-    let lastAt = [];
-    for (const part of parts) {
-      lastAt = declarations(source, part);
-      if (lastAt.length === 0) problem(where, `no describe, it or test titled "${part}" in ${file}`);
+    const missing = parts.filter((part) => declarations(source, part).length === 0);
+    for (const part of missing) problem(where, `no describe, it or test titled "${part}" in ${file}`);
+    if (missing.length > 0) continue;
+    const lastAt = resolvePath(source, parts);
+    if (lastAt.length === 0) {
+      problem(where, `"${parts.at(-1)}" in ${file} is not nested as named: ${parts.slice(0, -1).map((p) => `"${p}"`).join(" › ")}`);
+      continue;
     }
-    if (lastAt.length === 0 || !statusWord) continue;
+    if (!statusWord) continue;
     const isFailing = lastAt.some((d) => d.failing);
     if (statusWord === "fixed" && isFailing) problem(where, `fixed, but "${parts.at(-1)}" in ${file} is still it.failing`);
     if (statusWord === "open" && pinning === "it.failing") {
