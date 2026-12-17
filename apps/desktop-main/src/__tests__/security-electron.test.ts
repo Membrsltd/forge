@@ -314,6 +314,12 @@ describe("forge-app: and forge-media: protocols (SR-14 positive controls)", () =
       "forge-app://renderer/%2e%2e/%2e%2e/%2e%2e/package.json",
       `forge-app://renderer/${encodeURIComponent(path.join(userData, "config.json"))}`,
       "forge-app://renderer/%E0%A4%A",
+      // NUL, backslash, absolute, drive-letter and UNC spellings.
+      "forge-app://renderer/index.html%00.png",
+      "forge-app://renderer/..%5C..%5C..%5Cpackage.json",
+      `forge-app://renderer/${encodeURIComponent(path.join(appRoot, "package.json"))}`,
+      "forge-app://renderer/C:%5CWindows%5Cwin.ini",
+      "forge-app://renderer/%5C%5Cserver%5Cshare%5Cx",
     ]) {
       expect(await requestProtocol("forge-app", attack)).toEqual({ error: -6 });
     }
@@ -330,6 +336,13 @@ describe("forge-app: and forge-media: protocols (SR-14 positive controls)", () =
       `forge-media://${mediaRoot}-evil/x.png`,
       `forge-media://${path.join(mediaRoot, "link.png")}`,
       "forge-media://%E0%A4%A",
+      // NUL, backslash, drive-letter, UNC and double-encoded spellings.
+      `forge-media://${path.join(mediaRoot, "render.png")}%00.txt`,
+      `forge-media://${mediaRoot}%5C..%5C..%5Cconfig.json`,
+      "forge-media://C:/Windows/win.ini",
+      "forge-media://%5C%5Cserver%5Cshare%5Cx.png",
+      `forge-media://${encodeURIComponent(encodeURIComponent(path.join(mediaRoot, "..", "config.json")))}`,
+      "forge-media://etc/passwd",
     ]) {
       expect(await requestProtocol("forge-media", attack)).toEqual({ error: -6 });
     }

@@ -96,6 +96,7 @@ import {
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
+import { createDestinationGrants, fileInside, fileToken, isInside, isRealPathInside } from "./safe-paths.js";
 
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
@@ -1239,10 +1240,7 @@ Keep code short and parametric. Use mm units.`;
     const exportDir = path.join(app.getPath("userData"), "exports", "compliance-pack");
     fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "compliance-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = fileInside(exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "compliance-pack.json",
@@ -1309,10 +1307,7 @@ Keep code short and parametric. Use mm units.`;
     const exportDir = path.join(app.getPath("userData"), "exports", "rfq-pack");
     fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "rfq-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = fileInside(exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "rfq-pack.json",
@@ -1322,6 +1317,9 @@ Keep code short and parametric. Use mm units.`;
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     return zipPath;
   };
+
+  // SR-02: paths the person picked in the export dialog this session.
+  const exportGrants = createDestinationGrants();
 
   const exportReportBundleInternal = async (
     database: Database.Database,
@@ -1334,9 +1332,18 @@ Keep code short and parametric. Use mm units.`;
     }
   ) => {
     const { projectId, jobId } = payload;
+    fileToken(jobId, "job id");
+    fileToken(projectId, "project id");
+    // SR-02: only a destination the person picked in the dialog this session.
+    if (payload.destination && !exportGrants.isAllowed(payload.destination)) {
+      throw new Error("Refused: that export destination was not picked in the save dialog.");
+    }
     const report = getReportByJob(database, jobId);
     if (!report) {
       throw new Error("Report not found for bundle export.");
+    }
+    if (report.projectId !== projectId) {
+      throw new Error("Refused: that job does not belong to this project.");
     }
 
     const exportRoot = path.join(app.getPath("userData"), "exports", "bundles");
@@ -1391,7 +1398,7 @@ Keep code short and parametric. Use mm units.`;
 
     if (format === "folder") {
       const { parentDir, filePath } = resolveDestination();
-      const folderPath = filePath ? filePath : path.join(parentDir, baseName);
+      const folderPath = filePath ? filePath : fileInside(parentDir, baseName);
       fs.mkdirSync(folderPath, { recursive: true });
       fs.writeFileSync(path.join(folderPath, "report.json"), reportJson, "utf8");
       if (roadmapSopsJson) {
@@ -1446,7 +1453,7 @@ Keep code short and parametric. Use mm units.`;
     const { parentDir, filePath } = resolveDestination();
     const zipPath = filePath.endsWith(".zip")
       ? filePath
-      : path.join(parentDir, `${baseName}.zip`);
+      : fileInside(parentDir, `${baseName}.zip`);
     fs.mkdirSync(parentDir, { recursive: true });
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     const record = saveExportBundle(database, {
@@ -1478,8 +1485,8 @@ Keep code short and parametric. Use mm units.`;
 
     const writeFallback = () => {
       const svg = buildFallbackSvg("Concept render", fallbackTitle);
-      const fileName = `concept-${payload.jobId}-${Date.now()}.svg`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.svg`;
+      filePath = fileInside(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, svg, "utf8");
       mime = "image/svg+xml";
     };
@@ -1494,8 +1501,8 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = fileInside(ensureMediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       } catch (error) {
@@ -1514,8 +1521,8 @@ Keep code short and parametric. Use mm units.`;
         size: "1024x1024",
         signal: options?.signal,
       });
-      const fileName = `concept-${payload.jobId}-${Date.now()}.png`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.png`;
+      filePath = fileInside(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, image.buffer);
       mime = image.mime;
     } else if (imageProvider === "openai") {
@@ -1533,8 +1540,8 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = fileInside(ensureMediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       }
@@ -2276,6 +2283,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (result.canceled || result.filePaths.length === 0) {
           return null;
         }
+        exportGrants.allow(result.filePaths[0]);
         return result.filePaths[0];
       }
       const result = await showSaveDialog({
@@ -2286,6 +2294,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       if (result.canceled || !result.filePath) {
         return null;
       }
+      exportGrants.allow(result.filePath);
       return result.filePath;
     }
   );
@@ -2485,15 +2494,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       const resolvedPath = path.resolve(filePath);
       const userDataRoot = path.resolve(app.getPath("userData"));
-      const comparePath =
-        process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
-      const compareRoot =
-        process.platform === "win32" ? userDataRoot.toLowerCase() : userDataRoot;
-      if (!comparePath.startsWith(compareRoot)) {
+      // SR-05: a real containment check, not a prefix match, and again with
+      // every link followed, so neither a sibling folder named like userData
+      // nor a link inside it that points out can be read.
+      if (!isInside(userDataRoot, resolvedPath)) {
         throw new Error("Model path is outside the app data directory.");
       }
       if (!fs.existsSync(resolvedPath)) {
         throw new Error("Model file not found.");
+      }
+      if (!isRealPathInside(userDataRoot, resolvedPath)) {
+        throw new Error("Model path is outside the app data directory.");
       }
       const extension = path.extname(resolvedPath).toLowerCase();
       if (extension !== ".obj" && extension !== ".stl") {
@@ -2552,8 +2563,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
       const mime = payload?.mime ?? "video/webm";
       const buffer = Buffer.from(new Uint8Array(data));
-      const fileName = `simulation-${jobId}-${Date.now()}.webm`;
-      const filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `simulation-${fileToken(jobId, "job id")}-${Date.now()}.webm`;
+      const filePath = fileInside(ensureMediaDir(), fileName);
       fs.writeFileSync(filePath, buffer);
 
       return saveReportMedia(db, {
@@ -2600,7 +2611,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       const exportDir = path.join(app.getPath("userData"), "exports");
       fs.mkdirSync(exportDir, { recursive: true });
       const format = payload?.format === "json" ? "json" : "csv";
-      const filePath = path.join(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
+      const filePath = fileInside(exportDir, `bom-${fileToken(jobId, "job id")}-${Date.now()}.${format}`);
       if (format === "json") {
         fs.writeFileSync(
           filePath,
@@ -3604,8 +3615,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       notes: ["Verify tolerances before printing."],
     });
     const svg = buildBlueprintSvg(spec ?? fallbackSpec);
-    const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const fileName = `blueprint-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = fileInside(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3626,9 +3637,9 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const primitive = inferPrimitive(projectId);
     const exportDir = path.join(app.getPath("userData"), "exports");
     fs.mkdirSync(exportDir, { recursive: true });
-    const fileName = `preview-${jobId}-${Date.now()}.png`;
-    const filePath = path.join(ensureMediaDir(), fileName);
-    const scadPath = path.join(exportDir, `preview-${jobId}.scad`);
+    const fileName = `preview-${fileToken(jobId, "job id")}-${Date.now()}.png`;
+    const filePath = fileInside(ensureMediaDir(), fileName);
+    const scadPath = fileInside(exportDir, `preview-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3760,7 +3771,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         : "obj";
     const exportDir = path.join(app.getPath("userData"), "exports", "trellis");
     fs.mkdirSync(exportDir, { recursive: true });
-    const meshPath = path.join(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
+    const meshPath = fileInside(exportDir, `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${extension}`);
     fs.writeFileSync(meshPath, Buffer.from(meshBase64, "base64"));
     const meshRecord = saveReportMedia(db, {
       projectId,
@@ -3780,7 +3791,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       const previewMime =
         (typeof data.previewMime === "string" && data.previewMime) || "image/png";
       const previewExt = previewMime.includes("jpeg") ? "jpg" : "png";
-      const previewPath = path.join(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
+      const previewPath = fileInside(ensureMediaDir(), `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${previewExt}`);
       fs.writeFileSync(previewPath, Buffer.from(previewBase64, "base64"));
       const media = saveReportMedia(db, {
         projectId,
@@ -3821,8 +3832,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         viability: item.viability,
       })),
     });
-    const fileName = `simulation-infographic-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const fileName = `simulation-infographic-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = fileInside(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3858,8 +3869,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const primitive = inferPrimitive(projectId);
     const exportDir = path.join(app.getPath("userData"), "exports");
     fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
-    const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
+    const filePath = fileInside(exportDir, `prototype-${fileToken(jobId, "job id")}.stl`);
+    const scadPath = fileInside(exportDir, `prototype-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -4056,7 +4067,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     for (const exportDir of candidates) {
       try {
         fs.mkdirSync(exportDir, { recursive: true });
-        const filePath = path.join(exportDir, fileName);
+        const filePath = fileInside(exportDir, fileName);
         fs.writeFileSync(filePath, pdfBuffer);
         return filePath;
       } catch (error) {
@@ -4102,7 +4113,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "executive");
     fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `executive-${jobId}.pdf`);
+    const filePath = fileInside(exportDir, `executive-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
@@ -4119,8 +4130,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const exportDir = path.join(app.getPath("userData"), "exports", "executive-reel");
     fs.mkdirSync(exportDir, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const baseName = `exec-reel-${report.projectId}-${jobId.slice(0, 6)}-${timestamp}`;
-    const zipPath = path.join(exportDir, `${baseName}.zip`);
+    const baseName = `exec-reel-${fileToken(report.projectId, "project id")}-${fileToken(jobId, "job id").slice(0, 6)}-${timestamp}`;
+    const zipPath = fileInside(exportDir, `${baseName}.zip`);
     const zipWriter = createZipWriter();
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     zipWriter.addFile("executive-brief.pdf", pdfBuffer);
@@ -4427,7 +4438,7 @@ ${evidenceList || "No evidence"}\n`;
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "pitch-pack");
     fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `pitch-pack-${jobId}.pdf`);
+    const filePath = fileInside(exportDir, `pitch-pack-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildPitchPackPdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
