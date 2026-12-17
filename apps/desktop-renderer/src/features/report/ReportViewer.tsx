@@ -4,7 +4,7 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { Details } from "../common/Details";
 import { SummaryCard } from "../common/SummaryCard";
 import { resolveVerdict } from "../../lib/verdict";
-import { takeaway } from "../../lib/text";
+import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { mediaUrl } from "../../web-helpers";
 import { notify } from "../../lib/toast";
@@ -497,17 +497,12 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
     [];
   const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  // The same reason the result page leads with: the scorecard's own. The
-  // pipeline's decision.rationale is "Score N/100. Scenario check …", which
-  // only repeats the numbers beside it, so it is the fallback and stays in
-  // the Details below.
+  // The same reason the result page leads with, picked in the same order.
+  // The pipeline's decision.rationale ("Score N/100. Scenario check …") only
+  // repeats the numbers beside it, so it comes late and also stays in the
+  // Details below.
   const decisionRationale = report?.payload.decision?.rationale?.trim() ?? "";
-  const whyText =
-    report?.payload.scorecard.rationale?.overall?.trim() ||
-    decisionRationale ||
-    report?.payload.executiveBrief?.verdictSummary?.trim() ||
-    report?.payload.summary?.trim() ||
-    "";
+  const whyText = report ? takeawayReason(report.payload) : "";
   const hudAlerts = report
     ? [
         verdictScore !== null && verdictScore < 55 ? "Low score" : null,

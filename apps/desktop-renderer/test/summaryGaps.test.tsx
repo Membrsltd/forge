@@ -33,6 +33,14 @@ const withPayload = (changes: Record<string, unknown>): ResultReport => ({
   payload: { ...result.payload, ...changes } as ResultReport["payload"],
 });
 const summaryOf = (page: El) => byClass(page, "summary-card")!;
+// A report whose overall reason is `reason`: the field both pages read first.
+const reportWithReason = (reason: string): ReportViewerReport => ({
+  ...fullReport,
+  payload: {
+    ...fullReport.payload,
+    scorecard: { ...fullReport.payload.scorecard, rationale: { ...fullReport.payload.scorecard.rationale, overall: reason } },
+  },
+});
 const lede = (page: El) => text(byClass(summaryOf(page), "summary-card__lede")!);
 
 // [rationale, the one-line takeaway it should give]
@@ -60,10 +68,7 @@ describe("gap 1: the one-line takeaway is a whole sentence", () => {
   });
 
   it.each(TAKEAWAYS)("in the full report: %s", (rationale, expected) => {
-    const r: ReportViewerReport = {
-      ...fullReport,
-      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale } },
-    };
+    const r = reportWithReason(rationale);
     expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe(expected);
   });
 });
@@ -184,10 +189,7 @@ describe("gap 6: the takeaway ends at a lowercase unit, and protects the rest", 
   });
 
   it("in the full report", () => {
-    const r: ReportViewerReport = {
-      ...fullReport,
-      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: unit } },
-    };
+    const r = reportWithReason(unit);
     expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe("It holds for 50 h.");
   });
 });
@@ -238,10 +240,7 @@ describe("gap 8: a closing quote or bracket after the full stop still ends the s
   });
 
   it("in the full report", () => {
-    const r: ReportViewerReport = {
-      ...fullReport,
-      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: quoted } },
-    };
+    const r = reportWithReason(quoted);
     expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe('He said "ship it."');
   });
 });
@@ -313,10 +312,7 @@ describe("gap 11: the offline scoring formula is not the takeaway", () => {
   });
 
   it("in the full report: the same", () => {
-    const r: ReportViewerReport = {
-      ...fullReport,
-      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: formula } },
-    };
+    const r = reportWithReason(formula);
     const page = render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />);
     expect(lede(page)).not.toMatch(/Weighted composite/);
     expect(lede(page)).toMatch(/^A rough score from the built-in checks alone/);
@@ -379,5 +375,61 @@ describe("gap 12: the report's takeaway comes from the same reason as the result
     );
     expect(lede(report)).toBe("The cooler holds 2–8 °C for about 50 hours, short of the 72 hours asked for.");
     expect(lede(report)).toBe(resultPageLede);
+  });
+});
+
+describe("gap 13: with no overall reason, both pages fall back in the same order", () => {
+  const pipelineRationale = "Score 61/100. Scenario check 74/100. 6 sources reviewed.";
+  const technicalReason =
+    "Every part of this design exists and has shipped in related products. The open question is the hold time.";
+  const summary = "A solar-charged cooler that keeps vaccines at 2–8 °C for three days off-grid. It targets rural clinics.";
+  const noOverall = { technicalPlausibility: "Constraints: 4, risks: 3, simulation penalty: 0." };
+
+  const pages = (extra: { technical?: { rationale: string }; summary?: string }) => {
+    const resultLede = lede(
+      resultPage(
+        withPayload({
+          scorecard: { ...result.payload.scorecard, rationale: noOverall },
+          decision: { ...result.payload.decision, rationale: pipelineRationale },
+          technical: extra.technical ? { ...result.payload.technical!, rationale: extra.technical.rationale } : undefined,
+          summary: extra.summary ?? result.payload.summary,
+        }),
+      ),
+    );
+    const r = {
+      ...fullReport,
+      payload: {
+        ...fullReport.payload,
+        ...(extra.technical ? { technical: extra.technical } : {}),
+        summary: extra.summary ?? fullReport.payload.summary,
+        executiveBrief: undefined,
+        scorecard: { ...fullReport.payload.scorecard, rationale: noOverall },
+        decision: { ...fullReport.payload.decision!, rationale: pipelineRationale },
+      },
+    } as ReportViewerReport;
+    const reportPage = render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />);
+    return { resultLede, reportLede: lede(reportPage), reportCard: summaryOf(reportPage) };
+  };
+
+  it("uses the technical reason on both pages, not 'Score 61/100.'", () => {
+    const { resultLede, reportLede } = pages({ technical: { rationale: technicalReason } });
+    expect(resultLede).toBe("Every part of this design exists and has shipped in related products.");
+    expect(reportLede).toBe(resultLede);
+  });
+
+  it("then the summary, on both pages", () => {
+    const { resultLede, reportLede } = pages({ summary });
+    expect(resultLede).toBe("A solar-charged cooler that keeps vaccines at 2–8 °C for three days off-grid.");
+    expect(reportLede).toBe(resultLede);
+  });
+
+  it("keeps the decision's own text in the report's Details", () => {
+    const { reportCard } = pages({ technical: { rationale: technicalReason } });
+    expect(visibleText(reportCard)).not.toContain(pipelineRationale);
+    expect(text(reportCard)).toContain(pipelineRationale);
+  });
+
+  it("is one shared helper", () => {
+    expect(typeof (textLib as Record<string, unknown>).takeawayReason).toBe("function");
   });
 });

@@ -36,6 +36,11 @@ export const report: ReportViewerReport = {
       complexity: 49,
       costRealism: 44,
       assumptionImpact: 63,
+      // The pipeline always writes the overall reason; the result page and the
+      // report both lead with it.
+      rationale: {
+        overall: `The cooler holds 2–8 °C for about 50 hours, short of the 72 hours asked for. ${reportLongText.rationaleTail}`,
+      },
     },
     assumptions: [reportLongText.assumption, "The box is opened at most six times a day."],
     risks: [

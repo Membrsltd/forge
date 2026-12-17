@@ -7,7 +7,7 @@ import { SummaryCard, type SummaryFact } from "../common/SummaryCard";
 import "./project-result.css";
 import type { Project } from "../../App";
 import { confidenceBand, resolveVerdict, verdictFromScore } from "../../lib/verdict";
-import { takeaway } from "../../lib/text";
+import { takeaway, takeawayReason } from "../../lib/text";
 
 type ProjectResultProps = {
   project: Project;
@@ -304,10 +304,8 @@ export const ProjectResult = ({
   const weakest = [...DIMENSIONS]
     .map((dimension) => ({ ...dimension, value: payload.scorecard?.[dimension.key] ?? 0 }))
     .sort((left, right) => left.value - right.value)[0];
-  const why =
-    rationale.overall?.trim() ||
-    payload.technical?.rationale ||
-    `The weakest area is “${weakest.label.toLowerCase()}” at ${weakest.value}/100.`;
+  // Picked in the same order as the report's, so the two pages agree.
+  const why = takeawayReason(payload);
   const verdictIcon = verdict.tone === "go" ? "circleCheck" : verdict.tone === "hold" ? "pause" : "stop";
   const diagnosisHead = tests?.diagnosis
     ? tests.diagnosis.kind === "reachable"

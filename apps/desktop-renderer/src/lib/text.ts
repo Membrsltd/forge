@@ -70,3 +70,53 @@ export const takeaway = (reason: string, verdictMeaning: string) => {
   const meaning = verdictMeaning.charAt(0).toLowerCase() + verdictMeaning.slice(1);
   return `A rough score from the built-in checks alone, as no AI was connected: ${meaning}.`;
 };
+
+/** The parts of a report payload a takeaway reason can come from. Every field is optional, so either page's payload fits. */
+export type ReasonSource = {
+  scorecard?: {
+    rationale?: { overall?: string } | Record<string, string | undefined>;
+    technicalPlausibility?: number;
+    noveltyRisk?: number;
+    complexity?: number;
+    costRealism?: number;
+    assumptionImpact?: number;
+  };
+  technical?: { rationale?: string };
+  executiveBrief?: { verdictSummary?: string };
+  summary?: string;
+  decision?: { rationale?: string };
+};
+
+const SCORE_AREAS = [
+  ["technicalPlausibility", "Buildable"],
+  ["noveltyRisk", "Original"],
+  ["complexity", "Simple to build"],
+  ["costRealism", "Cost realistic"],
+  ["assumptionImpact", "Resilient"],
+] as const;
+
+/*
+ * The reason a verdict card leads with, picked in one order for the result
+ * page and the report so they never disagree: the scorecard's own reason,
+ * the technical reason, the report's summaries, then the decision's text
+ * (the pipeline writes it as "Score N/100. Scenario check …", which only
+ * repeats the numbers beside it, so it comes late and stays in the Details),
+ * and last the weakest scored area.
+ */
+export const takeawayReason = (payload: ReasonSource) => {
+  const overall = (payload.scorecard?.rationale as { overall?: string } | undefined)?.overall;
+  const picked = [
+    overall,
+    payload.technical?.rationale,
+    payload.executiveBrief?.verdictSummary,
+    payload.summary,
+    payload.decision?.rationale,
+  ]
+    .map((value) => value?.trim())
+    .find(Boolean);
+  if (picked) return picked;
+  const weakest = SCORE_AREAS.map(([key, label]) => ({ label, value: payload.scorecard?.[key] ?? 0 })).sort(
+    (left, right) => left.value - right.value,
+  )[0];
+  return `The weakest area is “${weakest.label.toLowerCase()}” at ${weakest.value}/100.`;
+};
