@@ -77,6 +77,12 @@ let pageText = "";
 const udpHits: string[] = [];
 const udpSockets: dgram.Socket[] = [];
 const udpTargets: string[] = [];
+// SR-21: a remote ICE candidate named <uuid>.local makes Chrome ask the LAN for
+// that name over multicast DNS. This listener joins the mDNS group and counts
+// queries for the page's own name.
+const MDNS_NAME = "0b1c2d3e-aaaa-bbbb-cccc-1234567890ab.local";
+const mdnsHits: string[] = [];
+let mdnsSocket: dgram.Socket | null = null;
 const lanAddress = () =>
   Object.values(os.networkInterfaces())
     .flat()
@@ -100,7 +106,27 @@ try { new SharedWorker("/sharedworker.js"); } catch (e) {}
 try {
   const pc = new RTCPeerConnection({ iceServers: ${JSON.stringify(stun.flatMap((t) => [{ urls: `stun:${t}` }, { urls: `turn:${t}?transport=udp`, username: "u", credential: "p" }]))} });
   pc.createDataChannel("x");
+  // Report every candidate this page can see, so the test can check none of them names this computer's addresses.
+  pc.onicecandidate = (e) => { if (e.candidate) fetch("${pub}/pub/candidate?c=" + encodeURIComponent(e.candidate.candidate)).catch(() => {}); };
   pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => {});
+} catch (e) {}
+try {
+  // Two connections in the page; the remote one is told the other side is at <uuid>.local.
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  a.createDataChannel("x");
+  (async () => {
+    const offer = await a.createOffer();
+    await a.setLocalDescription(offer);
+    await b.setRemoteDescription(offer);
+    const answer = await b.createAnswer();
+    await b.setLocalDescription(answer);
+    await a.setRemoteDescription(answer);
+    for (let i = 0; i < 6; i++) {
+      await b.addIceCandidate({ candidate: "candidate:2 1 udp 2122260223 ${MDNS_NAME} " + (50000 + i) + " typ host", sdpMid: "0" }).catch(() => {});
+      await a.addIceCandidate({ candidate: "candidate:1 1 udp 2122260223 ${MDNS_NAME} 9 typ host", sdpMid: "0" }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  })().catch(() => {});
 } catch (e) {}
 </script></body></html>`,
     worker: `fetch("${priv}/p/worker-fetch").catch(() => {});
@@ -143,6 +169,13 @@ beforeAll(async () => {
     socket.destroy();
   });
   await new Promise<void>((resolve) => server.listen(0, "::", resolve));
+  mdnsSocket = dgram.createSocket({ type: "udp4", reuseAddr: true });
+  mdnsSocket.on("message", (message, from) => {
+    const label = MDNS_NAME.split(".")[0];
+    if (message.includes(Buffer.from(label))) mdnsHits.push(`mDNS query for ${label} from ${from.address}:${from.port}`);
+  });
+  await new Promise<void>((resolve) => mdnsSocket!.bind(5353, resolve));
+  mdnsSocket.addMembership("224.0.0.251");
   for (const host of ["127.0.0.1", lanAddress()].filter((h): h is string => Boolean(h))) {
     const socket = dgram.createSocket("udp4");
     socket.on("message", (message, from) => udpHits.push(`${host} got ${message.length}B from ${from.address}:${from.port}`));
@@ -153,14 +186,17 @@ beforeAll(async () => {
   port = (server.address() as { port: number }).port;
 
   pageText = await research.browserReadPage(`http://public.example:${port}/hostile`);
-  // Workers, the prefetch and the sockets start after the page is read.
-  await new Promise((resolve) => setTimeout(resolve, 6000));
+  // Workers, the prefetch and the sockets start after the page is read. The
+  // mDNS query (SR-21) only goes out while the page stays open for a few
+  // seconds, so the page is left open here rather than navigated away.
+  await new Promise((resolve) => setTimeout(resolve, 8000));
 }, 90_000);
 
 afterAll(async () => {
   research?.disposeResearchBrowser();
   await new Promise((resolve) => server?.close(resolve));
   for (const socket of udpSockets) socket.close();
+  mdnsSocket?.close();
 });
 
 describe("headless-Chrome research browser against a real Chrome (SR-16)", () => {
@@ -175,6 +211,16 @@ describe("headless-Chrome research browser against a real Chrome (SR-16)", () =>
   it("lets no WebRTC STUN or TURN packet reach a private address over UDP", () => {
     expect(udpTargets.length).toBeGreaterThan(0);
     expect(udpHits).toEqual([]);
+  });
+
+  it("shows the page no ICE candidate that names this computer's own addresses", () => {
+    const own = ["127.0.0.1", lanAddress()].filter(Boolean) as string[];
+    const seen = publicHits.filter((h) => h.includes("/pub/candidate")).map((h) => decodeURIComponent(h));
+    expect(seen.filter((c) => own.some((ip) => c.includes(ip)))).toEqual([]);
+  });
+
+  it("sends no mDNS query to the LAN for a remote <uuid>.local ICE candidate (SR-21)", () => {
+    expect(mdnsHits).toEqual([]);
   });
 
   it("lets no WebSocket, worker, shared-worker or prefetch request reach a private address", () => {

@@ -29,7 +29,10 @@ import {
 // this file as CommonJS, and jest/import-meta-transform.cjs rewrites the
 // expression for it; the shipped ESM build uses it as written.
 const mainDir = path.dirname(fileURLToPath(import.meta.url));
-const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
+// SR-23: only an unpackaged (development) run may load a dev server. In a
+// packaged app this variable would let anyone who can set its environment
+// load their own loopback page with the preload bridge and IPC access.
+const rawDevServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL?.trim();
 
 const resolveDevServerUrl = () => {
   if (!rawDevServerUrl) {

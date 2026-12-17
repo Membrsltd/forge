@@ -224,6 +224,15 @@ const startAddressGuardProxy = async (): Promise<http.Server> => {
 
 // ---------------------------------------------------------------- desktop app
 
+// SR-21, desktop: a page's remote ICE candidate named <uuid>.local made
+// Chromium send a multicast DNS query to the LAN (224.0.0.251:5353). Turning
+// this feature off stops that resolution. It has to be set before Electron is
+// ready, which holds because main.ts imports this module at startup. It
+// applies to the whole app; the main window uses no WebRTC.
+if (process.versions.electron) {
+  electron.app?.commandLine?.appendSwitch?.("disable-features", "WebRtcHideLocalIpsWithMdns");
+}
+
 // The bar across the top of the research browser: what the AI is doing and which page is open.
 const BAR_HEIGHT = 56;
 const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -244,6 +253,31 @@ const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   <span class="tag">Forge research browser</span></div></body></html>`;
 
 const createDesktopLoader = (): PageLoader => {
+  // SR-16 and SR-22, desktop: the research page's whole session goes through
+  // the address-guard proxy, so images, fetch(), WebSockets and workers are
+  // refused private addresses as in the headless browser, and WebRTC may use
+  // only proxied traffic, so it sends no UDP.
+  let guardServer: http.Server | null = null;
+  let guardReady: Promise<void> | null = null;
+  const routeThroughGuard = (contents: any): Promise<void> => {
+    if (!guardReady) {
+      guardReady = (async () => {
+        guardServer = await startAddressGuardProxy();
+        // It must not keep the app (or a test run) alive on its own; dispose() closes it.
+        guardServer.unref();
+        const port = (guardServer.address() as net.AddressInfo).port;
+        await contents.session.setProxy({ proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" });
+      })();
+    }
+    return guardReady;
+  };
+  const closeGuard = () => {
+    guardServer?.close();
+    guardServer?.closeAllConnections?.();
+    guardServer = null;
+    guardReady = null;
+  };
+
   // BaseWindow and WebContentsView exist only in the desktop app's engine.
   const { BaseWindow, WebContentsView } = electron as any;
   let win: any = null;
@@ -310,6 +344,8 @@ const createDesktopLoader = (): PageLoader => {
     // Look like the ordinary browser engine it is, without the app's own name tokens.
     contents.setUserAgent(contents.getUserAgent().replace(/\s(?:forge|Electron)\/\S+/gi, ""));
     contents.setAudioMuted(true);
+    // SR-22: STUN/TURN only through the proxy, which means none, since it speaks HTTP.
+    contents.setWebRTCIPHandlingPolicy?.("disable_non_proxied_udp");
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.session.setPermissionRequestHandler((_contents: unknown, _permission: unknown, callback: (ok: boolean) => void) =>
       callback(false)
@@ -356,6 +392,7 @@ const createDesktopLoader = (): PageLoader => {
     idle: (text) => setStatus(text, "", false),
     html: async (url, options) => {
       const contents = getPage();
+      await routeThroughGuard(contents);
       await Promise.race([contents.loadURL(url).catch(() => undefined), sleep(15_000)]);
       await sleep(options?.settleMs ?? 400);
       let html = "";
@@ -400,6 +437,7 @@ const createDesktopLoader = (): PageLoader => {
       pinned = true;
       win.show();
       setStatus("Opened for you. Close this window when you are done.", url);
+      await routeThroughGuard(contents);
       await contents.loadURL(url).catch(() => undefined);
     },
     busyOnScreen: () => Boolean(pinned && win && !win.isDestroyed() && win.isVisible()),
@@ -408,6 +446,7 @@ const createDesktopLoader = (): PageLoader => {
       win = null;
       bar = null;
       page = null;
+      closeGuard();
     },
   };
 };
@@ -531,6 +570,12 @@ const createChromeLoader = (executable: string): PageLoader => {
         // with only that one, STUN still reached 127.0.0.1 and the LAN
         // (security-research-chrome-live.test.ts).
         "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        // SR-21: a remote ICE candidate named <uuid>.local made Chrome send a
+        // multicast DNS query for it to the LAN (224.0.0.251:5353), outside the
+        // proxy. Turning this feature off stops that resolution. It does not
+        // expose local addresses instead: with the policy above no host
+        // candidates are gathered (security-research-chrome-live.test.ts).
+        "--disable-features=WebRtcHideLocalIpsWithMdns",
       ],
       { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true }
     );

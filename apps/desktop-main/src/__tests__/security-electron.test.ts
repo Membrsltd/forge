@@ -58,6 +58,10 @@ class FakeSession extends FakeEmitter {
   setPermissionCheckHandler(fn: Listener) {
     this.permissionCheck = fn;
   }
+  proxy: { proxyRules?: string; proxyBypassRules?: string } | null = null;
+  setProxy = jest.fn(async (config: { proxyRules?: string; proxyBypassRules?: string }) => {
+    this.proxy = config;
+  });
   addWordToSpellCheckerDictionary() {}
 }
 
@@ -81,6 +85,10 @@ class FakeWebContents extends FakeEmitter {
     return "Mozilla/5.0 Chrome/140 Electron/41";
   }
   setAudioMuted() {}
+  webRtcPolicy: string | null = null;
+  setWebRTCIPHandlingPolicy(policy: string) {
+    this.webRtcPolicy = policy;
+  }
   executeJavaScript = jest.fn(async () => undefined);
   close() {}
 }
@@ -151,6 +159,8 @@ class FakeView {
 const ipcHandlers = new Map<string, Listener>();
 const protocols = new Map<string, Listener>();
 const openExternal = jest.fn(async () => undefined);
+/** What app.isPackaged answers: false for the main load, as in development and tests. */
+let packaged = false;
 
 jest.mock("electron", () => {
   const app = {
@@ -165,6 +175,9 @@ jest.mock("electron", () => {
     setAboutPanelOptions: () => undefined,
     showAboutPanel: () => undefined,
     setAppUserModelId: () => undefined,
+    get isPackaged() {
+      return packaged;
+    },
   };
   return {
     __esModule: true,
@@ -372,6 +385,11 @@ describe("research browser (SR-16)", () => {
     expect(page.session.fire("will-download", {})).toBe(true);
   });
 
+  it("sends the page's session through the address-guard proxy and keeps WebRTC off UDP (SR-16, SR-22)", () => {
+    expect(page.session.proxy).toEqual({ proxyRules: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), proxyBypassRules: "<-loopback>" });
+    expect((page as any).webRtcPolicy).toBe("disable_non_proxied_udp");
+  });
+
   const privateTargets = [
     "http://127.0.0.1:11434/api/tags",
     "http://localhost:3000/api/download?path=/",
@@ -459,5 +477,62 @@ describe("research browser (SR-16)", () => {
   it("still follows ordinary public redirects and frames", () => {
     expect(page.fire("will-redirect", { url: "https://www.example.com/", isMainFrame: true }, "https://www.example.com/")).toBe(false);
     expect(page.fire("will-frame-navigate", { url: "https://cdn.example.com/x", isMainFrame: false }, "https://cdn.example.com/x")).toBe(false);
+  });
+});
+
+describe("dev-server address in a packaged build (SR-23)", () => {
+  const mainLoadHandlers = new Map(ipcHandlers);
+  beforeAll(() => {
+    mainLoadHandlers.clear();
+    for (const [channel, fn] of ipcHandlers) mainLoadHandlers.set(channel, fn);
+  });
+  afterAll(() => {
+    ipcHandlers.clear();
+    for (const [channel, fn] of mainLoadHandlers) ipcHandlers.set(channel, fn);
+  });
+  const DEV = "http://127.0.0.1:5173/";
+  const fromDev = () => ({ senderFrame: { url: `${DEV}index.html`, parent: null } });
+
+  /** Load a fresh main.ts with VITE_DEV_SERVER_URL set, as a packaged or unpackaged app. */
+  const loadWithDevServer = async (isPackaged: boolean) => {
+    const before = process.env.VITE_DEV_SERVER_URL;
+    process.env.VITE_DEV_SERVER_URL = DEV;
+    packaged = isPackaged;
+    const firstNew = FakeWindow.all.length;
+    // The electron mock is shared by every load, and each main.ts wraps
+    // ipcMain.handle. Give this load the bare registration, so only its own
+    // sender check applies, and put the main load's back afterwards.
+    const { ipcMain } = jest.requireMock("electron");
+    const mainLoadHandle = ipcMain.handle;
+    ipcMain.handle = (channel: string, fn: Listener) => ipcHandlers.set(channel, fn);
+    try {
+      await jest.isolateModulesAsync(async () => {
+        await import("../main.js");
+      });
+      await flush();
+    } finally {
+      ipcMain.handle = mainLoadHandle;
+      packaged = false;
+      if (before === undefined) delete process.env.VITE_DEV_SERVER_URL;
+      else process.env.VITE_DEV_SERVER_URL = before;
+    }
+    return FakeWindow.all[firstNew];
+  };
+
+  it("ignores VITE_DEV_SERVER_URL once packaged: loads the app itself and gives the loopback page no IPC", async () => {
+    // Anyone who can set the app's environment (a launcher, a shortcut, another
+    // program running as the user) could otherwise point the shipped app at a
+    // page they serve on loopback and have it treated as Forge's own page.
+    const window = await loadWithDevServer(true);
+    expect(window.webContents.loadURL).toHaveBeenCalledWith("forge-app://renderer/index.html");
+    expect(window.webContents.loadURL).not.toHaveBeenCalledWith(DEV);
+    await expect(Promise.resolve().then(() => ipcHandlers.get("project:list")!(fromDev()))).rejects.toThrow(/Refused/);
+    expect(await ipcHandlers.get("project:list")!(fromApp())).toEqual(["a project"]);
+  });
+
+  it("still uses the dev server when not packaged (development keeps working)", async () => {
+    const window = await loadWithDevServer(false);
+    expect(window.webContents.loadURL).toHaveBeenCalledWith(DEV);
+    expect(await ipcHandlers.get("project:list")!(fromDev())).toEqual(["a project"]);
   });
 });
