@@ -31,6 +31,7 @@ import {
   type LayoutNode,
   type LayoutText,
 } from "./blueprint.js";
+import { HELVETICA_ASCII } from "./text-metrics.js";
 
 const PT_PER_MM = 72 / 25.4;
 const KAPPA = 0.5522847498; // cubic Bezier control distance for a quarter circle
@@ -74,15 +75,6 @@ const pdfString = (value: string) =>
     .join("") +
   ")";
 
-/** Helvetica advance widths (1/1000 em) for ASCII 32..126. */
-const HELVETICA_ASCII = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015,
-  667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-  278, 278, 278, 469, 556, 333,
-  556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500,
-  334, 260, 334, 584,
-];
 const HELVETICA_HIGH: Record<number, number> = { 0xd7: 584, 0xd8: 778, 0x97: 1000, 0x85: 1000, 0xb0: 400 };
 
 /** Width of a string in points at the given size (Helvetica metrics; used for centring). */

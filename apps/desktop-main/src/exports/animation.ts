@@ -35,6 +35,7 @@ import {
   type BlueprintSpec,
 } from "./blueprint.js";
 import { align4, bounds, encodeGlb, encodeGltf, packGltf, type GltfDocument } from "./gltf.js";
+import { wrapToWidth } from "./text-metrics.js";
 
 /* ---------------------------------------------------------------------- */
 /* (a) Turntable                                                            */
@@ -133,7 +134,22 @@ const AREA = { cx: 230, cy: 240, w: 300, h: 220 };
 const DIM_OFFSET = 26;
 const LIST_X = 470;
 const LIST_TOP = 112;
-const ROW = 50;
+/** Right edge text must stay inside (px). */
+const TEXT_RIGHT = SHEET_WIDTH - 20;
+const TITLE_X = 40;
+/** Font size, line height (px) and weight of each kind of text. */
+const FONTS = {
+  title: { size: 20, line: 24, bold: true },
+  "overall-dims": { size: 13, line: 16, bold: false },
+  "step-label": { size: 13, line: 16, bold: true },
+  "step-item": { size: 13, line: 16, bold: false },
+  "step-qty": { size: 11, line: 14, bold: false },
+} as const;
+type TextClass = keyof typeof FONTS;
+/** Gaps between a step's label, item and quantity, and between steps (px). */
+const LABEL_TO_ITEM = 17;
+const ITEM_TO_QTY = 16;
+const STEP_GAP = 17;
 const BAND_COLOURS = ["#4ac1cf", "#7fd18b", "#f0b45a", "#c99cf2", "#ef8a7e", "#8fb8f5"];
 
 /** Rounded to 3 decimals, -0 folded to 0. */
@@ -141,6 +157,18 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000 || 0;
 /** Number text: 3 decimals, no exponent, no "-0". */
 const c = (v: number) => String(r3(v));
 const sec = (v: number) => `${c(v)}s`;
+
+/** Lines of `value` wrapped to fit between x and TEXT_RIGHT in the class's font. */
+const wrapFor = (cls: TextClass, value: string, x: number) =>
+  wrapToWidth(value, TEXT_RIGHT - x, FONTS[cls].size, FONTS[cls].bold);
+
+/** A <text> of one or more lines (tspans with dy = the class's line height). */
+const textEl = (cls: TextClass, x: number, y: number, lines: string[]) =>
+  `<text class="${cls}" x="${c(x)}" y="${c(y)}">` +
+  (lines.length === 1
+    ? escapeXml(lines[0])
+    : lines.map((line, i) => `<tspan x="${c(x)}"${i ? ` dy="${FONTS[cls].line}"` : ""}>${escapeXml(line)}</tspan>`).join("")) +
+  `</text>`;
 
 const STYLE = [
   "text{font-family:'Segoe UI',Helvetica,Arial,sans-serif;fill:#e8f1f6}",
@@ -162,26 +190,32 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
   const rows = bomRows(spec, ext);
   const n = rows.length;
   const cycle = n * STEP_SECONDS + HOLD_SECONDS;
-  const height = Math.max(MIN_HEIGHT, LIST_TOP + n * ROW + 20);
+  // a title that wraps pushes everything below it down
+  const title = spec.title || DEFAULT_TITLE;
+  const overall = `${mmText(ext.x)} × ${mmText(ext.y)} × ${mmText(ext.z)} mm (W × D × H)`;
+  const titleLines = wrapFor("title", title, TITLE_X);
+  const overallLines = wrapFor("overall-dims", overall, TITLE_X);
+  const shift = (titleLines.length - 1) * FONTS.title.line + (overallLines.length - 1) * FONTS["overall-dims"].line;
+  const area = { ...AREA, cy: AREA.cy + shift };
 
   // front view: across = width (x), up = height (z); spheres are a circle
   const round = spec.primitive === "cylinder" || spec.primitive === "sphere";
   // Edges are rounded once and every size is taken from the rounded edges, so the
   // outline, the dimension lines and the stacked bands meet exactly.
-  const scale = Math.min(AREA.w / ext.x, AREA.h / ext.z);
-  const left = r3(AREA.cx - (ext.x * scale) / 2);
-  const right = r3(AREA.cx + (ext.x * scale) / 2);
-  const top = r3(AREA.cy - (ext.z * scale) / 2);
-  const bottom = r3(AREA.cy + (ext.z * scale) / 2);
+  const scale = Math.min(area.w / ext.x, area.h / ext.z);
+  const left = r3(area.cx - (ext.x * scale) / 2);
+  const right = r3(area.cx + (ext.x * scale) / 2);
+  const top = r3(area.cy - (ext.z * scale) / 2);
+  const bottom = r3(area.cy + (ext.z * scale) / 2);
   const w = r3(right - left);
   const h = r3(bottom - top);
   const outline =
     spec.primitive === "sphere"
-      ? `<circle class="outline" cx="${c(AREA.cx)}" cy="${c(AREA.cy)}" r="${c(w / 2)}"/>`
+      ? `<circle class="outline" cx="${c(area.cx)}" cy="${c(area.cy)}" r="${c(w / 2)}"/>`
       : `<rect class="outline" x="${c(left)}" y="${c(top)}" width="${c(w)}" height="${c(h)}"/>`;
   const clip =
     spec.primitive === "sphere"
-      ? `<circle cx="${c(AREA.cx)}" cy="${c(AREA.cy)}" r="${c(w / 2)}"/>`
+      ? `<circle cx="${c(area.cx)}" cy="${c(area.cy)}" r="${c(w / 2)}"/>`
       : `<rect x="${c(left)}" y="${c(top)}" width="${c(w)}" height="${c(h)}"/>`;
 
   const dims: string[] = [];
@@ -189,7 +223,7 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
   const dimY = bottom + DIM_OFFSET;
   dims.push(
     `<g class="dim"><line class="dim-line" x1="${c(left)}" y1="${c(dimY)}" x2="${c(right)}" y2="${c(dimY)}" marker-start="url(#arrow)" marker-end="url(#arrow)"/>` +
-      `<text class="dim-label" x="${c(AREA.cx)}" y="${c(dimY - 6)}" text-anchor="middle">${escapeXml(widthLabel)}</text></g>`
+      `<text class="dim-label" x="${c(area.cx)}" y="${c(dimY - 6)}" text-anchor="middle">${escapeXml(widthLabel)}</text></g>`
   );
   if (spec.primitive !== "sphere") {
     const dimX = left - DIM_OFFSET;
@@ -202,22 +236,28 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
 
   // band i spans edges[i + 1] (top) .. edges[i] (bottom); edges[0] = bottom, edges[n] = top
   const edges = Array.from({ length: n + 1 }, (_, k) => (k === n ? top : r3(bottom - (k * h) / n)));
+  // step rows grow with their wrapped lines
+  let cursor = LIST_TOP + shift;
   const steps = rows.map((row, i) => {
     const begin = i * STEP_SECONDS;
-    const y = LIST_TOP + i * ROW;
+    const y = cursor;
+    const itemLines = wrapFor("step-item", row.item, LIST_X);
+    const qtyLines = wrapFor("step-qty", `Qty ${row.qty}`, LIST_X);
+    const itemY = y + LABEL_TO_ITEM;
+    const qtyY = itemY + (itemLines.length - 1) * FONTS["step-item"].line + ITEM_TO_QTY;
+    cursor = qtyY + (qtyLines.length - 1) * FONTS["step-qty"].line + STEP_GAP;
     return (
       `<g class="step" id="step-${i + 1}" data-step="${i + 1}" opacity="0">` +
       `<set attributeName="opacity" to="1" begin="cycle.begin+${sec(begin)}" dur="${sec(cycle - begin)}"/>` +
       `<rect class="band" x="${c(left)}" y="${c(edges[i + 1])}" width="${c(w)}" height="${c(r3(edges[i] - edges[i + 1]))}" fill="${BAND_COLOURS[i % BAND_COLOURS.length]}" clip-path="url(#part-clip)"/>` +
-      `<text class="step-label" x="${LIST_X}" y="${c(y)}">${escapeXml(`Step ${i + 1} of ${n}`)}</text>` +
-      `<text class="step-item" x="${LIST_X}" y="${c(y + 17)}">${escapeXml(row.item)}</text>` +
-      `<text class="step-qty" x="${LIST_X}" y="${c(y + 33)}">${escapeXml(`Qty ${row.qty}`)}</text>` +
+      textEl("step-label", LIST_X, y, wrapFor("step-label", `Step ${i + 1} of ${n}`, LIST_X)) +
+      textEl("step-item", LIST_X, itemY, itemLines) +
+      textEl("step-qty", LIST_X, qtyY, qtyLines) +
       `</g>`
     );
   });
 
-  const title = spec.title || DEFAULT_TITLE;
-  const overall = `${mmText(ext.x)} × ${mmText(ext.y)} × ${mmText(ext.z)} mm (W × D × H)`;
+  const height = Math.max(MIN_HEIGHT + shift, cursor + 20);
   const arrow = ARROW_LENGTH_MM * 3.5;
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
@@ -229,8 +269,8 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
     `<rect width="100%" height="100%" fill="#0f1b2a"/>` +
     // the loop clock: restarts itself when it ends
     `<rect width="0" height="0"><animate id="cycle" attributeName="x" from="0" to="0" begin="0s;cycle.end" dur="${sec(cycle)}"/></rect>` +
-    `<text class="title" x="40" y="44">${escapeXml(title)}</text>` +
-    `<text class="overall-dims" x="40" y="68">${escapeXml(overall)}</text>` +
+    textEl("title", TITLE_X, 44, titleLines) +
+    textEl("overall-dims", TITLE_X, 68 + (titleLines.length - 1) * FONTS.title.line, overallLines) +
     steps.join("") +
     outline +
     dims.join("") +

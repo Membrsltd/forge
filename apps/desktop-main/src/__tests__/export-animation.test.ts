@@ -524,6 +524,100 @@ describe("build-sequence SVG", () => {
     }
   });
 
+  describe("long text stays inside the 820 px drawing", () => {
+    // Helvetica / Arial advance widths (1/1000 em), ASCII 32..126, from the Adobe AFM.
+    const HELV = [
+      278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556,
+      556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833,
+      722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556,
+      556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334,
+      260, 334, 584,
+    ];
+    /** Rendered width in px; bold counted 10% wider; anything outside ASCII as a full em. */
+    const widthPx = (text: string, sizePx: number, bold: boolean) =>
+      ([...text.trimEnd()].reduce((sum, ch) => {
+        const cp = ch.codePointAt(0)!;
+        return sum + (cp >= 32 && cp <= 126 ? HELV[cp - 32] : 1000);
+      }, 0) *
+        sizePx *
+        (bold ? 1.1 : 1)) /
+      1000;
+    const FONT: Record<string, [number, boolean]> = {
+      title: [20, true],
+      "overall-dims": [13, false],
+      "step-label": [13, true],
+      "step-item": [13, false],
+      "step-qty": [11, false],
+    };
+    /** Each rendered line of a text element: its text, x and baseline y (tspans with x / dy). */
+    const lines = (el: El) => {
+      const x0 = num(el.attrs.x);
+      let y = num(el.attrs.y);
+      const spans = el.children.filter((c) => c.name === "tspan");
+      if (!spans.length) return [{ text: el.text, x: x0, y }];
+      expect(el.text.trim()).toBe("");
+      return spans.map((span, i) => {
+        if (i > 0) y += num(span.attrs.dy);
+        return { text: span.text, x: span.attrs.x === undefined ? x0 : num(span.attrs.x), y };
+      });
+    };
+
+    const longItem =
+      "Custom machined 6061-T6 aluminium mounting bracket with four countersunk M5 holes and a 2 mm chamfer on every edge";
+    const unbroken = "X".repeat(30) + "-" + "MMMMWWWW".repeat(8);
+    const longQty = "2 sheets of 1200 x 600 mm plus 10% allowance for offcuts and test pieces";
+    const title = "Adjustable wall-mounted bicycle rack bracket for three bikes, powder coated, outdoor rated";
+    const materials: Material[] = [
+      { item: longItem, quantity: longQty },
+      { item: unbroken, quantity: "1" },
+      { item: "EPDM gasket", quantity: "2 m" },
+    ];
+
+    it("wraps long titles, item names and quantities within the right edge, losing nothing", () => {
+      const { svg, stepText } = readSequence(sequenceFor({ title, primitive: "box", width: 120, height: 40, depth: 80, materials }));
+      const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
+      expect(width).toBe(820);
+      // nothing truncated: the lines join back to the exact text
+      expect(textOf(one(svg, "title"))).toBe(title);
+      expect(stepText("step-item")).toEqual(materials.map((m) => m.item));
+      expect(stepText("step-qty")).toEqual(materials.map((m) => `Qty ${m.quantity}`));
+      // and wrapping really happened for the long ones
+      expect(lines(byClass(svg, "step-item")[0]).length).toBeGreaterThan(1);
+      expect(lines(byClass(svg, "step-item")[1]).length).toBeGreaterThan(1);
+      for (const [cls, [size, bold]] of Object.entries(FONT)) {
+        for (const el of byClass(svg, cls)) {
+          for (const line of lines(el)) {
+            expect(line.x + widthPx(line.text, size, bold)).toBeLessThanOrEqual(width - 10);
+            expect(line.y).toBeLessThan(height);
+          }
+        }
+      }
+    });
+
+    it("rows grow with their wrapped lines and never overlap", () => {
+      const { svg, steps } = readSequence(sequenceFor({ title, primitive: "box", width: 120, height: 40, depth: 80, materials }));
+      let previousBottom = -Infinity;
+      for (const step of steps) {
+        const ys = all(step)
+          .filter((e) => e.name === "text")
+          .flatMap((t) => lines(t).map((l) => l.y));
+        const sorted = [...ys].sort((a, b) => a - b);
+        expect(ys).toEqual(sorted); // label, then item lines, then quantity lines, top to bottom
+        for (let i = 1; i < sorted.length; i += 1) expect(sorted[i] - sorted[i - 1]).toBeGreaterThanOrEqual(12);
+        expect(sorted[0] - previousBottom).toBeGreaterThanOrEqual(12);
+        previousBottom = sorted[sorted.length - 1];
+      }
+      // the title block does not run into the step list or the drawing
+      const titleLines = lines(one(svg, "title"));
+      const dims = lines(one(svg, "overall-dims"));
+      expect(dims[0].y - titleLines[titleLines.length - 1].y).toBeGreaterThanOrEqual(16);
+      const firstStepY = Math.min(...steps.flatMap((s) => all(s).filter((e) => e.name === "text").map((t) => num(t.attrs.y))));
+      expect(firstStepY - dims[dims.length - 1].y).toBeGreaterThanOrEqual(24);
+      const outline = rectBox(one(svg, "outline"));
+      expect(outline.y - dims[dims.length - 1].y).toBeGreaterThanOrEqual(24);
+    });
+  });
+
   it("hostile text ('<', '(', '&', quotes) is escaped and round-trips exactly", () => {
     const title = `<script>alert("x")</script> & Co's (Rig) \\ v2`;
     const hostile: Material[] = [
