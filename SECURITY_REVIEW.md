@@ -773,6 +773,10 @@ Rerun later the same day, `npm audit` gave the same 31 packages, severities
 and ranges, but npm's proposed fix changed for two: `ts-jest` (now 25.5.1,
 was 27.0.3) and `@jest/reporters` (now `jest@25.0.0`, breaking, was
 `npm audit fix`). The table and the saved JSON were regenerated from that run.
+The `@jest/reporters` answer is not stable: three back-to-back runs on the same
+lockfile proposed `jest@25.0.0`, `npm audit fix`, then `jest@25.0.0` again, so
+that cell lists both. Severity, range and advisories, which the test checks, do
+not change between runs.
 
 | Advisory | Reaches Forge? |
 | --- | --- |
