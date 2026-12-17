@@ -7,10 +7,12 @@
  * y = depth, z = height), so the plate thickness, cylinder and sphere diameters
  * and the 10 mm minimum radii match the exported mesh exactly.
  *
- * layoutBlueprint(spec) places everything on the sheet once, in paper mm with
- * y pointing down: views, dimension lines, BOM, notes and title block.
- * buildBlueprintSvg renders that layout as SVG; ./pdf.ts renders the same
- * layout as a vector PDF, so both formats carry identical geometry and text.
+ * The layout is computed in paper mm with y pointing down: views, dimension
+ * lines, BOM, notes and title block. layoutBlueprint(spec) puts it on one
+ * sheet that grows taller for a long BOM (buildBlueprintSvg draws that);
+ * layoutBlueprintPages(spec) puts the same pieces on fixed A3 sheets, the BOM
+ * continuing on further sheets (./pdf.ts draws that). Both use the same view,
+ * dimension, BOM-row and title-block builders, so geometry and text match.
  *
  * Sheet: A3 landscape (420 x 297 mm), grown taller only if the BOM needs it.
  * Third-angle projection: top view above the front view, right side view to
@@ -418,17 +420,40 @@ const bomRows = (spec: BlueprintSpec, ext: Extents) =>
         },
       ];
 
-const layoutBom = (spec: BlueprintSpec, ext: Extents, top: number) => {
+type BomRow = ReturnType<typeof bomRows>[number];
+
+const bomColumnX = (() => {
   const xs = {} as Record<BomKey, number>;
   let x = COLUMN_LEFT;
   for (const col of BOM_COLUMNS) {
     xs[col.key] = x;
     x += col.width;
   }
-  const maxChars = (key: BomKey) =>
-    Math.max(1, Math.floor((BOM_COLUMNS.find((col) => col.key === key)!.width - 2) / SMALL_CHAR));
+  return xs;
+})();
+const bomMaxChars = (key: BomKey) =>
+  Math.max(1, Math.floor((BOM_COLUMNS.find((col) => col.key === key)!.width - 2) / SMALL_CHAR));
 
-  const children: LayoutNode[] = [text("section-title", COLUMN_LEFT, top + 4, ["BILL OF MATERIALS"], 3.2)];
+/** Wrapped cells of one BOM row and the row's height in paper mm. */
+const bomRowCells = (row: BomRow, number: number) => {
+  const cells: Record<BomKey, string[]> = {
+    no: [String(number)],
+    item: wrap(row.item, bomMaxChars("item")),
+    qty: wrap(row.qty, bomMaxChars("qty")),
+    notes: wrap(row.notes, bomMaxChars("notes")),
+    criticality: wrap(row.criticality, bomMaxChars("criticality")),
+  };
+  const lines = Math.max(...Object.values(cells).map((l) => l.length));
+  return { cells, height: lines * SMALL_LINE + 2.8 };
+};
+
+/** Space the BOM heading and header row take above the first row. */
+const BOM_HEAD_SPACE = 12;
+
+/** BOM table of `rows`, numbered from firstIndex + 1, starting at `top`. */
+const layoutBomTable = (rows: BomRow[], firstIndex: number, top: number, heading: string) => {
+  const xs = bomColumnX;
+  const children: LayoutNode[] = [text("section-title", COLUMN_LEFT, top + 4, [heading], 3.2)];
   let y = top + 6;
   const headHeight = 6;
   children.push({ kind: "rect", cls: "bom-head", x: COLUMN_LEFT, y, w: COLUMN_WIDTH, h: headHeight });
@@ -437,16 +462,9 @@ const layoutBom = (spec: BlueprintSpec, ext: Extents, top: number) => {
   }
   y += headHeight;
 
-  bomRows(spec, ext).forEach((row, index) => {
-    const cells: Record<BomKey, string[]> = {
-      no: [String(index + 1)],
-      item: wrap(row.item, maxChars("item")),
-      qty: wrap(row.qty, maxChars("qty")),
-      notes: wrap(row.notes, maxChars("notes")),
-      criticality: wrap(row.criticality, maxChars("criticality")),
-    };
-    const lines = Math.max(...Object.values(cells).map((l) => l.length));
-    const height = lines * SMALL_LINE + 2.8;
+  rows.forEach((row, i) => {
+    const index = firstIndex + i;
+    const { cells, height } = bomRowCells(row, index + 1);
     const baseline = y + 4.2;
     children.push({
       kind: "group",
@@ -467,6 +485,9 @@ const layoutBom = (spec: BlueprintSpec, ext: Extents, top: number) => {
   }
   return { group: { kind: "group", id: "bom", children } as LayoutGroup, bottom: y };
 };
+
+const layoutBom = (spec: BlueprintSpec, ext: Extents, top: number) =>
+  layoutBomTable(bomRows(spec, ext), 0, top, "BILL OF MATERIALS");
 
 const layoutNotes = (spec: BlueprintSpec, top: number) => {
   const sections: Array<[string, string[]]> = [];
@@ -495,28 +516,29 @@ const TB_LABEL_WIDTH = 24;
 const TB_FONT_CHAR = 1.95; // approximate advance of a 3.5 mm glyph
 const TB_LINE = 4.4;
 
-const titleBlockFields = (spec: BlueprintSpec, scaleLabel: string): Array<[string, string, string]> => [
+const titleBlockFields = (spec: BlueprintSpec, scaleLabel: string, sheet?: string): Array<[string, string, string]> => [
   ["title", "TITLE", spec.title || DEFAULT_TITLE],
   ["scale", "SCALE", scaleLabel],
   ["units", "UNITS", spec.unit],
   ["date", "DATE", spec.date],
   ["engine", "ENGINE", spec.engine],
   ["projection", "PROJECTION", "Third angle"],
+  ...(sheet === undefined ? [] : [["sheet", "SHEET", sheet] as [string, string, string]]),
 ];
 
 const TB_MAX_CHARS = Math.floor((COLUMN_WIDTH - TB_LABEL_WIDTH - 2) / TB_FONT_CHAR);
 
-const titleBlockHeight = (spec: BlueprintSpec, scaleLabel: string) =>
-  titleBlockFields(spec, scaleLabel).reduce((sum, [, , value]) => sum + wrap(value, TB_MAX_CHARS).length * TB_LINE + 2.4, 0);
+const titleBlockHeight = (spec: BlueprintSpec, scaleLabel: string, sheet?: string) =>
+  titleBlockFields(spec, scaleLabel, sheet).reduce((sum, [, , value]) => sum + wrap(value, TB_MAX_CHARS).length * TB_LINE + 2.4, 0);
 
-const layoutTitleBlock = (spec: BlueprintSpec, scaleLabel: string, top: number): LayoutGroup => {
-  const height = titleBlockHeight(spec, scaleLabel);
+const layoutTitleBlock = (spec: BlueprintSpec, scaleLabel: string, top: number, sheet?: string): LayoutGroup => {
+  const height = titleBlockHeight(spec, scaleLabel, sheet);
   const children: LayoutNode[] = [
     { kind: "rect", id: "title-block-frame", cls: "frame", x: COLUMN_LEFT, y: top, w: COLUMN_WIDTH, h: height },
     { kind: "line", cls: "rule", x1: COLUMN_LEFT + TB_LABEL_WIDTH, y1: top, x2: COLUMN_LEFT + TB_LABEL_WIDTH, y2: top + height },
   ];
   let y = top;
-  titleBlockFields(spec, scaleLabel).forEach(([field, label, value], i) => {
+  titleBlockFields(spec, scaleLabel, sheet).forEach(([field, label, value], i) => {
     const lines = wrap(value, TB_MAX_CHARS);
     if (i > 0) children.push({ kind: "line", cls: "rule", x1: COLUMN_LEFT, y1: y, x2: COLUMN_RIGHT, y2: y });
     const baseline = y + 4.6;
@@ -552,6 +574,66 @@ export const layoutBlueprint = (spec: BlueprintSpec): BlueprintLayout => {
     layoutTitleBlock(spec, scale.label, tbTop),
   ];
   return { width: SHEET_WIDTH, height, title: spec.title || DEFAULT_TITLE, scaleLabel: scale.label, nodes };
+};
+
+export type BlueprintPage = { width: number; height: number; nodes: LayoutNode[] };
+
+/**
+ * The blueprint on fixed A3 sheets (for the PDF). Sheet 1 has the views, the
+ * BOM rows that fit, the notes and the title block; further sheets continue
+ * the BOM under a repeated header row. Every sheet has a title block with
+ * "n of N". Rows are never split across sheets; a sheet always takes at least
+ * one row, so a single row taller than a sheet cannot loop forever.
+ */
+export const layoutBlueprintPages = (spec: BlueprintSpec): { title: string; scaleLabel: string; pages: BlueprintPage[] } => {
+  const ext = meshExtents(spec);
+  const scale = chooseScale(Math.max(ext.x, ext.y, ext.z));
+  const rows = bomRows(spec, ext);
+  const heights = rows.map((row, i) => bomRowCells(row, i + 1).height);
+
+  // the sheet field is one short line whatever N is, so the height is known now
+  const tbHeight = titleBlockHeight(spec, scale.label, "1 of 1");
+  const tbTop = SHEET_MIN_HEIGHT - MARGIN - tbHeight;
+  const bomTop = MARGIN + 4;
+  const notesHeight = layoutNotes(spec, 0).bottom;
+  // sheet 1 keeps room for the notes (4 mm gap above them) and 6 mm above the title block
+  const firstLimit = tbTop - 6 - notesHeight - 4;
+  const nextLimit = tbTop - 6;
+
+  const slices: Array<[number, number]> = [];
+  let start = 0;
+  while (start < rows.length) {
+    const limit = slices.length === 0 ? firstLimit : nextLimit;
+    let y = bomTop + BOM_HEAD_SPACE;
+    let end = start;
+    while (end < rows.length && (end === start || y + heights[end] <= limit)) {
+      y += heights[end];
+      end += 1;
+    }
+    slices.push([start, end]);
+    start = end;
+  }
+
+  const total = slices.length;
+  const pages = slices.map(([from, to], index): BlueprintPage => {
+    const sheet = `${index + 1} of ${total}`;
+    const bom = layoutBomTable(
+      rows.slice(from, to),
+      from,
+      bomTop,
+      index === 0 ? "BILL OF MATERIALS" : "BILL OF MATERIALS (CONTINUED)"
+    );
+    const notes = index === 0 ? layoutNotes(spec, bom.bottom + 4).group : null;
+    const nodes: LayoutNode[] = [
+      { kind: "rect", cls: "frame", x: MARGIN, y: MARGIN, w: SHEET_WIDTH - 2 * MARGIN, h: SHEET_MIN_HEIGHT - 2 * MARGIN },
+      ...(index === 0 ? (["top", "front", "side"] as const).map((view) => layoutView(view, spec.primitive, ext, scale.factor)) : []),
+      bom.group,
+      ...(notes ? [notes] : []),
+      layoutTitleBlock(spec, scale.label, tbTop, sheet),
+    ];
+    return { width: SHEET_WIDTH, height: SHEET_MIN_HEIGHT, nodes };
+  });
+  return { title: spec.title || DEFAULT_TITLE, scaleLabel: scale.label, pages };
 };
 
 /* ---------------------------------------------------------------------- */

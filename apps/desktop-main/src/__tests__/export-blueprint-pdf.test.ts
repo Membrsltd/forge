@@ -265,7 +265,7 @@ const tokenize = (src: string): Tok[] => {
 
 type Frame = { id: number; tag: string; props: Record<string, string | number> };
 type Path = { paint: "stroke" | "fill"; points: Array<[number, number]>; segments: Array<[number, number, number, number]> };
-type Node = { id: number; cls: string; field?: string; text: string; paths: Path[]; ancestors: Frame[] };
+type Node = { id: number; page: number; cls: string; field?: string; text: string; paths: Path[]; ancestors: Frame[] };
 
 const propValue = (tok: Tok): string | number => {
   if (tok.t === "num") return tok.v;
@@ -275,12 +275,12 @@ const propValue = (tok: Tok): string | number => {
 };
 
 /** Interpret the content stream, asserting operator nesting; return tagged nodes. */
-const interpret = (stream: string, fonts: Set<string>) => {
+/** Frame ids come from `ids`, shared by every page of a document, so they are unique across pages. */
+const interpret = (stream: string, fonts: Set<string>, page: number, ids: { next: number }) => {
   const toks = tokenize(stream);
   const operands: Tok[] = [];
   const stack: Frame[] = [];
   const nodes = new Map<number, Node>();
-  let frameId = 0;
   let inText = false;
   let fontSet = false;
   let gsDepth = 0;
@@ -337,10 +337,11 @@ const interpret = (stream: string, fonts: Set<string>) => {
         expect(props.t).toBe("dict");
         const record: Record<string, string | number> = {};
         for (const [k, v] of Object.entries((props as { v: Record<string, Tok> }).v)) record[k] = propValue(v);
-        const frame: Frame = { id: (frameId += 1), tag: (tag as { v: string }).v, props: record };
+        const frame: Frame = { id: (ids.next += 1), tag: (tag as { v: string }).v, props: record };
         if (frame.tag === "Node") {
           nodes.set(frame.id, {
             id: frame.id,
+            page,
             cls: String(record.Class),
             field: record.Field === undefined ? undefined : String(record.Field),
             text: "",
@@ -352,7 +353,7 @@ const interpret = (stream: string, fonts: Set<string>) => {
         break;
       }
       case "BMC":
-        stack.push({ id: (frameId += 1), tag: (operands[operands.length - 1] as { v: string }).v, props: {} });
+        stack.push({ id: (ids.next += 1), tag: (operands[operands.length - 1] as { v: string }).v, props: {} });
         break;
       case "EMC":
         expect(stack.length).toBeGreaterThan(0);
@@ -419,41 +420,61 @@ const interpret = (stream: string, fonts: Set<string>) => {
 
 /* ---------------- whole-document reader ---------------- */
 
+const A3_MEDIA_BOX = [0, 0, 1190.551, 841.89];
+
 const readBlueprintPdf = (bytes: Uint8Array) => {
   const pdf = parsePdf(bytes);
   const catalog = pdf.objects.get(pdf.root)!;
   expect(catalog).toBeDefined();
   expect(catalog.dict).toMatch(/\/Type \/Catalog\b/);
-  const pages = pdf.objects.get(ref(catalog.dict, "Pages"))!;
-  expect(pages.dict).toMatch(/\/Type \/Pages\b/);
-  expect(pages.dict).toMatch(/\/Count 1\b/);
-  const kids = /\/Kids \[(\d+) 0 R\]/.exec(pages.dict);
-  expect(kids).not.toBeNull();
-  const page = pdf.objects.get(Number(kids![1]))!;
-  expect(page.dict).toMatch(/\/Type \/Page\b/);
-  expect(ref(page.dict, "Parent")).toBe(ref(catalog.dict, "Pages"));
-  const box = /\/MediaBox \[([^\]]*)\]/.exec(page.dict);
-  expect(box).not.toBeNull();
-  const mediaBox = box![1].trim().split(/\s+/).map(Number);
-  expect(mediaBox).toHaveLength(4);
+  const pagesNum = ref(catalog.dict, "Pages");
+  const pagesDict = pdf.objects.get(pagesNum)!.dict;
+  expect(pagesDict).toMatch(/\/Type \/Pages\b/);
 
-  const fonts = new Set<string>();
-  const fontDict = /\/Font <<([^>]*)>>/.exec(page.dict);
-  expect(fontDict).not.toBeNull();
-  for (const m of fontDict![1].matchAll(/\/(\w+) (\d+) 0 R/g)) {
-    const font = pdf.objects.get(Number(m[2]))!;
-    expect(font.dict).toMatch(/\/Type \/Font\b/);
-    expect(font.dict).toMatch(/\/Subtype \/Type1\b/);
-    expect(font.dict).toMatch(/\/BaseFont \/Helvetica(-Bold)?\b/);
-    expect(font.dict).toMatch(/\/Encoding \/WinAnsiEncoding\b/);
-    fonts.add(m[1]);
-  }
-  expect(fonts.size).toBeGreaterThan(0);
+  // /Count, the /Kids array and the real page objects must all agree
+  const count = /\/Count (\d+)\b/.exec(pagesDict);
+  expect(count).not.toBeNull();
+  const kidsArray = /\/Kids \[([^\]]*)\]/.exec(pagesDict);
+  expect(kidsArray).not.toBeNull();
+  expect(kidsArray![1].trim()).toMatch(/^\d+ 0 R(?: \d+ 0 R)*$/);
+  const kids = [...kidsArray![1].matchAll(/(\d+) 0 R/g)].map((m) => Number(m[1]));
+  const pageObjects = [...pdf.objects.values()].filter((o) => /\/Type \/Page\b/.test(o.dict)).map((o) => o.num);
+  expect(new Set(kids).size).toBe(kids.length);
+  expect([...kids].sort((a, b) => a - b)).toEqual([...pageObjects].sort((a, b) => a - b));
+  expect(Number(count![1])).toBe(pageObjects.length);
+  expect(Number(count![1])).toBe(kids.length);
 
-  const content = pdf.objects.get(ref(page.dict, "Contents"))!;
-  expect(content.stream).toBeDefined();
-  expect(content.dict).not.toMatch(/\/Filter/);
-  const nodes = interpret(content.stream!, fonts);
+  const ids = { next: 0 };
+  const contents = new Set<number>();
+  const pages = kids.map((num, index) => {
+    const page = pdf.objects.get(num)!;
+    expect(ref(page.dict, "Parent")).toBe(pagesNum);
+    const box = /\/MediaBox \[([^\]]*)\]/.exec(page.dict);
+    expect(box).not.toBeNull();
+    const mediaBox = box![1].trim().split(/\s+/).map(Number);
+    expect(mediaBox).toHaveLength(4);
+
+    const fonts = new Set<string>();
+    const fontDict = /\/Font <<([^>]*)>>/.exec(page.dict);
+    expect(fontDict).not.toBeNull();
+    for (const m of fontDict![1].matchAll(/\/(\w+) (\d+) 0 R/g)) {
+      const font = pdf.objects.get(Number(m[2]))!;
+      expect(font.dict).toMatch(/\/Type \/Font\b/);
+      expect(font.dict).toMatch(/\/Subtype \/Type1\b/);
+      expect(font.dict).toMatch(/\/BaseFont \/Helvetica(-Bold)?\b/);
+      expect(font.dict).toMatch(/\/Encoding \/WinAnsiEncoding\b/);
+      fonts.add(m[1]);
+    }
+    expect(fonts.size).toBeGreaterThan(0);
+
+    const contentNum = ref(page.dict, "Contents");
+    expect(contents.has(contentNum)).toBe(false); // each page has its own stream
+    contents.add(contentNum);
+    const content = pdf.objects.get(contentNum)!;
+    expect(content.stream).toBeDefined();
+    expect(content.dict).not.toMatch(/\/Filter/);
+    return { mediaBox, nodes: interpret(content.stream!, fonts, index, ids) };
+  });
 
   let infoTitle: string | undefined;
   if (pdf.info !== undefined) {
@@ -464,7 +485,7 @@ const readBlueprintPdf = (bytes: Uint8Array) => {
       infoTitle = decodeWinAnsi((tokenize(infoDict.slice(s, scanString(infoDict, s)))[0] as { v: number[] }).v);
     }
   }
-  return { pdf, mediaBox, nodes, infoTitle };
+  return { pdf, pages, mediaBox: pages[0].mediaBox, nodes: pages.flatMap((p) => p.nodes), infoTitle };
 };
 
 const within = (node: Node, pred: (f: Frame) => boolean) => node.ancestors.some(pred);
@@ -574,18 +595,106 @@ describe("PDF file structure", () => {
     expect(mediaBox[3]).toBeCloseTo(297 * PT_PER_MM, 2);
   });
 
-  it("a long BOM grows the page exactly as it grows the SVG sheet", () => {
-    const materials = Array.from({ length: 40 }, (_, i) => ({ item: `Part ${i + 1}`, quantity: "1" }));
-    const { spec, mediaBox, nodes } = render({ primitive: "box", width: 120, height: 40, depth: 80, materials });
-    const [, h] = svgViewBoxHeight(spec);
-    expect(h).toBeGreaterThan(297);
-    expect(mediaBox[3]).toBeCloseTo(h * PT_PER_MM, 2);
-    expect(nodes.filter((n) => n.cls === "bom-no")).toHaveLength(40);
+  it("a short BOM is a single page", () => {
+    const { pages } = render({ primitive: "box", width: 120, height: 40, depth: 80 });
+    expect(pages).toHaveLength(1);
+    expect(pages[0].mediaBox).toEqual(A3_MEDIA_BOX);
   });
 
   it("puts the title in the document information dictionary", () => {
     const { infoTitle } = render({ title: "Bike Rack Bracket", primitive: "box", width: 120, height: 40, depth: 80 });
     expect(infoTitle).toBe("Bike Rack Bracket");
+  });
+});
+
+describe("long BOM: fixed A3 pages", () => {
+  const longBom = (n: number): Material[] =>
+    Array.from({ length: n }, (_, i) => ({
+      item: `Part ${i + 1}`,
+      quantity: String(i + 1),
+      notes: `note ${i + 1}`,
+      criticality: (["low", "medium", "high"] as const)[i % 3],
+    }));
+  const render80 = () =>
+    render({ title: "Long BOM", primitive: "box", width: 120, height: 40, depth: 80, materials: longBom(80) });
+
+  it("80 materials: more than one Page object; /Count equals the Page objects and the /Kids length", () => {
+    const { pdf, pages } = render80();
+    const pagesDict = pdf.objects.get(ref(pdf.objects.get(pdf.root)!.dict, "Pages"))!.dict;
+    const pageObjects = [...pdf.objects.values()].filter((o) => /\/Type \/Page\b/.test(o.dict));
+    const kids = [.../\/Kids \[([^\]]*)\]/.exec(pagesDict)![1].matchAll(/(\d+) 0 R/g)];
+    expect(pageObjects.length).toBeGreaterThan(1);
+    expect(Number(/\/Count (\d+)/.exec(pagesDict)![1])).toBe(pageObjects.length);
+    expect(kids).toHaveLength(pageObjects.length);
+    expect(pages).toHaveLength(pageObjects.length);
+  });
+
+  it("every page's MediaBox is exactly A3 (1190.551 x 841.89 pt)", () => {
+    for (const page of render80().pages) expect(page.mediaBox).toEqual(A3_MEDIA_BOX);
+  });
+
+  it.each([40, 80])("%i materials: every BOM row appears exactly once, in order, across the pages", (n) => {
+    const { pages } = render({ primitive: "box", width: 120, height: 40, depth: 80, materials: longBom(n) });
+    expect(pages.length).toBeGreaterThan(1);
+    const rows = new Map<number, Record<string, string> & { page: number }>();
+    for (const node of pages.flatMap((p) => p.nodes)) {
+      const row = node.ancestors.find((f) => f.tag === "Group" && f.props.Class === "bom-row");
+      if (!row) continue;
+      const cells = rows.get(row.id) ?? ({ page: node.page } as Record<string, string> & { page: number });
+      expect(cells.page).toBe(node.page); // a row never straddles two pages
+      expect(cells[node.cls]).toBeUndefined();
+      cells[node.cls] = node.text;
+      rows.set(row.id, cells);
+    }
+    const found = [...rows.values()];
+    expect(found).toHaveLength(n);
+    found.forEach((cells, i) => {
+      expect(cells["bom-no"]).toBe(String(i + 1));
+      expect(cells["bom-item"]).toBe(`Part ${i + 1}`);
+      expect(cells["bom-qty"]).toBe(String(i + 1));
+      expect(cells["bom-notes"]).toBe(`note ${i + 1}`);
+      expect(cells["bom-criticality"]).toBe(["low", "medium", "high"][i % 3]);
+    });
+    // pages are filled in order and every page carries some rows
+    const perPage = pages.map((_, p) => found.filter((r) => r.page === p).length);
+    expect(perPage.every((k) => k > 0)).toBe(true);
+    expect(found.map((r) => r.page)).toEqual([...found.map((r) => r.page)].sort((a, b) => a - b));
+  });
+
+  it("page 1 holds the title block and the three views", () => {
+    const { pages } = render80();
+    const first = pages[0].nodes;
+    expect(field(first, "title")).toBe("Long BOM");
+    expect(field(first, "scale")).toBe("1:2");
+    expect(labelsByView(first)).toEqual({
+      top: { h: "120 mm", v: "80 mm" },
+      front: { h: "120 mm", v: "40 mm" },
+      side: { h: "80 mm", v: "40 mm" },
+    });
+  });
+
+  it("every page repeats the BOM header row and carries its page number", () => {
+    const { pages } = render80();
+    pages.forEach((page, i) => {
+      for (const head of ["bom-head-no", "bom-head-item", "bom-head-qty", "bom-head-notes", "bom-head-criticality"]) {
+        expect(page.nodes.filter((n) => n.cls === head)).toHaveLength(1);
+      }
+      expect(field(page.nodes, "sheet")).toBe(`${i + 1} of ${pages.length}`);
+      expect(field(page.nodes, "title")).toBe("Long BOM");
+    });
+  });
+
+  it("everything drawn on every page lies inside the A3 page", () => {
+    for (const page of render80().pages) {
+      for (const node of page.nodes) {
+        for (const [x, y] of node.paths.flatMap((p) => p.points)) {
+          expect(x).toBeGreaterThanOrEqual(0);
+          expect(y).toBeGreaterThanOrEqual(0);
+          expect(x).toBeLessThanOrEqual(A3_MEDIA_BOX[2]);
+          expect(y).toBeLessThanOrEqual(A3_MEDIA_BOX[3]);
+        }
+      }
+    }
   });
 });
 

@@ -2,11 +2,14 @@
  * Vector PDF of the dimensioned blueprint, written in plain TypeScript.
  *
  * Pure: no Electron (no printToPDF), no filesystem, no dependencies. It renders
- * the same layout as the SVG (./blueprint.ts layoutBlueprint), so views,
- * scale, dimension lines, title block and BOM are identical in both formats.
+ * the blueprint with the same layout code as the SVG (./blueprint.ts), so
+ * views, scale, dimension lines, title block and BOM rows match the SVG.
  *
- * - One page the size of the blueprint sheet: A3 landscape, 420 x 297 mm =
- *   1190.551 x 841.89 pt, taller only when the SVG sheet grows for a long BOM.
+ * - Fixed A3 landscape pages, 420 x 297 mm = 1190.551 x 841.89 pt
+ *   (layoutBlueprintPages). Page 1 has the views, notes and the BOM rows
+ *   that fit; a long BOM continues on further pages under a repeated header
+ *   row, and every page's title block says "Sheet n of N". (The SVG stays a
+ *   single sheet that grows taller.)
  * - Geometry uses path operators (m, l, c, re) with stroke/fill; dimension
  *   lines get filled triangular arrowheads with the tip on each end point.
  * - Text uses the standard Helvetica / Helvetica-Bold Type 1 fonts with
@@ -23,7 +26,7 @@
 import {
   ARROW_HALF_WIDTH_MM,
   ARROW_LENGTH_MM,
-  layoutBlueprint,
+  layoutBlueprintPages,
   type BlueprintSpec,
   type LayoutNode,
   type LayoutText,
@@ -219,24 +222,29 @@ const renderContent = (nodes: LayoutNode[], sheetHeightMm: number): string => {
 /* File                                                                     */
 /* ---------------------------------------------------------------------- */
 
-/** Build the blueprint as a single-page vector PDF. */
+/** Build the blueprint as a vector PDF on fixed A3 pages. */
 export const buildBlueprintPdf = (spec: BlueprintSpec): Uint8Array => {
-  const layout = layoutBlueprint(spec);
-  const pageW = layout.width * PT_PER_MM;
-  const pageH = layout.height * PT_PER_MM;
-  const content = renderContent(layout.nodes, layout.height);
+  const layout = layoutBlueprintPages(spec);
 
+  // 1 Catalog, 2 Pages, 3-4 fonts, 5 Info, then a Page and its content per sheet
+  const firstPage = 6;
+  const pageNum = (i: number) => firstPage + 2 * i;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(pageW)} ${n(pageH)}] ` +
-      "/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>",
+    `<< /Type /Pages /Kids [${layout.pages.map((_, i) => `${pageNum(i)} 0 R`).join(" ")}] /Count ${layout.pages.length} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-    // content is 7-bit ASCII, so its string length is its byte length
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     `<< /Title ${pdfString(layout.title)} /Producer (Forge desktop blueprint export) >>`,
   ];
+  layout.pages.forEach((page, i) => {
+    const content = renderContent(page.nodes, page.height);
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${n(page.width * PT_PER_MM)} ${n(page.height * PT_PER_MM)}] ` +
+        `/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${pageNum(i) + 1} 0 R >>`,
+      // content is 7-bit ASCII, so its string length is its byte length
+      `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
+    );
+  });
 
   // Header with a binary-marker comment (bytes > 127), as the spec recommends.
   let file = "%PDF-1.4\n%âãÏÓ\n";
@@ -248,7 +256,7 @@ export const buildBlueprintPdf = (spec: BlueprintSpec): Uint8Array => {
   const xrefAt = file.length;
   file += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (const offset of offsets) file += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  file += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 7 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
+  file += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 5 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`;
 
   // Every character is < 256, so one char = one byte and offsets are byte offsets.
   const bytes = new Uint8Array(file.length);
