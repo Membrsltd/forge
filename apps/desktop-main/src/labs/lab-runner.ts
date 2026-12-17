@@ -15,6 +15,9 @@ import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** import.meta, of which only the url is read. */
+type ImportMetaLike = { url?: unknown };
+
 // The packaged app runs as ESM so we use import.meta; under Jest (CommonJS) this
 // throws before any code runs, so the expression is wrapped in a function that
 // Jest can tolerate because it is never called during tests (pipeline.ts imports
@@ -22,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const getModuleDir = (): string => {
   try {
     // eslint-disable-next-line no-new-func
-    const meta = new Function("return import.meta")() as { url?: unknown } | undefined;
+    const meta = new Function("return import.meta")() as ImportMetaLike | undefined;
     if (meta?.url) return dirname(fileURLToPath(String(meta.url)));
   } catch {
     // Jest/CommonJS: fall back to process.cwd().

@@ -85,7 +85,7 @@ import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
-import { inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf, parseJsonFromResponse } from "./labs/util.js";
+import { clampRounded, inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf, parseJsonFromResponse } from "./labs/util.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
@@ -1658,13 +1658,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     }
   };
 
-  const clampNumber = (value: unknown, min: number, max: number, fallback: number) => {
-    const numeric = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(numeric)) {
-      return fallback;
-    }
-    return Math.min(max, Math.max(min, Math.round(numeric)));
-  };
+  const clampNumber = (value: unknown, min: number, max: number, fallback: number) =>
+    clampRounded(value, min, max, fallback);
 
   const normalizeConfig = (config?: AppConfig): AppConfig => {
     const llmProvider =

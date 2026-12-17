@@ -10,7 +10,7 @@
 // Formulas are evaluated by the small parser below. Nothing the AI writes is
 // ever executed as code.
 
-import { numIgnoringCommas } from "./labs/util.js";
+import { makeRandom, numIgnoringCommas } from "./labs/util.js";
 
 export type SimInput = {
   name: string;
@@ -362,16 +362,6 @@ export const normaliseModel = (raw: unknown): SimModel => {
 // ---------------------------------------------------------------- the trials
 
 // A small seeded generator, so the same model always gives the same answer.
-const seeded = (seed: number) => {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = state;
-    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
-};
 
 // Low / most likely / high as a triangular spread: simple, and honest about how little is usually known.
 const triangular = (random: () => number, low: number, likely: number, high: number) => {
@@ -411,7 +401,7 @@ const correlation = (a: Float64Array, b: Float64Array) => {
 
 export const runSimulation = (model: SimModel, options?: { trials?: number; seed?: number }): SimResult => {
   const trials = Math.min(Math.max(options?.trials ?? 20_000, 100), 100_000);
-  const random = seeded(options?.seed ?? 20_240_601);
+  const random = makeRandom(options?.seed ?? 20_240_601);
   const trees = model.outputs.map((output) => parseFormula(output.formula));
 
   const inputColumns = model.inputs.map(() => new Float64Array(trials));

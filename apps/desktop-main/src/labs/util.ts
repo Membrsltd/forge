@@ -11,7 +11,9 @@
 // simulation-manager.ts; inferPrimitive and parseDimensions from cad-engine.ts,
 // pipeline.ts and ipc.ts; toNumber from integrations/simulationExternal.ts;
 // clamp and round1 from scoring.ts; numIgnoringCommas from quant-sim.ts;
-// significantWords from research.ts and research-parse.ts; num
+// significantWords from research.ts and research-parse.ts; makeRandom and
+// seedFromId from labs/stress-mix.ts (quant-sim.ts seeded was a copy);
+// clampRounded from analysis-agents.ts clampInt and ipc.ts clampNumber; num
 // also from compound-check.ts (named `number` there). Callers that wrap these
 // rather than copy them: cad-engine's parseCadJson and pipeline's boundScore.
 // Unit tests: __tests__/util-helpers.test.ts.
@@ -33,6 +35,52 @@ export const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** A 0–100 score, rounded to a whole number. */
 export const clampScore = (value: number): number => Math.max(0, Math.min(100, Math.round(value)));
+
+/**
+ * A rounded number clamped to [low, high], or the fallback when the value is
+ * not a finite number. From analysis-agents.ts (clampInt, fallback 0) and
+ * ipc.ts (clampNumber).
+ */
+export const clampRounded = (value: unknown, low: number, high: number, fallback: number): number => {
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric)) {
+    return fallback;
+  }
+  return Math.min(high, Math.max(low, Math.round(numeric)));
+};
+
+/**
+ * A seed from the candidate's id.
+ *
+ * FNV-1a, so the same candidate always samples the same points and a reviewer
+ * can rerun exactly what was reported. Deriving it from the id rather than the
+ * clock is the whole point: a sample nobody can reproduce is an anecdote.
+ */
+export const seedFromId = (id: string): number => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < id.length; index += 1) {
+    hash ^= id.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+};
+
+/** mulberry32: small, fast, and the same everywhere this runs. */
+/**
+ * A seeded random number generator (mulberry32), so a sample can be rerun.
+ * From stress-mix.ts; quant-sim.ts had a copy (seeded), and so did the bench.
+ */
+export const makeRandom = (seed: number): (() => number) => {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
 
 /**
  * The first `{` to the last `}` of a model reply, parsed. Throws "No JSON in

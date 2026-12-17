@@ -26,7 +26,7 @@ import type { DraftRecord, ParsedIdeaInput } from "./db.js";
 import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
-import { parseJsonFromResponse } from "./labs/util.js";
+import { clampRounded, parseJsonFromResponse } from "./labs/util.js";
 
 /**
  * POLICY. Temperature for the stages whose output is numbers.
@@ -358,10 +358,8 @@ const copyPlainData = <T>(value: T, copies = new Map<object, unknown>()): T => {
   return out as T;
 };
 
-const clampInt = (value: unknown, low: number, high: number) => {
-  const number = Math.round(Number(value));
-  return Number.isFinite(number) ? Math.min(Math.max(number, low), high) : 0;
-};
+const clampInt = (value: unknown, low: number, high: number) =>
+  clampRounded(value, low, high, 0);
 
 const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Claude",

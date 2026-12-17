@@ -47,6 +47,9 @@ type ProposalComponent = CircuitComponent | NgspiceComponent;
 /** The AC/transient solver's analysis settings, as runCircuitDynamic takes them. */
 type ProposalAnalysis = Parameters<typeof runCircuitDynamic>[0]["analysis"];
 
+/** A market lab's SOM or TAM summary, of which only the median is read. */
+type MedianSummary = { median?: unknown };
+
 /**
  * One candidate as the model wrote it: every field the explorer reads, by
  * domain. Fields read through String(), Number(), typeof or a truthiness check
@@ -729,8 +732,8 @@ const runLabsForCandidate = async (
             somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
             currency: String(market.currency ?? "GBP"),
           }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.somMedian = (out.som as { median?: unknown } | undefined)?.median;
-          real.tamMedian = (out.tam as { median?: unknown } | undefined)?.median;
+          real.somMedian = (out.som as MedianSummary | undefined)?.median;
+          real.tamMedian = (out.tam as MedianSummary | undefined)?.median;
           real.currency = out.currency;
         } catch (error) {
           if (error instanceof ExplorerAbortedError) throw error;

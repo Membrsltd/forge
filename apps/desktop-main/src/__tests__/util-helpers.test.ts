@@ -11,22 +11,25 @@
 import {
   buildAttemptSignature,
   clamp,
+  clampRounded,
   clampScore,
   delay,
   extractJsonObject,
   inferPrimitive,
+  makeRandom,
   num,
   numIgnoringCommas,
   parseDimensions,
   parseJsonFromResponse,
   round1,
   round2,
+  seedFromId,
   significantWords,
   tidy,
   toNumber,
 } from "../labs/util.js";
 import type { ParsedIdeaInput } from "../db.js";
-import { seedFromId } from "../labs/stress-mix.js";
+import { seedFromId as stressMixSeedFromId, makeRandom as stressMixMakeRandom } from "../labs/stress-mix.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -477,5 +480,107 @@ describe("the bench seeds its fakes with stress-mix's seedFromId", () => {
     const source = readFileSync(join(__dirname, "..", "__bench__", "fixtures.ts"), "utf8");
     expect(source).not.toMatch(/const hashString\b/);
     expect(source).toMatch(/import \{[^}]*\bseedFromId\b[^}]*\} from "\.\.\/labs\/stress-mix\.js";/);
+  });
+});
+
+describe("makeRandom (stress-mix, quant-sim seeded, the bench)", () => {
+  // Pinned to stress-mix's makeRandom and quant-sim's seeded, which gave identical sequences.
+  it.each<[number, number[]]>([
+    [20240601, [0.35344086796976626, 0.02818377036601305, 0.6889668190851808, 0.20964636001735926, 0.43234548973850906]],
+    [1, [0.6270739405881613, 0.002735721180215478, 0.5274470399599522, 0.9810509674716741, 0.9683778982143849]],
+    [42, [0.6011037519201636, 0.44829055899754167, 0.8524657934904099, 0.6697340414393693, 0.17481389874592423]],
+    [0, [0.26642920868471265, 0.0003297457005828619, 0.2232720274478197, 0.1462021479383111, 0.46732782293111086]],
+  ])("seed %p gives the same first five draws", (seed, expected) => {
+    const random = makeRandom(seed);
+    expect(Array.from({ length: 5 }, () => random())).toEqual(expected);
+  });
+
+  it("is the function stress-mix still exports", () => {
+    expect(stressMixMakeRandom).toBe(makeRandom);
+  });
+
+  it("is what quant-sim.ts uses; its local seeded copy is gone", () => {
+    const source = readFileSync(join(__dirname, "..", "quant-sim.ts"), "utf8");
+    expect(source).not.toMatch(/const seeded\b/);
+    expect(source).toMatch(/import \{[^}]*\bmakeRandom\b[^}]*\} from "\.\/labs\/util\.js";/);
+  });
+});
+
+describe("seedFromId (stress-mix)", () => {
+  it.each<[string, number]>([
+    ["drug:celecoxib", 2417394141],
+    ["beam-01", 672017130],
+    ["r2c3", 158819155],
+  ])("seedFromId(%p) is %p", (id, expected) => {
+    expect(seedFromId(id)).toBe(expected);
+  });
+
+  it("is the function stress-mix still exports", () => {
+    expect(stressMixSeedFromId).toBe(seedFromId);
+  });
+});
+
+describe("clampRounded (analysis-agents clampInt, ipc clampNumber)", () => {
+  // analysis-agents.ts clampInt(value, low, high) is clampRounded(value, low, high, 0).
+  it.each<[unknown, number]>([
+    [-12, -12],
+    [3, 3],
+    [4.5, 5],
+    [-4.5, -4], // Math.round rounds halves up
+    [7, 5],
+    ["2", 2],
+    ["-30", -30],
+    ["abc", 0],
+    ["", 0],
+    [null, 0],
+    [undefined, 0],
+    [-31, -30],
+    [5.6, 5],
+  ])("as clampInt: %p in [-30, 5] is %p", (value, expected) => {
+    expect(clampRounded(value, -30, 5, 0)).toBe(expected);
+  });
+
+  // ipc.ts clampNumber(value, min, max, fallback) is clampRounded itself.
+  it.each<[unknown, number]>([
+    [45, 45],
+    [45.5, 46],
+    [1, 5],
+    [500, 240],
+    ["120", 120],
+    ["abc", 60],
+    ["", 5], // Number("") is 0, which is finite, so it clamps to the minimum
+    [null, 5],
+    [undefined, 60],
+    [89.4, 89],
+  ])("as clampNumber: %p in [5, 240], fallback 60, is %p", (value, expected) => {
+    expect(clampRounded(value, 5, 240, 60)).toBe(expected);
+  });
+
+  it("is what clampInt and clampNumber call", () => {
+    const agents = readFileSync(join(__dirname, "..", "analysis-agents.ts"), "utf8");
+    const ipc = readFileSync(join(__dirname, "..", "ipc.ts"), "utf8");
+    expect(agents).toMatch(/const clampInt = \(value: unknown, low: number, high: number\) =>\s*clampRounded\(value, low, high, 0\);/);
+    expect(ipc).toMatch(/const clampNumber = \(value: unknown, min: number, max: number, fallback: number\) =>\s*clampRounded\(value, min, max, fallback\);/);
+  });
+
+  // Why ipc.ts clampBlueprintNumber was NOT merged: a verbatim copy agrees with
+  // clampRounded on finite numbers, but not on every value a model reply can carry.
+  describe("ipc.ts clampBlueprintNumber stays local", () => {
+    const clampBlueprintNumber = (value: number, min: number, max: number) =>
+      Math.max(min, Math.min(max, Math.round(value)));
+
+    it.each<number>([120, 119.5, 5, 1200, 20, 800, 0, -3])("agrees on the finite number %p", (value) => {
+      expect(clampBlueprintNumber(value, 20, 800)).toBe(clampRounded(value, 20, 800, 100));
+    });
+
+    it("differs on a non-numeric dimension: NaN where clampRounded gives its fallback", () => {
+      expect(clampBlueprintNumber("120mm" as unknown as number, 20, 800)).toBeNaN();
+      expect(clampRounded("120mm", 20, 800, 100)).toBe(100);
+    });
+
+    it("differs on Infinity: the bound where clampRounded gives its fallback", () => {
+      expect(clampBlueprintNumber(Infinity, 20, 800)).toBe(800);
+      expect(clampRounded(Infinity, 20, 800, 100)).toBe(100);
+    });
   });
 });

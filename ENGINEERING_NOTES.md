@@ -598,9 +598,10 @@ then found three copies under other names and two named helpers not moved
 | `delay` / `sleep` | `integrations/http.ts:10`, `simulation-manager.ts:80`, `research-browser.ts:48`, the inline default `sleep` in `research-challenge.ts:30` (found in the review) | `labs/util.ts` `delay` |
 | `buildAttemptSignature` | `db.ts:2299`, `simulation-manager.ts:160` | `labs/util.ts`; one definition, since db writes the key and the simulation manager matches against it |
 | `inferPrimitive`, `parseDimensions` | `cad-engine.ts:7`, `:23`; `pipeline.ts:581`, `:600`; `ipc.ts:236`, `:256` (keyed by project id, found in the review) | `labs/util.ts`, the pipeline's copies, which also accept `null`. `ipc.ts` keeps its project-keyed names as one-line wrappers, `inferPrimitiveOf(getParsedIdea(db, projectId))`, so each still reads the idea once |
-| `makeRandom` | `labs/stress-mix.ts:156`, `__bench__/fixtures.ts:15` | the bench re-exports stress-mix's |
+| `makeRandom` (mulberry32) | `labs/stress-mix.ts:156`, `__bench__/fixtures.ts:15`, `quant-sim.ts:365` `seeded` (found in the fifth review) | `labs/util.ts`; stress-mix re-exports it, so the bench's import is unchanged |
 | `words` / `queryWords` | `research.ts:57`, `research-parse.ts:25` (found in the fourth review) | `labs/util.ts` `significantWords`, imported under the old local names |
-| FNV-1a hash | `__bench__/fixtures.ts:19` `hashString`, `labs/stress-mix.ts:146` `seedFromId` (found in the fourth review) | the bench imports stress-mix's `seedFromId` |
+| FNV-1a hash | `__bench__/fixtures.ts:19` `hashString`, `labs/stress-mix.ts:146` `seedFromId` (found in the fourth review) | `labs/util.ts`; stress-mix re-exports it, and the bench imports it from there |
+| rounding clamp with a fallback | `analysis-agents.ts:361` `clampInt` (fallback 0), `ipc.ts:1661` `clampNumber` (found in the fifth review) | `labs/util.ts` `clampRounded`; both keep their names and call it |
 | `toNumber` | `integrations/simulationExternal.ts:32` (only copy) | `labs/util.ts`, same name |
 | `clamp`, `round1` | `scoring.ts:141`, `:142` (only copies) | `labs/util.ts`, same names |
 
@@ -852,4 +853,51 @@ output was identical before and after this change.
 After the move, all 175 util tests pass. The emitted JavaScript against
 `36da201` differs only in the moved bodies, the imports and the bench's two
 calls.
+
+#### Follow-up: the random generator, the rounding clamp and two inline types
+
+A fifth review verified every requirement. Its sweep compared every small
+helper with every other, not only with `labs/util.ts`, and found:
+
+- **A third copy of the random generator.** `quant-sim.ts` `seeded` was
+  stress-mix's `makeRandom` (mulberry32) with a local variable renamed.
+  `makeRandom` and `seedFromId` now live in `labs/util.ts`. `stress-mix.ts`
+  re-exports them, so its importers (the bench among them) are unchanged.
+  `quant-sim.ts` calls `makeRandom`.
+- **One rounding clamp written twice.** `analysis-agents.ts` `clampInt` and
+  `ipc.ts` `clampNumber` both coerce, fall back when the value is not
+  finite, round and clamp. `clampInt` is the version whose fallback is 0.
+  Both now call `clampRounded(value, low, high, fallback)` in
+  `labs/util.ts`, and keep their names at their call sites.
+- **Three casts to inline types.** The spec asks for named types. The two
+  market-size casts in `labs/explorer.ts` now use `MedianSummary`, and the
+  `import.meta` cast in `labs/lab-runner.ts` uses `ImportMetaLike`. Both
+  are type-only: `explorer.js` and `lab-runner.js` compile identically.
+
+**Not merged: `ipc.ts` `clampBlueprintNumber`.** It agrees with
+`clampRounded` on every finite number, but not on what a model can put in a
+blueprint's dimensions. A unit string such as `"120mm"` gives NaN there and
+the fallback here. `Infinity` gives the bound there and the fallback here.
+So merging would change behaviour. Tests in
+`util-helpers.test.ts` pin both the agreement and these differences.
+
+**Left alone:** the STL builders' `fmt`, `v` and `facet` closures in
+`ipc.ts`. They are local to each builder and predate this work, and the box
+builder's `fmt` rounds to 2 places, not 4.
+
+**Red and green.** Every new test imports from `labs/util.ts` and pins the
+values the old copies return today:
+
+- `makeRandom`: the first five draws for 4 seeds.
+- `seedFromId`: 3 ids.
+- `clampRounded` as `clampInt`: 13 values.
+- `clampRounded` as `clampNumber`: 10 values.
+
+Before the move, 50 of 219 tests failed. The causes were "is not a
+function" (`clampRounded` 33, `seedFromId` 9, `makeRandom` 4), and source
+checks that `quant-sim.ts` no longer defines `seeded` and that `clampInt`
+and `clampNumber` call `clampRounded`. After the move, all 219 pass. The
+emitted JavaScript against `2260d37` differs only in the moved bodies,
+imports, stress-mix's re-export, quant-sim's one call, and the two clamps'
+calls to `clampRounded`. The `apps/web` typecheck output is unchanged.
 
