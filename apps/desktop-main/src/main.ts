@@ -25,21 +25,10 @@ import {
   type ThemeChoice,
 } from "./shell.js";
 
-// The packaged app is ESM, where this module's own folder comes from
-// import.meta. Jest loads it as CommonJS, where import.meta is a syntax error,
-// so the expression is only evaluated at run time and falls back to the
-// CommonJS __dirname there. The preload path is the only user.
-const moduleDir = (): string => {
-  try {
-    // eslint-disable-next-line no-new-func
-    const meta: any = new Function("return import.meta")();
-    if (meta?.url) return path.dirname(fileURLToPath(String(meta.url)));
-  } catch {
-    // CommonJS (tests).
-  }
-  return typeof __dirname === "string" ? __dirname : process.cwd();
-};
-const mainDir = moduleDir();
+// This module's own folder: the preload sits next to it in the build. Jest runs
+// this file as CommonJS, and jest/import-meta-transform.cjs rewrites the
+// expression for it; the shipped ESM build uses it as written.
+const mainDir = path.dirname(fileURLToPath(import.meta.url));
 const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
 
 const resolveDevServerUrl = () => {

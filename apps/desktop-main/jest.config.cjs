@@ -7,7 +7,7 @@ module.exports = {
   },
   transform: {
     "^.+\\.ts$": [
-      "ts-jest",
+      "<rootDir>/jest/import-meta-transform.cjs",
       {
         tsconfig: {
           target: "ES2022",

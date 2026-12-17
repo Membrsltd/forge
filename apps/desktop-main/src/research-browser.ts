@@ -64,13 +64,22 @@ const isPublicWebAddress = (raw: string) => {
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    const host = url.hostname.toLowerCase();
+    // "localhost." and "box.local." are the same names as without the dot.
+    const host = url.hostname.toLowerCase().replace(/\.+$/, "");
     // Never let a search result steer the browser at this computer or the local network.
+    // The URL parser has already turned 2130706433, 0x7f.1, 127.1 and the like into
+    // dotted IPv4, so these prefixes see every spelling of an address.
     return !(
+      host === "" ||
       host === "localhost" ||
+      // Chromium sends every *.localhost name to this computer without asking DNS.
+      host.endsWith(".localhost") ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
+      host.endsWith(".home.arpa") ||
       /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+      // 100.64.0.0/10, carrier-grade NAT: the private side of someone else's network.
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
       host.startsWith("[")
     );
   } catch {
@@ -301,19 +310,55 @@ const createChromeLoader = (executable: string): PageLoader => {
   let nextId = 1;
   let buffer = "";
   let session: string | null = null;
-  const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+  const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
 
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> =>
     new Promise((resolve, reject) => {
       const pipe = child?.stdio[3] as NodeJS.WritableStream | undefined;
       if (!child || child.exitCode !== null || !pipe) return reject(new Error("browser is not running"));
       const id = nextId++;
-      waiting.set(id, { resolve, reject });
-      setTimeout(() => {
+      // Cleared as soon as the browser answers, so a finished command leaves nothing running.
+      const timer = setTimeout(() => {
         if (waiting.delete(id)) reject(new Error("browser did not answer"));
       }, 20_000);
+      waiting.set(id, { resolve, reject, timer });
       pipe.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
+
+  // SR-16: every request the page makes, not only the first address, is
+  // checked. A 30x redirect, an iframe, an image or a fetch() to this computer
+  // or the local network is failed before it leaves the browser. Cross-site
+  // iframes run as their own targets, so each is attached as it appears,
+  // held paused until its own interception is on, and only then released.
+  const intercept = (sessionId: string) =>
+    send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, sessionId);
+  const onEvent = (message: { method: string; sessionId?: string; params?: any }) => {
+    if (message.method === "Fetch.requestPaused" && message.sessionId) {
+      const { requestId, request } = message.params ?? {};
+      const url = String(request?.url ?? "");
+      const allowed = /^(data|blob|about):/i.test(url) || isPublicWebAddress(url);
+      void send(
+        allowed ? "Fetch.continueRequest" : "Fetch.failRequest",
+        allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" },
+        message.sessionId
+      ).catch(() => undefined);
+    } else if (message.method === "Target.attachedToTarget") {
+      const frameSession = message.params?.sessionId as string | undefined;
+      if (!frameSession) return;
+      void (async () => {
+        try {
+          await intercept(frameSession);
+          await send(
+            "Target.setAutoAttach",
+            { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+            frameSession
+          ).catch(() => undefined);
+        } finally {
+          await send("Runtime.runIfWaitingForDebugger", {}, frameSession).catch(() => undefined);
+        }
+      })().catch(() => undefined);
+    }
+  };
 
   const start = async () => {
     if (child && child.exitCode === null && session) return;
@@ -345,9 +390,14 @@ const createChromeLoader = (executable: string): PageLoader => {
         buffer = buffer.slice(end + 1);
         try {
           const message = JSON.parse(raw);
+          if (!message.id && message.method) {
+            onEvent(message);
+            continue;
+          }
           const pending = message.id ? waiting.get(message.id) : undefined;
           if (!pending) continue;
           waiting.delete(message.id);
+          clearTimeout(pending.timer);
           if (message.error) pending.reject(new Error(String(message.error.message ?? "browser error")));
           else pending.resolve(message.result);
         } catch {
@@ -356,7 +406,10 @@ const createChromeLoader = (executable: string): PageLoader => {
       }
     });
     const stopped = () => {
-      for (const pending of waiting.values()) pending.reject(new Error("browser closed"));
+      for (const pending of waiting.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error("browser closed"));
+      }
       waiting.clear();
       child = null;
       session = null;
@@ -369,6 +422,8 @@ const createChromeLoader = (executable: string): PageLoader => {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const attached = await send("Target.attachToTarget", { targetId, flatten: true });
     session = attached.sessionId;
+    await intercept(session!);
+    await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session!);
     await send("Page.enable", {}, session!);
     await send(
       "Network.setUserAgentOverride",

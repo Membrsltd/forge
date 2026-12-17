@@ -216,6 +216,8 @@ beforeAll(async () => {
 
 afterAll(() => {
   fs.rmSync(tmp, { recursive: true, force: true });
+  // npm test runs every file in one process; later files must not see a fake Electron version.
+  delete (process.versions as Record<string, string | undefined>).electron;
 });
 
 /** A page in the main window calling an IPC channel. */
@@ -362,6 +364,25 @@ describe("research browser (SR-16)", () => {
     "http://10.0.0.5/",
     "http://[::1]:8080/",
     "file:///etc/passwd",
+    // Names Chromium sends to this computer without asking DNS, and a
+    // trailing-dot form of each local name (SR-16 bypasses found in review).
+    "http://foo.localhost:11434/api/tags",
+    "http://FOO.LOCALHOST/",
+    "http://localhost.:3000/api/download?path=/",
+    "http://box.local./",
+    "http://router.home.arpa/",
+    // Carrier-grade NAT space (100.64.0.0/10): another network's private side.
+    "http://100.64.0.1/",
+    "http://100.127.255.254/",
+    // Other spellings of loopback and link-local that the URL parser normalises.
+    "http://2130706433/",
+    "http://0x7f000001/",
+    "http://0177.0.0.1/",
+    "http://127.1/",
+    "http://0xa9.0xfe.0xa9.0xfe/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[0:0:0:0:0:0:0:1]/",
+    "http://[fd00::1]/",
   ];
 
   it.each(privateTargets)("refuses a link-click navigation to %s", (target) => {
@@ -378,6 +399,12 @@ describe("research browser (SR-16)", () => {
     // A public page embedding <iframe src=target>. Sub-frame navigations are
     // reported as will-frame-navigate.
     expect(page.fire("will-frame-navigate", { url: target, isMainFrame: false }, target)).toBe(true);
+  });
+
+  it("still follows ordinary public addresses, including ones next to the private ranges", () => {
+    for (const target of ["http://100.63.255.255/", "http://100.128.0.1/", "http://172.32.0.1/", "https://localhost-tools.example.com/", "https://local.example.org/"]) {
+      expect(page.fire("will-redirect", { url: target, isMainFrame: true }, target)).toBe(false);
+    }
   });
 
   it("still follows ordinary public redirects and frames", () => {
