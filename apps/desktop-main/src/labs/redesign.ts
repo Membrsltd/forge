@@ -163,6 +163,13 @@ const MAX_PRICE_CHANGE_PCT = 10;
  */
 const MAX_RESISTOR_CHANGE_PCT = 20;
 
+/*
+ * The bound on a dynamics lever. About a fifth: enough to matter, small enough
+ * that a kept change is one somebody could really make to a built design
+ * without it becoming a different product.
+ */
+const MAX_DYNAMICS_CHANGE_PCT = 20;
+
 const GROUND = new Set(["0", "gnd", "GND"]);
 
 type NetlistPart = { kind?: string; name?: string; nodes?: string[]; value?: number };
@@ -433,6 +440,25 @@ const tweak = (
 };
 
 /**
+ * Moves one field of the dynamics block, and only for the kind that owns it.
+ *
+ * The kind check is what keeps a battery lever off a thermal run: the levers
+ * live in one bucket because a candidate has one dynamics block, so each has to
+ * decline the kinds it does not belong to rather than quietly scaling a field
+ * that happens to share a name.
+ */
+const dynamicsTweak = (
+  inputs: Record<string, unknown>,
+  kind: string,
+  field: string,
+  change: (value: number) => number
+): Record<string, unknown> | undefined => {
+  const block = nested(inputs, "dynamics");
+  if (!block || String(block.kind) !== kind) return undefined;
+  return tweak(inputs, "dynamics", field, change);
+};
+
+/**
  * The levers, by domain.
  *
  * Each one names the real input field it moves and the figures it is meant to
@@ -478,6 +504,72 @@ const LEVERS: Record<string, InternalLever[]> = {
       targets: ["safety factor", "maximum deflection", "maximum bending stress"],
       apply: () => undefined,
       resolve: resolveStrongerMaterial,
+    },
+  ],
+  /*
+   * The dynamics block. Each lever moves a real design variable of the thing
+   * being built and never the demand on it or the world around it: more
+   * cooling, more thermal mass, a stiffer spring, a bigger cell. Turning up the
+   * power a part dissipates, the force a mount sees or the ambient temperature
+   * would "fix" the verdict by restating the problem, which is the one move
+   * this engine must never make.
+   *
+   * Each lever applies only to the kind it belongs to -- `apply` returns
+   * undefined for every other kind, so a battery lever is never offered to a
+   * thermal run. Motion has no lever at all: mass, drop height and release
+   * speed are the demand, and the shape terms (drag coefficient, area) describe
+   * a body this software cannot redesign from a figure.
+   */
+  dynamics: [
+    {
+      key: "more-cooling",
+      label: `${MAX_DYNAMICS_CHANGE_PCT}% more cooling conductance`,
+      variable: "dynamics.conductance_W_per_K",
+      rationale:
+        "A bigger heatsink, better mounting or a fan raises the conductance to ambient, which lowers the steady-state rise directly: the rise is power divided by conductance.",
+      targets: ["peak temperature", "final temperature"],
+      apply: (inputs) =>
+        dynamicsTweak(inputs, "lumped_thermal", "conductance_W_per_K", (g) => g * (1 + MAX_DYNAMICS_CHANGE_PCT / 100)),
+    },
+    {
+      key: "more-thermal-mass",
+      label: `${MAX_DYNAMICS_CHANGE_PCT}% more thermal mass`,
+      variable: "dynamics.heat_capacity_J_per_K",
+      rationale:
+        "More mass does not change where a part settles, but it lengthens the time constant, so a run that only has to survive a burst reaches a lower peak within it.",
+      targets: ["peak temperature", "thermal time constant"],
+      apply: (inputs) =>
+        dynamicsTweak(inputs, "lumped_thermal", "heat_capacity_J_per_K", (c) => c * (1 + MAX_DYNAMICS_CHANGE_PCT / 100)),
+    },
+    {
+      key: "stiffer-spring",
+      label: `${MAX_DYNAMICS_CHANGE_PCT}% stiffer spring`,
+      variable: "dynamics.stiffness_N_per_m",
+      rationale:
+        "The equilibrium deflection under a step force is the force divided by the spring rate, so a stiffer spring lowers both the final and the peak displacement.",
+      targets: ["peak displacement", "final displacement", "natural frequency"],
+      apply: (inputs) =>
+        dynamicsTweak(inputs, "spring_mass_damper", "stiffness_N_per_m", (k) => k * (1 + MAX_DYNAMICS_CHANGE_PCT / 100)),
+    },
+    {
+      key: "more-damping",
+      label: `${MAX_DYNAMICS_CHANGE_PCT}% more damping`,
+      variable: "dynamics.damping_N_s_per_m",
+      rationale:
+        "Damping sets the overshoot above equilibrium, so adding it is the direct way to pull a peak displacement back without changing what the mount carries.",
+      targets: ["peak displacement", "damping ratio"],
+      apply: (inputs) =>
+        dynamicsTweak(inputs, "spring_mass_damper", "damping_N_s_per_m", (c) => c * (1 + MAX_DYNAMICS_CHANGE_PCT / 100)),
+    },
+    {
+      key: "bigger-cell",
+      label: `${MAX_DYNAMICS_CHANGE_PCT}% more cell capacity`,
+      variable: "dynamics.capacity_Ah",
+      rationale:
+        "Capacity is the charge the pack carries, and runtime at a fixed load is very nearly proportional to it, so this is the one honest design answer to a pack that runs down too soon.",
+      targets: ["runtime", "energy delivered"],
+      apply: (inputs) =>
+        dynamicsTweak(inputs, "battery_discharge", "capacity_Ah", (q) => q * (1 + MAX_DYNAMICS_CHANGE_PCT / 100)),
     },
   ],
   /*
@@ -570,6 +662,20 @@ const DEFAULT_PART_FOR_BUCKET: Record<string, string> = {
 
 const SUBSYSTEM_TO_VARIATION_DOMAIN: Record<string, LabResults["domain"]> = {
   beam: "engineering",
+  /*
+   * Physics rather than engineering, so a re-measurement of the dynamics block
+   * alone does not also re-measure the beam that shares the proposal: the
+   * beam, column and conduction branches are all gated on the engineering
+   * domain, so naming physics here excludes them without any input scoping.
+   *
+   * This path is not currently reached. `runVariations` tags the dynamics
+   * subsystem itself, so `remeasure` takes its shortcut and returns that report
+   * directly -- verified by throwing here and seeing nothing thrown. The entry
+   * stays because the fallback for a missing one is `continue`, which would
+   * drop the dynamics subsystem silently rather than measure it wrongly, and a
+   * silent skip is the failure this engine is least able to see.
+   */
+  dynamics: "physics",
   column: "engineering",
   conduction: "engineering",
   heat: "engineering",

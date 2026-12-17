@@ -1,6 +1,11 @@
 import type { LabResults } from "../db.js";
-import { realVariationLabs, type VariationLabs } from "./variation.js";
-import type { CircuitComponent } from "./lab-runner.js";
+import {
+  realVariationLabs,
+  dynamicsBlock,
+  dynamicsLimit,
+  type VariationLabs,
+} from "./variation.js";
+import type { CircuitComponent, DynamicsArgs } from "./lab-runner.js";
 
 /**
  * How much room a design has before it breaks, and what breaks it together.
@@ -250,6 +255,195 @@ export const AXES: Record<string, MarginAxis[]> = {
   ],
 };
 
+/**
+ * Which dynamics inputs a figure moves with, and which way is worse.
+ *
+ * Keyed by kind, then figure, then the operator the proposal used, because the
+ * direction is a property of the limit and not of the field: a peak temperature
+ * held UNDER a limit gets worse as power rises, while the same temperature held
+ * OVER one (a part that has to reach a working temperature) gets worse as power
+ * falls. Reading the direction off the field name alone would sweep confidently
+ * in the safe direction and report no flip.
+ *
+ * Only relationships that are monotonic in the lab's own model appear here.
+ * Settling time is the clear omission: it falls as damping rises up to critical
+ * damping and climbs again beyond it, so no single direction is honest, and
+ * anything absent from this table is reported as a plain-words noLine rather
+ * than swept in a direction nobody can defend.
+ */
+type DynamicsAxisSpec = { field: string; worse: "up" | "down"; label: string; basis: string };
+
+const DEMAND = "what the design is asked to do, which is rarely the figure it was sized for.";
+const CAPACITY = "a real part's value drifts from its drawing with tolerance, temperature and age.";
+
+const DYNAMICS_AXES: Record<string, Record<string, Record<string, DynamicsAxisSpec[]>>> = {
+  lumped_thermal: {
+    peak_temperature_C: {
+      "<=": [
+        { field: "power_W", worse: "up", label: "dissipated power", basis: DEMAND },
+        { field: "conductance_W_per_K", worse: "down", label: "cooling conductance", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "power_W", worse: "down", label: "dissipated power", basis: DEMAND },
+        { field: "conductance_W_per_K", worse: "up", label: "cooling conductance", basis: CAPACITY },
+      ],
+    },
+    final_temperature_C: {
+      "<=": [
+        { field: "power_W", worse: "up", label: "dissipated power", basis: DEMAND },
+        { field: "conductance_W_per_K", worse: "down", label: "cooling conductance", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "power_W", worse: "down", label: "dissipated power", basis: DEMAND },
+        { field: "conductance_W_per_K", worse: "up", label: "cooling conductance", basis: CAPACITY },
+      ],
+    },
+    // tau = C / G exactly, so both directions are monotonic and exact.
+    time_constant_s: {
+      "<=": [
+        { field: "heat_capacity_J_per_K", worse: "up", label: "thermal mass", basis: CAPACITY },
+        { field: "conductance_W_per_K", worse: "down", label: "cooling conductance", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "heat_capacity_J_per_K", worse: "down", label: "thermal mass", basis: CAPACITY },
+        { field: "conductance_W_per_K", worse: "up", label: "cooling conductance", basis: CAPACITY },
+      ],
+    },
+  },
+  spring_mass_damper: {
+    // x_eq = F/k, and the overshoot factor falls monotonically with the damping
+    // ratio, so force up, stiffness down and damping down all raise the peak.
+    peak_displacement_m: {
+      "<=": [
+        { field: "force_N", worse: "up", label: "step force", basis: DEMAND },
+        { field: "stiffness_N_per_m", worse: "down", label: "spring rate", basis: CAPACITY },
+        { field: "damping_N_s_per_m", worse: "down", label: "damping", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "force_N", worse: "down", label: "step force", basis: DEMAND },
+        { field: "stiffness_N_per_m", worse: "up", label: "spring rate", basis: CAPACITY },
+      ],
+    },
+    final_displacement_m: {
+      "<=": [
+        { field: "force_N", worse: "up", label: "step force", basis: DEMAND },
+        { field: "stiffness_N_per_m", worse: "down", label: "spring rate", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "force_N", worse: "down", label: "step force", basis: DEMAND },
+        { field: "stiffness_N_per_m", worse: "up", label: "spring rate", basis: CAPACITY },
+      ],
+    },
+    natural_frequency_hz: {
+      "<=": [
+        { field: "stiffness_N_per_m", worse: "up", label: "spring rate", basis: CAPACITY },
+        { field: "mass_kg", worse: "down", label: "moving mass", basis: CAPACITY },
+      ],
+      ">=": [
+        { field: "stiffness_N_per_m", worse: "down", label: "spring rate", basis: CAPACITY },
+        { field: "mass_kg", worse: "up", label: "moving mass", basis: CAPACITY },
+      ],
+    },
+    damping_ratio: {
+      "<=": [{ field: "damping_N_s_per_m", worse: "up", label: "damping", basis: CAPACITY }],
+      ">=": [{ field: "damping_N_s_per_m", worse: "down", label: "damping", basis: CAPACITY }],
+    },
+  },
+  battery_discharge: {
+    runtime_s: {
+      ">=": [
+        { field: "load_W", worse: "up", label: "electrical load", basis: DEMAND },
+        { field: "capacity_Ah", worse: "down", label: "cell capacity", basis: CAPACITY },
+        { field: "internal_resistance_ohm", worse: "up", label: "internal resistance", basis: CAPACITY },
+      ],
+      "<=": [
+        { field: "load_W", worse: "down", label: "electrical load", basis: DEMAND },
+        { field: "capacity_Ah", worse: "up", label: "cell capacity", basis: CAPACITY },
+      ],
+    },
+    energy_delivered_Wh: {
+      ">=": [
+        { field: "capacity_Ah", worse: "down", label: "cell capacity", basis: CAPACITY },
+        { field: "internal_resistance_ohm", worse: "up", label: "internal resistance", basis: CAPACITY },
+      ],
+      "<=": [{ field: "capacity_Ah", worse: "up", label: "cell capacity", basis: CAPACITY }],
+    },
+  },
+  motion: {
+    impact_speed_m_s: {
+      "<=": [
+        { field: "initial_height_m", worse: "up", label: "drop height", basis: DEMAND },
+        { field: "initial_speed_m_s", worse: "up", label: "release speed", basis: DEMAND },
+      ],
+      ">=": [
+        { field: "initial_height_m", worse: "down", label: "drop height", basis: DEMAND },
+        { field: "initial_speed_m_s", worse: "down", label: "release speed", basis: DEMAND },
+      ],
+    },
+    range_m: {
+      "<=": [{ field: "initial_speed_m_s", worse: "up", label: "release speed", basis: DEMAND }],
+      ">=": [{ field: "initial_speed_m_s", worse: "down", label: "release speed", basis: DEMAND }],
+    },
+    max_height_m: {
+      "<=": [{ field: "initial_speed_m_s", worse: "up", label: "release speed", basis: DEMAND }],
+      ">=": [{ field: "initial_speed_m_s", worse: "down", label: "release speed", basis: DEMAND }],
+    },
+    flight_time_s: {
+      "<=": [{ field: "initial_height_m", worse: "up", label: "drop height", basis: DEMAND }],
+      ">=": [{ field: "initial_height_m", worse: "down", label: "drop height", basis: DEMAND }],
+    },
+  },
+};
+
+/** Why a dynamics block has nothing to sweep, in plain words. */
+export const dynamicsNoLine = (inputs: Record<string, unknown>): string | undefined => {
+  const block = dynamicsBlock(inputs);
+  if (!block) return undefined;
+  const kind = String(block.kind);
+  const limit = dynamicsLimit(block);
+  if (!limit) {
+    return `The ${kind} run states no limit, and the dynamics lab draws no pass/fail line of its own, so there is no verdict to flip and nothing to measure a margin against.`;
+  }
+  const byFigure = DYNAMICS_AXES[kind]?.[limit.figure];
+  if (!byFigure) {
+    return `The ${kind} model has no input that moves ${limit.figure} in one direction only, so sweeping any of them would report a flip that depends on where the sweep started rather than on the design.`;
+  }
+  if (!byFigure[limit.op]?.length) {
+    return `Nothing in the ${kind} model moves ${limit.figure} monotonically for a "${limit.op}" limit, so there is no honest direction to sweep.`;
+  }
+  return undefined;
+};
+
+/**
+ * The axes for a candidate: the domain's own, plus any its dynamics block adds.
+ *
+ * AXES is static per domain, which cannot answer for a dynamics block: the
+ * fields, and the direction that makes the design worse, both depend on the
+ * kind and on the limit the proposal states. A candidate with no dynamics block
+ * gets exactly the list it got before.
+ */
+export const axesFor = (domain: string | undefined, inputs: Record<string, unknown>): MarginAxis[] => {
+  const base = AXES[String(domain)] ?? [];
+  if (domain !== "physics" && domain !== "engineering") return base;
+  const block = dynamicsBlock(inputs);
+  if (!block) return base;
+  const limit = dynamicsLimit(block);
+  if (!limit) return base;
+  const specs = DYNAMICS_AXES[String(block.kind)]?.[limit.figure]?.[limit.op] ?? [];
+  const dynamic = specs
+    .filter((spec) => num(block[spec.field]) !== undefined)
+    .map<MarginAxis>((spec) => ({
+      key: `dynamics-${spec.field.replace(/_/g, "-")}`,
+      label: spec.label,
+      subsystem: "dynamics",
+      variable: `dynamics.${spec.field}`,
+      direction: spec.worse,
+      basis: `${spec.basis} It is swept because the proposal asks for ${limit.figure} ${limit.op} ${limit.value}, and this input moves that figure one way only.`,
+      apply: (candidateInputs, factor) => scaleField(candidateInputs, "dynamics", spec.field, factor),
+    }));
+  return [...base, ...dynamic];
+};
+
 export const NO_AXES: Record<string, string> = {
   drug: "A docking score has no operating parameter to sweep: changing the compound is a different compound, and the lab pins its seed, so there is nothing that moves by degrees.",
   biology: "Nothing here varies a biological assay by degrees; the docking lab answers for one compound against one receptor.",
@@ -263,8 +457,8 @@ export const NO_AXES: Record<string, string> = {
 /** The lab's own verdict for a set of inputs, or why there is not one. */
 export type VerdictReader = (inputs: Record<string, unknown>) => Promise<{ verdict: string; rank: number } | { noLine: string }>;
 
-export const marginAxesFor = (domain: string | undefined): string[] =>
-  (AXES[String(domain)] ?? []).map((axis) => axis.key);
+export const marginAxesFor = (domain: string | undefined, inputs: Record<string, unknown> = {}): string[] =>
+  axesFor(domain, inputs).map((axis) => axis.key);
 
 /**
  * Builds the reader that turns a set of inputs into the lab's verdict.
@@ -280,6 +474,45 @@ export const verdictReaderFor = (
   labs: VariationLabs,
   options: { pythonPath?: string; signal?: AbortSignal }
 ): VerdictReader | undefined => {
+  /*
+   * The dynamics block, judged by the dynamics lab itself.
+   *
+   * The limit comes from the proposal and nowhere else, so a run with no limit
+   * has no verdict to flip, and a run whose target figure was never reached
+   * (an undamped spring that never settles, a cell that outlasts the window)
+   * returns null. Both are reported as "no line", quoting the lab's own reason,
+   * rather than being counted as a pass.
+   */
+  if (subsystem === "dynamics") {
+    return async (inputs) => {
+      const block = dynamicsBlock(inputs);
+      if (!block) return { noLine: "This proposal has no dynamics block for the dynamics lab to judge." };
+      const runner = labs.runDynamics;
+      if (!runner) {
+        return { noLine: "The dynamics lab was not available to this run, so nothing here was measured." };
+      }
+      const limit = dynamicsLimit(block);
+      if (!limit) {
+        return {
+          noLine: `The ${String(block.kind)} run states no limit, and the dynamics lab draws no pass/fail line of its own, so there is no verdict to flip.`,
+        };
+      }
+      const reply = (await runner(block as unknown as DynamicsArgs, options)) as unknown as Record<string, unknown>;
+      if (reply.error) throw new Error(String(reply.error));
+      const verdict = reply.verdict;
+      if (verdict !== "meets" && verdict !== "fails") {
+        return {
+          noLine:
+            typeof reply.verdict_reason === "string"
+              ? String(reply.verdict_reason)
+              : `The dynamics lab returned no verdict for ${limit.figure}, so there is no line to find a margin against.`,
+        };
+      }
+      // "meets" above "fails", so a sweep that turns the verdict over is a fall.
+      return { verdict, rank: verdict === "meets" ? 2 : 0 };
+    };
+  }
+
   if (domain === "engineering") {
     return async (inputs) => {
       if (subsystem === "beam" && inputs.beam) {
@@ -513,9 +746,15 @@ export const runMargin = async (args: {
 
   const overBudget = () => now() - startedAt >= budgetMs;
 
-  const axes = AXES[String(domain)] ?? [];
+  const axes = axesFor(String(domain), args.inputs);
   if (axes.length === 0) {
-    const why = NO_AXES[String(domain)] ?? NO_AXES.general;
+    /*
+     * A candidate that asked for a dynamics run gets the dynamics reason, not
+     * the domain's. "The units check either balances or it does not" is true of
+     * a physics candidate with no dynamics block and misleading about one that
+     * simulated a battery and simply stated no limit.
+     */
+    const why = dynamicsNoLine(args.inputs) ?? NO_AXES[String(domain)] ?? NO_AXES.general;
     return { ...report, stoppedBecause: "no-axes", noAxes: { domain: String(domain ?? "unknown"), why } };
   }
 

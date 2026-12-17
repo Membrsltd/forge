@@ -2,7 +2,8 @@ import type { LabResults } from "../db.js";
 import { realVariationLabs, type VariationLabs } from "./variation.js";
 import {
   runMargin,
-  AXES,
+  axesFor,
+  dynamicsNoLine,
   NO_AXES,
   MAX_FACTOR,
   MIN_FACTOR,
@@ -245,13 +246,16 @@ export const runStressMix = async (args: {
   };
 
   const overBudget = () => now() - startedAt >= budgetMs;
-  const axes = AXES[String(domain)] ?? [];
+  const axes = axesFor(String(domain), args.inputs);
 
   if (axes.length === 0) {
     return {
       ...report,
       stoppedBecause: "no-axes",
-      noAxes: { domain: String(domain ?? "unknown"), why: NO_AXES[String(domain)] ?? NO_AXES.general },
+      noAxes: {
+        domain: String(domain ?? "unknown"),
+        why: dynamicsNoLine(args.inputs) ?? NO_AXES[String(domain)] ?? NO_AXES.general,
+      },
     };
   }
 

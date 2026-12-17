@@ -38,7 +38,10 @@ import {
   runCircuit,
   runDock,
   runUnitEconomics,
+  runDynamics,
   type CircuitComponent,
+  type DynamicsArgs,
+  type DynamicsKind,
 } from "./lab-runner.js";
 import type { LabResults } from "../db.js";
 
@@ -54,6 +57,13 @@ export type VariationLabs = {
   runCircuit: typeof runCircuit;
   runDock: typeof runDock;
   runUnitEconomics: typeof runUnitEconomics;
+  /*
+   * Optional, so that every fake built before the dynamics lab existed still
+   * compiles. A candidate that asks for a dynamics block and finds this absent
+   * is reported as an error, never as a subsystem that passed -- see the
+   * dynamics branch in runVariations.
+   */
+  runDynamics?: typeof runDynamics;
 };
 
 export const realVariationLabs: VariationLabs = {
@@ -64,6 +74,7 @@ export const realVariationLabs: VariationLabs = {
   runCircuit,
   runDock,
   runUnitEconomics,
+  runDynamics,
 };
 
 /** One operating point to measure at, and where its numbers come from. */
@@ -298,6 +309,234 @@ const NOT_MODELLED: Record<string, NotModelled[]> = {
       why: "component tolerance below covers a substituted part of the same value; a different part number is a different circuit.",
     },
   ],
+};
+
+/**
+ * The dynamics lab's figures, per kind, exactly as docs/dynamics-lab.md names
+ * them. Watched so a reader can see what moved; only the figure the proposal
+ * set a limit against carries a verdict, which is the lab's rule, not ours.
+ */
+export const DYNAMICS_FIGURES: Record<DynamicsKind, { key: string; label: string }[]> = {
+  motion: [
+    { key: "flight_time_s", label: "flight time" },
+    { key: "range_m", label: "range" },
+    { key: "max_height_m", label: "maximum height" },
+    { key: "impact_speed_m_s", label: "impact speed" },
+  ],
+  spring_mass_damper: [
+    { key: "peak_displacement_m", label: "peak displacement" },
+    { key: "final_displacement_m", label: "final displacement" },
+    { key: "settling_time_s", label: "settling time" },
+    { key: "natural_frequency_hz", label: "natural frequency" },
+    { key: "damping_ratio", label: "damping ratio" },
+  ],
+  lumped_thermal: [
+    { key: "peak_temperature_C", label: "peak temperature" },
+    { key: "final_temperature_C", label: "final temperature" },
+    { key: "time_constant_s", label: "thermal time constant" },
+  ],
+  battery_discharge: [
+    { key: "runtime_s", label: "runtime" },
+    { key: "energy_delivered_Wh", label: "energy delivered" },
+    { key: "final_voltage_V", label: "final voltage" },
+  ],
+};
+
+/** The dynamics block of a proposal, as the labs take it. */
+export const dynamicsBlock = (inputs: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const block = inputs.dynamics;
+  if (!block || typeof block !== "object" || Array.isArray(block)) return undefined;
+  const kind = (block as Record<string, unknown>).kind;
+  return typeof kind === "string" && kind in DYNAMICS_FIGURES ? (block as Record<string, unknown>) : undefined;
+};
+
+export const dynamicsLimit = (
+  block: Record<string, unknown>
+): { figure: string; op: "<=" | ">="; value: number } | undefined => {
+  const limit = block.limit as Record<string, unknown> | undefined;
+  if (!limit || typeof limit !== "object") return undefined;
+  const figure = typeof limit.figure === "string" ? limit.figure : undefined;
+  const op = limit.op === "<=" || limit.op === ">=" ? limit.op : undefined;
+  const value = num(limit.value);
+  return figure && op && value !== undefined ? { figure, op, value } : undefined;
+};
+
+/**
+ * What to watch for a dynamics run.
+ *
+ * The limit's own figure is the only one with a pass/fail line, and it breaks
+ * when the lab's verdict reads "fails" -- not when the number merely moves, and
+ * not when the verdict is null. A null verdict means the lab could not judge
+ * this run at all (no limit, or a figure the run never reached), which is
+ * unjudged rather than passed, so `broke` stays null there too.
+ */
+const dynamicsWatched = (block: Record<string, unknown>): Watched[] => {
+  const kind = String(block.kind) as DynamicsKind;
+  const limit = dynamicsLimit(block);
+  return (DYNAMICS_FIGURES[kind] ?? []).map((figure) => {
+    const read = (reply: Record<string, unknown>) =>
+      num((reply.figures as Record<string, unknown> | undefined)?.[figure.key]);
+    if (limit?.figure !== figure.key) {
+      return {
+        key: figure.key,
+        label: figure.label,
+        read,
+        standard: `no pass/fail line: the proposal states no limit on ${figure.label}, and the dynamics lab draws none of its own`,
+      };
+    }
+    return {
+      key: figure.key,
+      label: figure.label,
+      read,
+      standard: `the proposal's own limit: ${figure.key} ${limit.op} ${limit.value}`,
+      broke: (_baseline, _varied, reply) => String(reply.verdict) === "fails",
+    };
+  });
+};
+
+/**
+ * The conditions to measure a dynamics block at, per kind.
+ *
+ * Every one is a change to an input the lab genuinely takes, in the direction a
+ * real build is likely to drift. Ambient temperature is the one case that is
+ * shifted by addition rather than multiplied, because 1.25 times 20 °C is not a
+ * physical statement -- a Celsius value is an offset scale, so only a
+ * difference in kelvin means anything.
+ */
+const dynamicsConditions = (
+  block: Record<string, unknown>
+): { condition: Condition; inputs: Record<string, unknown> }[] => {
+  const kind = String(block.kind) as DynamicsKind;
+  const shift = (field: string, delta: number): Record<string, unknown> => {
+    const value = num(block[field]);
+    return value === undefined ? block : { ...block, [field]: value + delta };
+  };
+
+  if (kind === "lumped_thermal") {
+    return [
+      {
+        condition: {
+          key: "dynamics-power-125",
+          label: "25% more dissipated power",
+          kind: "load",
+          basis: "the heat a part actually dissipates is rarely the figure it was sized for.",
+        },
+        inputs: scale(block, "power_W", 1.25),
+      },
+      {
+        condition: {
+          key: "dynamics-conductance-80",
+          label: "20% worse cooling",
+          kind: "tolerance",
+          basis: "a heatsink's real conductance falls with mounting pressure, dust and thermal-interface ageing.",
+        },
+        inputs: scale(block, "conductance_W_per_K", 0.8),
+      },
+      {
+        condition: {
+          key: "dynamics-ambient-hot",
+          label: "10 K hotter ambient",
+          kind: "temperature",
+          basis: "a summer day, or an enclosure, is a real operating ambient rather than a derating guess.",
+        },
+        inputs: shift("ambient_C", 10),
+      },
+    ];
+  }
+
+  if (kind === "spring_mass_damper") {
+    return [
+      {
+        condition: {
+          key: "dynamics-force-125",
+          label: "25% larger step force",
+          kind: "load",
+          basis: "the disturbance a mount actually sees is rarely the one it was sized for.",
+        },
+        inputs: scale(block, "force_N", 1.25),
+      },
+      {
+        condition: {
+          key: "dynamics-stiffness-90",
+          label: "10% softer spring",
+          kind: "tolerance",
+          basis: "spring rates are a manufacturing tolerance, and they soften with cycles.",
+        },
+        inputs: scale(block, "stiffness_N_per_m", 0.9),
+      },
+      {
+        condition: {
+          key: "dynamics-damping-70",
+          label: "30% less damping",
+          kind: "tolerance",
+          basis: "damper fluid thins when warm and leaks as it ages, so this is the drift to expect.",
+        },
+        inputs: scale(block, "damping_N_s_per_m", 0.7),
+      },
+    ];
+  }
+
+  if (kind === "battery_discharge") {
+    return [
+      {
+        condition: {
+          key: "dynamics-load-125",
+          label: "25% heavier load",
+          kind: "load",
+          basis: "a pack sized for an average draw meets peaks it was not sized for.",
+        },
+        inputs: scale(block, "load_W", 1.25),
+      },
+      {
+        condition: {
+          key: "dynamics-capacity-90",
+          label: "10% less capacity",
+          kind: "tolerance",
+          basis: "cells ship with a capacity spread and lose more of it with cycles.",
+        },
+        inputs: scale(block, "capacity_Ah", 0.9),
+      },
+      {
+        condition: {
+          key: "dynamics-resistance-cold",
+          label: "50% higher internal resistance, as when cold",
+          kind: "temperature",
+          basis: "cell resistance rises sharply near freezing, which is a real operating condition.",
+        },
+        inputs: scale(block, "internal_resistance_ohm", 1.5),
+      },
+    ];
+  }
+
+  return [
+    {
+      condition: {
+        key: "dynamics-speed-110",
+        label: "10% faster at release",
+        kind: "load",
+        basis: "a release speed is rarely hit exactly, and the energy goes as its square.",
+      },
+      inputs: scale(block, "initial_speed_m_s", 1.1),
+    },
+    {
+      condition: {
+        key: "dynamics-height-110",
+        label: "10% higher drop",
+        kind: "load",
+        basis: "a drop height is a handling condition, not a fixed property of the design.",
+      },
+      inputs: scale(block, "initial_height_m", 1.1),
+    },
+    {
+      condition: {
+        key: "dynamics-mass-110",
+        label: "10% heavier",
+        kind: "tolerance",
+        basis: "mass creeps up between a drawing and a built part.",
+      },
+      inputs: scale(block, "mass_kg", 1.1),
+    },
+  ];
 };
 
 const scale = (inputs: Record<string, unknown>, key: string, factor: number): Record<string, unknown> => {
@@ -675,6 +914,69 @@ export const runVariations = async (args: {
         return undefined;
       })();
       takeSubsystem("conduction", "heat path", subsystemError);
+    }
+
+    /*
+     * The dynamics block, for the two domains whose candidate schemas offer
+     * one. It is a subsystem in its own right: an engineering candidate can
+     * describe a beam AND a thermal run, and each is judged by its own lab.
+     */
+    if ((domain === "physics" || domain === "engineering") && dynamicsBlock(args.inputs)) {
+      const subsystemError = await (async (): Promise<string | undefined> => {
+        const block = dynamicsBlock(args.inputs)!;
+        const runner = labs.runDynamics;
+        /*
+         * No lab, no measurement, and nothing that could be mistaken for one.
+         * This is the case a caller hits with an older fake or a build without
+         * Python, and reporting it as a quiet pass would be the exact fiction
+         * this module exists to avoid.
+         */
+        if (!runner) {
+          return "The dynamics lab was not available to this run, so the candidate's dynamics block was not measured at all.";
+        }
+        const call = async (next: Record<string, unknown>) =>
+          (await runner(next as unknown as DynamicsArgs, options)) as unknown as Record<string, unknown>;
+
+        const baseReply = await call(block);
+        if (baseReply.error) return `The dynamics lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
+
+        const limit = dynamicsLimit(block);
+        const watched = dynamicsWatched(block);
+        const figures = (baseReply.figures as Record<string, unknown> | undefined) ?? {};
+        base.baseline = {};
+        for (const figure of watched) {
+          const value = num(figures[figure.key]);
+          if (value !== undefined) base.baseline[figure.key] = value;
+        }
+        base.baseline.kind = String(block.kind);
+        base.baseline.verdict = String(baseReply.verdict ?? "unjudged");
+        base.notModelled = limit
+          ? []
+          : [
+              {
+                key: "pass-fail",
+                label: "a pass or fail on these figures",
+                why: `the proposal states no limit for the ${String(block.kind)} run, and the dynamics lab never supplies one of its own, so every figure below is reported without a verdict.`,
+              },
+            ];
+
+        for (const { condition, inputs } of dynamicsConditions(block)) {
+          if (args.signal?.aborted) break;
+          base.outcomes.push(
+            await measureAt({
+              condition,
+              run: () => call(inputs),
+              watched,
+              baseReply,
+              ...(limit
+                ? {}
+                : { note: "Measured, but not judged: the proposal states no limit for this run." }),
+            })
+          );
+        }
+        return undefined;
+      })();
+      takeSubsystem("dynamics", `dynamics (${String(dynamicsBlock(args.inputs)!.kind)})`, subsystemError);
     }
 
     if (domain === "business" && args.inputs.unitEconomics) {
