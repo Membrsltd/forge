@@ -45,6 +45,7 @@ import {
   saveEvidence,
   saveParsedIdea,
   saveReportMedia,
+  deleteReportMediaForFile,
   saveReport,
   saveExportBundle,
   saveSimulationAttempts,
@@ -3620,13 +3621,15 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const files = buildExportFiles(kind, source, jobId);
     const saved = saveExportFiles(cadExportDir(), files);
     for (const file of files) {
+      const filePath = saved[`${file.role}Path`];
+      deleteReportMediaForFile(db, jobId, filePath);
       saveReportMedia(db, {
         projectId,
         jobId,
         kind: file.mediaKind,
         label: file.label,
         mime: file.mime,
-        filePath: saved[`${file.role}Path`],
+        filePath,
       });
     }
     return saved;

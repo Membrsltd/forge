@@ -2163,6 +2163,18 @@ export const saveReportMedia = (
   };
 };
 
+/**
+ * Removes a job's media entries for one file, so re-exporting a file that
+ * keeps its name replaces its entry instead of adding a duplicate.
+ * Returns how many entries were removed.
+ */
+export const deleteReportMediaForFile = (
+  db: Database.Database,
+  jobId: string,
+  filePath: string
+): number =>
+  db.prepare("DELETE FROM report_media WHERE job_id = ? AND file_path = ?").run(jobId, filePath).changes;
+
 export const listReportMedia = (
   db: Database.Database,
   jobId: string

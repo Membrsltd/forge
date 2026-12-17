@@ -11,6 +11,7 @@ import { registerIpcHandlers } from "./ipc.js";
 import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
+import { resolveForgeMediaUrl } from "./media-roots.js";
 import {
   MIN_SIZE,
   contextMenuTemplate,
@@ -369,33 +370,10 @@ app.whenReady().then(() => {
     callback({ path: resolvedPath });
   });
 
-  const mediaRoot = path.join(app.getPath("userData"), "media");
+  // Serves report media from userData/media and userData/exports (CAD exports).
   protocol.registerFileProtocol("forge-media", (request, callback) => {
-    const rawPath = request.url.replace("forge-media://", "");
-    let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(rawPath);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const resolvedPath = path.resolve(decodedPath);
-    const resolvedRoot = path.resolve(mediaRoot);
-    if (!isPathWithin(resolvedRoot, resolvedPath)) {
-      callback({ error: -6 });
-      return;
-    }
-    try {
-      const realRoot = fs.realpathSync(resolvedRoot);
-      const realPath = fs.realpathSync(resolvedPath);
-      if (!isPathWithin(realRoot, realPath) || !fs.statSync(realPath).isFile()) {
-        callback({ error: -6 });
-        return;
-      }
-      callback({ path: realPath });
-    } catch {
-      callback({ error: -6 });
-    }
+    const filePath = resolveForgeMediaUrl(request.url, app.getPath("userData"));
+    callback(filePath ? { path: filePath } : { error: -6 });
   });
 
   const db = createDatabase();

@@ -61,6 +61,20 @@ describe("CAD export buttons: one shared component, shown in two places", () => 
     expect(mediaPanel).toMatch(/<CadExportNote message=\{cadExportMessage\} \/>/);
   });
 
+  it("a successful export reloads the Media tab's list before showing the saved paths", () => {
+    const handler = viewer.slice(viewer.indexOf("const handleCadExport"), viewer.indexOf("const handleCadExport") + 1500);
+    const tryBlock = handler.slice(handler.indexOf("try {"), handler.indexOf("} catch (error)"));
+    const reload = tryBlock.indexOf("await reloadMedia(report.jobId);");
+    expect(reload).toBeGreaterThan(-1);
+    expect(reload).toBeLessThan(tryBlock.indexOf('tone: "success"'));
+    // the Refresh button uses the same reload
+    const refresh = viewer.slice(viewer.indexOf("const handleRefreshMedia"), viewer.indexOf("const handleGenerateBlueprint"));
+    expect(refresh).toContain("await reloadMedia(report.jobId);");
+    const reloadFn = viewer.slice(viewer.indexOf("const reloadMedia"), viewer.indexOf("const handleRefreshMedia"));
+    expect(reloadFn).toContain("window.forge.listReportMedia(jobId)");
+    expect(reloadFn).toContain("setMedia(");
+  });
+
   it("the buttons are rendered exactly twice in ReportViewer", () => {
     expect(viewer.match(RENDER)).toHaveLength(2);
   });
@@ -115,7 +129,20 @@ describe("report media kind 'document' (blueprint PDF) and model media the viewe
   });
 
   it("the progress screen does not show the build-sequence animation as a concept image", () => {
-    const filter = analysisProgress.slice(analysisProgress.indexOf("const filteredImages"), analysisProgress.indexOf("if (imageItems.length > 0)"));
+    // the progress screen's image pick lives in progress-media.ts (AnalysisProgress calls it)
+    expect(analysisProgress).toContain("pickProgressMedia(media)");
+    const pick = read("apps/desktop-renderer/src/features/analysis/progress-media.ts");
+    const filter = pick.slice(pick.indexOf("images: imageItems.filter("), pick.indexOf("};", pick.indexOf("images: imageItems.filter(")));
     expect(filter).toContain("!/build sequence/i.test(item.label)");
+    // and by running it: even outside the exports folder, a build-sequence SVG is not a concept image
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { pickProgressMedia } = require(path.join(repo, "apps/desktop-renderer/src/features/analysis/progress-media.ts")) as {
+      pickProgressMedia: (items: { kind: string; label: string; filePath: string }[]) => { images: { label: string }[] };
+    };
+    const picked = pickProgressMedia([
+      { kind: "image", label: "Build sequence animation (SVG diagram)", filePath: "/u/media/build-sequence-job.svg" },
+      { kind: "image", label: "Concept render", filePath: "/u/media/concept.png" },
+    ]);
+    expect(picked.images.map((m) => m.label)).toEqual(["Concept render"]);
   });
 });

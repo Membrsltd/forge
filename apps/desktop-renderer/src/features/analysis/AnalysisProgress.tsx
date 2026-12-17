@@ -7,6 +7,7 @@ import { Icon } from "../common/Icon";
 import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
+import { pickProgressMedia } from "./progress-media";
 
 const pipelineStages = [
   { id: "parse", label: "Understanding your idea", detail: "Turning your description into a structured brief" },
@@ -636,29 +637,19 @@ export const AnalysisProgress = ({
       let infographicItem = infographic;
       try {
         const media = await api.listReportMedia(jobId);
-        const imageItems = media
-          .filter((item) => item.kind === "image")
-          .map((item) => {
-            return {
-              id: item.id,
-              label: item.label,
-              src: mediaUrl(item.filePath),
-            };
-          });
-        blueprintItem =
-          imageItems.find((item) => /blueprint/i.test(item.label)) ?? null;
-        previewItem =
-          imageItems.find((item) => /3d preview/i.test(item.label)) ?? null;
-        infographicItem =
-          imageItems.find((item) => /simulation infographic/i.test(item.label)) ?? null;
-        const filteredImages = imageItems.filter(
-          (item) =>
-            !/blueprint/i.test(item.label) &&
-            !/3d preview/i.test(item.label) &&
-            !/simulation infographic/i.test(item.label) &&
-            !/build sequence/i.test(item.label)
-        );
-        if (imageItems.length > 0) {
+        const toImage = (item: { id: string; label: string; filePath: string }) => ({
+          id: item.id,
+          label: item.label,
+          src: mediaUrl(item.filePath),
+        });
+        const picked = pickProgressMedia(media);
+        blueprintItem = picked.blueprint ? toImage(picked.blueprint) : null;
+        previewItem = picked.preview ? toImage(picked.preview) : null;
+        infographicItem = picked.infographic ? toImage(picked.infographic) : null;
+        const filteredImages = picked.images.map(toImage);
+        const hasPipelineImages =
+          filteredImages.length > 0 || blueprintItem !== null || previewItem !== null || infographicItem !== null;
+        if (hasPipelineImages) {
           setImages(filteredImages);
           setBlueprint(blueprintItem);
           setCadPreview(previewItem);

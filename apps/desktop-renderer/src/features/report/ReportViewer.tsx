@@ -774,6 +774,21 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     }
   };
 
+  /**
+   * Reloads the Media tab's list for a job (no-op without the media API). A
+   * failed reload keeps the current list, so it never turns a finished export
+   * into an error.
+   */
+  const reloadMedia = async (jobId: string) => {
+    if (!window.forge?.listReportMedia) return;
+    try {
+      const items = await window.forge.listReportMedia(jobId);
+      setMedia(items);
+    } catch (error) {
+      console.warn("Could not reload report media", error);
+    }
+  };
+
   const handleRefreshMedia = async () => {
     if (!report || !window.forge?.listReportMedia) {
       setMediaMessage("Media API unavailable.");
@@ -782,8 +797,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     setMediaMessage(null);
     setRefreshingMedia(true);
     try {
-      const items = await window.forge.listReportMedia(report.jobId);
-      setMedia(items);
+      await reloadMedia(report.jobId);
     } finally {
       setRefreshingMedia(false);
     }
@@ -1073,6 +1087,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           break;
       }
       const paths = Object.values(result).filter(Boolean);
+      // the export is recorded as report media: show it on the Media tab
+      await reloadMedia(report.jobId);
       setCadExportMessage({ tone: "success", text: `${label} saved to: ${paths.join(", ")}` });
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);

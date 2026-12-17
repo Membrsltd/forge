@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { mediaRoots, resolveMediaAbsPath } from "../../desktop-main/src/media-roots.js";
 import {
   app as electronApp,
   setIpcRouteRegistrar,
@@ -394,13 +395,13 @@ fastify.get<{ Querystring: { path?: string } }>(
       reply.code(400);
       return { error: "path query required" };
     }
+    // userData/media and userData/exports (CAD exports are report media too)
     const absolute = path.resolve(queryPath);
-    const mediaRoot = path.resolve(MEDIA_ROOT);
-    if (!isPathWithin(mediaRoot, absolute)) {
+    if (!mediaRoots(electronApp.getPath("userData")).some((root) => isPathWithin(root, absolute))) {
       reply.code(403);
       return { error: "forbidden — outside media root" };
     }
-    const resolved = resolveContainedFile(mediaRoot, absolute);
+    const resolved = resolveMediaAbsPath(queryPath, electronApp.getPath("userData"));
     if (!resolved) {
       reply.code(404);
       return { error: "not found" };

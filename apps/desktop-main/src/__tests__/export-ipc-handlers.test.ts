@@ -153,6 +153,23 @@ describe("cad:export-* handlers record every exported file as report media", () 
     expect(mocked.saveReportMedia).not.toHaveBeenCalled();
   });
 
+  it.each(CASES)("$channel replaces the job's earlier media entry for the same file before saving", async ({ channel, files }) => {
+    await invoke(channel, { projectId: "p1", jobId: "job-42" });
+    await invoke(channel, { projectId: "p1", jobId: "job-42" });
+    const deletes = mocked.deleteReportMediaForFile.mock.calls;
+    const saves = mocked.saveReportMedia.mock.calls;
+    expect(deletes).toHaveLength(files.length * 2);
+    expect(saves).toHaveLength(files.length * 2);
+    deletes.forEach((call, i) => {
+      // same job and file as the save that follows it, and called before that save
+      expect([call[1], call[2]]).toEqual([saves[i][1].jobId, saves[i][1].filePath]);
+      expect(mocked.deleteReportMediaForFile.mock.invocationCallOrder[i]).toBeLessThan(
+        mocked.saveReportMedia.mock.invocationCallOrder[i]
+      );
+    });
+    expect(deletes.map((call) => path.basename(call[2]))).toEqual([...files, ...files].map((f) => f.name));
+  });
+
   it("reports a media save failure as an export error", async () => {
     mocked.saveReportMedia.mockImplementation(() => {
       throw new Error("database is locked");
