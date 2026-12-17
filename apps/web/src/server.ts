@@ -105,7 +105,10 @@ const resolveContainedFile = (root: string, candidate: string) => {
 const fastify = Fastify({
   logger: { level: "info" },
   logController: new LogController({ disableRequestLogging: true }),
-  bodyLimit: 50 * 1024 * 1024, // 50 MB for media uploads
+  // SR-73: nothing is uploaded; the largest request is IPC JSON, whose
+  // arguments are capped by ipc-validate.ts (200 000 characters for the longest
+  // text). 8 MB leaves room for that and refuses anything far beyond it.
+  bodyLimit: 8 * 1024 * 1024,
 });
 
 fastify.addHook("onRequest", async (request, reply) => {
@@ -277,6 +280,53 @@ const fakeIpcEvent = () => ({
   },
 });
 
+/**
+ * SR-04: what /api/download may serve. The web build cannot encrypt keys, so
+ * config.json holds them as typed, and the database, the temp folder and
+ * Downloads hold other private files. A script running in the page (renderer
+ * XSS) has a session, so a root check alone handed it all of those. Now only a
+ * file one of these channels has just returned may be downloaded: the renderer
+ * downloads exactly those, straight after the export (web-shim.ts).
+ */
+const EXPORT_CHANNELS = new Set([
+  "analysis:export-pdf",
+  "report:export-pitch-pack",
+  "report:export-exec-pdf",
+  "report:export-exec-reel",
+  "simulation:export-bom",
+  "report:export-bundle",
+  "report:export-compliance-pack",
+  "report:export-rfq-pack",
+  "cad:export-stl",
+]);
+const MAX_DOWNLOADABLE = 200;
+/** Real paths of exported files, oldest first. */
+const downloadable = new Set<string>();
+
+const allowDownloadsFrom = (result: unknown) => {
+  const candidates =
+    typeof result === "string"
+      ? [result]
+      : result && typeof result === "object"
+        ? Object.entries(result as Record<string, unknown>)
+            .filter(([key, value]) => /Path$/.test(key) && typeof value === "string")
+            .map(([, value]) => value as string)
+        : [];
+  for (const candidate of candidates) {
+    try {
+      const real = fs.realpathSync(candidate);
+      if (!fs.statSync(real).isFile()) continue;
+      downloadable.delete(real);
+      downloadable.add(real);
+    } catch {
+      // Not a file (a folder bundle, or nothing written): nothing to download.
+    }
+  }
+  while (downloadable.size > MAX_DOWNLOADABLE) {
+    downloadable.delete(downloadable.values().next().value as string);
+  }
+};
+
 const callIpcHandler = async (name: string, args: unknown[]) => {
   const handler = ipcHandlers.get(name);
   if (!handler) {
@@ -298,6 +348,7 @@ fastify.post<{ Params: { name: string }; Body: { args?: unknown[] } }>(
     const args = Array.isArray(request.body?.args) ? request.body!.args! : [];
     try {
       const result = await callIpcHandler(name, args);
+      if (EXPORT_CHANNELS.has(name)) allowDownloadsFrom(result);
       return { ok: true, result };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -409,8 +460,8 @@ fastify.get<{ Querystring: { path?: string } }>(
   }
 );
 
-// Download endpoint for export bundles, PDFs, zips, etc.
-// Constrained to userData root and tmpdir for safety.
+// Download endpoint for export bundles, PDFs, zips, etc.: only a file an export
+// channel has just returned (SR-04), and inside userData, temp or Downloads.
 fastify.get<{ Querystring: { path?: string; name?: string } }>(
   "/api/download",
   async (request, reply) => {
@@ -433,6 +484,12 @@ fastify.get<{ Querystring: { path?: string; name?: string } }>(
     if (!resolved) {
       reply.code(404);
       return { error: "not found" };
+    }
+    // SR-04: only a file the app has just exported, compared by real path, so a
+    // link in exports/ to config.json is the link's target and is refused.
+    if (!downloadable.has(resolved.path)) {
+      reply.code(403);
+      return { error: "forbidden — only files this session exported can be downloaded" };
     }
     const filename = request.query.name ?? path.basename(resolved.path);
     reply.header(

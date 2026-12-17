@@ -107,8 +107,8 @@ import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOpti
  * key it was sent, so every reply and error has the known keys replaced.
  */
 const withoutSecrets =
-  (listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
-  (event: Electron.IpcMainInvokeEvent, ...args: any[]): unknown => {
+  <E>(listener: (event: E, ...args: any[]) => unknown) =>
+  (event: E, ...args: any[]): unknown => {
     let result: unknown;
     try {
       result = listener(event, ...args);
