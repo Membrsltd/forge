@@ -538,7 +538,7 @@ describe("app-level guard for every web contents (SR-31)", () => {
     expect(contents.fire("will-attach-webview", {})).toBe(true);
   });
 
-  it("refuses navigations and redirects to file:, javascript:, data: and custom schemes, and allows the web", () => {
+  it("refuses navigations and redirects to file:, data: and custom schemes, and allows the web (javascript: payloads exercise the rule only; real Electron fires no event for them)", () => {
     const contents = created();
     for (const url of NON_WEB) {
       expect([url, contents.fire("will-navigate", {}, url)]).toEqual([url, true]);
