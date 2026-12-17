@@ -11,12 +11,37 @@ type Manifest = { version?: string; repository?: { url?: string } | string };
 
 export const parseGithubRepo = (manifest: Manifest): { owner: string; repo: string } | null => {
   const raw = typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-  const match = /github\.com[/:]([^/\s]+)\/([^/\s#]+?)(?:\.git)?(?:[#/].*)?$/.exec(raw ?? "");
+  if (typeof raw !== "string") return null;
+  // SR-75: the owner and repository become a path on api.github.com, so only a
+  // plain github.com repository address is read. Whitespace, "%" escapes and
+  // backslashes are refused outright, and so is any "." or ".." path segment,
+  // because URL parsing (and fetch) would resolve it away into another path.
+  if (/[\s%\\]/.test(raw)) return null;
+  // npm's forms: "git+https://…", "git+ssh://…", and the scp form "git@github.com:owner/repo".
+  const normalised = raw.replace(/^git\+/i, "").replace(/^git@github\.com:(?!\/)/i, "ssh://git@github.com/");
+  const beforeFragment = normalised.split("#")[0];
+  const pathText = beforeFragment.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "");
+  if (pathText.split("/").some((segment) => segment === "." || segment === "..")) return null;
+  let url: URL;
+  try {
+    url = new URL(normalised);
+  } catch {
+    return null;
+  }
+  const userAllowed =
+    url.protocol === "ssh:" ? (url.username === "" || url.username === "git") && url.password === "" : !url.username && !url.password;
+  if (!["https:", "ssh:", "git:"].includes(url.protocol) || url.hostname !== "github.com" || url.port !== "" || !userAllowed) {
+    return null;
+  }
+  if (url.search) return null;
+  const match = /^\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.pathname);
   if (!match) return null;
   const [, owner, repo] = match;
   // The template placeholder means the owner has not published yet.
   if (/^YOUR_/i.test(owner)) return null;
-  if (!GITHUB_NAME.test(owner) || !GITHUB_NAME.test(repo)) return null;
+  for (const name of [owner, repo]) {
+    if (!GITHUB_NAME.test(name) || name === "." || name === "..") return null;
+  }
   return { owner, repo };
 };
 

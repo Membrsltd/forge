@@ -12,7 +12,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { checkForUpdate } from "../updates.js";
+import { checkForUpdate, parseGithubRepo } from "../updates.js";
 import { externalHttpUrl } from "../exec-guards.js";
 
 const repoRoot = path.join(__dirname, "..", "..", "..", "..");
@@ -229,6 +229,66 @@ describe("failures stay quiet (positive controls)", () => {
   it("a network failure is an error", async () => {
     const { result } = await check({});
     expect(result).toEqual({ status: "error", current: "0.3.1" });
+  });
+});
+
+describe("the repository the feed is built from is a plain github.com repository (SR-75)", () => {
+  // The feed address is https://api.github.com/repos/<owner>/<repo>/releases/latest,
+  // so a "." or ".." name moves it to another API path (fetch resolves dot
+  // segments), and a repository on another host must not be read as GitHub's.
+  it.each([
+    ["'..' as repository", "https://github.com/a/.."],
+    ["'..' as owner", "https://github.com/../b"],
+    ["'.' as owner", "https://github.com/./b"],
+    ["'.' as repository", "https://github.com/a/."],
+    ["'..' hidden by .git", "git+https://github.com/a/...git"],
+    ["'..' as owner in the scp form", "git@github.com:../b.git"],
+    ["github.com in another host's path", "https://evil.com/github.com/a/b"],
+    ["github.com in another host's query", "https://evil.com/?x=github.com/a/b"],
+    ["a host ending in github.com", "https://notgithub.com/a/b"],
+    ["a host starting with github.com", "https://github.com.evil.com/a/b"],
+    ["user-info before another host", "https://github.com@evil.com/a/b"],
+    ["user-info on github.com over https", "https://user:pw@github.com/a/b"],
+    ["another port", "https://github.com:8443/a/b"],
+    ["plain http", "http://github.com/a/b"],
+    ["another host behind git+https", "git+https://evil.com/a/b.git"],
+    ["another host in the scp form", "git@evil.com:a/b.git"],
+    ["another host behind git+ssh", "git+ssh://git@evil.com/a/b.git"],
+    ["an extra path", "https://github.com/a/b/tree/x"],
+    ["a path that climbs back out", "https://github.com/a/b/../../evil/x"],
+    ["a query", "https://github.com/a/b?x=1"],
+    ["leading and trailing whitespace", " https://github.com/a/b "],
+    ["whitespace inside a name", "https://github.com/a b/c"],
+    ["an encoded '..'", "https://github.com/%2e%2e/b"],
+    ["an encoded slash", "https://github.com/a%2fb/c"],
+  ])("refuses %s: %s", async (_name, url) => {
+    expect(parseGithubRepo({ repository: { url } })).toBeNull();
+    expect(parseGithubRepo({ repository: url })).toBeNull();
+    // And the check asks nothing: it reports that no repository is configured.
+    const fake = fakeFetch({});
+    const result = await checkForUpdate({ manifest: { version: "0.3.1", repository: { url } }, enabled: true, fetchImpl: fake.impl });
+    expect(result).toEqual({ status: "unconfigured", current: "0.3.1" });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it.each([
+    "git+https://github.com/Membrsltd/forge.git",
+    "https://github.com/Membrsltd/forge",
+    "https://github.com/Membrsltd/forge.git",
+    "https://github.com/Membrsltd/forge/",
+    "https://GitHub.com/Membrsltd/forge",
+    "git@github.com:Membrsltd/forge.git",
+    "git+ssh://git@github.com/Membrsltd/forge.git",
+    "ssh://git@github.com/Membrsltd/forge.git",
+    "git://github.com/Membrsltd/forge.git",
+    "git+https://github.com/Membrsltd/forge.git#main",
+  ])("still reads the ordinary form %s (positive control)", (url) => {
+    expect(parseGithubRepo({ repository: { url } })).toEqual({ owner: "Membrsltd", repo: "forge" });
+    expect(parseGithubRepo({ repository: url })).toEqual({ owner: "Membrsltd", repo: "forge" });
+  });
+
+  it("the bundled package.json still gives the feed for Membrsltd/forge (positive control)", () => {
+    expect(parseGithubRepo(realManifest)).toEqual({ owner: "Membrsltd", repo: "forge" });
   });
 });
 
