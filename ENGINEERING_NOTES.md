@@ -136,3 +136,104 @@ the profile's self time summarised.
   If the explorer's limits are raised, this is where the time will go first.
 - The demo pipeline's 33 ms is the floor for an analysis with no AI or labs
   behind it.
+
+## Explorer
+
+`apps/desktop-main/src/labs/explorer.ts`: diversity seeding (`selectDiverseSeeds`).
+Measured 2026-12-17 on the same machine, Node v22.22.2, and the same harness
+and method as the baseline: `npm --workspace apps/desktop-main run bench`,
+15 timed runs after 3 warm-ups, median.
+
+### Hotspot
+
+`node --cpu-prof` on the ranking and explorer benchmarks, self time:
+
+| Bench | Function | Share of samples |
+|---|---|---|
+| ranking | `candidateDistance` | 44.6% |
+| ranking | `tokenize` (plus 3.2% in its `[^a-z0-9]+` regex) | 29.3% |
+| ranking | `compareCandidates` | 3.0% |
+| explorer | `candidateDistance` + `tokenize` | 22% (the largest engine cost; most of the rest is Jest start-up) |
+
+`selectDiverseSeeds` greedily picks `keep` seeds. For every pick it measured
+every remaining candidate against every seed picked so far, and each of those
+`candidateDistance` calls lower-cased and tokenised both candidates' title and
+rationale, rebuilt both SMILES trigram sets and re-normalised every
+categorical value. That is O(n · keep²) distance calls, each doing all of the
+string work again. Sorting was not a factor: there is one
+`sort(compareCandidates)` per round, never inside a loop.
+
+### Change
+
+- Each candidate's distance inputs are computed once per `selectDiverseSeeds`
+  call by `distanceFeatures`: the token set, the SMILES trigrams, the
+  normalised categorical values, the material key and the finite numeric
+  entries in insertion order. `featureDistance` then does the same arithmetic
+  as `candidateDistance`: the same parts, in the same order, with the same
+  left-to-right sums, numeric entries driven by the first argument and looked
+  up on the second.
+- Each remaining candidate keeps its distance to the nearest seed picked so
+  far. A pick adds one seed, so only the distance to that seed is computed.
+  The running minimum applies the same `dist < minDist` comparisons in the
+  same seed order as the full recomputation, so every minimum, objective and
+  tie-break (`> best + 1e-9`, first in ranked order wins) is bit-identical.
+  Distance calls drop from O(n · keep²) to O(n · keep).
+- Nothing is cached across calls: the features are rebuilt for each call, so
+  a candidate changed between calls is seen as changed.
+- `candidateDistance` itself keeps its original body, unchanged. An interim
+  version routed it through the feature records too, and an interleaved A/B
+  showed that 40–55% slower for one-off pairs, because it built features for
+  both sides even where the old code skipped work. So the feature path is used
+  only where the same candidates are measured many times.
+
+Equivalence is enforced by `src/__tests__/explorer-seed-equivalence.test.ts`.
+It keeps a verbatim copy of the old algorithm and compares against it on
+tie-heavy pools of 400, 250 and 200 candidates, with exact duplicates,
+reversed key order, padded and cased labels, NaN, Infinity and -0
+measurements, unscored leaders and empty text. It checks ranking (same
+objects, same order), every ordered pair of distances by `Object.is` on both
+the direct and the feature path, and seed selection for keep 1 to 60 across
+the diversity weights, including NaN and out-of-range values. To check the
+test itself, three deliberate bugs were introduced: the last tied candidate
+winning, overwriting the running minimum, and dropping label trimming. Each
+one fails it. `core-characterization.test.ts` passes unchanged.
+
+### Before and after (median, ms)
+
+"Before" is the `## Baseline` run; "after" is the same command after the change.
+
+| Benchmark | Before | After | Speed-up |
+|---|---|---|---|
+| `runAutonomousExplorer`, 50 candidates | 3.50 | 1.91 | 1.8× |
+| `runAutonomousExplorer`, 200 candidates | 13.35 | 7.59 | 1.8× |
+| `runAutonomousExplorer`, 54 drug candidates + crossover | 3.90 | 2.50 | 1.6× |
+| `selectDiverseSeeds`, 50 keep 5 | 2.65 | 0.79 | 3.4× |
+| `selectDiverseSeeds`, 125 keep 5 | 6.89 | 1.68 | 4.1× |
+| `selectDiverseSeeds`, 200 keep 8 | 30.91 | 3.63 | 8.5× |
+| `selectDiverseSeeds`, 1000 keep 8 | 152.63 | 20.11 | 7.6× |
+| `candidateDistance`, all pairs of 200 (code unchanged) | 112.18 | 130.40 | — |
+| `compareCandidates`, sort 5000 (code unchanged) | 8.90 | 10.76 | — |
+
+The last two rows run byte-identical code, yet read 16–21% slower than at
+baseline. The machine is slower today, so day-to-day comparisons understate
+the gains. The fairer measure is an interleaved A/B in one session: the old
+and new `explorer.ts` swapped in alternately, two rounds each, same harness.
+
+| Benchmark (A/B, median per run) | Old | New |
+|---|---|---|
+| `runAutonomousExplorer`, 50 | 4.84 / 4.44 | 2.28 / 1.93 |
+| `runAutonomousExplorer`, 200 | 20.68 / 19.28 | 9.81 / 12.93 |
+| `selectDiverseSeeds`, 200 keep 8 | 56.86 / 35.83 | 3.95 / 4.27 |
+| `selectDiverseSeeds`, 1000 keep 8 | 219.70 / 224.39 | 21.17 / 21.89 |
+
+In a second A/B with the run order reversed, the unchanged `compareCandidates`
+and `candidateDistance` measured equal or slightly faster on the new file. The
+gap on those rows is run-order drift, not a regression.
+
+### Still open
+
+`candidateDistance` over all pairs (130 ms at 200 candidates) is still
+quadratic with per-call tokenising, but nothing in the explorer calls it
+pairwise; seeding now uses the feature path. At the explorer's current limits
+(at most 125 candidates per domain) the engine costs single-digit
+milliseconds, and real runs are dominated by the labs and the model.

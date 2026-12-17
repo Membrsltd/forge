@@ -955,8 +955,90 @@ const materialKeyOf = (candidate: ExplorerCandidate): string | null => {
 };
 
 /**
+ * Everything candidateDistance reads from one candidate, computed once.
+ *
+ * Distance used to re-tokenise both titles and rationales, rebuild both SMILES
+ * trigram sets and re-normalise every categorical value on every call, and
+ * selectDiverseSeeds calls it once per (remaining, already-picked) pair on
+ * every pick. Precomputing per candidate keeps the arithmetic identical (same
+ * parts, same order, same left-to-right sums) and does the string work once.
+ *
+ * Valid only while the candidate is unchanged: build it at the start of an
+ * operation and do not keep it across one.
+ */
+export type DistanceFeatures = {
+  tokens: Set<string>;
+  /** Trigrams of the SMILES, or null when the candidate has none. */
+  smilesTrigrams: Set<string> | null;
+  categorical: (string | null)[];
+  materialKey: string | null;
+  /** The candidate's own finite numeric measurements, in entry order. */
+  numeric: [string, number][];
+  /** Looked up by key when this candidate is the second argument. */
+  realNumbers: Record<string, unknown>;
+};
+
+/** @internal Exported for explorer-seed-equivalence.test.ts only. */
+export const distanceFeatures = (candidate: ExplorerCandidate): DistanceFeatures => {
+  const numeric: [string, number][] = [];
+  for (const [key, raw] of Object.entries(candidate.realNumbers)) {
+    if (typeof raw === "number" && Number.isFinite(raw)) numeric.push([key, raw]);
+  }
+  return {
+    tokens: tokenize(`${candidate.title} ${candidate.rationale}`),
+    smilesTrigrams: candidate.smiles ? trigrams(candidate.smiles) : null,
+    categorical: CATEGORICAL_MECHANISM_KEYS.map((key) => categoricalValue(candidate, key)),
+    materialKey: materialKeyOf(candidate),
+    numeric,
+    realNumbers: candidate.realNumbers,
+  };
+};
+
+/**
+ * candidateDistance on precomputed features, for callers that measure the
+ * same candidates many times. Must stay exactly equal to candidateDistance.
+ * Not symmetric in its numeric part: `a` drives the summation order.
+ * @internal Exported for explorer-seed-equivalence.test.ts only.
+ */
+export const featureDistance = (a: DistanceFeatures, b: DistanceFeatures): number => {
+  const parts: number[] = [];
+
+  parts.push(jaccardDistance(a.tokens, b.tokens));
+
+  if (a.smilesTrigrams && b.smilesTrigrams) {
+    parts.push(jaccardDistance(a.smilesTrigrams, b.smilesTrigrams));
+  }
+
+  for (let i = 0; i < CATEGORICAL_MECHANISM_KEYS.length; i += 1) {
+    const va = a.categorical[i]!;
+    const vb = b.categorical[i]!;
+    if (va !== null && vb !== null) parts.push(va === vb ? 0 : 1);
+  }
+  if (a.materialKey !== null && b.materialKey !== null) parts.push(a.materialKey === b.materialKey ? 0 : 1);
+
+  const numericDiffs: number[] = [];
+  for (const [key, rawA] of a.numeric) {
+    const rawB = b.realNumbers[key];
+    if (typeof rawB === "number" && Number.isFinite(rawB)) {
+      numericDiffs.push(Math.abs(rawA - rawB) / (Math.abs(rawA) + Math.abs(rawB) + 1e-9));
+    }
+  }
+  if (numericDiffs.length > 0) {
+    parts.push(numericDiffs.reduce((sum, value) => sum + value, 0) / numericDiffs.length);
+  }
+
+  const mean = parts.reduce((sum, value) => sum + value, 0) / parts.length;
+  return Math.max(0, Math.min(1, mean));
+};
+
+/**
  * Normalised [0, 1] dissimilarity between two candidates across mechanism text,
  * chemical structure (when present), and measured lab characteristics.
+ *
+ * Kept as the direct, one-off form: for a single pair, building two feature
+ * records costs more than it saves. featureDistance must return exactly what
+ * this returns; explorer-seed-equivalence.test.ts checks both against a copy
+ * of the original algorithm.
  */
 export const candidateDistance = (a: ExplorerCandidate, b: ExplorerCandidate): number => {
   const parts: number[] = [];
@@ -1016,26 +1098,38 @@ export const selectDiverseSeeds = (
     return (candidate.tested.completeness + 1) / (bestCompleteness + 1);
   };
 
+  /*
+   * Each remaining candidate carries its distance to the nearest seed picked
+   * so far. A pick only adds one seed, so the minimum is brought up to date
+   * with that seed alone instead of being recomputed against all of them.
+   * The comparisons happen in the same seed order as a full recomputation
+   * would make them, so every minimum, objective and tie-break is identical.
+   */
   const selected: ExplorerCandidate[] = [best];
-  const remaining = ranked.slice(1).map((candidate, index) => ({ candidate, index }));
+  const remaining = ranked.slice(1).map((candidate) => ({
+    candidate,
+    features: distanceFeatures(candidate),
+    quality: quality(candidate),
+    minDist: Infinity,
+  }));
+  let lastPicked = distanceFeatures(best);
 
   while (selected.length < limit && remaining.length > 0) {
     let bestPickIdx = 0;
     let bestObjective = -Infinity;
     for (let i = 0; i < remaining.length; i += 1) {
-      const candidate = remaining[i]!.candidate;
-      let minDist = Infinity;
-      for (const picked of selected) {
-        const dist = candidateDistance(candidate, picked);
-        if (dist < minDist) minDist = dist;
-      }
-      const objective = quality(candidate) * (1 - weight + weight * minDist);
+      const entry = remaining[i]!;
+      const dist = featureDistance(entry.features, lastPicked);
+      if (dist < entry.minDist) entry.minDist = dist;
+      const objective = entry.quality * (1 - weight + weight * entry.minDist);
       if (objective > bestObjective + 1e-9) {
         bestObjective = objective;
         bestPickIdx = i;
       }
     }
-    selected.push(remaining.splice(bestPickIdx, 1)[0]!.candidate);
+    const picked = remaining.splice(bestPickIdx, 1)[0]!;
+    selected.push(picked.candidate);
+    lastPicked = picked.features;
   }
 
   return selected;
