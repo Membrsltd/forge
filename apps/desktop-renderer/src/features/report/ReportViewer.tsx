@@ -497,8 +497,14 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
     [];
   const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  // The same reason the result page leads with: the scorecard's own. The
+  // pipeline's decision.rationale is "Score N/100. Scenario check …", which
+  // only repeats the numbers beside it, so it is the fallback and stays in
+  // the Details below.
+  const decisionRationale = report?.payload.decision?.rationale?.trim() ?? "";
   const whyText =
-    report?.payload.decision?.rationale?.trim() ||
+    report?.payload.scorecard.rationale?.overall?.trim() ||
+    decisionRationale ||
     report?.payload.executiveBrief?.verdictSummary?.trim() ||
     report?.payload.summary?.trim() ||
     "";
@@ -1188,6 +1194,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
             hint={topNextSteps.length > 1 ? `Reasoning and ${count(topNextSteps.length, "step")}` : "Reasoning"}
           >
             {whyText && <p>{whyText}</p>}
+            {decisionRationale && decisionRationale !== whyText && <p>{decisionRationale}</p>}
             {topNextSteps.length > 0 && renderList(topNextSteps, "No immediate steps captured.")}
             {topRisks.length > 0 && (
               <>

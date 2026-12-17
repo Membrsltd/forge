@@ -328,3 +328,56 @@ describe("gap 11: the offline scoring formula is not the takeaway", () => {
     expect(typeof (textLib as Record<string, unknown>).takeaway).toBe("function");
   });
 });
+
+describe("gap 12: the report's takeaway comes from the same reason as the result page", () => {
+  const formula =
+    "Weighted composite (technical 30%, novelty 25%, complexity 20%, cost 15%, assumptions 10%). Formula-based fallback — connect OpenAI API for AI-reasoned scoring.";
+  // What pipeline.ts buildDecision really writes into decision.rationale.
+  const pipelineRationale = "Score 41/100. Scenario check not run. No sources reviewed.";
+  const pipelineReport = (overallReason: string, overall: number): ReportViewerReport => ({
+    ...fullReport,
+    payload: {
+      ...fullReport.payload,
+      analysisMode: "offline",
+      scorecard: {
+        ...fullReport.payload.scorecard,
+        overall,
+        rationale: { overall: overallReason, technicalPlausibility: "Constraints: 4, risks: 3, simulation penalty: 0." },
+      },
+      decision: { ...fullReport.payload.decision!, verdict: overall >= 55 ? "Hold" : "No-go", rationale: pipelineRationale },
+    } as ReportViewerReport["payload"],
+  });
+
+  describe("offline: the scoring formula", () => {
+    const page = render(<ReportViewer projectId={fullReport.projectId} initialReport={pipelineReport(formula, 41)} onBack={noop} />);
+
+    it("is not the takeaway, and neither is 'Score 41/100.'", () => {
+      expect(lede(page)).not.toMatch(/^Score \d+\/100/);
+      expect(lede(page)).not.toMatch(/Weighted composite/);
+    });
+
+    it("gives the plain line from the verdict instead", () => {
+      expect(lede(page)).toMatch(/^A rough score from the built-in checks alone.*not feasible as described/i);
+    });
+
+    it("keeps the formula and the decision's own reasoning in the card's Details", () => {
+      const card = summaryOf(page);
+      expect(visibleText(card)).not.toMatch(/Weighted composite/);
+      expect(text(card)).toContain(formula);
+      expect(text(card)).toContain(pipelineRationale);
+    });
+  });
+
+  it("online: the scorecard's own reason, the same takeaway the result page gives", () => {
+    const reason =
+      "The cooler holds 2–8 °C for about 50 hours, short of the 72 hours asked for. A larger phase-change pack would close the gap.";
+    const report = render(<ReportViewer projectId={fullReport.projectId} initialReport={pipelineReport(reason, 61)} onBack={noop} />);
+    const resultPageLede = lede(
+      resultPage(
+        withPayload({ scorecard: { ...result.payload.scorecard, rationale: { ...result.payload.scorecard.rationale, overall: reason } } }),
+      ),
+    );
+    expect(lede(report)).toBe("The cooler holds 2–8 °C for about 50 hours, short of the 72 hours asked for.");
+    expect(lede(report)).toBe(resultPageLede);
+  });
+});
