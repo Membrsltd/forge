@@ -11,19 +11,63 @@ Security fixes are made on the latest released version only.
 
 ## Known advisories not yet fixed
 
-Disclosed rather than left for you to find with `npm audit`. As of
-2026-12-09, `npm audit` reports 30 advisories (1 high, 29 moderate). Every one
-that can be fixed without a regression has been.
+Disclosed rather than left for you to find with `npm audit`. On 2026-12-17
+(npm 10.9.7, Node v22.22.2), `npm audit` reports **31 vulnerabilities (30
+moderate, 1 high)**. That is 31 packages and 12 distinct advisories. Each
+package npm lists has one row below, with npm's own severity, range and
+proposed fix. `npm audit --omit=dev` reports 1 (`semver`, moderate).
 
-| Package | Severity | Status |
-| --- | --- | --- |
-| `electron` | high | HID and USB permission checks can be attributed to the wrong origin. The fix is Electron 45, a major upgrade of the app's runtime that needs its own testing pass. Forge requests no HID or USB devices and sets no handler for them — `grep` for `requestDevice`, `navigator.hid`, `navigator.usb` and `select-hid-device` across the app returns nothing — so there is no code path here that the flaw applies to. Tracked for the next runtime upgrade rather than bumping a major blind. |
-| `tar` | fixed | Fixed 2026-12-09 by an `overrides` entry pinning `tar` to `^8.1.6`. `node-gyp` and `electron-builder` both pin `^7`, where `UnpackSync` never completes after a failing entry. The override is a major bump for them, so it was verified rather than assumed: native rebuild of `better-sqlite3` succeeds, 127 tests pass, and `electron-builder --dir --linux` packages a working 326 MB app, which exercises the tar extraction path directly. |
-| `jest`, `ts-jest`, `electron-builder` | moderate | npm proposes "fixes" that are downgrades to older majors, against advisory ranges matching every version including pre-releases. Applying them would be a regression. Build-time only; they never ship in the app. |
+| Package | Severity | Direct | Vulnerable range | Via | npm's fix | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `@electron/asar` | moderate | no | `3.2.1 - 4.3.1` | `glob` | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `@electron/universal` | moderate | no | `1.3.2 - 3.0.3` | `@electron/asar`, `minimatch` | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `@jest/core` | moderate | no | `*` | `@jest/reporters`, `@jest/transform`, `jest-config`, `jest-resolve-dependencies`, `jest-runner`, `jest-runtime`, `jest-snapshot` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `@jest/expect` | moderate | no | `*` | `jest-snapshot` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `@jest/globals` | moderate | no | `>=28.0.0-alpha.0` | `@jest/expect` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `@jest/reporters` | moderate | no | `*` | `@jest/transform`, `glob` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `@jest/transform` | moderate | no | `>=25.1.0` | `babel-plugin-istanbul` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `app-builder-lib` | moderate | no | `>=24.13.4-alpha.0` | `@electron/asar`, `@electron/universal`, `dmg-builder`, `electron-builder-squirrel-windows`, `minimatch`, `semver` | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `babel-jest` | moderate | no | `>=25.1.0` | `@jest/transform`, `babel-plugin-istanbul` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `babel-plugin-istanbul` | moderate | no | `>=5.1.2` | `test-exclude` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `create-jest` | moderate | no | `>=29.7.0` | `jest-config` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `dmg-builder` | moderate | no | `24.13.4-alpha.0 - 27.0.0-alpha.15` | `app-builder-lib` | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `electron` | high | yes | `<=42.11.15` | [GHSA-fw47-9c62-h3vw](https://github.com/advisories/GHSA-fw47-9c62-h3vw) (moderate), [GHSA-2p8c-gr87-2676](https://github.com/advisories/GHSA-2p8c-gr87-2676) (moderate), [GHSA-x562-297c-g43g](https://github.com/advisories/GHSA-x562-297c-g43g) (moderate), [GHSA-98mx-cjp9-gchm](https://github.com/advisories/GHSA-98mx-cjp9-gchm) (low), [GHSA-3qxv-5xgr-q7w9](https://github.com/advisories/GHSA-3qxv-5xgr-q7w9) (low), [GHSA-h3v5-h239-pg29](https://github.com/advisories/GHSA-h3v5-h239-pg29) (low), [GHSA-997q-gvvc-jwmx](https://github.com/advisories/GHSA-997q-gvvc-jwmx) (moderate), [GHSA-jr5w-w6x2-84p9](https://github.com/advisories/GHSA-jr5w-w6x2-84p9) (high) | `electron@45.8.1` (breaking) | **Open, SR-76.** The high one, GHSA-jr5w-w6x2-84p9 (eMudhra intermediate certificates), applies to pages the research browser loads. The other 7 need a permission prompt, a window opened from a link, an extension or frame capture; Forge denies every permission request and every new window, and loads no extension and captures no frames. The fix is Electron 42.11.16 or later, a major upgrade of the app's runtime. |
+| `electron-builder` | moderate | yes | `19.25.0 || 24.13.4-alpha.0 - 27.0.0-alpha.15` | `app-builder-lib`, `dmg-builder` | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `electron-builder-squirrel-windows` | moderate | no | `24.13.4-alpha.0 - 27.0.0-alpha.15` | `app-builder-lib`, `electron-winstaller` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `electron-winstaller` | moderate | no | `>=3.0.0` | `@electron/asar`, `temp` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `glob` | moderate | no | `<=14.0.5` | [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) (moderate) | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Build and test tooling only; never shipped. Forge passes no person- or network-supplied pattern to it. |
+| `jest` | moderate | yes | `>=19.1.0-alpha.eed82034` | `@jest/core`, `jest-cli` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-circus` | moderate | no | `>=25.2.4` | `@jest/expect`, `jest-runtime`, `jest-snapshot` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-cli` | moderate | no | `>=19.1.0-alpha.eed82034` | `@jest/core`, `create-jest`, `jest-config` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-config` | moderate | no | `>=19.1.0-alpha.eed82034` | `babel-jest`, `glob`, `jest-circus`, `jest-runner` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-resolve-dependencies` | moderate | no | `>=27.0.0-next.0` | `jest-snapshot` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-runner` | moderate | no | `>=24.0.0-alpha.0` | `@jest/transform`, `jest-runtime` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-runtime` | moderate | no | `>=24.0.0-alpha.0` | `@jest/globals`, `@jest/transform`, `glob`, `jest-snapshot` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `jest-snapshot` | moderate | no | `>=27.0.0-next.0` | `@jest/transform` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `minimatch` | moderate | no | `7.0.0 - 11.0.7` | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249) (moderate), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) (moderate) | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Build and test tooling only; never shipped. Forge passes no person- or network-supplied pattern to it. |
+| `rimraf` | moderate | no | `2.3.0 - 3.0.2 || 4.2.0 - 6.1.3` | `glob` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `semver` | moderate | no | `<=5.7.2 || 6.0.0 - 6.3.1 || 7.0.0 - 7.8.5` | [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) (moderate) | `electron-builder@24.13.3` (breaking) | Accepted (SR-77). Two of these copies ship: in `fastify` (web build), which only compares its own plugins' declared versions, and in `node-abi`, which `prebuild-install` uses when `better-sqlite3` is installed. No input from a person or a server reaches a semver range. |
+| `temp` | moderate | no | `>=0.8.4` | `rimraf` | `npm audit fix` (no change in practice, see below) | Accepted (SR-77). Packaging tooling only; never shipped. Reported through `glob`, `minimatch` or `semver`. npm's fix is a downgrade of `electron-builder` from 26.15.3 to 24.13.3. |
+| `test-exclude` | moderate | no | `>=5.2.0` | `glob` | `jest@25.0.0` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
+| `ts-jest` | moderate | yes | `>=25.10.0-alpha.1` | `@jest/transform`, `babel-jest`, `jest` | `ts-jest@27.0.3` (breaking) | Accepted (SR-77). Test tooling only; never shipped. Reported through `glob` (via `test-exclude`). npm's fix is a downgrade to an older major. |
 
-Scope note: every remaining advisory is in build or development tooling, except
-the Electron one. The web adapter binds to `127.0.0.1` by default and requires a
-session token, so reaching it needs local access to the machine already.
+**npm's proposed fixes.** The packages marked `npm audit fix` are not fixed by it:
+`npm audit fix --dry-run` adds only optional platform packages and still
+reports 31 vulnerabilities. Every other fix npm offers (`--force`) moves
+`jest` from 29.7.0 to 25.0.0, `ts-jest` from 29.4.15 to 27.0.3 or
+`electron-builder` from 26.15.3 to 24.13.3. Those are older majors and would
+be regressions, so they are not applied.
+
+**No longer reported.** `tar` was fixed on 2026-12-09 by an `overrides` entry
+pinning it to `^8.1.6`. `node-gyp` and `electron-builder` both pin `^7`, where
+`UnpackSync` never completes after a failing entry, so the override was
+verified: the native rebuild of `better-sqlite3` succeeds, the tests pass, and
+`electron-builder --dir --linux` packages a working app.
+
+Scope note: every advisory apart from Electron's is in build, packaging or
+test tooling, or, for `semver`, never sees outside input. The web adapter binds
+only to a loopback address and needs the launch key, a session cookie and a
+request token, so reaching it already needs local access to the machine.
 
 ## Reporting a vulnerability
 
