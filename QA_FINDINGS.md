@@ -58,6 +58,12 @@ flakiness, and each use was checked:
 - **Ports:** no test opens a socket or listens on a port. The `127.0.0.1:…`
   addresses in `llm`, `local-models` and `setup` tests are strings that are
   parsed, never connected to.
+- **Network:** no test reaches the network. `pipeline-e2e.test.ts` replaces
+  `fetch` with a stub that throws and asserts it was never called;
+  `updates`, `research` and `setup` tests pass in their own fake `fetchImpl`.
+  The whole suite also passed with no network at all:
+  `unshare -rn npx jest --runInBand --randomize --seed=2718` (no interface
+  up) gave 55 suites, 776 tests passed.
 - **Temp dirs:** `db-persistence`, `userdata-migration` and `shell` create a
   unique `mkdtemp` directory per test and delete it. No two tests share a
   path.
@@ -65,6 +71,16 @@ flakiness, and each use was checked:
   run Python with `execFileSync`/`spawnSync` and 30 to 120 s timeouts. Each
   call is synchronous, and none shares state with another test. All passed in
   every run above.
+- **Python tests that skip:** `circuit-dynamic.test.ts` skips its tests
+  (`describe.skip`) when the Python it finds has no numpy, and
+  `untrusted-input.test.ts` skips its live Python tests (`it.skip`) when
+  sympy or scipy is missing. That depends on the machine, not the run, so it
+  gives the same result every time on one machine and is not flakiness. On a
+  machine without those packages these tests report as skipped, not passed.
+- **Order across files:** `--randomize` only shuffles the tests inside each
+  file; it does not change the order of files. Running all 55 files one at a
+  time, each in its own Jest process (done during review), gave 776 passed
+  with no failures, so no file depends on another having run first.
 
 ## QA-001: stress-mix contract test failed depending on test order
 
