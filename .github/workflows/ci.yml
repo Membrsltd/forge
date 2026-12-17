@@ -51,7 +51,10 @@ jobs:
         # interpreter this job installed numpy and scipy into, or they fall
         # back to a bare python3 and fail on the import rather than skipping.
         env:
-          FORGE_PYTHON: python3
+          # An absolute path, not a bare name: guessPython() takes FORGE_PYTHON
+          # only when existsSync() says it is there, so "python3" is ignored and
+          # it falls through to /usr/bin/python3, which has no numpy.
+          FORGE_PYTHON: ${{ env.pythonLocation }}/bin/python3
         run: npm test
 
       - name: Build

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 
-import { probeLabs, runDynamics } from "../labs/lab-runner.js";
+import { guessPython, probeLabs, runDynamics } from "../labs/lab-runner.js";
 
 const G = 9.80665;
 
@@ -18,19 +18,17 @@ const G = 9.80665;
  */
 const pythonWithNumpy = (): boolean => {
   /*
-   * FORGE_PYTHON alone when it is set, because that is the interpreter the lab
-   * runner will use. Probing a fallback as well would answer "yes, some python
-   * here has numpy" and then watch the run fail on the one that does not --
-   * which is exactly what a first version of this guard did.
+   * Ask guessPython, because the runner's answer is the only one that matters.
+   *
+   * Two earlier versions of this guard each probed an interpreter of their own
+   * choosing and disagreed with the runner, which is worse than no guard: the
+   * suite reported "numpy is here" and then failed on the import. The first
+   * tried FORGE_PYTHON then fell back to python3; the second honoured
+   * FORGE_PYTHON as a name, while guessPython requires a path that exists and
+   * silently falls through to /usr/bin/python3 when given "python3".
    */
-  const candidates = process.env.FORGE_PYTHON
-    ? [process.env.FORGE_PYTHON]
-    : ["python3", "python"];
-  for (const candidate of candidates) {
-    const probe = spawnSync(candidate, ["-c", "import numpy"], { timeout: 30000 });
-    if (probe.status === 0) return true;
-  }
-  return false;
+  const probe = spawnSync(guessPython(), ["-c", "import numpy"], { timeout: 30000 });
+  return probe.status === 0;
 };
 
 const describeDynamics = pythonWithNumpy() ? describe : describe.skip;
