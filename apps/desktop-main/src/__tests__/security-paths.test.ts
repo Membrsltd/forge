@@ -680,3 +680,185 @@ describe("forge-app: and forge-media: path resolution (safe-paths.ts)", () => {
     expect(source).not.toMatch(/const isPathWithin =/);
   });
 });
+
+/**
+ * SR-37: the dialog grant compared path.resolve(destination), which removes
+ * ".." as text, but the write used the raw destination, where the file system
+ * follows a link before applying "..". SR-38: a picked save path without
+ * ".zip" (GTK does not add it) was treated as a folder hint, and the zip went
+ * to a new name beside it that nobody picked.
+ */
+describe("the bundle goes exactly where the person picked (SR-37, SR-38)", () => {
+  const downloads = path.join(tmp, "downloads");
+  const evil = path.join(tmp, "evil-37");
+  const sublink = path.join(downloads, "sublink-37");
+
+  beforeAll(() => {
+    fs.mkdirSync(path.join(evil, "deep"), { recursive: true });
+    fs.mkdirSync(downloads, { recursive: true });
+    fs.symlinkSync(path.join(evil, "deep"), sublink, "dir");
+  });
+
+  it("refuses a picked file reached through a link and '..', and writes nothing through the link", async () => {
+    const picked = path.join(downloads, "ok-37.zip");
+    dialogAnswers.save = picked;
+    await call("dialog:pick-export-destination", { format: "zip" });
+    const destination = `${sublink}/../ok-37.zip`;
+    const outcome = await call("report:export-bundle", { projectId, jobId, format: "zip", destination, includePdf: false }).then(
+      () => "resolved",
+      (error: Error) => error.message
+    );
+    expect(fs.existsSync(path.join(evil, "ok-37.zip"))).toBe(false);
+    expect(outcome).toMatch(/\.\./);
+  });
+
+  it("refuses a picked folder reached through a link and '..', and creates nothing through the link", async () => {
+    const picked = path.join(downloads, "pf-37");
+    fs.mkdirSync(picked, { recursive: true });
+    dialogAnswers.open = picked;
+    await call("dialog:pick-export-destination", { format: "folder" });
+    const outcome = await call("report:export-bundle", {
+      projectId,
+      jobId,
+      format: "folder",
+      destination: `${sublink}/../pf-37`,
+      includePdf: false,
+    }).then(
+      () => "resolved",
+      (error: Error) => error.message
+    );
+    expect(fs.existsSync(path.join(evil, "pf-37"))).toBe(false);
+    expect(outcome).toMatch(/\.\./);
+  });
+
+  it("writes to the granted path itself, not to the spelling the renderer sent", async () => {
+    const picked = path.join(downloads, "exact-37.zip");
+    dialogAnswers.save = picked;
+    await call("dialog:pick-export-destination", { format: "zip" });
+    const result = await call("report:export-bundle", {
+      projectId,
+      jobId,
+      format: "zip",
+      destination: `${downloads}/./exact-37.zip`,
+      includePdf: false,
+    });
+    expect(result.bundlePath).toBe(picked);
+    expect(fs.existsSync(picked)).toBe(true);
+  });
+
+  it("writes a zip to a picked save path that has no .zip, and nowhere else", async () => {
+    const picked = path.join(downloads, "my-bundle-38");
+    dialogAnswers.save = picked;
+    await call("dialog:pick-export-destination", { format: "zip" });
+    const before = new Set(fs.readdirSync(downloads));
+    const result = await call("report:export-bundle", { projectId, jobId, format: "zip", destination: picked, includePdf: false });
+    const added = fs.readdirSync(downloads).filter((name) => !before.has(name));
+    expect(result.bundlePath).toBe(picked);
+    expect(fs.readFileSync(picked).subarray(0, 2).toString("latin1")).toBe("PK");
+    expect(added).toEqual(["my-bundle-38"]);
+  });
+});
+
+/**
+ * SR-39: report:export-exec-reel read the infographic media with only
+ * existsSync, which follows links, so a link in media/ put an outside file
+ * into the reel zip (the SR-35 class, at a second reader).
+ */
+describe("executive reel reads the infographic only from inside userData (SR-39)", () => {
+  const secret = path.join(tmp, "secret-39.txt");
+  const electron = require("electron");
+  /** A PDF window for this test only; the harness's stub refuses windows. */
+  class FakePdfWindow {
+    webContents = {
+      setWindowOpenHandler: () => undefined,
+      on: () => undefined,
+      printToPDF: async () => Buffer.from("%PDF-1.4 fake"),
+    };
+    loadURL = async () => undefined;
+    isDestroyed = () => false;
+    close = () => undefined;
+  }
+
+  let reelJobId = "";
+  beforeAll(async () => {
+    const dbModule = await import("../db.js");
+    // Its own job: the executive brief needs a scorecard the shared report lacks.
+    reelJobId = dbModule.createJob(db, projectId, []).id;
+    dbModule.saveReport(db, projectId, reelJobId, {
+      reportVersion: 1,
+      summary: "A tyre pressure sensor for bikes.",
+      scorecard: { overall: 62 },
+      simulation: { materials: [{ item: "Pressure sensor", quantity: "1" }] },
+    } as any);
+  });
+
+  const exportReel = async () => {
+    const original = electron.BrowserWindow;
+    electron.BrowserWindow = FakePdfWindow;
+    try {
+      return (await call("report:export-exec-reel", reelJobId)) as string;
+    } finally {
+      electron.BrowserWindow = original;
+    }
+  };
+
+  it("leaves a linked infographic out of the reel zip", async () => {
+    const dbModule = await import("../db.js");
+    fs.writeFileSync(secret, "TOP-SECRET-39");
+    const link = path.join(userData, "media", "infographic-link-39.png");
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.rmSync(link, { force: true });
+    fs.symlinkSync(secret, link);
+    const row = dbModule.saveReportMedia(db, {
+      projectId,
+      jobId: reelJobId,
+      kind: "image",
+      label: "Simulation infographic",
+      mime: "image/png",
+      filePath: link,
+    } as any);
+    try {
+      const zipPath = await exportReel();
+      const bytes = fs.readFileSync(zipPath).toString("latin1");
+      expect(bytes).not.toContain("TOP-SECRET-39");
+      expect(bytes).toContain('"simulationInfographic": false');
+    } finally {
+      db.prepare("DELETE FROM report_media WHERE id = ?").run(row.id);
+    }
+  });
+
+  it("still includes an infographic that is really inside userData", async () => {
+    const dbModule = await import("../db.js");
+    const real = path.join(userData, "media", "infographic-real-39.png");
+    fs.writeFileSync(real, "HONEST-INFOGRAPHIC-39");
+    const row = dbModule.saveReportMedia(db, {
+      projectId,
+      jobId: reelJobId,
+      kind: "image",
+      label: "Simulation infographic",
+      mime: "image/png",
+      filePath: real,
+    } as any);
+    try {
+      const bytes = fs.readFileSync(await exportReel()).toString("latin1");
+      expect(bytes).toContain("HONEST-INFOGRAPHIC-39");
+    } finally {
+      db.prepare("DELETE FROM report_media WHERE id = ?").run(row.id);
+    }
+  });
+});
+
+describe("resolvesInside refuses '..' even where path.resolve would land inside (SR-37)", () => {
+  it("refuses a '..' segment after a link that path.resolve would cancel out", () => {
+    const { resolvesInside } = require("../safe-paths.js") as typeof import("../safe-paths.js");
+    const root = path.join(tmp, "dotdot-root");
+    fs.mkdirSync(path.join(root, "inside"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "dotdot-away", "deep"), { recursive: true });
+    fs.symlinkSync(path.join(tmp, "dotdot-away", "deep"), path.join(root, "hop"), "dir");
+    // path.resolve gives <root>/inside/x; the file system gives <tmp>/dotdot-away/inside/x.
+    const candidate = `${root}/hop/../inside/x`;
+    expect(resolvesInside(root, candidate)).toBe(false);
+    expect(resolvesInside(root, `${root}\\inside\\..\\x`, { p: path.win32, lexists: () => true, realpath: (v) => v })).toBe(false);
+    expect(resolvesInside(root, path.join(root, "inside", "x"))).toBe(true);
+  });
+});

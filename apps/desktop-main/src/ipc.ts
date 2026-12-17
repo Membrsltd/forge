@@ -1332,6 +1332,11 @@ Keep code short and parametric. Use mm units.`;
     const { projectId, jobId } = payload;
     fileToken(jobId, "job id");
     fileToken(projectId, "project id");
+    // SR-37: no "..": the file system applies it after following a link, so it
+    // could lead somewhere the grant below, which compares resolved paths, never saw.
+    if (payload.destination && String(payload.destination).split(/[\\/]/).includes("..")) {
+      throw new Error('Refused: an export destination may not contain "..".');
+    }
     // SR-02: only a destination the person picked in the dialog this session.
     if (payload.destination && !exportGrants.isAllowed(payload.destination)) {
       throw new Error("Refused: that export destination was not picked in the save dialog.");
@@ -1381,7 +1386,8 @@ Keep code short and parametric. Use mm units.`;
       if (!payload.destination) {
         return { parentDir: exportRoot, filePath: "" };
       }
-      const dest = payload.destination;
+      // SR-37: write to the granted path itself, not the spelling the renderer sent.
+      const dest = path.resolve(payload.destination);
       try {
         const stat = fs.existsSync(dest) ? fs.statSync(dest) : null;
         if (stat?.isDirectory()) {
@@ -1450,7 +1456,8 @@ Keep code short and parametric. Use mm units.`;
     });
 
     const { parentDir, filePath } = resolveDestination();
-    const zipPath = filePath.endsWith(".zip")
+    // SR-38: a picked file is written exactly as picked, with or without ".zip".
+    const zipPath = filePath
       ? filePath
       : writablePathInside(payload.destination ? parentDir : userDataDir(), parentDir, `${baseName}.zip`);
     fs.mkdirSync(parentDir, { recursive: true });
@@ -4128,8 +4135,10 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     zipWriter.addFile("executive-brief.pdf", pdfBuffer);
     const media = listReportMedia(db, jobId);
-    const infographic = media.find((item) => /infographic/i.test(item.label));
-    if (infographic && fs.existsSync(infographic.filePath)) {
+    const found = media.find((item) => /infographic/i.test(item.label));
+    // SR-39: only an infographic really inside userData (false if missing too).
+    const infographic = found && isRealPathInside(userDataDir(), found.filePath) ? found : undefined;
+    if (infographic) {
       const ext = path.extname(infographic.filePath) || ".png";
       const data = fs.readFileSync(infographic.filePath);
       zipWriter.addFile(`assets/simulation-infographic${ext}`, data);
@@ -4141,7 +4150,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         generatedAt: new Date().toISOString(),
         includes: {
           executivePdf: true,
-          simulationInfographic: Boolean(infographic && fs.existsSync(infographic.filePath)),
+          simulationInfographic: Boolean(infographic),
         },
       },
       null,
