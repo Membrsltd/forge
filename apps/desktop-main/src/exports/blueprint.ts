@@ -1,5 +1,5 @@
 /**
- * Dimensioned blueprint SVG with a bill of materials.
+ * Dimensioned blueprint with a bill of materials: one layout, two renderers.
  *
  * Pure: no Electron, filesystem or database access. The drawn part is the same
  * primitive and millimetre dimensions the STL/glTF exports use: every size on
@@ -7,12 +7,17 @@
  * y = depth, z = height), so the plate thickness, cylinder and sphere diameters
  * and the 10 mm minimum radii match the exported mesh exactly.
  *
- * Sheet: A3 landscape in mm (viewBox units are mm on paper), grown taller only
- * if the BOM needs it. Third-angle projection: top view above the front view,
- * right side view to its right, all at one standard scale (5:1 ... 1:50).
+ * layoutBlueprint(spec) places everything on the sheet once, in paper mm with
+ * y pointing down: views, dimension lines, BOM, notes and title block.
+ * buildBlueprintSvg renders that layout as SVG; ./pdf.ts renders the same
+ * layout as a vector PDF, so both formats carry identical geometry and text.
  *
- * Text is kept raw in the spec and escaped exactly once when written, after
- * removing characters XML 1.0 cannot carry. Long cells wrap; nothing is cut.
+ * Sheet: A3 landscape (420 x 297 mm), grown taller only if the BOM needs it.
+ * Third-angle projection: top view above the front view, right side view to
+ * its right, all at one standard scale (5:1 ... 1:50).
+ *
+ * Text is kept raw in the spec and layout, and escaped exactly once by each
+ * renderer. Long cells wrap; nothing is cut.
  */
 import type { SimulationSummary } from "../db.js";
 import { buildPrimitiveMesh, dimensionsInMm, normalizePrimitive, type Primitive } from "./mesh.js";
@@ -55,7 +60,7 @@ const CRITICALITIES = new Set(["low", "medium", "high"]);
 
 /** Characters XML 1.0 cannot represent (C0 controls, U+FFFE/F, lone surrogates). */
 const INVALID_XML_CHARS =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
 /** Raw display text: XML-safe characters only, whitespace runs collapsed, trimmed. */
 const cleanText = (value: unknown) =>
@@ -66,8 +71,8 @@ const cleanText = (value: unknown) =>
 
 /** Text or attribute value for the SVG: XML-invalid characters dropped, markup escaped. */
 const escapeXml = (value: string) =>
-  String(value ?? "").replace(INVALID_XML_CHARS, "").replace(/[&<>"']/g, (c) =>
-    c === "&" ? "&amp;" : c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === '"' ? "&quot;" : "&apos;"
+  String(value ?? "").replace(INVALID_XML_CHARS, "").replace(/[&<>"']/g, (ch) =>
+    ch === "&" ? "&amp;" : ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === '"' ? "&quot;" : "&apos;"
   );
 
 const clampDimension = (value: number) =>
@@ -95,7 +100,7 @@ const cleanMaterials = (materials: unknown): BlueprintMaterial[] =>
     return [{ item, quantity: cleanText(raw.quantity), ...(notes ? { notes } : {}), ...(criticality ? { criticality } : {}) }];
   });
 
-/** Normalise blueprint input; text stays raw (unescaped) until the SVG is written. */
+/** Normalise blueprint input; text stays raw (unescaped) until a renderer writes it. */
 export const buildBlueprintSpec = (input: BlueprintSpecInput): BlueprintSpec => {
   const mm = dimensionsInMm({ ...input.dimensions, unit: input.dimensions.unit || "mm" });
   return {
@@ -114,12 +119,69 @@ export const buildBlueprintSpec = (input: BlueprintSpecInput): BlueprintSpec => 
 };
 
 /* ---------------------------------------------------------------------- */
+/* Layout model (paper mm, origin top-left, y down)                         */
+/* ---------------------------------------------------------------------- */
+
+export type LayoutText = {
+  kind: "text";
+  cls: string;
+  x: number;
+  /** Baseline of the first line. */
+  y: number;
+  /** Joining the lines gives back the original text exactly. */
+  lines: string[];
+  lineHeight: number;
+  /** Font size in paper mm. */
+  size: number;
+  anchor: "start" | "middle";
+  /** -90: rotated a quarter turn counter-clockwise about (x, y), reading upwards. */
+  rotate?: -90;
+  bold?: boolean;
+  /** Title-block field name. */
+  field?: string;
+};
+export type LayoutLine = {
+  kind: "line";
+  cls: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Arrowheads (tip on the end point) at both ends. */
+  arrows?: boolean;
+};
+export type LayoutRect = { kind: "rect"; cls: string; id?: string; x: number; y: number; w: number; h: number };
+export type LayoutCircle = { kind: "circle"; cls: string; cx: number; cy: number; r: number };
+export type LayoutGroup = {
+  kind: "group";
+  id?: string;
+  cls?: string;
+  /** BOM row number. */
+  row?: number;
+  /** Full text of a BOM row, for hover/tooltips. */
+  tooltip?: string;
+  children: LayoutNode[];
+};
+export type LayoutNode = LayoutText | LayoutLine | LayoutRect | LayoutCircle | LayoutGroup;
+
+export type BlueprintLayout = {
+  /** Sheet size in paper mm. */
+  width: number;
+  height: number;
+  title: string;
+  scaleLabel: string;
+  nodes: LayoutNode[];
+};
+
+/** Arrowhead length and half-width in paper mm (tip on the line end). */
+export const ARROW_LENGTH_MM = 2.6;
+export const ARROW_HALF_WIDTH_MM = 1.3;
+
+/* ---------------------------------------------------------------------- */
 /* Geometry                                                                 */
 /* ---------------------------------------------------------------------- */
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
-/** Coordinate text: 4 decimals, no "-0". */
-const c = (v: number) => String(Math.round(v * 10000) / 10000 || 0);
 const mmText = (v: number) => String(round1(v));
 
 /** Mesh bounding-box extents in mm, rounded to 0.1 mm: x = width, y = depth, z = height. */
@@ -141,6 +203,7 @@ const meshExtents = (spec: BlueprintSpec) => {
   }
   return { x: round1(hi[0] - lo[0]), y: round1(hi[1] - lo[1]), z: round1(hi[2] - lo[2]) };
 };
+type Extents = ReturnType<typeof meshExtents>;
 
 /** Standard drawing scales, largest first, as [paper, real]. */
 const STANDARD_SCALES: Array<[number, number]> = [
@@ -160,7 +223,7 @@ const chooseScale = (largestMm: number) => {
 };
 
 /* ---------------------------------------------------------------------- */
-/* Drawing                                                                  */
+/* Layout                                                                   */
 /* ---------------------------------------------------------------------- */
 
 const SHEET_WIDTH = 420;
@@ -170,15 +233,13 @@ const DIM_OFFSET = 8;
 const VIEW_CENTRES = { top: [80, 82], front: [80, 207], side: [207, 207] } as const;
 
 type ViewName = keyof typeof VIEW_CENTRES;
-type Outline =
-  | { kind: "rect"; w: number; h: number }
-  | { kind: "circle"; d: number };
+type Outline = { kind: "rect"; w: number; h: number } | { kind: "circle"; d: number };
 type Dim = { orient: "h" | "v"; value: number; diameter: boolean };
 
 /** What each view shows for each primitive (sizes in real mm). */
 const viewContent = (
   primitive: Primitive,
-  ext: { x: number; y: number; z: number },
+  ext: Extents,
   view: ViewName
 ): { outline: Outline; dims: Dim[]; centreAxis: "none" | "vertical" | "cross" } => {
   const round = primitive === "cylinder" || primitive === "sphere";
@@ -215,15 +276,20 @@ const VIEW_CAPTIONS: Record<ViewName, string> = {
   side: "RIGHT SIDE VIEW",
 };
 
-const drawView = (
-  view: ViewName,
-  primitive: Primitive,
-  ext: { x: number; y: number; z: number },
-  scale: number
-) => {
+const text = (
+  cls: string,
+  x: number,
+  y: number,
+  lines: string[],
+  size: number,
+  extra: Partial<LayoutText> = {}
+): LayoutText => ({ kind: "text", cls, x, y, lines, lineHeight: size * 1.23, size, anchor: "start", ...extra });
+
+const layoutView = (view: ViewName, primitive: Primitive, ext: Extents, scale: number): LayoutGroup => {
   const [cx, cy] = VIEW_CENTRES[view];
   const content = viewContent(primitive, ext, view);
-  let left: number, right: number, top: number, bottom: number, outline: string;
+  let left: number, right: number, top: number, bottom: number;
+  let outline: LayoutNode;
   if (content.outline.kind === "rect") {
     const w = content.outline.w * scale;
     const h = content.outline.h * scale;
@@ -231,69 +297,75 @@ const drawView = (
     top = cy - h / 2;
     right = left + w;
     bottom = top + h;
-    outline = `<rect class="outline" x="${c(left)}" y="${c(top)}" width="${c(w)}" height="${c(h)}"/>`;
+    outline = { kind: "rect", cls: "outline", x: left, y: top, w, h };
   } else {
     const r = (content.outline.d * scale) / 2;
     left = cx - r;
     right = cx + r;
     top = cy - r;
     bottom = cy + r;
-    outline = `<circle class="outline" cx="${c(cx)}" cy="${c(cy)}" r="${c(r)}"/>`;
+    outline = { kind: "circle", cls: "outline", cx, cy, r };
   }
 
-  const centre: string[] = [];
+  const centre: LayoutLine[] = [];
   if (content.centreAxis !== "none") {
-    centre.push(`<line class="centerline" x1="${c(cx)}" y1="${c(top - 3)}" x2="${c(cx)}" y2="${c(bottom + 3)}"/>`);
+    centre.push({ kind: "line", cls: "centerline", x1: cx, y1: top - 3, x2: cx, y2: bottom + 3 });
   }
   if (content.centreAxis === "cross") {
-    centre.push(`<line class="centerline" x1="${c(left - 3)}" y1="${c(cy)}" x2="${c(right + 3)}" y2="${c(cy)}"/>`);
+    centre.push({ kind: "line", cls: "centerline", x1: left - 3, y1: cy, x2: right + 3, y2: cy });
   }
 
-  const dims = content.dims.map((dim) => {
+  const dims: LayoutGroup[] = content.dims.map((dim) => {
     const label = `${dim.diameter ? "Ø" : ""}${mmText(dim.value)} mm`;
     if (dim.orient === "h") {
       const y = bottom + DIM_OFFSET;
-      return (
-        `<g class="dim">` +
-        `<line class="dim-ext" x1="${c(left)}" y1="${c(bottom + 1)}" x2="${c(left)}" y2="${c(y + 1.5)}"/>` +
-        `<line class="dim-ext" x1="${c(right)}" y1="${c(bottom + 1)}" x2="${c(right)}" y2="${c(y + 1.5)}"/>` +
-        `<line class="dim-line" x1="${c(left)}" y1="${c(y)}" x2="${c(right)}" y2="${c(y)}" marker-start="url(#arrow)" marker-end="url(#arrow)"/>` +
-        `<text class="dim-label" x="${c((left + right) / 2)}" y="${c(y - 1.2)}" text-anchor="middle">${escapeXml(label)}</text>` +
-        `</g>`
-      );
+      return {
+        kind: "group",
+        cls: "dim",
+        children: [
+          { kind: "line", cls: "dim-ext", x1: left, y1: bottom + 1, x2: left, y2: y + 1.5 },
+          { kind: "line", cls: "dim-ext", x1: right, y1: bottom + 1, x2: right, y2: y + 1.5 },
+          { kind: "line", cls: "dim-line", x1: left, y1: y, x2: right, y2: y, arrows: true },
+          text("dim-label", (left + right) / 2, y - 1.2, [label], 3, { anchor: "middle" }),
+        ],
+      };
     }
     const x = left - DIM_OFFSET;
     const midY = (top + bottom) / 2;
-    return (
-      `<g class="dim">` +
-      `<line class="dim-ext" x1="${c(left - 1)}" y1="${c(top)}" x2="${c(x - 1.5)}" y2="${c(top)}"/>` +
-      `<line class="dim-ext" x1="${c(left - 1)}" y1="${c(bottom)}" x2="${c(x - 1.5)}" y2="${c(bottom)}"/>` +
-      `<line class="dim-line" x1="${c(x)}" y1="${c(top)}" x2="${c(x)}" y2="${c(bottom)}" marker-start="url(#arrow)" marker-end="url(#arrow)"/>` +
-      `<text class="dim-label" x="${c(x - 1.2)}" y="${c(midY)}" text-anchor="middle" transform="rotate(-90 ${c(x - 1.2)} ${c(midY)})">${escapeXml(label)}</text>` +
-      `</g>`
-    );
+    return {
+      kind: "group",
+      cls: "dim",
+      children: [
+        { kind: "line", cls: "dim-ext", x1: left - 1, y1: top, x2: x - 1.5, y2: top },
+        { kind: "line", cls: "dim-ext", x1: left - 1, y1: bottom, x2: x - 1.5, y2: bottom },
+        { kind: "line", cls: "dim-line", x1: x, y1: top, x2: x, y2: bottom, arrows: true },
+        text("dim-label", x - 1.2, midY, [label], 3, { anchor: "middle", rotate: -90 }),
+      ],
+    };
   });
 
-  const captionY = cy - VIEW_FIT_MM / 2 - 6;
-  return (
-    `<g id="view-${view}" class="view">` +
-    `<text class="view-caption" x="${c(cx)}" y="${c(captionY)}" text-anchor="middle">${VIEW_CAPTIONS[view]}</text>` +
-    outline +
-    centre.join("") +
-    dims.join("") +
-    `</g>`
-  );
+  return {
+    kind: "group",
+    id: `view-${view}`,
+    cls: "view",
+    children: [
+      text("view-caption", cx, cy - VIEW_FIT_MM / 2 - 6, [VIEW_CAPTIONS[view]], 3.2, { anchor: "middle" }),
+      outline,
+      ...centre,
+      ...dims,
+    ],
+  };
 };
 
 /**
  * Wrap text to at most `maxChars` per line without losing any character:
  * joining the lines gives back the input exactly.
  */
-const wrap = (text: string, maxChars: number): string[] => {
-  if (!text) return [""];
+const wrap = (value: string, maxChars: number): string[] => {
+  if (!value) return [""];
   const lines: string[] = [];
   let line = "";
-  for (const token of text.match(/\S+\s*/g) ?? [text]) {
+  for (const token of value.match(/\S+\s*/g) ?? [value]) {
     if (Array.from(line + token.trimEnd()).length <= maxChars) {
       line += token;
       continue;
@@ -310,14 +382,6 @@ const wrap = (text: string, maxChars: number): string[] => {
   if (line) lines.push(line);
   return lines;
 };
-
-/** A <text> whose lines are <tspan>s; its text content equals the joined lines. */
-const textBlock = (cls: string, x: number, y: number, lines: string[], lineHeight: number, extra = "") =>
-  `<text class="${cls}" x="${c(x)}" y="${c(y)}"${extra}>` +
-  lines
-    .map((line, i) => `<tspan x="${c(x)}"${i ? ` dy="${c(lineHeight)}"` : ""}>${escapeXml(line)}</tspan>`)
-    .join("") +
-  `</text>`;
 
 /* Right column: BOM, notes, title block. */
 const COLUMN_LEFT = 290;
@@ -337,7 +401,7 @@ type BomKey = (typeof BOM_COLUMNS)[number]["key"];
 
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const bomRows = (spec: BlueprintSpec, ext: { x: number; y: number; z: number }) =>
+const bomRows = (spec: BlueprintSpec, ext: Extents) =>
   spec.materials.length > 0
     ? spec.materials.map((m) => ({
         item: m.item,
@@ -354,8 +418,8 @@ const bomRows = (spec: BlueprintSpec, ext: { x: number; y: number; z: number }) 
         },
       ];
 
-const drawBom = (spec: BlueprintSpec, ext: { x: number; y: number; z: number }, top: number) => {
-  const xs: Record<BomKey, number> = {} as Record<BomKey, number>;
+const layoutBom = (spec: BlueprintSpec, ext: Extents, top: number) => {
+  const xs = {} as Record<BomKey, number>;
   let x = COLUMN_LEFT;
   for (const col of BOM_COLUMNS) {
     xs[col.key] = x;
@@ -364,13 +428,12 @@ const drawBom = (spec: BlueprintSpec, ext: { x: number; y: number; z: number }, 
   const maxChars = (key: BomKey) =>
     Math.max(1, Math.floor((BOM_COLUMNS.find((col) => col.key === key)!.width - 2) / SMALL_CHAR));
 
-  const parts: string[] = [];
-  parts.push(`<text class="section-title" x="${c(COLUMN_LEFT)}" y="${c(top + 4)}">BILL OF MATERIALS</text>`);
+  const children: LayoutNode[] = [text("section-title", COLUMN_LEFT, top + 4, ["BILL OF MATERIALS"], 3.2)];
   let y = top + 6;
   const headHeight = 6;
-  parts.push(`<rect class="bom-head" x="${c(COLUMN_LEFT)}" y="${c(y)}" width="${c(COLUMN_WIDTH)}" height="${c(headHeight)}"/>`);
+  children.push({ kind: "rect", cls: "bom-head", x: COLUMN_LEFT, y, w: COLUMN_WIDTH, h: headHeight });
   for (const col of BOM_COLUMNS) {
-    parts.push(`<text class="bom-head-${col.key}" x="${c(xs[col.key] + 1)}" y="${c(y + 4.2)}">${escapeXml(col.head)}</text>`);
+    children.push(text(`bom-head-${col.key}`, xs[col.key] + 1, y + 4.2, [col.head], SMALL_FONT));
   }
   y += headHeight;
 
@@ -385,44 +448,47 @@ const drawBom = (spec: BlueprintSpec, ext: { x: number; y: number; z: number }, 
     const lines = Math.max(...Object.values(cells).map((l) => l.length));
     const height = lines * SMALL_LINE + 2.8;
     const baseline = y + 4.2;
-    const full = [row.item, row.qty, row.notes, row.criticality].filter(Boolean).join(" | ");
-    parts.push(
-      `<g class="bom-row" data-row="${index + 1}">` +
-        `<title>${escapeXml(full)}</title>` +
-        `<rect class="bom-cell" x="${c(COLUMN_LEFT)}" y="${c(y)}" width="${c(COLUMN_WIDTH)}" height="${c(height)}"/>` +
-        BOM_COLUMNS.map((col) => textBlock(`bom-${col.key}`, xs[col.key] + 1, baseline, cells[col.key], SMALL_LINE)).join("") +
-        `</g>`
-    );
+    children.push({
+      kind: "group",
+      cls: "bom-row",
+      row: index + 1,
+      tooltip: [row.item, row.qty, row.notes, row.criticality].filter(Boolean).join(" | "),
+      children: [
+        { kind: "rect", cls: "bom-cell", x: COLUMN_LEFT, y, w: COLUMN_WIDTH, h: height },
+        ...BOM_COLUMNS.map((col) =>
+          text(`bom-${col.key}`, xs[col.key] + 1, baseline, cells[col.key], SMALL_FONT, { lineHeight: SMALL_LINE })
+        ),
+      ],
+    });
     y += height;
   });
-  // column rules
   for (const col of BOM_COLUMNS.slice(1)) {
-    parts.push(`<line class="rule" x1="${c(xs[col.key])}" y1="${c(top + 6)}" x2="${c(xs[col.key])}" y2="${c(y)}"/>`);
+    children.push({ kind: "line", cls: "rule", x1: xs[col.key], y1: top + 6, x2: xs[col.key], y2: y });
   }
-  return { svg: `<g id="bom">${parts.join("")}</g>`, bottom: y };
+  return { group: { kind: "group", id: "bom", children } as LayoutGroup, bottom: y };
 };
 
-const drawNotes = (spec: BlueprintSpec, top: number) => {
+const layoutNotes = (spec: BlueprintSpec, top: number) => {
   const sections: Array<[string, string[]]> = [];
   if (spec.callouts.length) sections.push(["CALLOUTS", spec.callouts]);
   if (spec.notes.length) sections.push(["NOTES", spec.notes]);
-  if (!sections.length) return { svg: "", bottom: top };
+  if (!sections.length) return { group: null, bottom: top };
   const maxChars = Math.floor((COLUMN_WIDTH - 6) / SMALL_CHAR);
-  const parts: string[] = [];
+  const children: LayoutNode[] = [];
   let y = top;
   for (const [heading, items] of sections) {
     y += 4;
-    parts.push(`<text class="section-title" x="${c(COLUMN_LEFT)}" y="${c(y)}">${heading}</text>`);
+    children.push(text("section-title", COLUMN_LEFT, y, [heading], 3.2));
     y += 1;
     items.forEach((item, i) => {
       const lines = wrap(`${i + 1}. ${item}`, maxChars);
       y += SMALL_LINE;
-      parts.push(textBlock("note", COLUMN_LEFT + 1, y, lines, SMALL_LINE));
+      children.push(text("note", COLUMN_LEFT + 1, y, lines, SMALL_FONT, { lineHeight: SMALL_LINE }));
       y += (lines.length - 1) * SMALL_LINE;
     });
     y += 2;
   }
-  return { svg: `<g id="notes">${parts.join("")}</g>`, bottom: y };
+  return { group: { kind: "group", id: "notes", children } as LayoutGroup, bottom: y };
 };
 
 const TB_LABEL_WIDTH = 24;
@@ -438,38 +504,62 @@ const titleBlockFields = (spec: BlueprintSpec, scaleLabel: string): Array<[strin
   ["projection", "PROJECTION", "Third angle"],
 ];
 
-const titleBlockHeight = (spec: BlueprintSpec, scaleLabel: string) => {
-  const maxChars = Math.floor((COLUMN_WIDTH - TB_LABEL_WIDTH - 2) / TB_FONT_CHAR);
-  return titleBlockFields(spec, scaleLabel).reduce((sum, [, , value]) => sum + wrap(value, maxChars).length * TB_LINE + 2.4, 0);
-};
+const TB_MAX_CHARS = Math.floor((COLUMN_WIDTH - TB_LABEL_WIDTH - 2) / TB_FONT_CHAR);
 
-const drawTitleBlock = (spec: BlueprintSpec, scaleLabel: string, top: number) => {
-  const maxChars = Math.floor((COLUMN_WIDTH - TB_LABEL_WIDTH - 2) / TB_FONT_CHAR);
+const titleBlockHeight = (spec: BlueprintSpec, scaleLabel: string) =>
+  titleBlockFields(spec, scaleLabel).reduce((sum, [, , value]) => sum + wrap(value, TB_MAX_CHARS).length * TB_LINE + 2.4, 0);
+
+const layoutTitleBlock = (spec: BlueprintSpec, scaleLabel: string, top: number): LayoutGroup => {
   const height = titleBlockHeight(spec, scaleLabel);
-  const parts = [
-    `<rect id="title-block-frame" class="frame" x="${c(COLUMN_LEFT)}" y="${c(top)}" width="${c(COLUMN_WIDTH)}" height="${c(height)}"/>`,
-    `<line class="rule" x1="${c(COLUMN_LEFT + TB_LABEL_WIDTH)}" y1="${c(top)}" x2="${c(COLUMN_LEFT + TB_LABEL_WIDTH)}" y2="${c(top + height)}"/>`,
+  const children: LayoutNode[] = [
+    { kind: "rect", id: "title-block-frame", cls: "frame", x: COLUMN_LEFT, y: top, w: COLUMN_WIDTH, h: height },
+    { kind: "line", cls: "rule", x1: COLUMN_LEFT + TB_LABEL_WIDTH, y1: top, x2: COLUMN_LEFT + TB_LABEL_WIDTH, y2: top + height },
   ];
   let y = top;
   titleBlockFields(spec, scaleLabel).forEach(([field, label, value], i) => {
-    const lines = wrap(value, maxChars);
-    if (i > 0) parts.push(`<line class="rule" x1="${c(COLUMN_LEFT)}" y1="${c(y)}" x2="${c(COLUMN_RIGHT)}" y2="${c(y)}"/>`);
+    const lines = wrap(value, TB_MAX_CHARS);
+    if (i > 0) children.push({ kind: "line", cls: "rule", x1: COLUMN_LEFT, y1: y, x2: COLUMN_RIGHT, y2: y });
     const baseline = y + 4.6;
-    parts.push(`<text class="tb-label" x="${c(COLUMN_LEFT + 1.5)}" y="${c(baseline)}">${label}</text>`);
-    parts.push(
-      textBlock(
-        field === "title" ? "tb-value tb-title" : "tb-value",
-        COLUMN_LEFT + TB_LABEL_WIDTH + 1.5,
-        baseline,
-        lines,
-        TB_LINE,
-        ` data-field="${field}"`
-      )
+    children.push(text("tb-label", COLUMN_LEFT + 1.5, baseline, [label], SMALL_FONT));
+    children.push(
+      text(field === "title" ? "tb-value tb-title" : "tb-value", COLUMN_LEFT + TB_LABEL_WIDTH + 1.5, baseline, lines, 3.5, {
+        lineHeight: TB_LINE,
+        field,
+        bold: field === "title",
+      })
     );
     y += lines.length * TB_LINE + 2.4;
   });
-  return `<g id="title-block">${parts.join("")}</g>`;
+  return { kind: "group", id: "title-block", children };
 };
+
+/** Place every element of the blueprint on the sheet (paper mm, y down). */
+export const layoutBlueprint = (spec: BlueprintSpec): BlueprintLayout => {
+  const ext = meshExtents(spec);
+  const scale = chooseScale(Math.max(ext.x, ext.y, ext.z));
+
+  const bom = layoutBom(spec, ext, MARGIN + 4);
+  const notes = layoutNotes(spec, bom.bottom + 4);
+  const tbHeight = titleBlockHeight(spec, scale.label);
+  const tbTop = Math.max(notes.bottom + 6, SHEET_MIN_HEIGHT - MARGIN - tbHeight);
+  const height = Math.max(SHEET_MIN_HEIGHT, Math.ceil(tbTop + tbHeight + MARGIN));
+
+  const nodes: LayoutNode[] = [
+    { kind: "rect", cls: "frame", x: MARGIN, y: MARGIN, w: SHEET_WIDTH - 2 * MARGIN, h: height - 2 * MARGIN },
+    ...(["top", "front", "side"] as const).map((view) => layoutView(view, spec.primitive, ext, scale.factor)),
+    bom.group,
+    ...(notes.group ? [notes.group] : []),
+    layoutTitleBlock(spec, scale.label, tbTop),
+  ];
+  return { width: SHEET_WIDTH, height, title: spec.title || DEFAULT_TITLE, scaleLabel: scale.label, nodes };
+};
+
+/* ---------------------------------------------------------------------- */
+/* SVG renderer                                                             */
+/* ---------------------------------------------------------------------- */
+
+/** Coordinate text: 4 decimals, no "-0". */
+const c = (v: number) => String(Math.round(v * 10000) / 10000 || 0);
 
 const STYLE = [
   "text{font-family:'Segoe UI',Helvetica,Arial,sans-serif;fill:#e8f1f6}",
@@ -490,34 +580,58 @@ const STYLE = [
   "#arrow path{fill:#9fb5c1}",
 ].join("");
 
+const svgNode = (node: LayoutNode): string => {
+  switch (node.kind) {
+    case "group":
+      return (
+        `<g${node.id ? ` id="${escapeXml(node.id)}"` : ""}${node.cls ? ` class="${escapeXml(node.cls)}"` : ""}` +
+        `${node.row !== undefined ? ` data-row="${node.row}"` : ""}>` +
+        (node.tooltip !== undefined ? `<title>${escapeXml(node.tooltip)}</title>` : "") +
+        node.children.map(svgNode).join("") +
+        `</g>`
+      );
+    case "line":
+      return (
+        `<line class="${escapeXml(node.cls)}" x1="${c(node.x1)}" y1="${c(node.y1)}" x2="${c(node.x2)}" y2="${c(node.y2)}"` +
+        (node.arrows ? ` marker-start="url(#arrow)" marker-end="url(#arrow)"` : "") +
+        `/>`
+      );
+    case "rect":
+      return (
+        `<rect${node.id ? ` id="${escapeXml(node.id)}"` : ""} class="${escapeXml(node.cls)}"` +
+        ` x="${c(node.x)}" y="${c(node.y)}" width="${c(node.w)}" height="${c(node.h)}"/>`
+      );
+    case "circle":
+      return `<circle class="${escapeXml(node.cls)}" cx="${c(node.cx)}" cy="${c(node.cy)}" r="${c(node.r)}"/>`;
+    case "text": {
+      const attrs =
+        ` class="${escapeXml(node.cls)}" x="${c(node.x)}" y="${c(node.y)}"` +
+        (node.anchor === "middle" ? ` text-anchor="middle"` : "") +
+        (node.rotate ? ` transform="rotate(${node.rotate} ${c(node.x)} ${c(node.y)})"` : "") +
+        (node.field ? ` data-field="${escapeXml(node.field)}"` : "");
+      const body =
+        node.lines.length === 1
+          ? escapeXml(node.lines[0])
+          : node.lines
+              .map((line, i) => `<tspan x="${c(node.x)}"${i ? ` dy="${c(node.lineHeight)}"` : ""}>${escapeXml(line)}</tspan>`)
+              .join("");
+      return `<text${attrs}>${body}</text>`;
+    }
+  }
+};
+
 export const buildBlueprintSvg = (spec: BlueprintSpec): string => {
-  const ext = meshExtents(spec);
-  const scale = chooseScale(Math.max(ext.x, ext.y, ext.z));
-
-  const bom = drawBom(spec, ext, MARGIN + 4);
-  const notes = drawNotes(spec, bom.bottom + 4);
-  const tbHeight = titleBlockHeight(spec, scale.label);
-  const tbTop = Math.max(notes.bottom + 6, SHEET_MIN_HEIGHT - MARGIN - tbHeight);
-  const sheetHeight = Math.max(SHEET_MIN_HEIGHT, Math.ceil(tbTop + tbHeight + MARGIN));
-
-  const views = (["top", "front", "side"] as const)
-    .map((view) => drawView(view, spec.primitive, ext, scale.factor))
-    .join("");
-
+  const layout = layoutBlueprint(spec);
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${SHEET_WIDTH}mm" height="${sheetHeight}mm" viewBox="0 0 ${SHEET_WIDTH} ${sheetHeight}">` +
-    `<title>${escapeXml(spec.title || DEFAULT_TITLE)}</title>` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}mm" height="${layout.height}mm" viewBox="0 0 ${layout.width} ${layout.height}">` +
+    `<title>${escapeXml(layout.title)}</title>` +
     `<defs>` +
     `<style>${STYLE}</style>` +
-    `<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="2.6" markerHeight="2.6" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>` +
+    `<marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="${ARROW_LENGTH_MM}" markerHeight="${ARROW_LENGTH_MM}" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>` +
     `</defs>` +
     `<rect width="100%" height="100%" fill="#0f1b2a"/>` +
-    `<rect class="frame" x="${MARGIN}" y="${MARGIN}" width="${SHEET_WIDTH - 2 * MARGIN}" height="${sheetHeight - 2 * MARGIN}"/>` +
-    views +
-    bom.svg +
-    notes.svg +
-    drawTitleBlock(spec, scale.label, tbTop) +
+    layout.nodes.map(svgNode).join("") +
     `</svg>\n`
   );
 };

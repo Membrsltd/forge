@@ -13,7 +13,7 @@ type XmlNode = {
 };
 
 const INVALID_XML_CHAR =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const NAME = /^[A-Za-z_:][A-Za-z0-9_.:-]*/;
 const NAMED_REFS: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
