@@ -452,6 +452,23 @@ describe("malformed or hostile payloads are rejected", () => {
       }
     });
 
+    // QA-028 (open, QA_FINDINGS.md): media:load-model checks the path by name, not
+    // where the file really is, so a link inside the app's folder reads a file
+    // outside it. Pinned with it.failing: this fails while the finding is open,
+    // and the suite goes red once it is fixed, so the entry must be updated then.
+    it.failing("QA-028: refuses a model whose link inside the app's folder leads to a file outside it", async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), "forge-outside-"));
+      try {
+        fs.writeFileSync(path.join(outside, "secret.obj"), "v 9 9 9 outside-data");
+        fs.mkdirSync(path.join(mockUserDataDir, "media"), { recursive: true });
+        const link = path.join(mockUserDataDir, "media", "link.obj");
+        fs.symlinkSync(path.join(outside, "secret.obj"), link);
+        await expect(invoke("media:load-model", { filePath: link })).rejects.toThrow(/outside the app data/);
+      } finally {
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
     it("writes a bundle only where the person chose in the save dialog, never to a path the renderer made up", async () => {
       const { project, job } = seedReport();
       const victim = path.join(mockUserDataDir, "victim.txt");

@@ -2,7 +2,37 @@
 
 Node 22.22.2, Jest 29.7.0, desktop-main suite, 2026-12-16.
 
+## How this file is checked
+
+`node scripts/verify-qa-findings.mjs` audits this file and the tests. Every
+finding is a heading `QA-NNN: <title>` with these fields: Area, Severity,
+Status (fixed or open), Repro, Expected, Actual and Regression test(s). The
+regression field names each test exactly, as
+`` `apps/desktop-main/src/__tests__/<file>.test.ts` › "<describe> › <test>" ``,
+and the checker finds every part of that name in the file. It also fails if
+any test in `apps/desktop-main/src/__tests__` is marked `.skip`, `.only` or
+`.todo`, or written `xit`, `xtest` or `xdescribe`.
+
+**Open findings are pinned with:** it.failing
+
+Each open finding names one `it.failing` test, with a comment naming the
+finding just above it. The test asserts what should happen, so it fails while
+the finding is open and `it.failing` counts that as a pass. Once the finding
+is fixed, the test passes, `it.failing` reports that as a failure, and the
+entry must be marked fixed and the test made an ordinary `it`. The checker
+also refuses a fixed entry whose test is still `it.failing`.
+
+The "Open" and "Observations" lists in each section are review notes that
+were never given a number: risks, design limits and details no test pins
+down. They are not findings in the sense above. None of them is pinned by a
+test, and the checker counts them but does not audit them. Giving one a
+number means giving it every field and, while it is open, an `it.failing`
+test.
+
 ## Flaky tests
+
+One flaky test was found: QA-001 below, a contract test that passed or failed
+depending on test order. The runs that found it, and the runs after the fix:
 
 Repeated runs in default order, plus runs with Jest's `--randomize` (which
 shuffles the order of tests inside each file), looking for tests that pass or
@@ -71,12 +101,18 @@ flakiness, and each use was checked:
   run Python with `execFileSync`/`spawnSync` and 30 to 120 s timeouts. Each
   call is synchronous, and none shares state with another test. All passed in
   every run above.
-- **Python tests that skip:** `circuit-dynamic.test.ts` skips its tests
-  (`describe.skip`) when the Python it finds has no numpy, and
-  `untrusted-input.test.ts` skips its live Python tests (`it.skip`) when
-  sympy or scipy is missing. That depends on the machine, not the run, so it
-  gives the same result every time on one machine and is not flakiness. On a
-  machine without those packages these tests report as skipped, not passed.
+- **Python tests that used to skip:** `circuit-dynamic.test.ts` skipped its
+  tests (`describe.skip`) when the Python it found had no numpy,
+  `untrusted-input.test.ts` skipped its live Python tests (`it.skip`) when
+  SymPy or SciPy was missing, and `gpu-labs.test.ts` skipped its UniProt
+  tests (`it.skip`) when the lookup gave no answer. That depended on the
+  machine, not the run, so it was not flakiness, but a machine without them
+  reported fewer tests and no failure. Since the QA_FINDINGS audit they always
+  run, and each file has a test that fails and names what is missing ("has
+  numpy, which the AC and transient analyses need"; "finds a Python with SymPy
+  and SciPy to run them against"; "gets an answer for COX-2 (P35354) from the
+  lab's cache or UniProt"). The UniProt answer comes from the lab's cache on
+  this machine; the test network block stops it being fetched.
 - **Order across files:** `--randomize` only shuffles the tests inside each
   file; it does not change the order of files. Running all 55 files one at a
   time, each in its own Jest process (done during review), gave 776 passed
@@ -84,8 +120,23 @@ flakiness, and each use was checked:
 
 ## QA-001: stress-mix contract test failed depending on test order
 
-**Status:** fixed. Regression test:
-`apps/desktop-main/src/__tests__/contract-union-order.test.ts`.
+- **Area:** Test suite: the contract checks in stress-mix-contract.test.ts (no
+  product code was wrong)
+- **Severity:** low. Only the test was wrong: the product's types matched
+  throughout, but the suite failed by chance.
+- **Status:** fixed.
+- **Repro:** `cd apps/desktop-main && npm run test:main -- --randomize
+  --seed=11` (or seed -242006156), on the code of fb9a794.
+- **Expected:** the contract test passes in any test order, because the stored
+  and renderer types really do match.
+- **Actual:** it failed under some `--randomize` seeds: `stoppedBecause`
+  printed its union members in a different order once `SecondarySurvivalEntry`
+  had been resolved first.
+- **Regression tests:**
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/contract-union-order.test.ts` › "contract checks on union types do not depend on lookup order (QA-001) › gives stoppedBecause the renderer contract's four members whichever type was looked up first"
+    - `apps/desktop-main/src/__tests__/contract-union-order.test.ts` › "contract checks on union types do not depend on lookup order (QA-001) › reads every stored stress-mix field the same way on a fresh program and after SecondarySurvivalEntry"
+    - `apps/desktop-main/src/__tests__/stress-mix-contract.test.ts` › "the stored stress-mix types match what the module emits › still names every field the renderer contract declares"
 
 **Where:** `apps/desktop-main/src/__tests__/stress-mix-contract.test.ts`, test
 "still names every field the renderer contract declares".
@@ -140,7 +191,7 @@ restored afterwards:
 Tests:       2 failed, 5 passed, 7 total
 ```
 
-**Regression test:** `contract-union-order.test.ts` builds fresh programs with
+**What the regression test checks:** `contract-union-order.test.ts` builds fresh programs with
 different lookup histories. It checks that `stoppedBecause` has exactly the
 renderer contract's four members whatever was resolved first, and that every
 field of the five stored stress-mix types reads the same on a fresh program
@@ -211,6 +262,7 @@ older build deleted stayed in `forge.db` (QA-012).
 
 ### QA-002: legacy drafts and parsed ideas read back with fields missing
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low. The renderer and the pipeline both guard with `?? ""`,
   so nothing crashed, but `DraftRecord` and `ParsedIdeaRecord` promise every
   field.
@@ -222,13 +274,22 @@ older build deleted stayed in `forge.db` (QA-012).
   `{"title":"Old idea","summary":"s","constraints":"c"}`. `getDraft(...).description`
   is `undefined`.
 - **Fix:** the parsed object is merged over the defaults.
+- **Expected:** a legacy draft or parsed idea reads back with every field,
+  missing ones as empty strings or lists.
+- **Actual:** fields the old row never stored came back undefined, and a draft
+  stored as JSON null read as null.
 - **Regression tests:** "fills the fields a legacy draft never stored with
   empty strings", "reads a draft stored as JSON null as an empty draft, not
   one missing every field", "fills the lists a legacy parsed idea never
   stored with empty lists".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "fills the fields a legacy draft never stored with empty strings"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "reads a draft stored as JSON null as an empty draft, not one missing every field"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "fills the lists a legacy parsed idea never stored with empty lists"
 
 ### QA-003: a job with damaged logs stops interrupted jobs being failed on restart
 
+- **Area:** Persistence (db.ts)
 - **Severity:** medium.
 - **Status:** fixed.
 - **Description:** if a job's `logs_json` held valid JSON that is not a list
@@ -243,12 +304,20 @@ older build deleted stayed in `forge.db` (QA-012).
   second job is still "running".
 - **Fix:** logs that are not a list, and stages that are not an object, are
   read as empty.
+- **Expected:** every interrupted job is marked failed at the next start,
+  whatever its logs hold.
+- **Actual:** one job with damaged logs or stages threw, and the jobs after it
+  stayed running.
 - **Regression tests:** "fails every interrupted job on the next start even
   when one of them has damaged logs", "reads a job whose logs or stages are
   not a list or object as empty, and can still log to it".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "fails every interrupted job on the next start even when one of them has damaged logs"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "reads a job whose logs or stages are not a list or object as empty, and can still log to it"
 
 ### QA-004: one damaged row breaks the whole list of attempts, experiments or decisions
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** `listSimulationAttempts`, `listExperiments` and
@@ -259,11 +328,19 @@ older build deleted stayed in `forge.db` (QA-012).
   `listExperiments(db, projectId)` throws `SyntaxError: Expected property name
   or '}' in JSON`.
 - **Fix:** an unreadable row is skipped and the rest are listed.
+- **Expected:** a damaged row is left out, and the other attempts, experiments
+  and decisions are listed.
+- **Actual:** one damaged row threw, and the whole list failed to load.
 - **Regression tests:** "still lists the other simulation attempts", "still
   lists the other experiments", "still lists the other decisions".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "still lists the other simulation attempts"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "still lists the other experiments"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "still lists the other decisions"
 
 ### QA-005: a refreshed patent search never answers from the cache again
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low. Each analysis repeats the external patent search for
   that query; no data is lost.
 - **Status:** fixed.
@@ -276,11 +353,18 @@ older build deleted stayed in `forge.db` (QA-012).
   `savePatentCache(db, "q", fresh)` and `getPatentCache(db, "q")` still
   returns `null`.
 - **Fix:** the upsert also resets `created_at`.
-- **Regression test:** "answers from the cache again once stale results have
+- **Expected:** once stale patent results are replaced with fresh ones, later
+  searches answer from the cache.
+- **Actual:** after a refresh the cache never answered again, so every analysis
+  repeated the external search.
+- **Regression tests:** "answers from the cache again once stale results have
   been replaced with fresh ones".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "answers from the cache again once stale results have been replaced with fresh ones"
 
 ### QA-006: a report updated by saving it again reads back as the original
 
+- **Area:** Persistence (db.ts)
 - **Severity:** high. Updates the person asked for silently disappear from
   the report view and exports, and later updates build on the stale copy.
 - **Status:** fixed.
@@ -299,15 +383,23 @@ older build deleted stayed in `forge.db` (QA-012).
 - **Fix:** `getReportByJob` takes the newest row, `ORDER BY created_at DESC,
   rowid DESC LIMIT 1`. `getLatestReport` uses the same tie-break. Nothing
   outside db.ts reads the reports table.
+- **Expected:** a report saved again reads back as the newest version, in the
+  view and in every export.
+- **Actual:** the first saved version was read back, so the update seemed lost.
 - **Regression tests:** "returns the newest report for a job whose report
   was saved again with more in it", "returns the one saved last when two
   reports for a job share a millisecond", and "reads a job's report for the
   view and every export through getReportByJob, never the table directly".
   The last one checks the ipc.ts source; it passed before the fix, and fails
   if the view stops using `getReportByJob`.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "returns the newest report for a job whose report was saved again with more in it"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "returns the one saved last when two reports for a job share a millisecond"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "reads a job's report for the view and every export through getReportByJob, never the table directly"
 
 ### QA-007: a finished job could be given any status, including a made-up one
 
+- **Area:** Persistence (db.ts)
 - **Severity:** medium.
 - **Status:** fixed.
 - **Description:** `completeJob` wrote whatever status it was given over
@@ -326,12 +418,21 @@ older build deleted stayed in `forge.db` (QA-012).
   and throws for anything else. Once a job has one of those statuses, it is
   returned unchanged and not rewritten. Refusing a second final status by
   returning, not throwing, keeps the pipeline's `catch` from failing in turn.
+- **Expected:** a finished job keeps its status; unknown statuses are refused
+  and the job is left as it was.
+- **Actual:** a completed job could be failed later, a failed one moved back to
+  running, and any made-up status was stored.
 - **Regression tests:** "keeps a completed job completed when something
   later tries to fail it", "refuses to move a failed job back to running",
   "rejects a status it does not know, and leaves the job as it was".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "keeps a completed job completed when something later tries to fail it"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "refuses to move a failed job back to running"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "rejects a status it does not know, and leaves the job as it was"
 
 ### QA-008: a provider key saved without a keychain stayed in plain text for ever
 
+- **Area:** Persistence (db.ts)
 - **Severity:** medium.
 - **Status:** fixed.
 - **Description:** when the OS keychain is unavailable, a simulation
@@ -358,15 +459,21 @@ older build deleted stayed in `forge.db` (QA-012).
   open, neither `forge.db` nor `forge.db-wal` holds the old plain-text key.
   Nothing is claimed for a start without a keychain, which stores keys as
   given by design.
-- **Regression test:** "encrypts a key stored in plain text once the keychain
+- **Expected:** a key stored in plain text is encrypted once the keychain is
+  available, and the plain text leaves the file.
+- **Actual:** the key stayed in plain text in forge.db for ever.
+- **Regression tests:** "encrypts a key stored in plain text once the keychain
   is available, leaving no plain text in the file". It now reads the raw
   bytes of `forge.db` and `forge.db-wal` while the database is still open,
   and looks for the provider key and all nine configuration secrets. It
   still checks all three files after closing. With the checkpoint removed it
   fails: `Received: "sk-live-plaintext-era-0123456789 in forge.db or WAL: true"`.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "encrypts a key stored in plain text once the keychain is available, leaving no plain text in the file"
 
 ### QA-010: a provider key deleted while in plain text stayed in the file
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low. It needs a key saved while no keychain was available,
   then deleted; anyone who can read the user's files could then find it.
 - **Status:** fixed for deletes made by this build onwards. Deletes an
@@ -384,13 +491,20 @@ older build deleted stayed in `forge.db` (QA-012).
 - **Fix:** `createDatabase` sets `PRAGMA secure_delete = ON` on every open,
   so deleted or replaced content is overwritten with zeros. The delete is
   followed by a checkpoint, so the WAL does not keep the key either.
-- **Regression test:** "overwrites a provider key deleted while no keychain
+- **Expected:** deleting a provider key removes its text from the database
+  file.
+- **Actual:** a key deleted while stored in plain text could still be read in
+  forge.db.
+- **Regression tests:** "overwrites a provider key deleted while no keychain
   was available, so forge.db no longer holds it". It checks `forge.db` and
   its WAL with the database open, then `forge.db` after reopening. With
   `secure_delete` removed (checkpoints kept) it fails.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "overwrites a provider key deleted while no keychain was available, so forge.db no longer holds it"
 
 ### QA-009: jobs started in the same millisecond had no defined order
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** `listJobs` and `getLatestJob` ordered by `started_at`
@@ -399,11 +513,17 @@ older build deleted stayed in `forge.db` (QA-012).
 - **Repro:** with the clock fixed, create three jobs. `listJobs` returns them
   oldest first.
 - **Fix:** both order by `started_at DESC, rowid DESC`.
-- **Regression test:** "lists jobs started in the same millisecond newest
+- **Expected:** jobs started in the same millisecond list newest first, in a
+  defined order.
+- **Actual:** their order was whatever SQLite returned.
+- **Regression tests:** "lists jobs started in the same millisecond newest
   first, the same way every time".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "lists jobs started in the same millisecond newest first, the same way every time"
 
 ### QA-011: re-saving an older analysis's report made it the project's latest
 
+- **Area:** Persistence (db.ts)
 - **Severity:** medium. The project page and the app's main view show the
   latest report, so after adding a build plan to an older analysis, they
   showed that older analysis instead of the newest one.
@@ -419,12 +539,18 @@ older build deleted stayed in `forge.db` (QA-012).
   job insertion order), then by the report's save time and insertion order.
   It returns the newest version of the latest analysis's report.
   `getReportByJob` still returns the newest version of a job's report.
-- **Regression test:** "keeps the newest analysis as the latest report when
+- **Expected:** the newest analysis stays the project's latest report when an
+  older one is saved again.
+- **Actual:** re-saving an older analysis's report made it the latest.
+- **Regression tests:** "keeps the newest analysis as the latest report when
   an older one gets a build plan". It also checks `getReportByJob` for both
   jobs.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "keeps the newest analysis as the latest report when an older one gets a build plan"
 
 ### QA-012: a key an older build deleted in plain text survived the upgrade
 
+- **Area:** Persistence (db.ts)
 - **Severity:** medium. A deleted API key stayed readable in `forge.db` for
   anyone who can read the user's files, with no way for the user to clear it.
 - **Status:** fixed.
@@ -444,6 +570,9 @@ older build deleted stayed in `forge.db` (QA-012).
   file, so a restored older copy is cleaned again. A blocked checkpoint or a
   failed `VACUUM` is logged, leaves the marker unset, and is retried at the
   next start. Neither stops the app starting.
+- **Expected:** a plain-text key an older build deleted is cleared at the first
+  start after the upgrade.
+- **Actual:** it survived the upgrade, readable in the database file.
 - **Regression tests:** "clears a plain-text key an older build deleted, at
   the first start after the upgrade". It checks `forge.db` and the WAL with
   the database open, all three files after closing, that the file is marked,
@@ -451,9 +580,13 @@ older build deleted stayed in `forge.db` (QA-012).
   and finishes the one-time cleanup at the next start when a read blocks it".
   That one failed while the marker was set before the checkpoint had
   finished, a flaw found while writing it.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "clears a plain-text key an older build deleted, at the first start after the upgrade"
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "still starts, logs, and finishes the one-time cleanup at the next start when a read blocks it"
 
 ### QA-013: a checkpoint that could not finish was silently ignored
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low. It needs another connection holding a read on the
   database. The app runs one connection and one instance, so it is not
   expected in normal use.
@@ -471,11 +604,17 @@ older build deleted stayed in `forge.db` (QA-012).
   has already succeeded. The one-time cleanup (QA-012) uses the result to
   decide whether to set its marker. While another connection holds a read,
   the startup checkpoint waits SQLite's 5 s busy timeout before giving up.
-- **Regression test:** "logs a blocked checkpoint after saving a provider,
+- **Expected:** a checkpoint that cannot finish is logged, and the save still
+  succeeds.
+- **Actual:** it was silently ignored.
+- **Regression tests:** "logs a blocked checkpoint after saving a provider,
   and the save still succeeds".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "logs a blocked checkpoint after saving a provider, and the save still succeeds"
 
 ### QA-014: a secret's write left in the WAL by a crash stayed there after restart
 
+- **Area:** Persistence (db.ts)
 - **Severity:** low. It needs no keychain (so the key is written in plain
   text) and a crash in the instant between the write and its checkpoint.
 - **Status:** fixed.
@@ -494,12 +633,17 @@ older build deleted stayed in `forge.db` (QA-012).
   checkpoint also replaces the two separate ones those steps ran, and the
   QA-012 marker is set only when it finishes. If blocked, it is logged
   (QA-013) and the app still starts.
-- **Regression test:** "checkpoints at every start, so a plain-text key a
+- **Expected:** a plain-text key a crash left in the WAL is checkpointed away
+  at the next start.
+- **Actual:** it stayed in the WAL file after restart.
+- **Regression tests:** "checkpoints at every start, so a plain-text key a
   crash left in the WAL is gone once the app is open". With the startup
   checkpoint removed it fails, and so do the QA-008, QA-012 and QA-012
   blocked-cleanup tests.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "checkpoints at every start, so a plain-text key a crash left in the WAL is gone once the app is open"
 
-### QA-012 guard: a blocked one-time rebuild
+### Guard for QA-012: a blocked one-time rebuild
 
 Not a new bug: a test for the guard added with QA-012. When another
 connection holds a write lock, `VACUUM` throws `database is locked`. The
@@ -636,6 +780,8 @@ Checked and found correct, no bug:
 
 ### QA-015: the Codex sign-in opened any address the app server gave, not only web pages
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); the Codex
+  sign-in
 - **Severity:** medium. The address comes from the local Codex app server,
   not from a web page, so it needs a misbehaving or replaced Codex binary.
   But `shell.openExternal` with `file:`, `smb:` or another app's scheme
@@ -650,13 +796,22 @@ Checked and found correct, no bug:
 - **Fix:** the address must parse as an http: or https: URL. Otherwise the
   login is cancelled and the call is refused with "The sign-in page must be
   an http(s) address."
+- **Expected:** only an https sign-in page is opened; any other address is
+  refused and the login cancelled.
+- **Actual:** any address the app server gave was opened, including non-web
+  schemes.
 - **Regression tests:** "never opens %s, and cancels the login", for
   `file:///etc/passwd`, `javascript:alert(1)`, a `data:` page,
   `forge-app://index.html`, `smb://attacker.example/share`, `ms-settings:`
   and "not a url"; and "opens an https sign-in page".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "never opens %s, and cancels the login"
+    - `apps/desktop-main/src/__tests__/research-challenge.test.ts` › "not a url"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "opens an https sign-in page"
 
 ### QA-016: a bundle export wrote to any path the renderer named
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); bundle export
 - **Severity:** high. Any code running in the renderer could overwrite any
   file the user can write (for example `~/.bashrc`) with a zip, or create
   folders anywhere.
@@ -675,11 +830,18 @@ Checked and found correct, no bug:
   "Choose the export destination in the save dialog first." The renderer's
   flow and the web build, whose dialog goes through the same handler, work
   unchanged.
-- **Regression test:** "writes a bundle only where the person chose in the
+- **Expected:** a bundle is written only where the person chose in the save
+  dialog.
+- **Actual:** it was written to whatever path the renderer named.
+- **Regression tests:** "writes a bundle only where the person chose in the
   save dialog, never to a path the renderer made up".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "writes a bundle only where the person chose in the save dialog, never to a path the renderer made up"
 
 ### QA-017: a model could be loaded from a sibling folder whose name starts the same
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls);
+  media:load-model
 - **Severity:** low. Only `.obj` and ASCII `.stl` files are read.
 - **Status:** fixed.
 - **Description:** `media:load-model` checked the path with
@@ -691,11 +853,18 @@ Checked and found correct, no bug:
   path. Its contents are returned.
 - **Fix:** the check compares by path segments (`path.relative`), as
   `shell:show-export` and main.ts already do.
-- **Regression test:** "loads a model only from inside the app's data
+- **Expected:** a model is loaded only from inside the app's data folder.
+- **Actual:** a sibling folder whose name starts the same (`<userData>-other`)
+  was accepted.
+- **Regression tests:** "loads a model only from inside the app's data
   folder, not a sibling whose name starts the same".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "loads a model only from inside the app's data folder, not a sibling whose name starts the same"
 
 ### QA-018: drafts and parsed ideas were stored with fields of any type
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); drafts and
+  parsed ideas
 - **Severity:** low. The renderer sends the right shape; a wrong one later
   breaks the screens and the pipeline that read it (for example `.trim()` on
   a number, `.map` on a string).
@@ -708,12 +877,19 @@ Checked and found correct, no bug:
   be text; a parsed idea's title and summary must be text and its other five
   fields lists of text. A missing field is stored empty, unknown keys are
   dropped, and anything else is refused with a message naming the fields.
+- **Expected:** fields that are not text, and lists that are not lists of text,
+  are refused and nothing is stored.
+- **Actual:** fields of any type were stored.
 - **Regression tests:** "rejects a draft whose fields are not text, and
   stores nothing", "rejects a parsed idea whose lists are not lists of text,
   and stores nothing".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "rejects a draft whose fields are not text, and stores nothing"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "rejects a parsed idea whose lists are not lists of text, and stores nothing"
 
 ### QA-019: no limit on the size of what the renderer sends
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); request size
 - **Severity:** low. It needs hostile code in the renderer; the effect is a
   bloated database and a stalled main process, not a leak.
 - **Status:** fixed.
@@ -726,8 +902,15 @@ Checked and found correct, no bug:
   characters, or nesting deeper than 32 levels, is refused with "Request to
   <channel> is too large". Binary data (`media:save-video`) is not limited
   by it.
+- **Expected:** an oversized name or field is refused and nothing is created or
+  stored.
+- **Actual:** there was no limit: a 2 MB project name or draft field was
+  stored.
 - **Regression tests:** "rejects a 2 MB project name, and creates no
   project", "rejects a 2 MB draft field, and stores nothing".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "rejects a 2 MB project name, and creates no project"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "rejects a 2 MB draft field, and stores nothing"
 
 ### Corrections (review of 7fa6497)
 
@@ -759,6 +942,8 @@ a malformed address and an empty string.
 
 ### QA-020: ids from the renderer steered files outside the app's folders
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); file paths
+  built from ids
 - **Severity:** high. Code in the renderer could write files anywhere the
   user can write, some with bytes it chose (`media:save-video`).
 - **Status:** fixed. First marked fixed at 553e422 for six channels; the
@@ -793,6 +978,9 @@ a malformed address and an empty string.
 - **Also:** `shell:show-export` checked a path by its name only, so a
   symbolic link inside the export folder that led out of it was revealed. It
   now also requires the file's real path to be inside a real export folder.
+- **Expected:** a hostile or mismatched project or job id is refused and
+  nothing is written; links in the export folder are not followed.
+- **Actual:** ids such as `../..` steered writes outside the app's folders.
 - **Regression tests:** "%s refuses a hostile or mismatched project or job
   id, and writes nothing outside" for each of the nine channels (two
   `it.each` tables), with `../`
@@ -804,9 +992,12 @@ a malformed address and an empty string.
   it"; and, as controls, "still saves a video and exports a model for a real
   project and job" and "still exports a bill of materials, an infographic and
   a Trellis mesh for a real project and job".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "%s refuses a hostile or mismatched project or job id, and writes nothing outside"
 
 ### QA-021: more handlers accepted payloads of the wrong type
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls)
 - **Severity:** medium.
 - **Status:** fixed.
 - **Description:** QA-018 checked drafts and parsed ideas only. The review
@@ -829,6 +1020,9 @@ a malformed address and an empty string.
     It still accepts the timestamps the renderer sends;
   - `config:save` refuses anything that is not an object;
   - `project:rename` refuses a name that is not text.
+- **Expected:** payloads of the wrong type are refused, and nothing changes.
+- **Actual:** several handlers accepted them: a job started for a non-text id,
+  decisions, experiments and config stored with wrong types.
 - **Regression tests:** "does not start a job for a project id that is not
   text, even with the disclaimer accepted", "refuses a decision with fields
   of the wrong type or an unknown status, and stores nothing", "refuses an
@@ -836,9 +1030,16 @@ a malformed address and an empty string.
   nothing", "refuses a config that is not an object, and keeps the settings
   as they were", "refuses to rename a project to something that is not text,
   and keeps its name".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "does not start a job for a project id that is not text, even with the disclaimer accepted"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "refuses a decision with fields of the wrong type or an unknown status, and stores nothing"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "refuses an experiment with fields of the wrong type or an unknown status, and stores nothing"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "refuses a config that is not an object, and keeps the settings as they were"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "refuses to rename a project to something that is not text, and keeps its name"
 
 ### QA-022: an old build's licence key was sent to the renderer
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); config:get
 - **Severity:** low. Only for people who ran a build from before 1b31a2f,
   whose config.json still holds the key; the next settings save dropped it.
 - **Status:** fixed.
@@ -849,8 +1050,13 @@ a malformed address and an empty string.
   `config:get`. The key is in the response.
 - **Fix:** `redactConfigSecrets`, which every config response passes through,
   drops retired fields (`licenseKey`).
-- **Regression test:** "does not return a legacy licenseKey from an old
+- **Expected:** a legacy `licenseKey` from an old config.json is not returned
+  to the renderer.
+- **Actual:** it was sent to the renderer.
+- **Regression tests:** "does not return a legacy licenseKey from an old
   config.json".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "does not return a legacy licenseKey from an old config.json"
 
 ### Tests added for what the review found untested
 
@@ -880,6 +1086,7 @@ defect instead (then restored):
 
 ### QA-023: more wrong types: video bytes, run status, disclaimer id, settings values
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls)
 - **Severity:** medium (the video case could fill the disk).
 - **Status:** fixed.
 - **Description:**
@@ -901,14 +1108,23 @@ defect instead (then restored):
   - `config:save` names the setting: "The setting anthropicApiKey must be
     text." Every setting is text, a number or true/false; no build has
     stored anything else, checked in the history of the config type.
+- **Expected:** video bytes, run status, disclaimer id and settings values of
+  the wrong type are refused with a message naming them.
+- **Actual:** they were accepted; a video of any size could be written.
 - **Regression tests:** "saves a video only from real bytes of a sane size,
   and writes nothing otherwise", "records a run only with a status the
   pipeline uses", "accepts the disclaimer only for a project id that is
   text", "names the setting when a value has the wrong type, and keeps the
   settings as they were".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "saves a video only from real bytes of a sane size, and writes nothing otherwise"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "records a run only with a status the pipeline uses"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "accepts the disclaimer only for a project id that is text"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "names the setting when a value has the wrong type, and keeps the settings as they were"
 
 ### QA-024: the size limit was per field, not per request
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); request size
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** QA-019 limited each text field to 1,000,000 characters,
@@ -918,11 +1134,18 @@ defect instead (then restored):
 - **Fix:** a request's text, field names included, may add up to at most
   2,000,000 characters (`MAX_IPC_TOTAL_TEXT`), checked on every channel
   before its handler runs. Binary video data is not counted; QA-023 limits it.
-- **Regression test:** "refuses a request whose text adds up to too much,
+- **Expected:** a request whose text adds up to too much is refused, even with
+  every field under its own limit.
+- **Actual:** the limit was per field only.
+- **Regression tests:** "refuses a request whose text adds up to too much,
   even with every field under the limit (QA-024)".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "refuses a request whose text adds up to too much, even with every field under the limit (QA-024)"
 
 ### QA-025: two videos saved in the same millisecond overwrote each other
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls);
+  media:save-video
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** video files were named `simulation-<job>-<time in ms>.webm`,
@@ -931,11 +1154,17 @@ defect instead (then restored):
 - **Repro:** save two videos with `Date.now` fixed.
 - **Fix:** the name has a random part, and the file is written with `wx`, so
   an existing file is never replaced.
-- **Regression test:** "gives two videos saved in the same millisecond
+- **Expected:** two videos saved in the same millisecond get different files.
+- **Actual:** the second overwrote the first.
+- **Regression tests:** "gives two videos saved in the same millisecond
   different files (QA-025)".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "gives two videos saved in the same millisecond different files (QA-025)"
 
 ### QA-026: ipc.ts did not compile for the web build
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls); the web
+  build's type check
 - **Severity:** low (the web server runs under tsx, which does not type-check;
   `npm run build:web` runs the type check and failed).
 - **Status:** fixed.
@@ -945,12 +1174,17 @@ defect instead (then restored):
   exported member 'IpcMainInvokeEvent'".
 - **Repro:** `npm run typecheck:web`.
 - **Fix:** the event type is taken from the `ipcMain` ipc.ts is built with.
-- **Regression test:** "type-checks ipc.ts for the web build too". The web
+- **Expected:** ipc.ts type-checks for the web build too.
+- **Actual:** it did not compile under the web build's settings.
+- **Regression tests:** "type-checks ipc.ts for the web build too". The web
   type check still fails on `labs/redesign.ts(1090)`, from 47bd4012, before
   this branch; not part of this item.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "type-checks ipc.ts for the web build too"
 
 ### QA-027: a video saved from the web build is empty
 
+- **Area:** Web build: the web shim (web-shim.ts) and media:save-video
 - **Severity:** medium (web build only).
 - **Status:** open.
 - **Description:** the web shim sends `media:save-video` as JSON, which turns
@@ -961,11 +1195,24 @@ defect instead (then restored):
   (QA-019), about 750 KB of video, and a real timelapse is larger. A proper
   fix is a binary upload route in the web server.
 - **Repro:** in the web build, record and save a simulation video.
-- **Regression test:** none yet; the handler's side is covered by "saves a
-  video only from real bytes of a sane size, and writes nothing otherwise".
+- **Expected:** a video saved from the browser version arrives with its bytes
+  and is stored.
+- **Actual:** the shim sends every call as JSON, which turns the ArrayBuffer
+  into `{}`; the handler refuses it (HTTP 500, "The video must be sent as its
+  bytes").
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-027 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be updated. The handler's own refusal of
+  anything but real bytes is covered, and passes, in "saves a video only from
+  real bytes of a sane size, and writes nothing otherwise" (QA-023).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "QA-027: a video saved from the browser version arrives with its bytes and is stored"
 
 ### QA-028: loading a model follows a link that leads out of the app's folder
 
+- **Area:** IPC bridge (ipc.ts, the handlers the renderer calls);
+  media:load-model
 - **Severity:** low. It only reads, the file must be a model the app can
   parse, and the renderer cannot create links: someone would need to place
   the link on disk first.
@@ -978,7 +1225,16 @@ defect instead (then restored):
 - **Repro:** create `<userData>/media/link.stl` as a link to an `.stl` file
   outside the app's folder, then invoke `media:load-model` with that path. The
   outside file's contents are returned (found by the review of 83c4e84).
-- **Regression test:** none yet. TEST_PLAN E-27 says so.
+- **Expected:** a model whose real location is outside the app's folder is
+  refused, as `shell:show-export` already does.
+- **Actual:** a link inside the app's folder that points outside it is
+  followed, and the outside file is read and returned.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-028 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be updated.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "QA-028: refuses a model whose link inside the app's folder leads to a file outside it"
 
 ### Observations, not fixed
 
@@ -1044,6 +1300,8 @@ written to the console is checked for each test key.
 
 ### QA-029: a key the server echoed back ended up in errors and in what the renderer was sent
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** medium. Errors from these calls are shown in the app, written
   to job logs, and returned to the renderer.
 - **Status:** fixed.
@@ -1059,6 +1317,10 @@ written to the console is checked for each test key.
 - **Fix:** `readErrorBody(response, secrets)` in http.ts reads the body and masks
   each key the call sent; every call site above uses it with its own keys
   (both Trellis keys for the Trellis calls).
+- **Expected:** no error, health check or model list shows the key, even when
+  the server echoes it back.
+- **Actual:** a key the server echoed appeared in errors and in what the
+  renderer was sent.
 - **Regression tests:** "never returns a key in an error, even when the server
   echoes it back" (each provider), "%s: passes on 200, fails on 401 without the
   key in the message" (connection tests), "fails on 401 at once, retries 429 and
@@ -1067,9 +1329,19 @@ written to the console is checked for each test key.
   down without the key in what it returns" (external simulation), "lists OpenAI
   models, and never returns the key in an error", "checks Trellis and its token
   without returning either key".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "never returns a key in an error, even when the server echoes it back"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s: passes on 200, fails on 401 without the key in the message"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "fails on 401 at once, retries 429 and 5xx, and never shows the key"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "fails on 401 at once and on 5xx after retries, never showing the key"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "the health check reports up or down without the key in what it returns"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "lists OpenAI models, and never returns the key in an error"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "checks Trellis and its token without returning either key"
 
 ### QA-030: a request went out with no key, carrying the idea with it
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** medium. The idea's text was sent to the provider in a request
   certain to be refused.
 - **Status:** fixed.
@@ -1083,12 +1355,20 @@ written to the console is checked for each test key.
 - **Fix:** each refuses before sending: "No Anthropic API key is set. Add one in
   Settings.", and the same for OpenAI and patent search. Local servers that need
   no key (Meridian, OmniRoute, SD WebUI) are unchanged and tested.
+- **Expected:** with no key set, a provider that needs one is not called, and
+  the idea is not sent.
+- **Actual:** the request went out with no key, carrying the idea.
 - **Regression tests:** "%s refuses without a key and sends nothing" (eight
   cases), and as a control "local servers that need no key still work without
   one".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s refuses without a key and sends nothing"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "local servers that need no key still work without one"
 
 ### QA-031: a cancel during the wait before a retry was ignored until the wait ended
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** low. Cancelling an analysis while a provider was rate-limiting
   or failing took up to four seconds per call to take effect.
 - **Status:** fixed.
@@ -1097,11 +1377,17 @@ written to the console is checked for each test key.
 - **Repro:** answer 503, cancel 50 ms later: the call ends 600 ms later, not at
   once.
 - **Fix:** the wait rejects with an AbortError the moment the signal aborts.
-- **Regression test:** "stops at once when cancelled while waiting to retry"
+- **Expected:** a cancel during the wait before a retry stops the call at once.
+- **Actual:** it waited until the retry delay ended.
+- **Regression tests:** "stops at once when cancelled while waiting to retry"
   (each provider).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "stops at once when cancelled while waiting to retry"
 
 ### QA-032: Retry-After was ignored
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** low. A rate-limited provider that asks for more than about two
   seconds was retried too early, and the call failed with 429 when waiting
   would have worked.
@@ -1113,11 +1399,18 @@ written to the console is checked for each test key.
 - **Fix:** the wait is the larger of the backoff and Retry-After, in seconds or
   as an HTTP date. Asked to wait more than 30 seconds (`maxRetryAfterMs`), the
   call returns the 429 at once instead of sitting there.
-- **Regression test:** "waits as long as the server asks, in seconds or as a
+- **Expected:** the client waits as long as Retry-After asks, in seconds or as
+  a date, and gives up past its limit.
+- **Actual:** Retry-After was ignored.
+- **Regression tests:** "waits as long as the server asks, in seconds or as a
   date, and gives up at once when that is too long".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "waits as long as the server asks, in seconds or as a date, and gives up at once when that is too long"
 
 ### QA-033: a reply that was not JSON failed without saying which service sent it
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** a 200 with an HTML error page, an empty body or cut-off JSON
@@ -1129,11 +1422,19 @@ written to the console is checked for each test key.
 - **Fix:** `readJson(response, service)` in http.ts: "Anthropic sent a reply
   that could not be read: it is not valid JSON (status 200)." Used by every
   client above and by the OpenAI model list and Trellis in ipc.ts.
+- **Expected:** a reply that is not JSON fails with the name of the service
+  that sent it.
+- **Actual:** it failed with a bare parser error.
 - **Regression tests:** "rejects %s sent as a success, naming the service"
   (three bodies, each provider), "names the service when the reply is not
   JSON" (patent search), "names the service when the reply is not JSON, and
   treats JSON null as no result" (external simulation), "fails clearly on a
   missing image, a 5xx and a reply that is not JSON" (local image server).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "rejects %s sent as a success, naming the service"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "names the service when the reply is not JSON"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "names the service when the reply is not JSON, and treats JSON null as no result"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "fails clearly on a missing image, a 5xx and a reply that is not JSON"
 
 ### Mistakes in the new tests, corrected before the fixes
 
@@ -1180,6 +1481,8 @@ written to the console is checked for each test key.
 
 ### QA-034: the labs' lookups kept their own copy of fetch, so no mock could see them
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the labs' lookups
 - **Severity:** medium. Tests and probes of the labs reached the live
   services, sending the idea's words to them: a review's probes reached the
   World Bank, SEC EDGAR, GitHub, CrossRef and arXiv.
@@ -1197,6 +1500,9 @@ written to the console is checked for each test key.
   local port, so lab scripts started by a test cannot go online either. Run
   across the whole suite with a logger in front of it, the only outside
   attempts were the guard test's own two, to the reserved address 192.0.2.1.
+- **Expected:** the labs' lookups use whatever fetch is in place when called,
+  so tests can mock and block them.
+- **Actual:** they kept their own copy of fetch, which no mock could see.
 - **Regression tests:** "reads a real reply, through whatever fetch is in
   place when it is called" (each of the ten lookups: UniProt, openFDA, CrossRef
   and arXiv, World Bank, SEC EDGAR, GitHub, Europe PMC, ChEMBL,
@@ -1204,9 +1510,16 @@ written to the console is checked for each test key.
   this computer, before anything is sent", "refuses a raw socket to any address
   that is not this computer", "sends Python's web requests to a proxy that does
   not exist, so a lab script cannot go online either".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "reads a real reply, through whatever fetch is in place when it is called"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "refuses fetch to any address that is not this computer, before anything is sent"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "refuses a raw socket to any address that is not this computer"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "sends Python's web requests to a proxy that does not exist, so a lab script cannot go online either"
 
 ### QA-035: a public database that stalled held up the real-world stage
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the real-world stage's public databases
 - **Severity:** medium. The real-world stage makes up to a dozen of these
   lookups one after another; one stalled service held the stage until the
   person cancelled the analysis.
@@ -1218,21 +1531,36 @@ written to the console is checked for each test key.
 - **Fix:** `labFetch` gives each request 15 seconds (`LAB_LOOKUP_TIMEOUT_MS`),
   body included: it reads the body itself within the limit. On timeout the
   lookup finds nothing, as on any other failure.
-- **Regression test:** "gives up on a server that never answers, or stalls
+- **Expected:** a database that never answers, or stalls partway, is given up
+  on after its time limit.
+- **Actual:** a stalled database held up the real-world stage.
+- **Regression tests:** "gives up on a server that never answers, or stalls
   partway through its reply" (each lookup).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "gives up on a server that never answers, or stalls partway through its reply"
 
 ### QA-036: a cancel between two requests of one lookup still sent the second
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the scholarly search
 - **Severity:** low.
 - **Status:** fixed.
 - **Description:** the scholarly search asks CrossRef, then arXiv. Cancelled
   during the CrossRef request, it still sent the arXiv one.
 - **Fix:** `labFetch` sends nothing once the signal is aborted.
-- **Regression test:** "stops when cancelled, finding nothing and sending
+- **Repro:** start a scholarly search and cancel it while the CrossRef request
+  is in flight; watch the requests sent.
+- **Expected:** nothing more is sent once cancelled.
+- **Actual:** the arXiv request was still sent after the cancel.
+- **Regression tests:** "stops when cancelled, finding nothing and sending
   nothing more" (CrossRef and arXiv; it passes for every lookup).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "stops when cancelled, finding nothing and sending nothing more"
 
 ### QA-037: research mode "off" still sent the idea's words to public databases
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); research mode
 - **Severity:** high. Settings promises that with research off "nothing is
   looked up". (This line first said "no part of an analysis reaches the
   internet beyond the chosen AI provider", which was broader than the code: see
@@ -1255,14 +1583,22 @@ written to the console is checked for each test key.
   - runs Boltz-2 without the MSA server, and the explorer's own MSA switch is
     off too.
   Everything that runs on this computer is passed through.
+- **Expected:** with research off, nothing is looked up online.
+- **Actual:** the idea's words were still sent to public databases.
 - **Regression tests:** "looks nothing up online when research is off" (with
   its control, "does look them up when research is on (so the check above can
   see them)"), "gives the labs a set of tools with every online lookup turned
   into 'nothing found', without calling it", "materials.py with offline=true:
   asked wikidata 0 time(s)" (and its control with offline=false).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "looks nothing up online when research is off"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "does look them up when research is on (so the check above can see them)"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "gives the labs a set of tools with every online lookup turned into 'nothing found', without calling it"
 
 ### QA-038: a local model's context limit was read from the status code
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); local models
 - **Severity:** medium. Every local model that refused a large request was
   asked again for 512 tokens, the floor, whatever its real context. A
   4096-token model could have taken 2703. Stages that need a long reply (the
@@ -1278,13 +1614,21 @@ written to the console is checked for each test key.
   length is N", "context size (N tokens)", `"n_ctx": N`, "n_ctx is N") is
   read. Two thirds of it is asked for, as before. With no such figure the
   server's own error is returned instead of a guess.
+- **Expected:** a refused oversized request is retried at two thirds of the
+  limit the server names.
+- **Actual:** the limit was read from the HTTP status code.
 - **Regression tests:** "%s: retries asking for two thirds of the real limit,
   not of the status code" (vLLM/LM Studio, llama.cpp server, a plain n_ctx
   message); "gives up, with the server's message, when the refusal names no
   limit".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s: retries asking for two thirds of the real limit, not of the status code"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "gives up, with the server's message, when the refusal names no limit"
 
 ### QA-039: the words the app uses in place of a key were masked in errors
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); masking secrets in errors
 - **Severity:** low. Errors from local servers became hard to read.
 - **Status:** fixed.
 - **Description:** with no key set, the app sends "meridian", "omniroute" or
@@ -1293,9 +1637,18 @@ written to the console is checked for each test key.
   signed in", and every "local" in a message was masked.
 - **Fix:** `redactSecrets` skips those placeholder values
   (`PLACEHOLDER_KEYS` in http.ts); real keys are masked as before.
+- **Repro:** with no key set for Meridian or OmniRoute, get an error back from
+  the local server, e.g. "meridian gateway: not signed in".
+- **Expected:** the placeholder words the app sends in place of a key
+  ("meridian", "omniroute", "local") are left in the message.
+- **Actual:** they were masked as if secrets: "•••••••• gateway: not signed
+  in".
 - **Regression tests:** "%s: an error from %s keeps its words" (OmniRoute and
   Meridian, set up as the app sets them up), "masks real keys and leaves the
   placeholder words the app fills in itself".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s: an error from %s keeps its words"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "masks real keys and leaves the placeholder words the app fills in itself"
 
 ### Tests added for each feature's off switch
 
@@ -1361,6 +1714,8 @@ URL each have two guards, and both had to be removed for the test to fail.
 
 ### QA-040: a reply that stalled after its headers was never timed out or cancelled
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** medium. An AI provider, patent search or the external
   simulation engine that sent headers and then stopped held the stage for
   ever. Cancelling the analysis did not end it.
@@ -1375,6 +1730,9 @@ URL each have two guards, and both had to be removed for the test to fail.
   limit and cancel, and returns a response built from it. A body that stalls
   is a timeout, which is retried like one; a cancel ends the call at once.
   Nothing in the app streams a reply through it, so nothing loses by this.
+- **Expected:** a reply whose body stalls after its headers is timed out, and a
+  cancel during the body stops at once.
+- **Actual:** it was never timed out or cancelled.
 - **Regression tests:** "times out a reply whose body stalls after the
   headers, after its retries" and "stops at once when cancelled while the body
   is arriving, and sends nothing more" (Anthropic, Meridian, OpenAI,
@@ -1382,9 +1740,18 @@ URL each have two guards, and both had to be removed for the test to fail.
   when cancelled during it" (patent search, external simulation engine);
   "times out" and "stops when cancelled" (a real server on 127.0.0.1 that
   sends headers and then stops).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "times out a reply whose body stalls after the headers, after its retries"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "stops at once when cancelled while the body is arriving, and sends nothing more"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "times out a reply whose body stalls after the headers, and stops when cancelled during it"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "times out"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a real server on 127.0.0.1 that sends headers and then stops › times out"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a real server on 127.0.0.1 that sends headers and then stops › stops when cancelled"
 
 ### QA-041: the OpenAI image download had no time limit
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the OpenAI image download
 - **Severity:** low. A stalled download held the concept render until the
   person cancelled.
 - **Status:** fixed (it was listed above as an observation).
@@ -1393,14 +1760,25 @@ URL each have two guards, and both had to be removed for the test to fail.
 - **Fix:** the download goes through `requestWithRetry` with the image
   request's own limit (`imageTimeoutMs`), retries and cancel. It still sends no
   key to the download address.
+- **Repro:** render a concept with OpenAI images while the download address
+  never answers, or stalls after its headers.
+- **Expected:** the download is timed out and can be cancelled.
+- **Actual:** it waited with no limit until the person cancelled the render.
 - **Regression tests:** "times out a download that never answers", "times out
   a download that stalls after the headers"; with "stops at once when
   cancelled during %s" (the image request, the download, the download's body),
   "fails on 401 at once and on 429 and 5xx after its retries, never showing
   the key" and "names the service when the image reply is not JSON".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "stops at once when cancelled during %s"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "fails on 401 at once and on 429 and 5xx after its retries, never showing the key"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "names the service when the image reply is not JSON"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "times out a download that %s"
 
 ### QA-042: research off still sent the idea's summary to the patent service
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); research mode and patent search
 - **Severity:** high. The README and Settings say research off means no
   online lookup. With patent search set up, the evidence stage still sent the
   idea's summary to the patent service.
@@ -1410,10 +1788,19 @@ URL each have two guards, and both had to be removed for the test to fail.
   so ("Research is off in Settings, so patents were not searched."). The
   pipeline marks evidence as skipped. The patent client takes the research
   mode too, and finds nothing without a request when it is off.
+- **Repro:** set research off in Settings with patent search fully set up, then
+  run an analysis; watch the requests sent.
+- **Expected:** the patent service is not asked, and evidence is marked
+  skipped.
+- **Actual:** the evidence stage sent the idea's summary to the patent service.
 - **Regression tests:** "research off, with patent search fully set up: the
   patent service is not asked"; "research off with patent search set up: a
   whole analysis sends nothing, and says evidence was skipped"; "with research
   off, finds nothing and sends nothing" (patent search).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "research off, with patent search fully set up: the patent service is not asked"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "research off with patent search set up: a whole analysis sends nothing, and says evidence was skipped"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "with research off, finds nothing and sends nothing"
 
 ### Tests added where the code was right
 
@@ -1487,12 +1874,19 @@ it.
 
 ### QA-043: Anthropic's 529 "overloaded" was not retried
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients)
 - **Severity:** low. Anthropic answers 529 when it is briefly overloaded. The
   stage failed at once instead of waiting and asking again, as it does for 503.
 - **Status:** fixed.
 - **Fix:** 529 joins the statuses `requestWithRetry` retries by default.
-- **Regression test:** "retries a 529 (overloaded) after backing off, then
+- **Repro:** have a provider answer 529 once, then 200.
+- **Expected:** the 529 is retried after a back-off, like a 503.
+- **Actual:** the stage failed at once.
+- **Regression tests:** "retries a 529 (overloaded) after backing off, then
   answers" (each provider). It failed for all four providers before the fix.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "retries a 529 (overloaded) after backing off, then answers"
 
 ### Tests added (review of 59a8ac5)
 
@@ -1544,6 +1938,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-044: a key pasted with a line break in it ended up in errors and the job log
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); masking secrets
 - **Severity:** medium. A key copied from a wrapped line (an email, a PDF, a
   terminal) carries a line break. fetch refuses such a header and quotes its
   whole value in the error: `Headers.append: "sk-ant-…\n…" is an invalid header
@@ -1567,13 +1963,21 @@ fail by breaking that code (then restoring it):
   four client tests then failed on the key itself (both halves shown), and
   the job-log test failed the same way. With the masking added, all five
   pass. With the masking removed again from a copy, all five fail.
+- **Expected:** a key pasted with a line break in it is masked in errors, the
+  job log and the console.
+- **Actual:** it appeared there.
 - **Regression tests:** "%s: the error says what went wrong, with the key
   masked" (Anthropic, OpenAI-compatible, patent search, the external
   simulation engine) and "a whole analysis: the job log and the console never
   show it".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s: the error says what went wrong, with the key masked"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a whole analysis: the job log and the console never show it"
 
 ### QA-045: the simulation engine's progress connection stayed open after a failed run
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the external simulation engine
 - **Severity:** low. The connection's address carries the key in its query
   (`?apiKey=`, already noted above). A failed run left the connection open,
   still sending to the engine, until the app closed.
@@ -1583,11 +1987,19 @@ fail by breaking that code (then restoring it):
   before reaching the close.
 - **Fix:** the run is wrapped in try/finally, and the connection is closed
   however the run ends.
+- **Repro:** run a simulation against an engine that answers 401, 500, a reply
+  that is not JSON, nothing, or an unknown host.
+- **Expected:** the progress connection is closed however the run ends.
+- **Actual:** it stayed open after a failed run, still sending, with the key in
+  its address.
 - **Regression tests:** "is closed when the run fails on %s, and the key is
   in no error, event or log" (a 401, a 500 through every retry, a reply that
   is not JSON, an engine that never answers, an unknown host). All five
   failed before the fix. "is closed when the run succeeds" passed before and
   after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "is closed when the run fails on %s, and the key is in no error, event or log"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "is closed when the run succeeds"
 
 ### Corrections (review of f37e8a4)
 
@@ -1637,6 +2049,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-046: OpenAI's fallback to /responses returned a reply cut off at its token limit as if it were whole
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); OpenAI's /responses fallback
 - **Severity:** medium. When a chat reply has no text, the client asks
   `/responses`. If that reply stopped at its limit (`status: "incomplete"`,
   `incomplete_details.reason: "max_output_tokens"`), its partial text was
@@ -1649,12 +2063,18 @@ fail by breaking that code (then restoring it):
 - **Fix:** both `/responses` fallbacks check for truncation before using the
   text, and throw TruncatedResponseError. The catch around the first fallback
   passes that error on, rather than treating it as a refused parameter.
-- **Regression test:** "refuses a /responses reply cut off at its token
+- **Expected:** a reply cut off at its token limit is refused.
+- **Actual:** it was returned as if it were whole.
+- **Regression tests:** "refuses a /responses reply cut off at its token
   limit, rather than returning half of it". It failed before the fix
   (Received: "{\"verdict\": \"feas") and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "refuses a /responses reply cut off at its token limit, rather than returning half of it"
 
 ### QA-047: a failed simulation run could log "External stream error." after it ended
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the external simulation engine
 - **Severity:** low. A progress connection closed while still connecting
   reports an error afterwards (seen with Node's WebSocket in the review). The
   handler was still attached, so a run that had already failed added a
@@ -1662,9 +2082,16 @@ fail by breaking that code (then restoring it):
 - **Status:** fixed.
 - **Fix:** `closeStream` takes the handlers off before closing. This applies
   both when the run ends and when it is cancelled.
-- **Regression test:** "a closing socket's late error is not reported as a
+- **Repro:** make a run fail while its progress connection is still connecting;
+  the socket reports a late error after it closes.
+- **Expected:** the run's events end at its failure.
+- **Actual:** "External stream error." was logged after the run had ended.
+- **Regression tests:** "a closing socket's late error is not reported as a
   stream error once the run is over". It failed before the fix (Received
   array: ["External stream error."]) and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a closing socket's late error is not reported as a stream error once the run is over"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "External stream error."
 
 ### Corrections (review of c90489c)
 
@@ -1699,6 +2126,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-048: the simulation engine's own progress messages could put its key in the job log
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); the external simulation engine
 - **Severity:** medium. The engine's progress connection carries the key in
   its address (`?apiKey=…`). Every message the engine sent on it was passed to
   `onEvent` as it was, and the pipeline writes those to the job log. An engine
@@ -1715,12 +2144,19 @@ fail by breaking that code (then restoring it):
   shown; for the key with odd characters it showed whole, form-encoded and
   word by word. Both pass after the fix. With the masking taken off the
   messages again, both fail.
+- **Expected:** the engine's own progress messages reach the log with its key
+  masked.
+- **Actual:** a message that echoed the key put it in the job log.
 - **Regression tests:** "the engine's own messages reach the log with its key
   masked, when it echoes %s" (the key as it is, a key with characters the
   address encodes).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "the engine's own messages reach the log with its key masked, when it echoes %s"
 
 ### QA-049: half of a key pasted with a space in it could show in errors
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); masking secrets
 - **Correction (review of 7d4c834):** the fix below was incomplete, though it
   was marked fixed. It split a key into words only when it had two words of 8
   or more characters, so a key with one long word and a short tail (an
@@ -1745,7 +2181,11 @@ fail by breaking that code (then restoring it):
   fail. The paths are Anthropic chat, the Anthropic connection test, OpenAI
   chat, OpenAI images, the OpenAI connection test, patent search, the external
   simulation engine and its health check.
-- **Regression test:** "%s: neither half is shown".
+- **Expected:** neither half of a key pasted with a space in it is shown.
+- **Actual:** half of it could show in errors.
+- **Regression tests:** "%s: neither half is shown".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "%s: neither half is shown"
 
 ### Corrections (review of 7d4c834)
 
@@ -1771,6 +2211,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-050: a key echoed in part or in another form could still show
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); masking secrets
 - **Severity:** medium. Three realistic echoes got past the masking:
   - a key with one long word and a short tail, of which the server echoed
     either part (QA-049's rule needed two words of 8+ characters);
@@ -1806,6 +2248,9 @@ fail by breaking that code (then restoring it):
   - Words of 8+ only (the old rule): 9 fail.
   - Start masking removed: 8 fail.
   - Percent form removed: 1 fails (see the corrections above).
+- **Expected:** no form of the key is shown, whether echoed in part, encoded or
+  otherwise transformed.
+- **Actual:** three realistic echoes got past the masking.
 - **Regression tests:** "a key with %s › %s: no form of the key is shown"
   (one long word and a short tail, each echoed; a slash in it, echoed
   JSON-escaped; only its start). The paths are Anthropic chat, the Anthropic
@@ -1814,6 +2259,9 @@ fail by breaking that code (then restoring it):
   "the engine's own messages reach the log with its key masked, when it echoes
   %s", which gained the short-tail key, the percent-only key, and
   percent-encoded and decoded address echoes.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a key with %s › %s: no form of the key is shown"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "the engine's own messages reach the log with its key masked, when it echoes %s"
 - **What the masking now hides that is not secret:** the first 12 characters
   of a key, which for some services are a shared prefix such as
   `sk-ant-api03`, and any word of 4 or more characters in a key with a space
@@ -1855,6 +2303,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-051: openFDA reported zero adverse-event reports when the count could not be read
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); openFDA
 - **Severity:** medium. The adverse-event lookup makes two requests: the top
   reactions, then the total number of reports. When the second failed
   (429, 5xx), the total was read as 0, and the lookup returned
@@ -1867,9 +2317,14 @@ fail by breaking that code (then restoring it):
   `adverse: { totalReports: 0, topReactions: [...] }`.
 - **Fix:** a failed total request makes the adverse-event lookup fail
   (null). The label lookup still counts, as before.
-- **Regression test:** "reports the adverse-event lookup as failed on %i, not
+- **Expected:** the adverse-event lookup reports failure when the count cannot
+  be read.
+- **Actual:** it reported zero reports.
+- **Regression tests:** "reports the adverse-event lookup as failed on %i, not
   as zero reports" (429, 500, 503). All three failed before the fix
   (Received `totalReports: 0`) and pass after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "reports the adverse-event lookup as failed on %i, not as zero reports"
 
 ### Corrections (review of 6953a9a)
 
@@ -1903,6 +2358,8 @@ fail by breaking that code (then restoring it):
 
 ### QA-052: with research off, downloading the Boltz-2 weights still sent a test protein to the public MSA server
 
+- **Area:** HTTP integrations (http.ts and the AI, patent, lab and simulation
+  clients); Boltz-2 weights download
 - **Severity:** medium. Boltz-2 has no download-only command. The weights come
   with a short warm-up prediction, which ran with `allow_msa_server: True`
   whatever the research mode, so a test protein sequence (an insulin chain)
@@ -1923,6 +2380,9 @@ fail by breaking that code (then restoring it):
   other caller. A warm-up without the MSA server (an alignment of the test
   sequence alone) might also fetch the weights. Boltz is not installed here, so
   that could not be checked, and the step is skipped as the decision said.
+- **Expected:** with research off, the weight warm-up does not run, and says
+  why.
+- **Actual:** it sent a test protein to the public MSA server.
 - **Regression tests:**
   - "with research off, does not run the warm-up, and says why" (and its
     control, "with research on, runs it"): the IPC handler.
@@ -1930,6 +2390,10 @@ fail by breaking that code (then restoring it):
     research is off": boltz2.py.
   Both failed before the fix and pass after. With either half removed again
   from a copy, its test fails.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "with research off, does not run the warm-up, and says why"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "with research on, runs it"
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "the weight warm-up script itself refuses the MSA server when told research is off"
 
 ### Corrections (review of a8bf405)
 
@@ -2096,6 +2560,7 @@ before commit; the code's behaviour is the right one in both:
 
 ### QA-053: a cancelled scenario check could end as a result, and be saved
 
+- **Area:** Simulation (simulation-manager.ts, runSimulation)
 - **Severity:** medium. `runSimulation` turned some cancels into results:
   - Cancelled during the AI connection check, or before it started, it
     logged "OpenAI could not be reached: This operation was aborted. Skipping
@@ -2122,7 +2587,11 @@ before commit; the code's behaviour is the right one in both:
     `runSimulation`'s own catch (checked by the error's name and by the
     signal).
   - The retry pause ends at once on a cancel.
-- **Regression tests (simulation-manager.test.ts):**
+- **Expected:** a cancelled scenario check ends as AbortError and nothing is
+  saved.
+- **Actual:** some cancels ended as a skipped check or a result, and were
+  saved.
+- **Regression tests:** in simulation-manager.test.ts:
   - "cancelled during the connection check: AbortError, not a skipped check"
   - "cancelled while the materials are being asked for: AbortError, not a
     finished result"
@@ -2140,6 +2609,11 @@ before commit; the code's behaviour is the right one in both:
     fetch, like a real one, sends nothing for a request whose signal is
     already cancelled, and does not record it. So "nothing sent" means
     nothing reaches the server, not that fetch was never called.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "cancelled during the connection check: AbortError, not a skipped check"
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "cancelled while the materials are being asked for: AbortError, not a finished result"
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "cancelled while waiting to retry after a network drop: stops at once, does not wait out the pause"
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "already cancelled before it starts: AbortError and nothing sent"
 - **Note on the first red run:** at first the fake fetch made its AbortError
   as a `DOMException`. In Jest that class comes from another realm, where
   `instanceof Error` is false. That made two more cancel tests fail with
@@ -2150,6 +2624,7 @@ before commit; the code's behaviour is the right one in both:
 
 ### QA-054: the zip writer did not mark file names as UTF-8
 
+- **Area:** Report export (zip-writer.ts)
 - **Severity:** low. The writer left the general-purpose flag at 0 in both
   headers, so readers read a non-ASCII name in the old DOS code page (CP437).
   It also said the archive was made on MS-DOS (version made by 20, host 0).
@@ -2177,13 +2652,19 @@ before commit; the code's behaviour is the right one in both:
   - Because unzip takes the permissions of an archive from a Unix host from
     the external attributes, those are set to a regular file with mode 0644.
     Before, they were 0.
-- **Regression tests (zip-writer.test.ts):**
+- **Expected:** file names are marked UTF-8 and the archive says it was made on
+  Unix, so unzip keeps unicode names.
+- **Actual:** the flag was not set, and unicode names came back garbled.
+- **Regression tests:** in zip-writer.test.ts:
   - "unicode file names come back intact, with the UTF-8 flag (bit 11) set in
     both headers". It failed before the first fix (Expected 2048, Received 0).
   - "says it was made on Unix (version made by 0x0314) with ordinary file
     permissions, so Info-ZIP's unzip honours UTF-8 names". It failed before
     the second fix (Expected 788, Received 20). It also fails with the host
     put back to MS-DOS, and with the permissions put back to 0.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/zip-writer.test.ts` › "unicode file names come back intact, with the UTF-8 flag (bit 11) set in both headers"
+    - `apps/desktop-main/src/__tests__/zip-writer.test.ts` › "says it was made on Unix (version made by 0x0314) with ordinary file permissions, so Info-ZIP's unzip honours UTF-8 names"
 
 ### Open (simulation, research browser, report export)
 
@@ -2234,6 +2715,7 @@ before commit; the code's behaviour is the right one in both:
 
 ### QA-055: cancelling "Run simulation again" while the CAD summary was built still saved the report
 
+- **Area:** Simulation: "Run simulation again" (simulation:run in ipc.ts)
 - **Severity:** medium (the same harm as QA-053, one step later).
   - The re-run job (`simulation:run` in ipc.ts) builds a CAD summary after
     `runSimulation` returns. It caught every error from that step and went on
@@ -2253,8 +2735,11 @@ before commit; the code's behaviour is the right one in both:
   nothing". It still saved the cancelled run's simulation attempts, before
   the CAD step, and the next run treats saved attempts as already tried and
   steers away from them. They are now saved only after the cancel check.
-- **Regression tests (ipc-bridge.test.ts, "simulation:run (Run simulation
-  again) cancelled while the CAD summary is built"):**
+- **Expected:** a cancel while the CAD summary is built ends the run cancelled,
+  with no report saved and no attempts kept.
+- **Actual:** the run carried on and saved its report over the last one.
+- **Regression tests:** in ipc-bridge.test.ts, "simulation:run (Run simulation
+  again) cancelled while the CAD summary is built":
   - "ends cancelled: no report saved over the last one, the run recorded as
     cancelled".
     - It failed before the fix (Expected "cancelled", Received "completed").
@@ -2268,6 +2753,9 @@ before commit; the code's behaviour is the right one in both:
     with the run recorded as completed. The
   test makes `spawnSync` refuse for its duration, because OpenSCAD is
   installed on this machine and the job before the fix went on to run it.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "simulation:run (Run simulation again) cancelled while the CAD summary is built › ends cancelled: no report saved over the last one, the run recorded as cancelled"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "simulation:run (Run simulation again) cancelled while the CAD summary is built › with an earlier report: that report is left as it was"
 
 ### Corrections (review of d5276f4)
 
@@ -2397,6 +2885,7 @@ load. No new dependency was added.
 
 ### QA-056: a run that was cancelled or failed left its later stages waiting
 
+- **Area:** Analysis pipeline and job records (completeJob in db.ts)
 - **Severity:** medium.
   - A cancel, or a stage failing, ends the run. The stages it never reached
     stayed "pending" in the saved job, and the run screen labels "pending" as
@@ -2413,7 +2902,10 @@ load. No new dependency was added.
 - **Repro:** demo mode. Start an analysis and cancel it while the novelty
   check runs. The saved job had modelling to simulation "pending". The same
   happens when the technical stage throws.
-- **Regression tests (journeys-e2e.test.ts):**
+- **Expected:** when a run is cancelled or a stage fails, the stages it never
+  reached are recorded as skipped.
+- **Actual:** they stayed "pending" for ever.
+- **Regression tests:** in journeys-e2e.test.ts:
   - "journey: cancelled part-way › cancelled during a stage: that stage is
     cancelled, the ones it never reached are recorded as skipped, and no
     report is saved";
@@ -2425,9 +2917,14 @@ load. No new dependency was added.
     failed".
   - Each failed before the fix (Received "pending" where "skipped" was
     expected) and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: cancelled part-way › cancelled during a stage: that stage is cancelled, the ones it never reached are recorded as skipped, and no report is saved"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: cancelled part-way › cancelled while the explorer measures candidates: it stops measuring, the stages after it are recorded as skipped, and no report is saved"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: a stage fails part-way › the failed stage is recorded, the ones after it as skipped, no verdict is published and the run counts as failed"
 
 ### QA-057: the compliance and RFQ packs accepted another project's job
 
+- **Area:** Report export: compliance and RFQ packs (ipc.ts)
 - **Severity:** low. The app's own screens always pass a matching pair; the
   handlers are also reachable from the browser version's API.
 - The bundle export checks that the job belongs to the project. The
@@ -2441,14 +2938,20 @@ load. No new dependency was added.
 - **Repro:** two projects, one with a finished analysis. Call
   `report:export-compliance-pack` with the other project's id and that job's
   id: it wrote a zip.
-- **Regression test (journeys-e2e.test.ts):** "journey: the other report
+- **Expected:** a job of another project is refused with "Unknown project or
+  job."
+- **Actual:** the pack was built from the other project's job.
+- **Regression tests:** in journeys-e2e.test.ts: "journey: the other report
   exports (compliance pack, RFQ pack) › each is a zip that opens, holds this
   job's report, and is refused without one or for another project's job". It
   failed before the fix ("Received promise resolved instead of rejected") and
   passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the other report exports (compliance pack, RFQ pack) › each is a zip that opens, holds this job's report, and is refused without one or for another project's job"
 
 ### QA-058: broken JSON from the AI showed a raw parser error in the free-text entry
 
+- **Area:** Free-text idea entry (idea:parse-freetext in ipc.ts)
 - **Severity:** low.
 - `idea:parse-freetext` gives "Failed to parse idea from free text. Please
   try again." when the reply has no JSON. When the reply had JSON with a
@@ -2457,14 +2960,20 @@ load. No new dependency was added.
 - **Status:** fixed. Broken JSON now gets the same message as no JSON.
 - **Repro:** an AI connection that answers
   `{"title": "Fast kettle", "summary": "Boils faster",}`.
-- **Regression test (ipc-bridge.test.ts):** "idea:parse-freetext (free text
+- **Expected:** broken JSON from the AI gets the plain "Failed to parse idea
+  from free text. Please try again."
+- **Actual:** the raw parser error was shown.
+- **Regression tests:** in ipc-bridge.test.ts: "idea:parse-freetext (free text
   to a structured draft) › says the same, not a raw parser error, when the
   reply's JSON is broken". It failed before the fix (Received message
   "Expected double-quoted property name in JSON at position 51 (line 1
   column 52)") and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "idea:parse-freetext (free text to a structured draft) › says the same, not a raw parser error, when the reply's JSON is broken"
 
 ### QA-059: the free-text entry failed when the AI answered a field with a list
 
+- **Area:** Free-text idea entry (idea:parse-freetext in ipc.ts)
 - **Severity:** medium. The prompt asks for "comma-separated lists" for
   constraints, assumptions, users and environment, and models often answer
   those with a JSON list.
@@ -2477,11 +2986,17 @@ load. No new dependency was added.
     empty, as a field the AI left out is.
 - **Repro:** an AI connection that answers
   `{"title": "Fast kettle", "summary": 42, "constraints": ["Under 2 kW"]}`.
-- **Regression test (ipc-bridge.test.ts):** "idea:parse-freetext (free text
+- **Expected:** a field the AI answers as a list is joined into text, and the
+  draft is made.
+- **Actual:** it failed with "TypeError: parsed.summary?.trim is not a
+  function".
+- **Regression tests:** in ipc-bridge.test.ts: "idea:parse-freetext (free text
   to a structured draft) › takes a list where the AI gave one instead of
   comma-separated text, and ignores values that are not text". It failed
   before the fix ("TypeError: parsed.summary?.trim is not a function") and
   passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "idea:parse-freetext (free text to a structured draft) › takes a list where the AI gave one instead of comma-separated text, and ignores values that are not text"
 
 ### Tests added where the code was right
 
@@ -2529,6 +3044,7 @@ for byte after each.
 
 ### QA-060: the browser version served the whole app to a browser without the launch key
 
+- **Area:** Browser version (apps/web/src/server.ts)
 - **Severity:** low.
   - No data or action was reachable: the session and every API call were
     already refused without the key.
@@ -2554,8 +3070,12 @@ for byte after each.
   status 200 with the page shell. This was shown in the journey test with
   fastify.inject. The review's probe showed the same for `/index.html`, an
   app path and `/assets/<bundle>.js`, the last returning the app's code.
-- **Regression tests (journeys-e2e.test.ts, "journey: the browser version
-  without and with its launch key"):**
+- **Expected:** without the launch key only a small, self-contained notice page
+  is served, and every API call is refused.
+- **Actual:** the whole app shell and its code were served to a browser without
+  the key.
+- **Regression tests:** in journeys-e2e.test.ts, "journey: the browser version
+  without and with its launch key":
   - "without the key: the session is refused with the notice, and no API
     answers, so no data or action is reached". It now checks that every page
     and file is the notice page, and pins 400 for the encoded API path and
@@ -2572,6 +3092,10 @@ for byte after each.
     - a reload after a refused key;
     - a policy that lets any inline script run;
     - the encoded-path refusal removed.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › without the key: the session is refused with the notice, and no API answers, so no data or action is reached"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › the notice page hands the address's key to the server and reloads, and runs nothing else"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › with the key: the session is given, and the app's API works on the real handlers"
 
 ### Corrections (review of 5e67f18)
 
@@ -2588,6 +3112,7 @@ for byte after each.
 
 ### QA-061: the notice page ignored a key pasted into a tab that was already open, and dropped the key before the session was given
 
+- **Area:** Browser version (apps/web/src/server.ts, the notice page)
 - **Severity:** low to medium. This was a regression from QA-060's fix.
 - **Pasted key ignored.**
   - The notice page tells the person to open the address Forge printed.
@@ -2620,8 +3145,12 @@ for byte after each.
   request was sent and no reload happened. Then answer the session request
   with 401: the key had already been removed from the address.
   `GET /%61pi/session` with the key header answered 200 with a cookie.
-- **Regression tests (journeys-e2e.test.ts, "journey: the browser version
-  without and with its launch key"):**
+- **Expected:** a key pasted into an open notice page is picked up, kept in the
+  address until the session is given, and the encoded session path is refused.
+- **Actual:** the pasted key was ignored, the key was dropped before the
+  session was given, and `/%61pi/session` was served.
+- **Regression tests:** in journeys-e2e.test.ts, "journey: the browser version
+  without and with its launch key":
   - "a key pasted into a notice page that is already open is picked up,
     traded for the session, and the page reloads";
   - "the key stays in the address until the session is given: a refused key
@@ -2629,4 +3158,8 @@ for byte after each.
   - "the session route reached through an encoded path is refused as
     encoded, even with the key".
   - Each failed against the page and server of 694add3 and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › a key pasted into a notice page that is already open is picked up, traded for the session, and the page reloads"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › the key stays in the address until the session is given: a refused key or a failed request leaves it there"
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › the session route reached through an encoded path is refused as encoded, even with the key"
 

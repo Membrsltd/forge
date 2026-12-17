@@ -923,6 +923,28 @@ describe("journey: the browser version without and with its launch key", () => {
     }
   });
 
+  // QA-027 (open, QA_FINDINGS.md): the web shim sends every call as JSON, which
+  // turns a video's ArrayBuffer into {}, so a video saved from the browser
+  // version is refused. Pinned with it.failing: this fails while the finding is
+  // open, and the suite goes red once it is fixed, so the entry must be updated.
+  it.failing("QA-027: a video saved from the browser version arrives with its bytes and is stored", async () => {
+    const { server } = await loadWebServer();
+    try {
+      const project = await newProject(IDEAS.hardware);
+      const job = createJob(db!, project.id, STAGES);
+      const session = await server.inject({ method: "GET", url: "/api/session", headers: { "x-forge-launch": LAUNCH_KEY } });
+      const headers = { origin: "http://localhost:80", "content-type": "application/json", cookie: String(session.headers["set-cookie"]).split(";")[0], "x-forge-csrf": session.json().csrfToken };
+      const video = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]).buffer;
+      // Exactly what web-shim.ts sends for window.forge.saveReportVideo(payload).
+      const body = JSON.stringify({ args: [{ projectId: project.id, jobId: job.id, label: "Simulation timelapse", mime: "video/webm", data: video }] });
+      const saved = await server.inject({ method: "POST", url: "/api/ipc/media:save-video", headers, payload: body });
+      expect(saved.statusCode).toBe(200);
+      expect(fs.readFileSync(saved.json().result.filePath)).toEqual(Buffer.from(video));
+    } finally {
+      await server.close();
+    }
+  });
+
   it("with the key: the session is given, and the app's API works on the real handlers", async () => {
     const { server } = await loadWebServer();
     try {
