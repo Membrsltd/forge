@@ -371,3 +371,130 @@ describe("the optimised explorer ranking matches the reference copy of the old a
     expectSameObjects(selectDiverseSeeds(pool, 2, 1), refSelectDiverseSeeds(pool, 2, 1));
   });
 });
+
+// ------------------------------------------------------------------ inputs aimed at gaps found in review
+
+/*
+ * A review mutated the optimised code and found three changes the pools above
+ * did not notice: tokens no longer lower-cased in the feature path, a numeric
+ * value missing on one side filled from the other, and the 1e-9 tolerance
+ * dropped from the tie-break. The base fixtures always spell a word the same
+ * way, always carry the same numeric keys, and never produce objectives that
+ * close together. These inputs do.
+ */
+
+const caseVariants = (text: string): string[] => [
+  text.toUpperCase(),
+  text.toLowerCase(),
+  text.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()),
+];
+
+/** Candidates that differ from another only in letter case, or only in which numeric keys they carry. */
+const caseAndKeyPool = (seed: number): ExplorerCandidate[] => {
+  const base = syntheticCandidates(40, seed);
+  const out: ExplorerCandidate[] = [...base];
+  base.forEach((source, index) => {
+    caseVariants(source.title).forEach((title, variant) => {
+      const rationale = caseVariants(source.rationale)[variant]!;
+      out.push({ ...source, id: `${source.id}-case${variant}`, title, rationale, realNumbers: { ...source.realNumbers }, tested: { ...source.tested } });
+    });
+    const { safetyFactor: _dropped, ...withoutSafety } = source.realNumbers;
+    out.push({ ...source, id: `${source.id}-nokey`, realNumbers: withoutSafety, tested: { ...source.tested } });
+    out.push({ ...source, id: `${source.id}-extrakey`, realNumbers: { ...source.realNumbers, [`onlyHere${index % 3}`]: (index + 1) * 1.5 }, tested: { ...source.tested } });
+  });
+  return out;
+};
+
+/**
+ * Groups of identical twins whose scores rise by 1e-8 in ranked order, so
+ * their objectives sit within 1e-9 of each other. The tolerance keeps the
+ * first twin of a group; a strict comparison would take the last.
+ * selectDiverseSeeds takes `ranked` as given, so the order here is the test.
+ */
+const nearTiePool = (): ExplorerCandidate[] => {
+  const base = syntheticCandidates(12, 71);
+  const leader: ExplorerCandidate = { ...base[0]!, id: "leader", score: 100, unscored: undefined, title: "leader design", rationale: "unrelated reference shape" };
+  const out: ExplorerCandidate[] = [leader];
+  for (let group = 1; group < base.length; group += 1) {
+    const source = base[group]!;
+    for (let twin = 0; twin < 3; twin += 1) {
+      out.push({
+        ...source,
+        id: `g${group}-t${twin}`,
+        score: 90 - group * 3 + twin * 1e-8,
+        unscored: undefined,
+        title: `group${group} variant design`,
+        rationale: `family${group} specific mechanism`,
+        realNumbers: { ...source.realNumbers },
+        tested: { ...source.tested },
+      });
+    }
+  }
+  return out;
+};
+
+describe("inputs aimed at the gaps a review found", () => {
+  const casePool = caseAndKeyPool(17);
+  const nearTies = nearTiePool();
+
+  it("plants case-only pairs, one-sided numeric keys and sub-1e-9 near-ties", () => {
+    const caseOnly = casePool.filter((candidate) => candidate.id.includes("-case"));
+    expect(caseOnly.some((candidate) => candidate.title !== candidate.title.toLowerCase())).toBe(true);
+    expect(caseOnly.some((candidate) => candidate.title === candidate.title.toLowerCase())).toBe(true);
+    expect(casePool.some((candidate) => candidate.id.endsWith("-nokey") && !("safetyFactor" in candidate.realNumbers))).toBe(true);
+    expect(casePool.some((candidate) => Object.keys(candidate.realNumbers).some((key) => key.startsWith("onlyHere")))).toBe(true);
+    const [first, second] = [nearTies[1]!, nearTies[2]!];
+    expect(second.score).toBeGreaterThan(first.score);
+    expect(second.score - first.score).toBeLessThan(1e-7);
+    // The reference takes the first twin of whichever group wins the pick.
+    const [, secondPick] = ids(refSelectDiverseSeeds(nearTies, 2, 0.5));
+    expect(secondPick).toMatch(/^g\d+-t0$/);
+  });
+
+  it("measures case-only and one-sided-key pairs to the last bit, direct and via features", () => {
+    const features = new Map(casePool.map((candidate) => [candidate, distanceFeatures(candidate)]));
+    let compared = 0;
+    for (const a of casePool) {
+      for (const b of casePool) {
+        const expected = refCandidateDistance(a, b);
+        const direct = candidateDistance(a, b);
+        const viaFeatures = featureDistance(features.get(a)!, features.get(b)!);
+        if (!Object.is(direct, expected) || !Object.is(viaFeatures, expected)) {
+          throw new Error(`distance(${a.id}, ${b.id}): direct ${direct}, features ${viaFeatures}, reference ${expected}`);
+        }
+        compared += 1;
+      }
+    }
+    expect(compared).toBe(casePool.length * casePool.length);
+  });
+
+  for (const keep of [2, 3, 5, 8, 13, 25]) {
+    it(`selects the same seeds from case-only and one-sided-key candidates, keep ${keep}`, () => {
+      const ranked = [...casePool].sort(refCompareCandidates);
+      for (const weight of [0.1, 0.5, 1, undefined]) {
+        const actual = weight === undefined ? selectDiverseSeeds(ranked, keep) : selectDiverseSeeds(ranked, keep, weight);
+        const expected = weight === undefined ? refSelectDiverseSeeds(ranked, keep) : refSelectDiverseSeeds(ranked, keep, weight);
+        expectSameObjects(actual, expected);
+      }
+    });
+  }
+
+  for (const keep of [2, 3, 5, 8, 11]) {
+    it(`keeps the first of near-tied twins, keep ${keep}`, () => {
+      for (const weight of [0.5, 1, undefined]) {
+        const actual = weight === undefined ? selectDiverseSeeds(nearTies, keep) : selectDiverseSeeds(nearTies, keep, weight);
+        const expected = weight === undefined ? refSelectDiverseSeeds(nearTies, keep) : refSelectDiverseSeeds(nearTies, keep, weight);
+        expectSameObjects(actual, expected);
+        // The tolerance means no twin is chosen before an earlier twin of its own group.
+        const chosen = ids(actual);
+        for (const id of chosen.slice(1)) {
+          const [, group, twin] = id.match(/^g(\d+)-t(\d+)$/)!;
+          for (let earlier = 0; earlier < Number(twin); earlier += 1) {
+            expect(chosen.indexOf(`g${group}-t${earlier}`)).toBeGreaterThan(-1);
+            expect(chosen.indexOf(`g${group}-t${earlier}`)).toBeLessThan(chosen.indexOf(id));
+          }
+        }
+      }
+    });
+  }
+});
