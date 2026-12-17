@@ -67,17 +67,21 @@ package list, totals, severities, advisories and every other range were the same
 in every run after the fix. Every answer npm gives here is a breaking downgrade.
 The packages marked `npm audit fix` are not fixed by it:
 after the `semver` fix, `npm audit fix --dry-run` adds only optional platform
-packages (75 `add` lines, no `change`) and still reports 30 vulnerabilities.
+packages (74 `add` lines, no `change`) and still reports 30 vulnerabilities.
 Every other fix npm proposes is breaking: older majors of `jest` (25.0.0 or 19.0.2),
-`ts-jest` and `electron-builder` (24.13.3). Of those, `npm audit fix --force`
-(checked with `--dry-run`) changes only `electron-builder`, 26.15.3 to 24.13.3,
-with its packaging chain, and `electron`, 41.10.7 to 45.8.1 (SR-76); it
-downgrades neither `jest` nor `ts-jest` and still reports 30. Older majors
-would be regressions and Electron's upgrade is SR-76, so none is applied.
+`ts-jest` and `electron-builder` (24.13.3). Of those, `npm audit fix --force` (its `--dry-run` output is saved with the
+tests) replaces `electron-builder` 26.15.3 with 24.13.3, with its packaging chain,
+`electron` 41.10.7 with 45.8.1 (SR-76), `jest` 29.7.0 with 25.0.0 and `ts-jest`
+29.4.15 with an older release (25.5.1 in the saved run; npm's ts-jest answer
+varies), rewriting `package.json` and `apps/desktop-main/package.json`. Applied
+in a copy, it leaves 47 vulnerabilities (34 moderate, 11 high, 2 critical), more
+than the 30 now; the dry run's own "30 vulnerabilities" is the current audit,
+reprinted. Older majors would be regressions and Electron's upgrade is SR-76, so
+none is applied.
 
 **No longer reported.** `semver` (GHSA-rfgr-cjwv-66j6, ReDoS in range parsing,
 moderate) was fixed on 2026-12-17. 14 of the 16 copies in the lockfile were
-vulnerable (2 shipped, 12 build-only). `npm audit fix` moved every other copy in
+vulnerable (2 shipped, 12 build-only). `npm audit fix` moved every other vulnerable copy (13) in
 the lockfile to the patched release of its own major (7.x to 7.8.6, 6.3.1 to 6.3.2,
 5.7.2 to 5.7.3), each inside its parent's declared range, and an `overrides`
 entry `"semver@~7.7.3": "7.8.6"` moves the copy `app-builder-lib` pins to

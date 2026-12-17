@@ -239,3 +239,64 @@ describe("SECURITY.md covers every answer npm gave across runs (SR-06)", () => {
     }
   });
 });
+
+/**
+ * What `npm audit fix` and `npm audit fix --force` really do, from their saved output on 2026-12-17:
+ * fixtures/npm-audit-fix-dry-run-2026-12-17.txt and npm-audit-fix-force-dry-run-2026-12-17.txt are
+ * `--dry-run --ignore-scripts` output, unedited; npm-audit-after-force-2026-12-17.json is
+ * `npm audit --json` after `npm audit fix --force --package-lock-only --ignore-scripts` in a copy.
+ */
+describe("the docs describe npm audit fix and --force as npm ran them (SR-06, SR-80)", () => {
+  const fixture = (name: string) => fs.readFileSync(path.join(__dirname, "fixtures", name), "utf8");
+  const dry = fixture("npm-audit-fix-dry-run-2026-12-17.txt");
+  const force = fixture("npm-audit-fix-force-dry-run-2026-12-17.txt");
+  const afterForce = JSON.parse(fixture("npm-audit-after-force-2026-12-17.json")) as Audit;
+  const flat = (text: string) => text.replace(/\s+/g, " ");
+  const docs = [
+    ["SECURITY.md", flat(advisories)],
+    ["SECURITY_REVIEW.md", flat(fs.readFileSync(path.join(repoRoot, "SECURITY_REVIEW.md"), "utf8"))],
+  ] as const;
+  const plan = (pkg: string) => ({
+    added: force.match(new RegExp(`^add ${pkg} (\\S+)$`, "m"))?.[1],
+    removed: force.match(new RegExp(`^remove ${pkg} (\\S+)$`, "m"))?.[1],
+  });
+
+  it("gives the dry run's own add count, and changes nothing", () => {
+    const adds = (dry.match(/^add /gm) ?? []).length;
+    expect((dry.match(/^change /gm) ?? []).length).toBe(0);
+    expect(dry).toContain(`added ${adds} packages`);
+    for (const [doc, text] of docs) {
+      expect({ doc, count: text.includes(`${adds} \`add\` lines`) }).toEqual({ doc, count: true });
+      expect({ doc, wrong: text.includes(`${adds + 1} \`add\` lines`) }).toEqual({ doc, wrong: false });
+    }
+  });
+
+  it("says --force replaces jest and ts-jest with older releases", () => {
+    const jest = plan("jest");
+    const tsJest = plan("ts-jest");
+    expect(jest).toEqual({ added: "25.0.0", removed: "29.7.0" });
+    expect(tsJest.removed).toBe("29.4.15");
+    expect(Number(tsJest.added?.split(".")[0])).toBeLessThan(29);
+    for (const [doc, text] of docs) {
+      expect({ doc, jest: text.includes("`jest` 29.7.0 with 25.0.0") }).toEqual({ doc, jest: true });
+      expect({ doc, tsJest: text.includes("`ts-jest` 29.4.15 with an older release") }).toEqual({ doc, tsJest: true });
+      expect({ doc, wrong: /downgrades neither/.test(text) }).toEqual({ doc, wrong: false });
+    }
+  });
+
+  it("gives the audit after applying --force", () => {
+    const { total, moderate, high, critical } = afterForce.metadata.vulnerabilities as Record<string, number>;
+    const phrase = `${total} vulnerabilities (${moderate} moderate, ${high} high, ${critical} critical)`;
+    expect(phrase).toBe("47 vulnerabilities (34 moderate, 11 high, 2 critical)");
+    for (const [doc, text] of docs) expect({ doc, after: text.includes(phrase) }).toEqual({ doc, after: true });
+  });
+
+  it("says npm audit fix moved every other vulnerable copy of semver (13)", () => {
+    expect(flat(advisories)).toContain("every other vulnerable copy (13)");
+  });
+
+  it("marks SR-06's 31 packages and 12 advisories as before the semver fix", () => {
+    const sr06 = fs.readFileSync(path.join(repoRoot, "SECURITY_REVIEW.md"), "utf8").split("\n").find((l) => l.startsWith("| SR-06 |")) ?? "";
+    expect(sr06).toContain("31 of 31 packages and 12 of 12 advisories match, before the `semver` fix");
+  });
+});
