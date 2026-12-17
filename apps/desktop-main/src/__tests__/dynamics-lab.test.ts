@@ -1,8 +1,41 @@
+import { spawnSync } from "node:child_process";
+
 import { probeLabs, runDynamics } from "../labs/lab-runner.js";
 
 const G = 9.80665;
 
-describe("dynamics lab via lab-runner", () => {
+/*
+ * These drive the real Python solver, so they need an interpreter with numpy.
+ *
+ * Without the guard the suite fails with "No module named 'numpy'" on any
+ * machine whose python lacks it -- which is what happened on the CI runner the
+ * first time this branch ran there. The repo's other Python-backed suites
+ * (untrusted-input, circuit-dynamic) probe the same way.
+ *
+ * Skipping is honest here and nothing more: CI sets FORGE_PYTHON to the
+ * interpreter it installed numpy into, so these run for real there. A skip
+ * means the machine cannot run the solver, not that the solver is fine.
+ */
+const pythonWithNumpy = (): boolean => {
+  /*
+   * FORGE_PYTHON alone when it is set, because that is the interpreter the lab
+   * runner will use. Probing a fallback as well would answer "yes, some python
+   * here has numpy" and then watch the run fail on the one that does not --
+   * which is exactly what a first version of this guard did.
+   */
+  const candidates = process.env.FORGE_PYTHON
+    ? [process.env.FORGE_PYTHON]
+    : ["python3", "python"];
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ["-c", "import numpy"], { timeout: 30000 });
+    if (probe.status === 0) return true;
+  }
+  return false;
+};
+
+const describeDynamics = pythonWithNumpy() ? describe : describe.skip;
+
+describeDynamics("dynamics lab via lab-runner", () => {
   it("reports canDynamics from probeLabs", async () => {
     const caps = await probeLabs();
     expect(caps.canDynamics).toBe(true);

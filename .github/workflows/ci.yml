@@ -47,6 +47,11 @@ jobs:
         run: python3 -m unittest discover -s tests/python -p 'test_*.py'
 
       - name: Test
+        # The lab-runner tests shell out to Python. Point them at the
+        # interpreter this job installed numpy and scipy into, or they fall
+        # back to a bare python3 and fail on the import rather than skipping.
+        env:
+          FORGE_PYTHON: python3
         run: npm test
 
       - name: Build
