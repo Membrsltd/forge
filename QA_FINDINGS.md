@@ -2527,3 +2527,62 @@ for byte after each.
   - Repro: the "fails mid-parse" test takes about 4 seconds of real time,
     for the client's retries of a refused connection, before it fails.
 
+### QA-060: the browser version served the whole app to a browser without the launch key
+
+- **Severity:** low.
+  - No data or action was reachable: the session and every API call were
+    already refused without the key.
+  - But the page shell, the app's code and its other files were served to
+    anything that asked. "Never the app" without the key was not true.
+- **Status:** fixed in apps/web/src/server.ts.
+  - Without a session, every request that is not an API or media call is
+    answered with one small self-contained notice page. It carries the "Open
+    Forge from the address printed when it started" text, status 401, and is
+    not cached.
+  - The page holds no app shell, no app code and no link to any app file.
+  - The printed address must load this page too, as a browser never sends
+    the fragment that carries the key.
+    - The page's one script takes the key out of the address, trades it at
+      `/api/session` for the session cookie and reloads.
+    - The reload is served the app.
+    - The script does nothing on a wrong key or no key.
+  - The page's content security policy allows only that script, by its
+    hash, and lets it talk only to this server.
+  - The API's own refusals are unchanged: 401 without a session, 400 for an
+    encoded route path.
+- **Repro (before the fix):** with no cookie and no key, `GET /` returned
+  status 200 with the page shell. This was shown in the journey test with
+  fastify.inject. The review's probe showed the same for `/index.html`, an
+  app path and `/assets/<bundle>.js`, the last returning the app's code.
+- **Regression tests (journeys-e2e.test.ts, "journey: the browser version
+  without and with its launch key"):**
+  - "without the key: the session is refused with the notice, and no API
+    answers, so no data or action is reached". It now checks that every page
+    and file is the notice page, and pins 400 for the encoded API path and
+    401 for the others. It failed before the fix (`/` answered 200).
+  - "the notice page hands the address's key to the server and reloads, and
+    runs nothing else". It failed before the fix (there was no such page).
+  - "with the key: the session is given, and the app's API works on the real
+    handlers". It now also checks that the shell and code are served with the
+    session. It passed before the fix, and fails if app files are refused
+    even with a session.
+  - Each of these was also shown failing against a broken copy, restored
+    byte for byte:
+    - the key left in the address bar;
+    - a reload after a refused key;
+    - a policy that lets any inline script run;
+    - the encoded-path refusal removed.
+
+### Corrections (review of 5e67f18)
+
+- **J-46 said the page shell loads without the key.** That was true, and on
+  the strict reading of "never the app" it was a defect: see QA-060.
+- **Exporting an earlier run was not tested once a newer run existed.**
+  - Every bundle in the tests was exported while its job was the project's
+    latest, so exporting the latest report instead passed them all.
+  - "reopen the app and run again" now exports the first run after the
+    second. It checks that the zip holds the first run's report, not the
+    second's.
+  - It passed when added (the code was right). It fails against a broken copy
+    that exports the latest report.
+

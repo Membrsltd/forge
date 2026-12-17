@@ -582,6 +582,18 @@ describe("journey: reopen the app and run again", () => {
     expect(runStatuses(project.id)).toEqual(["completed", "completed"]);
     expect(await invoke("report:list-bundles", project.id)).toEqual([expect.objectContaining({ jobId: first.id, filePath: firstBundle.bundlePath })]);
     expect(fs.readFileSync(firstBundle.bundlePath)).toEqual(firstZipBytes);
+
+    // Exporting the earlier run now, with a newer one beside it, gives the earlier run's report, not the latest.
+    const secondReport = getReportByJob(db, second.id)!;
+    expect(secondReport.payload.generatedAt).not.toBe(firstReport.payload.generatedAt);
+    const again = await exportZip(project.id, first.id);
+    const exported = JSON.parse(again.files.get("report.json")!.toString("utf8"));
+    expect(exported.meta).toMatchObject({ projectId: project.id, jobId: first.id });
+    expect(exported.report).toEqual(firstReport.payload);
+    expect(exported.report).not.toEqual(secondReport.payload);
+    expect(await invoke("report:list-bundles", project.id)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ jobId: first.id, filePath: again.bundlePath })])
+    );
   });
 });
 
@@ -629,7 +641,9 @@ describe("journey: the other report exports (compliance pack, RFQ pack)", () => 
 /* ------------------------------------------------------------------------ */
 
 const LAUNCH_KEY = "journey-launch-key-0123456789abcdef";
-const APP_SHELL = "<!doctype html><title>Forge</title><div id=root data-journey=app-shell></div>";
+const APP_SHELL = '<!doctype html><title>Forge</title><script type="module" src="/assets/app-journey.js"></script><div id=root data-journey=app-shell></div>';
+const APP_BUNDLE = "/* the app's code */ window.__journeyBundle = 'app-bundle-marker';";
+const NOTICE = "Open Forge from the address printed when it started.";
 
 /**
  * Loads apps/web/src/server.ts itself: the same source, compiled here for the
@@ -646,6 +660,9 @@ const loadWebServer = async () => {
   fs.mkdirSync(fakeWebSrc, { recursive: true });
   fs.mkdirSync(rendererDist, { recursive: true });
   fs.writeFileSync(path.join(rendererDist, "index.html"), APP_SHELL);
+  fs.mkdirSync(path.join(rendererDist, "assets"));
+  fs.writeFileSync(path.join(rendererDist, "assets", "app-journey.js"), APP_BUNDLE);
+  fs.writeFileSync(path.join(rendererDist, "favicon.png"), "png-bytes");
 
   const source = fs.readFileSync(path.join(webSrc, "server.ts"), "utf8");
   expect(source.match(/import\.meta\.url/g)).toHaveLength(1);
@@ -722,27 +739,82 @@ describe("journey: the browser version without and with its launch key", () => {
         expect(session.headers["set-cookie"]).toBeUndefined();
       }
 
-      // The page shell loads (it is what shows the notice); it carries no data.
-      const shell = await server.inject({ method: "GET", url: "/" });
-      expect(shell.statusCode).toBe(200);
-      expect(shell.body).toBe(APP_SHELL);
+      // No part of the app is served: every page and file is the same small notice page instead.
+      for (const url of ["/", "/index.html", "/assets/app-journey.js", "/favicon.png", "/projects/123", "/settings?tab=ai", "/no-such-file.js"]) {
+        for (const headers of [{}, { cookie: "forge_session=guessed" }, { "x-forge-launch": "not-the-key" }]) {
+          const reply = await server.inject({ method: "GET", url, headers });
+          expect({ url, status: reply.statusCode }).toEqual({ url, status: 401 });
+          expect(String(reply.headers["content-type"])).toMatch(/^text\/html/);
+          expect(reply.body).toContain(NOTICE);
+          expect(reply.body).not.toContain("data-journey=app-shell");
+          expect(reply.body).not.toContain("app-bundle-marker");
+          expect(reply.body).not.toMatch(/<script[^>]*\bsrc=|<link\b|\/assets\//i);
+          expect(reply.body.length).toBeLessThan(4096);
+          expect(reply.headers["cache-control"]).toBe("no-store");
+          expect(reply.headers["set-cookie"]).toBeUndefined();
+        }
+      }
 
       // Every API, however it is asked for, is refused before a handler runs.
       const attempts = [
-        { method: "POST", url: "/api/ipc/project:create", headers: SAME_ORIGIN, payload: { args: ["Smuggled"] } },
-        { method: "POST", url: "/api/ipc/project:list", headers: { ...SAME_ORIGIN, "x-forge-launch": LAUNCH_KEY }, payload: { args: [] } },
-        { method: "POST", url: "/%61pi/ipc/project:list", headers: SAME_ORIGIN, payload: { args: [] } },
-        { method: "GET", url: "/api/health" },
-        { method: "GET", url: "/api/events", headers: { "sec-fetch-site": "same-origin" } },
-        { method: "GET", url: `/api/download?path=${encodeURIComponent(path.join(mockUserDataDir, "config.json"))}` },
-        { method: "GET", url: "/media/anything.png", headers: { "sec-fetch-site": "same-origin" } },
+        { status: 401, method: "POST", url: "/api/ipc/project:create", headers: SAME_ORIGIN, payload: { args: ["Smuggled"] } },
+        { status: 401, method: "POST", url: "/api/ipc/project:list", headers: { ...SAME_ORIGIN, "x-forge-launch": LAUNCH_KEY }, payload: { args: [] } },
+        // An encoded path is refused as encoded, before its session is even looked at.
+        { status: 400, method: "POST", url: "/%61pi/ipc/project:list", headers: SAME_ORIGIN, payload: { args: [] } },
+        { status: 401, method: "GET", url: "/api/health" },
+        { status: 401, method: "GET", url: "/api/events", headers: { "sec-fetch-site": "same-origin" } },
+        { status: 401, method: "GET", url: `/api/download?path=${encodeURIComponent(path.join(mockUserDataDir, "config.json"))}` },
+        { status: 401, method: "GET", url: "/media/anything.png", headers: { "sec-fetch-site": "same-origin" } },
       ];
-      for (const attempt of attempts) {
+      for (const { status, ...attempt } of attempts) {
         const reply = await server.inject(attempt);
-        expect([400, 401]).toContain(reply.statusCode);
+        expect({ url: attempt.url, status: reply.statusCode }).toEqual({ url: attempt.url, status });
         expect(reply.body).not.toContain('"ok":true');
       }
       expect(await invoke("project:list")).toEqual(projectsBefore);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("the notice page hands the address's key to the server and reloads, and runs nothing else", async () => {
+    const { server } = await loadWebServer();
+    try {
+      const page = await server.inject({ method: "GET", url: "/" });
+      const scripts = [...page.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+      expect(scripts).toHaveLength(1);
+      // Only that one script may run, and it may talk only to this server.
+      const csp = String(page.headers["content-security-policy"]);
+      const hash = require("node:crypto").createHash("sha256").update(scripts[0]).digest("base64");
+      expect(csp).toContain(`script-src 'sha256-${hash}'`);
+      expect(csp).toMatch(/default-src 'none'/);
+      expect(csp).toMatch(/connect-src 'self'/);
+
+      // Run it as the browser would, opened from the printed address.
+      const calls: { url: string; headers: Record<string, string> }[] = [];
+      const replaced: string[] = [];
+      let reloaded = 0;
+      const browser = (hash: string, sessionStatus: number) => {
+        calls.length = 0; replaced.length = 0; reloaded = 0;
+        const location = { hash, pathname: "/projects/7", search: "?tab=report", reload: () => (reloaded += 1) };
+        const history = { replaceState: (_s: unknown, _t: string, url: string) => replaced.push(url) };
+        const fetchSession = async (url: string, init: { headers?: Record<string, string> }) => {
+          calls.push({ url, headers: init.headers ?? {} });
+          return { ok: sessionStatus === 200, status: sessionStatus };
+        };
+        return new Function("location", "history", "fetch", "URLSearchParams", scripts[0])(location, history, fetchSession, URLSearchParams);
+      };
+      browser(`#k=${LAUNCH_KEY}&view=2`, 200);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(calls).toEqual([{ url: "/api/session", headers: { "X-Forge-Launch": LAUNCH_KEY } }]);
+      expect(replaced).toEqual(["/projects/7?tab=report#view=2"]); // the key leaves the address bar
+      expect(reloaded).toBe(1);
+      browser(`#k=not-the-key`, 401);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(reloaded).toBe(0); // a wrong key leaves the notice up
+      browser("", 401);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(calls).toEqual([]); // no key, nothing sent
     } finally {
       await server.close();
     }
@@ -771,6 +843,13 @@ describe("journey: the browser version without and with its launch key", () => {
       const health = await server.inject({ method: "GET", url: "/api/health", headers: { cookie: sessionCookie, "x-forge-csrf": csrfToken } });
       expect(health.statusCode).toBe(200);
       expect(health.json()).toMatchObject({ ok: true, ipcHandlers: mockHandlers.size });
+
+      // With the session, the app itself is served: its shell, its code, and the shell for its own paths.
+      for (const [url, body] of [["/", APP_SHELL], ["/assets/app-journey.js", APP_BUNDLE], ["/projects/123", APP_SHELL]]) {
+        const page = await server.inject({ method: "GET", url, headers: { cookie: sessionCookie } });
+        expect({ url, status: page.statusCode }).toEqual({ url, status: 200 });
+        expect(page.body).toBe(body);
+      }
 
       // A reload has no key left in the address; the cookie alone renews the request token.
       const renewed = await server.inject({ method: "GET", url: "/api/session", headers: { cookie: sessionCookie } });
