@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (405 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (432 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1721,6 +1721,12 @@ fail by breaking that code (then restoring it):
 
 ### QA-049: half of a key pasted with a space in it could show in errors
 
+- **Correction (review of 7d4c834):** the fix below was incomplete, though it
+  was marked fixed. It split a key into words only when it had two words of 8
+  or more characters, so a key with one long word and a short tail (an
+  `sk-ant-…` key wrapped with a 7-character tail) still showed the long word
+  on all 8 paths. The test used two long halves and could not see this. QA-050
+  replaces the rule, and the status below now holds.
 - **Severity:** low. A key pasted with a space in the middle (for example,
   copied across a line break that turned into a space) is sent as typed. A
   server that rejects it often echoes the part it read, the first or the
@@ -1740,4 +1746,74 @@ fail by breaking that code (then restoring it):
   chat, OpenAI images, the OpenAI connection test, patent search, the external
   simulation engine and its health check.
 - **Regression test:** "%s: neither half is shown".
+
+### Corrections (review of 7d4c834)
+
+- **QA-049 was marked fixed, but a key with one long word and a short tail
+  still leaked the long word.** See the note added to QA-049, and QA-050.
+- **QA-048 said the percent-encoded form of a key is masked, but no test
+  checked it.** Removing it passed every test, because each test key was
+  masked by another form. "the engine's own messages reach the log with its
+  key masked, when it echoes a key written differently by percent- and
+  form-encoding" uses `k/e~y-0123456789abcdef`. "/" is encoded either way, but
+  "~" only by form-encoding, so only the percent form can mask that address.
+  With the percent form removed, the test fails, showing
+  `k%2Fe~y-0123456789abcdef`.
+- **E-30 said the tries were counted on requestWithRetry itself for a server
+  that never answers. That was checked only through the clients.** "times out
+  a server that never answers on each try, then fails after its retries"
+  checks it directly: 3 tries, at least 3 s plus both backoffs, then nothing
+  more 400 seconds later. With a timeout not retried, it fails.
+- **Settings said research sends "only short search phrases … never your full
+  idea".** Since QA-042, patent search follows research mode, so a configured
+  patent service is sent the idea's summary while research is on. The README
+  said so; Settings now does too.
+
+### QA-050: a key echoed in part or in another form could still show
+
+- **Severity:** medium. Three realistic echoes got past the masking:
+  - a key with one long word and a short tail, of which the server echoed
+    either part (QA-049's rule needed two words of 8+ characters);
+  - a key containing "/", echoed JSON-escaped as `\/` (PHP's `json_encode`
+    among others);
+  - only the start of a key, as services write it back ("Incorrect API key
+    provided: sk-proj-PREFIXTE...").
+- **Status:** fixed.
+- **Repro:** set the Anthropic key to `sk-ant-api03-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z Tv6wXyZ`.
+  A 401 body of `{"error":{"message":"Invalid token: sk-ant-api03-Ab3d…"},"detail":"… Tv6wXyZ"}`
+  showed both parts in the error. With the key `sk-live/AbCdEf0123456789/xyz`
+  and the body `{"error":"key sk-live\/AbCdEf0123456789\/xyz is not valid"}`,
+  the key showed. With `sk-proj-PREFIXTE5t9Q2w7Z0LmNbVcXz` and "Incorrect API
+  key provided: sk-proj-PREFIXTE...", its first 16 characters showed.
+- **Fix:** one rule in `redactSecrets` replaces the piecemeal forms. Every path
+  uses it: error bodies on all 8 call paths, network errors, and the
+  simulation engine's progress messages. A key is masked:
+  - whole;
+  - percent-encoded and form-encoded;
+  - JSON-escaped, including a slash written as `\/`;
+  - word by word for a key with a space in it, for every word of 4 or more
+    characters;
+  - by its start: any run of 12 or more of its first characters.
+  `headerSecrets` now returns only the credential, without "Bearer", so
+  masking word by word does not hide that word in network errors.
+- **Red, then green:** before the fix, all 24 new path tests (3 kinds of key ×
+  8 paths) failed, as did 2 of the engine-message cases. With each part of the
+  rule removed in turn from a copy:
+  - JSON-escaped form removed: 8 fail.
+  - Word split removed: 18 fail.
+  - Words of 8+ only (the old rule): 9 fail.
+  - Start masking removed: 8 fail.
+  - Percent form removed: 1 fails (see the corrections above).
+- **Regression tests:** "a key with %s › %s: no form of the key is shown"
+  (one long word and a short tail, each echoed; a slash in it, echoed
+  JSON-escaped; only its start). The paths are Anthropic chat, the Anthropic
+  connection test, OpenAI chat, OpenAI images, the OpenAI connection test,
+  patent search, the external simulation engine and its health check. Also
+  "the engine's own messages reach the log with its key masked, when it echoes
+  %s", which gained the short-tail key, the percent-only key, and
+  percent-encoded and decoded address echoes.
+- **What the masking now hides that is not secret:** the first 12 characters
+  of a key, which for some services are a shared prefix such as
+  `sk-ant-api03`, and any word of 4 or more characters in a key with a space
+  in it. Both appear in text only when it quotes that key.
 

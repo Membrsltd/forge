@@ -87,6 +87,25 @@ const KEYS = {
   search: "search-TESTKEY-3333cccc",
 };
 const ALL_KEYS = Object.values(KEYS);
+
+/**
+ * Every way a key must never show: whole, percent- and form-encoded,
+ * JSON-escaped (a slash as \/), each word of 4+ characters of a key with a
+ * space in it, and its first 12 characters (an echo of the start of it).
+ */
+const keyForms = (key: string) => {
+  const parts = key.split(/\s+/);
+  const words = parts.length > 1 ? parts.filter((word) => word.length >= 4) : [];
+  return [
+    key,
+    encodeURIComponent(key),
+    new URLSearchParams({ k: key }).toString().slice(2),
+    JSON.stringify(key).slice(1, -1).replace(/\//g, "\\/"),
+    ...words,
+    ...(key.length >= 12 ? [key.slice(0, 12)] : []),
+  ];
+};
+const formsShown = (key: string, text: string) => keyForms(key).filter((form) => text.includes(form));
 const leaks = (text: string) => ALL_KEYS.filter((key) => text.includes(key));
 
 type Call = { url: string; init: RequestInit; at: number };
@@ -895,11 +914,18 @@ describe("external simulation engine", () => {
     it.each([
       ["the key as it is", KEYS.simulation],
       ["a key with characters the address encodes", "sim key+with/odd=chars&more-0123456789"],
+      ["a key with one long word and a short tail", "sim-Ab3dEf6hIj9kLm2nOp5qRs8t Tv6wXyZ"],
+      // "/" is percent-encoded either way, but "~" only by form-encoding: the two addresses differ.
+      ["a key written differently by percent- and form-encoding", "k/e~y-0123456789abcdef"],
     ])("the engine's own messages reach the log with its key masked, when it echoes %s", async (_label, apiKey) => {
       respond(() => {
         const socket = sockets[0];
         socket.deliver!(`client connected: ${socket.url}`);
         socket.deliver!(`authorised with key ${apiKey}`);
+        // The address as some servers write it back: percent-encoded, or decoded.
+        socket.deliver!(`client connected: /stream?apiKey=${encodeURIComponent(apiKey)}`);
+        socket.deliver!(`client connected: /stream?apiKey=${apiKey}`);
+        socket.deliver!(`token words: ${apiKey.split(/\s+/).join(" | ")}`);
         return json({ simulation: { summary: "Works", confidence: 70 } });
       });
       const result = await settle(
@@ -913,6 +939,7 @@ describe("external simulation engine", () => {
         .concat(apiKey.split(/\s+/).filter((part) => part.length >= 8))
         .filter((form) => events.some((event) => event.includes(form)));
       expect(shown).toEqual([]);
+      expect(formsShown(apiKey, events.join("\n"))).toEqual([]);
     });
 
     it("is closed when the run is cancelled", async () => {
@@ -2042,6 +2069,16 @@ describe("requestWithRetry with a reply body that ignores the cancel signal", ()
 describe("the statuses requestWithRetry retries", () => {
   beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
 
+  it("times out a server that never answers on each try, then fails after its retries", async () => {
+    respond(hang);
+    const result = await settle(requestWithRetry("https://api.example.test/x", {}, { timeoutMs: 1_000, retries: 2 }), 100);
+    expect(result.error).toMatchObject({ name: "TimeoutError" });
+    expect(errorText(result.error)).toMatch(/timed out after 1000ms/);
+    expect(calls).toHaveLength(3);
+    expect(result.elapsed).toBeGreaterThanOrEqual(3 * 1_000 + 600 + 1_200);
+    await staysAt(3);
+  });
+
   it.each([408, 409, 425, 429, 500, 502, 503, 504, 529])("retries %i, then returns the answer that follows", async (status) => {
     respond(text("try again", status), json({ ok: true }));
     const result = await settle(requestWithRetry("https://api.example.test/x", {}, {}), 100);
@@ -2151,5 +2188,49 @@ describe("a key with a space in it, of which the server echoes one word", () => 
     const shown = errorText(result.error) + JSON.stringify(result.value ?? null);
     expect(shown).toMatch(/401/); // the failure is reported
     expect(showsKey(shown)).toEqual([]);
+  });
+});
+
+/* ------------------------------------------------------------------------ */
+/* Awkward keys, echoed back in part or in another form                       */
+/* ------------------------------------------------------------------------ */
+
+describe("an awkward key the server echoes back", () => {
+  const simIdea = { title: "Lock", summary: "A lock", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] } as unknown as ParsedIdeaInput;
+  const PATHS: Array<[string, (key: string) => Promise<unknown>]> = [
+    ["Anthropic chat", (key) => createAnthropicClient({ apiKey: key }).chat([{ role: "user", content: "hi" }])],
+    ["the Anthropic connection test", (key) => testAnthropicConnection({ apiKey: key })],
+    ["OpenAI chat", (key) => createOpenAIClient({ apiKey: key }).chat([{ role: "user", content: "hi" }])],
+    ["OpenAI images", (key) => createOpenAIClient({ apiKey: key }).generateImage("a lock")],
+    ["the OpenAI connection test", (key) => testOpenAIConnection({ apiKey: key })],
+    ["patent search", (key) => createPatentSearchClient({ apiKey: key, baseUrl: "https://patents.example.test/v1/" }).search("x")],
+    ["the external simulation engine", (key) => runExternalSimulation({ idea: simIdea }, { baseUrl: "https://sim.example.test/", apiKey: key, timeoutMs: 2_000 })],
+    ["the simulation health check", (key) => checkExternalSimulation({ baseUrl: "https://sim.example.test/", apiKey: key, timeoutMs: 2_000 })],
+  ];
+  const CASES: Array<[string, string, (key: string) => string]> = [
+    // Wrapped when pasted: a 7-character tail after a space. The server reads up to the space.
+    ["one long word and a short tail, each echoed", "sk-ant-api03-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z Tv6wXyZ", (key) => {
+      const [head, tail] = key.split(" ");
+      return JSON.stringify({ error: { message: `Invalid token: ${head}` }, detail: `unexpected text after the key: ${tail}` });
+    }],
+    // Servers that escape slashes in JSON (PHP's json_encode, among others).
+    ["a slash in it, echoed JSON-escaped", "sk-live/AbCdEf0123456789/xyz", (key) =>
+      `{"error":"key ${key.replace(/\//g, "\\/")} is not valid"}`],
+    // Only the start, as many services write a key back.
+    ["only its start", "sk-proj-PREFIXTE5t9Q2w7Z0LmNbVcXz", (key) => JSON.stringify({ error: `Incorrect API key provided: ${key.slice(0, 16)}...` })],
+  ];
+
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  describe.each(CASES)("a key with %s", (_case, key, echo) => {
+    it.each(PATHS)("%s: no form of the key is shown", async (_name, call) => {
+      respond(text(echo(key), 401, { "Content-Type": "application/json" }));
+      const result = await settle(call(key), 100);
+      // Read as text: JSON.stringify would double a backslash and hide an escaped echo.
+      const returned = result.value && typeof result.value === "object" ? Object.values(result.value).map(String).join(" ") : String(result.value ?? "");
+      const shown = `${errorText(result.error)} ${returned}`;
+      expect(shown).toMatch(/401/); // the failure is reported
+      expect(formsShown(key, shown)).toEqual([]);
+    });
   });
 });

@@ -52,32 +52,76 @@ const MASK = "••••••••";
  */
 export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set(["meridian", "omniroute", "local"]);
 
-export const redactSecrets = (text: string, secrets: Array<string | undefined>) =>
-  [
-    ...new Set(
-      secrets
-        .map((secret) => secret?.trim())
-        .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !PLACEHOLDER_KEYS.has(secret.toLowerCase())))
-        .flatMap(secretForms)
-    ),
-  ]
-    .sort((a, b) => b.length - a.length)
-    .reduce((masked, secret) => masked.split(secret).join(MASK), text);
-
 /**
- * The ways a key can show up in text: whole; each word of a key pasted with
- * a space in it (a server may echo only the part it read); and as written in
- * an address (the simulation engine's progress address carries it).
+ * Text with the given keys masked: the one rule every call path uses, for
+ * error bodies, network errors and the simulation engine's messages.
+ *
+ * A key is masked in every form a server or a log can show it in:
+ * - whole;
+ * - as written in an address (percent-encoded, or form-encoded);
+ * - JSON-escaped, including a slash written as \/;
+ * - word by word, for a key pasted with a space in it (a server may echo
+ *   only the part it read): every word of 4 or more characters;
+ * - by its start: any run of 12 or more of its first characters, as services
+ *   write a key back ("sk-proj-ABCD...").
  */
-function secretForms(secret: string): string[] {
-  const words = secret.split(/\s+/).filter((part) => part.length >= 8);
-  const inAddress = [encodeURIComponent(secret), new URLSearchParams({ k: secret }).toString().slice(2)];
-  return [secret, ...(words.length > 1 ? words : []), ...inAddress];
-}
+export const redactSecrets = (text: string, secrets: Array<string | undefined>) => {
+  const keys = secrets
+    .map((secret) => secret?.trim())
+    .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !isPlaceholder(secret)));
+  if (keys.length === 0) return text;
+  const pieces = keys.flatMap(keyPieces);
+  const forms = [...new Set(pieces.flatMap(writtenForms))].sort((a, b) => b.length - a.length);
+  const whole = forms.reduce((masked, form) => masked.split(form).join(MASK), text);
+  return pieces.reduce(maskStart, whole);
+};
+
+const MIN_WORD = 4;
+const MIN_START = 12;
+
+const isPlaceholder = (secret: string) => PLACEHOLDER_KEYS.has(secret.toLowerCase());
+
+/** The key itself and, if it has a space in it, each word of 4+ characters. */
+const keyPieces = (key: string): string[] => {
+  const parts = key.split(/\s+/);
+  if (parts.length < 2) return [key];
+  return [key, ...parts.filter((word) => word.length >= MIN_WORD && !isPlaceholder(word))];
+};
+
+/** A piece as it may be written: plain, in an address, or JSON-escaped. */
+const writtenForms = (piece: string): string[] => {
+  const json = JSON.stringify(piece).slice(1, -1);
+  return [
+    piece,
+    encodeURIComponent(piece),
+    new URLSearchParams({ k: piece }).toString().slice(2),
+    json,
+    json.replace(/\//g, "\\/"),
+  ];
+};
+
+/** Masks every run of 12 or more of a piece's first characters. */
+const maskStart = (text: string, piece: string): string => {
+  if (piece.length < MIN_START) return text;
+  const head = piece.slice(0, MIN_START);
+  let out = "";
+  let from = 0;
+  for (let at = text.indexOf(head); at >= 0; at = text.indexOf(head, from)) {
+    let length = MIN_START;
+    while (length < piece.length && text[at + length] === piece[length]) length += 1;
+    out += text.slice(from, at) + MASK;
+    from = at + length;
+  }
+  return out + text.slice(from);
+};
 
 const SECRET_HEADER = /authorization|api[-_]?key|token|secret|cookie/i;
 
-/** The values of a request's key-bearing headers, whole and word by word. */
+/**
+ * The credentials in a request's key-bearing headers, for redactSecrets. An
+ * auth scheme ("Bearer") is not part of the key and is left out, or masking
+ * a key word by word would hide it.
+ */
 export const headerSecrets = (headers: HeadersInit | undefined): string[] => {
   if (!headers) return [];
   // Read as given: a Headers object cannot be built from a value fetch refused.
@@ -88,10 +132,7 @@ export const headerSecrets = (headers: HeadersInit | undefined): string[] => {
       : Object.entries(headers as Record<string, string>);
   return entries
     .filter(([name]) => SECRET_HEADER.test(name))
-    .flatMap(([, value]) => {
-      const text = String(value);
-      return [text, ...text.split(/\s+/).filter((part) => part.length >= 8)];
-    });
+    .map(([, value]) => String(value).replace(/^\s*(Bearer|Basic|Token)\s+/i, ""));
 };
 
 /**

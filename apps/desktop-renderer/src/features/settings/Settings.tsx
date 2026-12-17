@@ -1078,7 +1078,8 @@ export const Settings = ({
           <div className="card prose research">
             <p>
               Let the analysis look up what already exists, so the originality score rests on real sources and not
-              only on what the AI remembers. Only short search phrases are sent, never your full idea.
+              only on what the AI remembers. Only short search phrases are sent, never your full idea. If you set up
+              patent search, it is sent the idea's summary.
             </p>
             <div className="research__options" role="radiogroup" aria-label="Online research">
               {(
