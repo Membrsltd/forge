@@ -52,17 +52,26 @@ export const fileInside = (root: string, name: string, p: PathModule = path) => 
 };
 
 /**
- * Whether candidate, with every link followed, is inside root with every link
- * followed. False when either does not exist.
+ * The real path of candidate, with every link followed, if that is inside
+ * root with every link followed; null otherwise, and when either does not
+ * exist. A ".." segment is refused (SR-40): fs.realpathSync applies it as text
+ * before following links, while the file system follows a link first, so the
+ * two would name different files. Read or copy the returned path, never the
+ * one passed in, so what is opened is what was checked.
  */
-export const isRealPathInside = (root: string, candidate: string) => {
-  if (typeof candidate !== "string" || candidate.includes("\0")) return false;
+export const realPathInside = (root: string, candidate: string): string | null => {
+  if (typeof root !== "string" || typeof candidate !== "string" || !candidate || candidate.includes("\0")) return null;
+  if (candidate.split(/[\\/]/).includes("..")) return null;
   try {
-    return isInside(fs.realpathSync(root), fs.realpathSync(candidate));
+    const real = fs.realpathSync(candidate);
+    return isInside(fs.realpathSync(root), real) ? real : null;
   } catch {
-    return false;
+    return null;
   }
 };
+
+/** Whether candidate is really inside root: realPathInside found a path. */
+export const isRealPathInside = (root: string, candidate: string) => realPathInside(root, candidate) !== null;
 
 /**
  * Paths the person picked in a save or folder dialog this session. Only those

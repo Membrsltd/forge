@@ -862,3 +862,175 @@ describe("resolvesInside refuses '..' even where path.resolve would land inside 
     expect(resolvesInside(root, path.join(root, "inside", "x"))).toBe(true);
   });
 });
+
+/**
+ * SR-40: isRealPathInside used fs.realpathSync, which applies ".." as text
+ * before following links, while the readers then opened the raw path, where
+ * the file system follows a link first. A media row such as
+ * media/dl2-40/../decoy-40.png, with dl2-40 a link out, passed the check as
+ * media/decoy-40.png but read outside/decoy-40.png. Every reader of media
+ * rows is attacked here: bundle zip, folder bundle, executive reel, Trellis.
+ */
+describe("media reads refuse '..' after a link and read the checked path (SR-40)", () => {
+  const outside = path.join(tmp, "outside-40");
+  const media = path.join(userData, "media");
+  // Built by hand: path.join would remove the ".." the attack depends on.
+  const dotdotRow = `${media}/dl2-40/../decoy-40.png`;
+  const electron = require("electron");
+  let dbModule: typeof import("../db.js");
+  let reelJobId = "";
+
+  class FakePdfWindow {
+    webContents = {
+      setWindowOpenHandler: () => undefined,
+      on: () => undefined,
+      printToPDF: async () => Buffer.from("%PDF-1.4 fake"),
+    };
+    loadURL = async () => undefined;
+    isDestroyed = () => false;
+    close = () => undefined;
+  }
+
+  const addRow = (job: string, project: string, label: string) =>
+    dbModule.saveReportMedia(db, { projectId: project, jobId: job, kind: "image", label, mime: "image/png", filePath: dotdotRow } as any);
+  const dropRow = (id: string) => db.prepare("DELETE FROM report_media WHERE id = ?").run(id);
+
+  beforeAll(async () => {
+    dbModule = await import("../db.js");
+    fs.mkdirSync(path.join(outside, "sub"), { recursive: true });
+    fs.mkdirSync(media, { recursive: true });
+    fs.writeFileSync(path.join(outside, "decoy-40.png"), "SECRET-DECOY-40");
+    fs.writeFileSync(path.join(media, "decoy-40.png"), "REAL-DECOY-40");
+    fs.rmSync(path.join(media, "dl2-40"), { force: true });
+    fs.symlinkSync(path.join(outside, "sub"), path.join(media, "dl2-40"), "dir");
+    // The attack works only because the two readings differ.
+    expect(fs.readFileSync(dotdotRow, "utf8")).toBe("SECRET-DECOY-40");
+    reelJobId = dbModule.createJob(db, projectId, []).id;
+    dbModule.saveReport(db, projectId, reelJobId, {
+      reportVersion: 1,
+      summary: "A tyre pressure sensor for bikes.",
+      scorecard: { overall: 62 },
+      simulation: { materials: [{ item: "Pressure sensor", quantity: "1" }] },
+    } as any);
+  });
+
+  it("isRealPathInside refuses a '..' segment, and still accepts a plain path inside", () => {
+    const { isRealPathInside } = require("../safe-paths.js") as typeof import("../safe-paths.js");
+    expect(isRealPathInside(userData, dotdotRow)).toBe(false);
+    expect(isRealPathInside(userData, `${media}\\dl2-40\\..\\decoy-40.png`)).toBe(false);
+    expect(isRealPathInside(userData, path.join(media, "decoy-40.png"))).toBe(true);
+  });
+
+  it("bundle zip leaves the row out", async () => {
+    const row = addRow(jobId, projectId, "Dotdot");
+    try {
+      const bundle = await call("report:export-bundle", { projectId, jobId, format: "zip", includePdf: false });
+      expect(fs.readFileSync(bundle.bundlePath).toString("latin1")).not.toContain("SECRET-DECOY-40");
+    } finally {
+      dropRow(row.id);
+    }
+  });
+
+  it("folder bundle leaves the row out", async () => {
+    const row = addRow(jobId, projectId, "Dotdot");
+    try {
+      const bundle = await call("report:export-bundle", { projectId, jobId, format: "folder", includePdf: false });
+      const mediaDir = path.join(bundle.bundlePath, "media");
+      const copied = fs.existsSync(mediaDir) ? fs.readdirSync(mediaDir).map((n) => fs.readFileSync(path.join(mediaDir, n), "utf8")) : [];
+      expect(copied.join("\n")).not.toContain("SECRET-DECOY-40");
+    } finally {
+      dropRow(row.id);
+    }
+  });
+
+  it("executive reel leaves the infographic row out", async () => {
+    const row = addRow(reelJobId, projectId, "Simulation infographic");
+    const original = electron.BrowserWindow;
+    electron.BrowserWindow = FakePdfWindow;
+    try {
+      const zipPath = (await call("report:export-exec-reel", reelJobId)) as string;
+      expect(fs.readFileSync(zipPath).toString("latin1")).not.toContain("SECRET-DECOY-40");
+    } finally {
+      electron.BrowserWindow = original;
+      dropRow(row.id);
+    }
+  });
+
+  it("Trellis upload refuses the row and sends nothing from outside userData", async () => {
+    const http = require("node:http") as typeof import("node:http");
+    const received: string[] = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        received.push(body);
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end('{"error":"test server"}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as import("node:net").AddressInfo).port;
+    const project = await call("project:create", "Trellis 40");
+    const job = dbModule.createJob(db, project.id, []).id;
+    const row = addRow(job, project.id, "Concept render");
+    await call("config:save", { useMockAgents: true, imageProvider: "openai", trellisBaseUrl: `http://127.0.0.1:${port}` });
+    try {
+      const outcome = await call("cad:generate-trellis", { projectId: project.id, jobId: job, mediaId: row.id }).then(
+        () => "resolved",
+        (error: Error) => error.message
+      );
+      const sent = received
+        .map((body) => {
+          try {
+            return Buffer.from(JSON.parse(body).imageBase64 ?? "", "base64").toString("latin1");
+          } catch {
+            return body;
+          }
+        })
+        .join("\n");
+      expect(sent).not.toContain("SECRET-DECOY-40");
+      expect(received).toEqual([]);
+      expect(outcome).toMatch(/outside|missing/i);
+    } finally {
+      await call("config:save", { useMockAgents: true, imageProvider: "openai" });
+      dropRow(row.id);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("Trellis still uploads a real concept image inside media/", async () => {
+    const http = require("node:http") as typeof import("node:http");
+    const received: string[] = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        received.push(body);
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end('{"error":"test server"}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as import("node:net").AddressInfo).port;
+    const project = await call("project:create", "Trellis 40 real");
+    const job = dbModule.createJob(db, project.id, []).id;
+    const row = dbModule.saveReportMedia(db, {
+      projectId: project.id,
+      jobId: job,
+      kind: "image",
+      label: "Concept render",
+      mime: "image/png",
+      filePath: path.join(media, "decoy-40.png"),
+    } as any);
+    await call("config:save", { useMockAgents: true, imageProvider: "openai", trellisBaseUrl: `http://127.0.0.1:${port}` });
+    try {
+      await call("cad:generate-trellis", { projectId: project.id, jobId: job, mediaId: row.id }).catch(() => undefined);
+      const sent = received.map((body) => Buffer.from(JSON.parse(body).imageBase64 ?? "", "base64").toString("latin1"));
+      expect(sent).toContain("REAL-DECOY-40");
+    } finally {
+      await call("config:save", { useMockAgents: true, imageProvider: "openai" });
+      dropRow(row.id);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

@@ -96,7 +96,7 @@ import {
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
-import { createDestinationGrants, fileToken, isInside, isRealPathInside, writablePathInside } from "./safe-paths.js";
+import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
 
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
@@ -1414,15 +1414,17 @@ Keep code short and parametric. Use mm units.`;
         const bundleMediaDir = path.join(folderPath, "media");
         fs.mkdirSync(bundleMediaDir, { recursive: true });
         for (const [index, item] of media.entries()) {
-          // SR-35: isRealPathInside is false for a missing file too.
-          if (!isRealPathInside(userDataDir(), item.filePath)) {
+          // SR-35, SR-40: only media really inside userData (null for a
+          // missing file too); copy the checked real path, not the row's.
+          const source = realPathInside(userDataDir(), item.filePath);
+          if (!source) {
             continue;
           }
           const fileName = `${String(index + 1).padStart(2, "0")}-${safeFileName(
             item.label,
             "asset"
           )}${path.extname(item.filePath) || ""}`;
-          fs.copyFileSync(item.filePath, path.join(bundleMediaDir, fileName));
+          fs.copyFileSync(source, path.join(bundleMediaDir, fileName));
         }
       }
       const record = saveExportBundle(database, {
@@ -1443,15 +1445,16 @@ Keep code short and parametric. Use mm units.`;
       zipWriter.addFile("report.pdf", pdfBuffer);
     }
     media.forEach((item, index) => {
-      // SR-35: only media really inside userData; a link out is left out.
-      if (!isRealPathInside(userDataDir(), item.filePath)) {
+      // SR-35, SR-40: only media really inside userData; read the checked path.
+      const source = realPathInside(userDataDir(), item.filePath);
+      if (!source) {
         return;
       }
       const fileName = `media/${String(index + 1).padStart(2, "0")}-${safeFileName(
         item.label,
         "asset"
       )}${path.extname(item.filePath) || ""}`;
-      const data = fs.readFileSync(item.filePath);
+      const data = fs.readFileSync(source);
       zipWriter.addFile(fileName, data);
     });
 
@@ -3721,10 +3724,12 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!source) {
       throw new Error("Concept image not available for Trellis conversion.");
     }
-    if (!fs.existsSync(source.filePath)) {
-      throw new Error("Concept image file missing on disk.");
+    // SR-40: only an image really inside userData, read from the checked path.
+    const sourcePath = realPathInside(app.getPath("userData"), source.filePath);
+    if (!sourcePath) {
+      throw new Error("Concept image file missing on disk, or outside the app's data folder.");
     }
-    const imageBuffer = fs.readFileSync(source.filePath);
+    const imageBuffer = fs.readFileSync(sourcePath);
     const requestBody = {
       imageBase64: imageBuffer.toString("base64"),
       imageMime: source.mime,
@@ -4136,11 +4141,13 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     zipWriter.addFile("executive-brief.pdf", pdfBuffer);
     const media = listReportMedia(db, jobId);
     const found = media.find((item) => /infographic/i.test(item.label));
-    // SR-39: only an infographic really inside userData (false if missing too).
-    const infographic = found && isRealPathInside(userDataDir(), found.filePath) ? found : undefined;
-    if (infographic) {
+    // SR-39, SR-40: only an infographic really inside userData (null if
+    // missing too), read from the checked real path.
+    const infographicPath = found ? realPathInside(userDataDir(), found.filePath) : null;
+    const infographic = infographicPath ? found : undefined;
+    if (infographic && infographicPath) {
       const ext = path.extname(infographic.filePath) || ".png";
-      const data = fs.readFileSync(infographic.filePath);
+      const data = fs.readFileSync(infographicPath);
       zipWriter.addFile(`assets/simulation-infographic${ext}`, data);
     }
     const manifest = JSON.stringify(
