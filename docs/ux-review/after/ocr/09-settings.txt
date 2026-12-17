@@ -21,7 +21,7 @@ theme.
 
 ~ Al connection & Privacy & data 3¢ Appearance
 
-@ Demo mode
+® Demo mode
 
 Analyses use built-in sample results, so nothing is sent anywhere. Connect an Al for real answers.
 
@@ -37,7 +37,7 @@ Uses OpenAl’s Codex helper app.
 Installed. Not signed in yet.
 
 OpenAI API key
-Pay OpenAI per use. Also enables AI concept images.
+Pay OpenAlI per use. Also enables AI concept images.
 
 No key saved.
 
@@ -47,11 +47,11 @@ Pay Anthropic per use for Claude models.
 No key saved.
 
 Claude account
-Sisn in with the Claude nlan vou already nav for No APT kev Works throuch Claude
+Sisn in with the Claude nlan vou already nav for No APT kev Works throuch Claide
 
 Run guided setup
 
-TMU cla
+Sign in with ChatGPT
 
 Add key
 Add key

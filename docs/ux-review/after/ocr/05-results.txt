@@ -1,23 +1,17 @@
-sha256 fea45f9eca6584f3146872a853cd1189b0b06fff5436b79dab2fe34bbb59ce96
+sha256 8d0ffbccdd09db41129b5bdff8856ada29efa20c655d22bd75bda1981eb3ae19
 wan Forge
-a) © € Allideas
+Q © € Allideas
 
 7 .
-Self-watering planter for apartment herbs 8 Print / Save as PDF
+Self-watering planter for apartment herbs B Print / Save as POF
 
-YOUR IDEAS Analysed Dec 17, 2026, 7:06 PM
-
+YOUR IDEAS Analysed Dec 17, 2026, 7:43 PM
 Self-watering planter for ... Hold
-Result @® This is a sample result from demo mode
+
+Result @ This is a sample result from demo mode
 
 The numbers and findings below are built-in examples, not an assessment of this idea.
 © Solar cold-chain monitor... Draft
-
-B Data (JSON) 2 Edit and re-run
-
-Connect an AI for a real result
-
- 
 
 @ Hold
 
@@ -33,7 +27,7 @@ Go from 78 - Hold from 55 of 20,000 trials
 Settle this first
 Measure average current on a breadboard prototype for 48 hours.
 
-ey RR Cie)
+ey RR Cie
 
 > Why, and the full plan
 
@@ -46,6 +40,10 @@ Higher is better on every line.
 
 Settings
 ® e Buildable
+
+B Data (JSON) 2 Edit and re-run
+
+Connect an AI for a real result
 
 Confidence
 

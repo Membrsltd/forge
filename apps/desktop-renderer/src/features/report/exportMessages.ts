@@ -13,3 +13,10 @@ export const bundleFailureMessage = (error: unknown, web: boolean): string => {
   if (web) return BROWSER_BUNDLE_MESSAGE;
   return error instanceof Error ? error.message : "Unable to export bundle.";
 };
+
+/**
+ * For the packs and PDFs the desktop app makes with its PDF engine (UX-26):
+ * said at once in the browser, instead of a bare "Unable to export …".
+ */
+export const browserPdfExportMessage = (name: string): string =>
+  `${name} needs the desktop app, which makes its PDFs. In the browser, use Print / Save as PDF or Data (JSON) instead.`;

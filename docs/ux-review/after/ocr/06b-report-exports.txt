@@ -7,30 +7,26 @@ Define the minimum viable prototype (MVP) scope for Self-watering planter for
 YOUR IDEAS apartment herbs.
 
 Self-watering planter for ...
+Full report
 
-Full report Hold Open the build pack
+Hold Open the build pack
 
 © Solar cold-chain monitor... Draft
 Scorecard
 
-Buildable 72 Original 70 Weakest Simple to build 77 Cost realistic 78
+Buildable 72 Original 70 Weakest Simple to build 77 Cost realistic 78 Resilient 88
 
 > Why, and the full plan
 
 Reasoning and 3 steps
 
-Verdict Overview Scorecard Evidence Scenarios Images & files
+Verdict Overview Scorecard Evidence Scenarios Images & files Exports
 
 Showing highlights only. Use “Show all detail” above for every section.
 
 Export bundles
 
-Resilient 88
-
-Exports
-
 No bundles exported yet. Bundles hold PDFs, which only the desktop app can make. In the browser, use
-
 Print / Save as PDF or Data (JSON) at the top of the report.
 
 Demo mode

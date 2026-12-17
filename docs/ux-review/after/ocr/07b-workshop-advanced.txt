@@ -1,45 +1,27 @@
 sha256 3042adc10c04c801d4846da2dbfe1140e836f294ec6990c6289bf6f839d2b2d8
-Forge Advanced AI settings
+Forge
+
+YOUR IDEAS
+
+Self-watering planter for ...
+Workshop
+
+© Solar cold-chain monitor ...
+
+Demo mode
+Al connection
+
+& Settings
+
+Advanced AI settings
+
 Most people only need Settings in the sidebar to connect an AI. Use these controls only when you need a direct API, local proxy, image model or
 
-YOUR IDEAS v Alservices and models
+simulator.
+
+v Alservices and models
 
 Al, simulation and 3D model settings
-Self-watering planter for ...
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
-
- 
 
  
 
@@ -50,30 +32,83 @@ Self-watering planter for ...
  
 
 Hold
-Workshop °
 LLM provider Meridian base URL
-© Solarcold-chain monitor... Drar Meridian local proxy -| httpp://127.0.0.1:3456
+Draft Meridian local proxy v| | http://127.0.0.1:3456
 Meridian model Anthropic API key
-claude-opus-4-7 (latest) -| sk-ant-...
+claude-opus-4-7 (latest) v| sk-ant-...
 Anthropic model OpenAI API key (optional / image fallback)
-claude-opus-4-7 (most capable) -|
-OpenAl model Image generation provider
-Custom... -| Refresh models OpenAl (paid) v
-Local GPU uses Automatic1111/Forge with the API enabled.
-Type a model name ]
-Force IPv4 (network stability) OpenAl image model
-[_] Use IPv4-first DNS to reduce OpenAl fetch failures. Custom... v|
-[ Type an image model name |
-Use cheapest image model
-Let Forge pick the lowest-cost image model.
-Simulation engine Simulation model override
-[ Auto -| [ Leave blank to use the main model |
-Demo mode Use this to pick a model that works well for simulation output.
-Al connection
-Simulation search mode Simulation library
 
  
 
-& Settings . .
-( Standard (3 attempts) | ( Auto-detect |
+claude-opus-4-7 (most capable)
+
+ 
+
+OpenAl model
+
+ 
+
+Custom...
+
+ 
+
+Refresh models
+
+ 
+
+Type a model name
+
+ 
+
+Force IPv4 (network stability)
+
+ 
+
+Simulation engine
+
+[_] Use IPv4-first DNS to reduce OpenAl fetch failures.
+
+Image generation provider
+
+ 
+
+ 
+
+ 
+
+OpenAl (paid) v|
+
+ 
+
+Local GPU uses Automatic1111/Forge with the API enabled.
+
+OpenAl image model
+
+Custom... v
+
+ 
+
+Type an image model name
+
+ 
+
+Use cheapest image model
+
+Let Forge pick the lowest-cost image model.
+
+Simulation model override
+
+ 
+
+Auto
+
+| Leave blank to use the main model
+
+ 
+
+ 
+
+Use this to pick a model that works well for simulation output.
+Simulation search mode Simulation library
+Standard (3 attempts) | | Auto-detect v
 

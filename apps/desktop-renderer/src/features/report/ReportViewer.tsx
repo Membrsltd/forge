@@ -10,7 +10,7 @@ import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { isWebMode, mediaUrl } from "../../web-helpers";
 import { PRINT_LABEL, printPage } from "../common/print";
-import { BROWSER_BUNDLE_MESSAGE, bundleFailureMessage } from "./exportMessages";
+import { BROWSER_BUNDLE_MESSAGE, browserPdfExportMessage, bundleFailureMessage } from "./exportMessages";
 import { notify } from "../../lib/toast";
 import { exportReportData } from "./reportData";
 
@@ -1132,6 +1132,10 @@ export const ReportViewer = ({
   };
 
   const handleExportCompliancePack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The compliance pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportCompliancePack) {
       setMediaMessage("Compliance pack export unavailable.");
       return;
@@ -1216,6 +1220,10 @@ export const ReportViewer = ({
   };
 
   const handleExportExecutivePdf = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("Executive PDF"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutivePdf) {
       return;
     }
@@ -1231,6 +1239,10 @@ export const ReportViewer = ({
   };
 
   const handleExportExecutiveReel = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The executive brief with images"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutiveReel) {
       return;
     }
@@ -1246,6 +1258,10 @@ export const ReportViewer = ({
   };
 
   const handleExportPitchPack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The pitch pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportPitchPack) {
       return;
     }

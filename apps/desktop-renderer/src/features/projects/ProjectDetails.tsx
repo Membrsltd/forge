@@ -5,6 +5,8 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
 import { FuiOverlay } from "../common/FuiOverlay";
 import { notify } from "../../lib/toast";
+import { isWebMode } from "../../web-helpers";
+import { browserPdfExportMessage } from "../report/exportMessages";
 import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import { firstSentence } from "../../lib/text";
 import { Details } from "../common/Details";
@@ -2501,6 +2503,10 @@ export const ProjectDetails = ({
   };
 
   const handleExecutiveExport = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("Executive PDF"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutivePdf) {
       return;
     }
@@ -2516,6 +2522,10 @@ export const ProjectDetails = ({
   };
 
   const handleExecutiveReelExport = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The executive brief with images"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutiveReel) {
       return;
     }
@@ -2580,6 +2590,10 @@ export const ProjectDetails = ({
   };
 
   const handleExportPitchPack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The pitch pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportPitchPack) {
       setBuildPackMessage("Pitch pack export unavailable.");
       return;
@@ -2765,6 +2779,10 @@ export const ProjectDetails = ({
   };
 
   const handleExportCompliancePack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The compliance pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportCompliancePack) {
       setBuildPackMessage("Compliance pack export unavailable.");
       return;
@@ -2809,6 +2827,10 @@ export const ProjectDetails = ({
   };
 
   const handleBusinessPack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The business pack"), "info");
+      return;
+    }
     if (!report) {
       setBuildPackMessage("Run a report first to generate a business pack.");
       return;

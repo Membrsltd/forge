@@ -6,7 +6,7 @@ YOUR IDEAS
 Self-watering planter for ...
 Full report
 
-o Solar cold-chain monitor ...
+© Solar cold-chain monitor ...
 
 Demo mode
 Al connection
@@ -44,11 +44,11 @@ Not generated yet
 
 Assumptions
 
-O assumptions
+0 assumptions
 
 Risk signals
 
-4risks
+Arisks
 
 Prototype plan
 

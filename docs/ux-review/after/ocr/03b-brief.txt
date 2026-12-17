@@ -3,7 +3,7 @@ Forge
 
 € Allideas
 
-| . .
+fe} . .
 Review your idea
 
 YOUR IDEAS
@@ -11,7 +11,7 @@ YOUR IDEAS
 Self-watering planter for ...
 Idea brief
 
-o Solar cold-chain monitor ...
+© Solar cold-chain monitor ...
 
 Demo mode
 Al connection
@@ -21,11 +21,12 @@ Al connection
 Check the details, then start. You can change anything and run it again later.
 
 Draft
+
 Name
 
  
 
-Draft (
+Draft
 Self-watering planter for apartment herbs
 
  
@@ -39,6 +40,8 @@ What it is, how it works, and what it should achieve. More detail gives a sharpe
 A self-watering planter for apartment herbs that uses a wicking reservoir and a
 small moisture sensor to tell you when to refill. It should cost under £25 to
 make, run for a year on one coin cell, and be made from recycled plastic.
+
+2
 
 Add detail for a sharper result
 Optional - takes two minutes
@@ -74,7 +77,7 @@ important findings with a qualified
 professional before you spend money or
 file anything.
 
-Start analysis >
+cael ied
 
 Using demo mode - Connect an AI
 

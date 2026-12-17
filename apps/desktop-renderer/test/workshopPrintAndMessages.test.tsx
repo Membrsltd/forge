@@ -205,15 +205,18 @@ describe("UX_REVIEW.md evidence", () => {
 
 // The phrases are matched in text read from each image, so a screenshot taken
 // before a fix cannot pass for one taken after it.
-const OLD_TEXT = [/threshold the app chose/i, /unable to export pdf/i];
+// "Export PDF or Data (JSON)" is the run history's desktop wording; the
+// browser says "Print / Save as PDF or Data (JSON)". "48 entries" is the log
+// count from before UX-06 (24 events).
+const OLD_TEXT = [/threshold the app chose/i, /unable to export pdf/i, /Export PDF or Data \(JSON\)/i, /\b48 entries/i];
 const shots = fs.readdirSync(AFTER).filter((f) => f.endsWith(".png"));
 const flat = (s: string) => s.replace(/\s+/g, " ");
 const sha = (file: string) => crypto.createHash("sha256").update(fs.readFileSync(path.join(AFTER, file))).digest("hex");
 const haveOcr = ["tesseract", "convert"].every((cmd) => spawnSync("which", [cmd]).status === 0);
-// Same reading as docs/ux-review/ocr-after.sh: double size, so small
-// messages in a corner are read too.
+// Same reading as docs/ux-review/ocr-after.sh: grey, double size, so small
+// messages in a corner and white text on teal buttons are read too.
 const ocr = (file: string) =>
-  execFileSync("bash", ["-c", 'convert "$1" -resize 200% png:- | tesseract stdin - 2>/dev/null', "_", path.join(AFTER, file)], {
+  execFileSync("bash", ["-c", 'convert "$1" -colorspace Gray -resize 200% png:- | tesseract stdin - 2>/dev/null', "_", path.join(AFTER, file)], {
     encoding: "utf8",
   });
 

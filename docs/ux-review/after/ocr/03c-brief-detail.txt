@@ -1,33 +1,18 @@
 sha256 9ba9eb378160742e9066a0d1fe5e017278d223fd242b155aaf3d8070be043827
-Forge
-
-YOUR IDEAS
-
-Self-watering planter for ...
-Idea brief
-
-Draft
-
-© Solar cold-chain monitor... Draft
-
-Demo mode
-Al connection
-
-& Settings
-
-Review your idea
+Forge Review your idea
 
 Check the details, then start. You can change anything and run it again later.
 
  
 
--
-
-Self-watering planter for apartment herbs
+YOUR IDEAS
+Name
+Self-watering planter for ... pratt /
+Idea brief Self-watering planter for apartment herbs
 
  
 
-The idea Required
+© Solar cold-chain monitor... Draft The idea Required
 
 What it is, how it works, and what it should achieve. More detail gives a sharper answer.
 
@@ -36,6 +21,8 @@ What it is, how it works, and what it should achieve. More detail gives a sharpe
 A self-watering planter for apartment herbs that uses a wicking reservoir and a
 small moisture sensor to tell you when to refill. It should cost under £25 to
 make, run for a year on one coin cell, and be made from recycled plastic.
+
+2
 
 Add detail for a sharper result
 Optional - takes two minutes
@@ -46,9 +33,9 @@ The people who would use or buy it.
 
  
 
--
-
 e.g. Who would use it, and who would pay for it
+
+2
 
 Where will it be used?
 
@@ -56,9 +43,12 @@ Conditions it has to cope with.
 
  
 
--
+Demo mode (
+Al connection e.g. Indoors or outdoors, heat and cold, damp, knocks
 
-e.g. Indoors or outdoors, heat and cold, damp, knocks
+& Settings
+
+2
 
 What you will get
 
@@ -97,7 +87,7 @@ important findings with a qualified
 professional before you spend money or
 file anything.
 
-Start analysis >
+cael ied
 
 Using demo mode - Connect an AI
 

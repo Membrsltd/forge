@@ -6,7 +6,7 @@ YOUR IDEAS
 Self-watering planter for ...
 Full report
 
-o Solar cold-chain monitor ...
+© Solar cold-chain monitor ...
 
 Demo mode
 Al connection
@@ -46,11 +46,11 @@ Hiring plan & burn
 
 Assumptions
 
-O assumptions
+0 assumptions
 
 Risk signals
 
-4risks
+Arisks
 
 Prototype plan
 
@@ -58,5 +58,5 @@ Prototype plan
 
 3D generation
 
-Primitive model. ? files
+Primitive model. 2? files
 

@@ -2,7 +2,7 @@ sha256 f3f469b452b6f015d73f1665b54b3aa86df6a5f23807b521e83b3a1579be34b8
 Forge > Executive brief
 
 Not generated yet
-+ New idea
++ Newidea
 
 > Competitive intelligence
 
@@ -23,11 +23,11 @@ Not generated yet
 
 > Assumptions
 
-O assumptions
+0 assumptions
 
 > Risk signals
 
-4risks
+Arisks
 
 > Prototype plan
 

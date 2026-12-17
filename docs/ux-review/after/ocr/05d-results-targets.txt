@@ -1,38 +1,30 @@
 sha256 060800b86cd782f7e4152c1bb45d3ec213eae99fc33ed0033804998ef7c9bb07
-“aa Forge
-a) © Numerical tests
+wan Forge
+Q Numerical tests
 
 ’ Sample model. All targets met together in 45% of 20,000 trials.
-am aCe
++ New idea
 
 YOUR IDEAS
-
 Self-watering planter for ...
 Result Hold v Each target, what limits it, and the model
-
 2 targets
 
-ee Eten et Sample model shown in demo mode. The app ran 20,000 calculated trials, each with different
+ee aes Sample model shown in demo mode. The app ran 20,000 calculated trials, each with different
 
 realistic values for the uncertain quantities. All targets were met together in 45% of them.
-
-® These are sample targets from demo mode, not taken from your description. Connect an AI to check your own limits.
-
- 
 
 2 of 2 are sample targets from demo mode, not taken from your description. Connect an AI
 to check your own limits.
 
-« Unit cost stays under £15: assumed <=15£
+* Unit cost stays under £15: assumed <= 15 £
 
-e Runs for six months on one charge: assumed >= 180 days
+« Runs for six months on one charge: assumed >= 180 days
 
 Targets you state are reproduced exactly on a re-run; targets the app assumes are not, and
 
 they are the whole reason the percentage above moves between runs. Putting your own
 number on each of these makes this analysis repeatable.
-
- 
 
 WORKED OUT FROM THE MEASUREMENTS
 Can it be built?
@@ -57,10 +49,12 @@ Al connection none found
 
 1 source covering overlapping territory
 
+® These are sample targets from demo mode, not taken from your description. Connect an AI to check your own limits.
+
 52/100
 20.3 / 45
 
-13.4/ 20
+13.4/20
 
 90/100
 

@@ -1,47 +1,52 @@
 sha256 285fd902f6a84274ee20b2f36d0f7ef91cc90ec4ef3b88691fd80238cf505770
-S sscsesowue
+S sscsasowue
 
 Forge 100% done Done
 
 + Newidea Your result is ready below.
 
+YOUR IDEAS
+
  
 
-YOUR IDEAS
-Self-watering planter for ... Hold Promising, but resolve the open risks first
-Check finished @ Hold . . . ce . a
-ecrennisne Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as aay een
-eiSolarcoldecheininronitoraae omer: 715 100 the open questions. The scenario check raised the buildability score by 3 points.
+Self-watering planter for ... Promising, but resolve the open risks first
+
+Hold
+
+Check finished @ Hold . . . see . ope
+Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as
+h . Th io check raised the buildabili by 3 poi TOR MAUL tt0] | aed
+© Solar cold-chain monitor... Draft 15 100 the open questions. The scenario check raised the buildability score by 3 points.
 3 sources found - Medium confidence - Sample result from demo mode
 v Allsteps
 All 11 steps finished
-Understanding your idea
-SA . Co . Done
-Turning your description into a structured brief
-Searching for what already exists
-SA - . Done
-Similar products, patents and prior work
-Checking whether it can be built
-% . . oe Done
-Physics, components and manufacturing limits
-LY Comparing against existing work b
-one
-How different your idea is from what we found
-Running numerical tests
-v . . Done
+Understanding your idea 5
+jone
+Turning your description into a structured brief °
+L Searching for what already exists 5
+jone
+Similar products, patents and prior work “
+L Checking whether it can be built 5
+jone
+Physics, components and manufacturing limits °
+L Comparing against existing work 5
+jone
+How different your idea is from what we found °
+L Running numerical tests bon
+ie
 Thousands of calculated trials against your targets, plus real compound data
-Real-world simulations
-. oe . . . Skipped
-Molecular docking, circuit simulation, physics/units check, real databases
+Real-world simulations skinned
+. . . . ippe
+Molecular docking, circuit simulation, physics/units check, real databases °
 Real-world simulations are not run in demo or offline mode (they need an AI connection).
-Demo mode Scoring the idea
+@ Demo mode Scoring the idea
 v Done
 
-Al connection Feasibility, complexity, cost and assumptions
+aD Feasibility, complexity, cost and assumptions
 
 Settings
 @ 8 Critical review
 v Done
 
-A crantizal cacncnmisar -t¢tarbe than eneciilt: an aAdiicdAleanéar riuilac
+A ecranticzal carcnisar -ttarbe than eneiilt: an AAlisAlanéar ciulac
 

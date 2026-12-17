@@ -1,18 +1,29 @@
-sha256 700ca568897227eaa32f899fa385a7aafe574907d9840ba245b97b51e6c16149
-1 snapshot
-
+sha256 dd0be0ec3834a45c9092204a752a7e34b8459f204e9deb1c1e53f0d2c0b862f8
 Forge
 
-Run history
 YOUR IDEAS
-Self-watering planter for ... Hold ¥ Allruns
-Workshop
-1run
-© Solar cold-chain monitor... Draft
-Completed
 
-Started 12/17/2026, 6:22:34 PM
-Ended 12/17/2026, 6:22:34 PM
+Self-watering planter for ...
+Workshop
+
+Hold
+
+© Solar cold-chain monitor... Draft
+
+Demo mode
+Al connection
+
+& Settings
+
+Run history
+
+v Allruns
+
+run
+
+Completed
+Started 12/17/2026, 7:43:50 PM
+Ended 12/17/2026, 7:43:50 PM
 
 Run logs
 
@@ -22,96 +33,37 @@ View logs
 
 View report
 
-These files hold this run's steps and technical messages, not the report. For the verdict and findings, use Export PDF or Data (JSON) on the result page or the full
+These files hold this run's steps and technical messages, not the report. For the verdict and findings, use Print / Save as PDF or Data (JSON) on the result page or the
 
-report.
+full report.
 
-nnnnnvnnvnvnnvnnvnnan
+Run log (PDF) Run log (Markdown)
 
-Demo mode
-Al connection
+Steps and mes es from this run, ready to
 
-& Settings
-
-222:
-
-222:
-
-222:
-
-222:
-
-222:
-
-222:
-
-222:
-
-222:
-
-222:
-
-34
-34
-34
-34
-34
-34
-34
-34
-34
-
-Run log (PDF)
+can edit
 
  
 
-PM
+7:43:50 PM - Analysis started
 
-PM
+7:43:50 PM - Started Parsing
 
-PM
+7:43:50 PM - Parsed idea loaded from storage.
+7:43:50 PM - Started Evidence retrieval
+7:43:50 PM - Mock evidence generated (3 hits).
 
-PM
+7:43:50 PM - Started Technical reasoning
 
-PM
+7:43:50 PM - Technical feasibility analysis complete (mock mode).
 
-PM
+7:43:50 PM - Started Novelty check
+7:43:50 PM - Novelty and FTO assessment complete (mock mode).
+7:43:50 PM - Started Numerical tests
 
-PM
+7:43:50 PM - Sample numerical tests run (20000 trials).
 
-PM
-
-PM
-
-PM
-
-PM
-
-ass s from this run, read
-
-Run log (Markdown)
 Steps and messages from this run, as text you
-can edit
-
-Analysis started
-
-Started Parsing
-
-Parsed idea loaded from storage.
-
-Started Evidence retrieval
-
-Mock evidence generated (3 hits).
-
-Started Technical reasoning
-
-Technical feasibility analysis complete (mock mode)
-Started Novelty check
-
-Novelty and FTO assessment complete (mock mode).
-Started Numerical tests
-
-Sample numerical tests run (20000 trials).
 
 Run data (JSON)
 Steps and messages from this run, as raw data
