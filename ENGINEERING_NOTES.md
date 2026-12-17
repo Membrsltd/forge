@@ -428,7 +428,7 @@ line numbers in this section were re-mapped after the shared-helpers change
 |---|---|---|---|---|
 | 1 | Missing abort handling: a signal already aborted before the call never fires `"abort"`, so the lab still started, ran to completion and returned a result for a cancelled run (measured: a real child ran 737 ms and its reply came back). | `lab-runner.ts:259` (`runPython`; was 251) | Reject with the existing `"The lab was stopped."` before spawning. | `labs-error-handling.test.ts`: "rejects with the lab's own stop message and never starts Python"; guard: "still runs normally when the signal is live, and when there is none" |
 | 2 | Unhandled `EPIPE`: when Python exits before reading its input, a payload larger than the pipe buffer fails with `EPIPE` on `child.stdin`, which had no `"error"` listener. That is an uncaught exception in the main process; reproduced with a real child (`UNCAUGHT: EPIPE write EPIPE`). | `lab-runner.ts:337` (was 316) | Attach a no-op `"error"` listener to stdin. The `"close"` handler still reports the real outcome: the exit code, or a reply the child wrote before it went. | "listens for stdin errors, so a failed write cannot become an uncaught exception"; "reports the child's own failure instead of crashing the process"; "still returns a reply the child managed to write before the pipe broke" |
-| 3 | A throwing lab aborts a whole run: `listTargets` read the receptors folder unguarded, so a folder that exists but cannot be read (a file in its place, no permission) threw out of every caller. The explorer calls it once per run (`explorer.ts:1320`), so the whole exploration ended. | `lab-runner.ts:457` (was 418; 446 before fix 13) | Unreadable folder returns `[]`, the same answer as no runner at all. Fix 13 later added the reason, which this catch had dropped. | "returns no targets rather than throwing (receptors is a file, not a folder)"; guard: "still lists the bundled receptors normally" |
+| 3 | A throwing lab aborts a whole run: `listTargets` read the receptors folder unguarded, so a folder that exists but cannot be read (a file in its place, no permission) threw out of every caller. The explorer calls it once per run (`explorer.ts:1383`), so the whole exploration ended. | `lab-runner.ts:457` (was 418; 446 before fix 13) | Unreadable folder returns `[]`, the same answer as no runner at all. Fix 13 later added the reason, which this catch had dropped. | "returns no targets rather than throwing (receptors is a file, not a folder)"; guard: "still lists the bundled receptors normally" |
 | 4 | A throwing lab aborts a whole run: each subsystem's first lab call (and the circuit's reply parsing) ran unguarded. A lab that *answered* with an error was contained to its subsystem; one that *threw* (timeout, crash, spawn failure) went to the catch at the bottom, and every other subsystem's measurements were discarded with the bare message "Varying the conditions failed". | `variation.ts:469` (`guardSubsystem`), `variation.ts:1014`; catch at 1023 (was 996), first unguarded call was 509 | Each subsystem runs inside `guardSubsystem`: a throw becomes that subsystem's `error` and the others are still measured. Two cases keep the old report exactly: a cancelled run still ends the whole run, and when no subsystem measured anything the report is the one the first throw produced. | `variation-error-handling.test.ts`: "keeps every other subsystem's measurements and names the one that failed"; "gives the same report as a lab that answered with an error, apart from the reason"; "contains a lab that throws synchronously, not only one that rejects"; guards: "is unchanged when nothing else was measured: the old whole-run message, exactly", "is unchanged on cancellation: a lab stopped by the abort still ends the whole run" |
 
 Red before the fixes: 8 of the 12 new tests failed; the four guards passed, as
@@ -445,8 +445,8 @@ before calling it.
 | `stress-mix.ts:539` (was 533 before fix 10) | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
 | `lab-runner.ts:481` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
 | `lab-runner.ts:410` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
-| `explorer.ts:377` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
-| `labs/util.ts:40` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1448`, `:1602`) are inside `try` and log the failure for that round. |
+| `explorer.ts:439` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
+| `labs/util.ts:40` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1511`, `:1665`) are inside `try` and log the failure for that round. |
 
 Unchecked inputs: none found with a realistic failure, but this was not
 tested input by input, so it is not a claim that none exist. Unguarded
@@ -506,7 +506,7 @@ A review of the second pass found two gaps.
 | # | Gap | Where | Fix | Tests |
 |---|---|---|---|---|
 | 12 | **A regression from fix 6.** openFDA answers a search with no matches with HTTP 404 `{"error":{"code":"NOT_FOUND","message":"No matches found!"}}`, its documented empty result, which any uncommon compound gets. Fix 6 made every non-2xx a reported failure. A successful drug run therefore gained "openFDA: the service answered HTTP 404." in `skipped`, so output changed for an input that succeeds. | `external-data.ts:97` (`isOpenFdaNoMatch`); label `:123`, adverse events `:151`, total count `:159` | On all three openFDA requests, a 404 whose body has `error.code === "NOT_FOUND"` is no record: the request returns null (total stays 0) and nothing is reported. Any other 404 is still a reported HTTP failure, including one whose body is not JSON, so `isOpenFdaNoMatch`'s own catch hides nothing. | `openfda-no-match.test.ts`: "label and adverse events both NOT_FOUND: null, nothing reported"; "label NOT_FOUND, adverse events found: adverse kept, nothing reported"; "label found, adverse events NOT_FOUND: label kept, nothing reported"; "total count NOT_FOUND: total stays 0, nothing reported"; "has the same skipped list as before the error-handling pass, with no openFDA note"; guard: "a 404 that is not openFDA's NOT_FOUND is still a reported failure" |
-| 13 | **A silent catch added by fix 3.** `listTargets` returned `[]` for an unreadable receptors folder with no reason. The agent then offered no receptor, and the router's receptor allowlist was empty, with nothing said. | `lab-runner.ts:439` (`listTargets`, new `TargetsProblem` type), reason at `:458`; `agent.ts:218` (call), `:313` (note) | `listTargets` takes an optional `onProblem` and reports `{ kind: "unreadable", path, message }`. It still returns `[]`. The agent records "Docking targets: the receptors folder could not be read (…), so no receptor was offered." in `skipped`, for every domain, since the empty list also went into the router prompt. The message is read structurally, because fs errors from another realm (Jest's sandbox) fail `instanceof Error`. The explorer's call (`explorer.ts:1320`) passes no options and is unchanged. | `lab-targets-error-handling.test.ts`: "reports an unreadable receptors folder, and still returns no targets"; "says in skipped why no docking target was offered"; guards: "lists a readable folder exactly as before and reports nothing", "is unchanged with the bundled, readable folder" |
+| 13 | **A silent catch added by fix 3.** `listTargets` returned `[]` for an unreadable receptors folder with no reason. The agent then offered no receptor, and the router's receptor allowlist was empty, with nothing said. | `lab-runner.ts:439` (`listTargets`, new `TargetsProblem` type), reason at `:458`; `agent.ts:218` (call), `:313` (note) | `listTargets` takes an optional `onProblem` and reports `{ kind: "unreadable", path, message }`. It still returns `[]`. The agent records "Docking targets: the receptors folder could not be read (…), so no receptor was offered." in `skipped`, for every domain, since the empty list also went into the router prompt. The message is read structurally, because fs errors from another realm (Jest's sandbox) fail `instanceof Error`. The explorer's call (`explorer.ts:1383`) passes no options and is unchanged. | `lab-targets-error-handling.test.ts`: "reports an unreadable receptors folder, and still returns no targets"; "says in skipped why no docking target was offered"; guards: "lists a readable folder exactly as before and reports nothing", "is unchanged with the bundled, readable folder" |
 
 **Red and green for 12 and 13.**
 
@@ -574,7 +574,7 @@ inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
 | `agent.ts`, the 23 `catch (error)` blocks around lab calls | Each lab call's failure. | Already written to `skipped`, with the message. |
 | `stress-mix.ts:444`, `:489` | The nominal read and the corner. | Already recorded as `entry.error` and `corner.error`. |
 | `pipeline.ts:296`, `:1066` (was 1118), `:1082` (was 1134) | Stage failure, bundle export, whole run. | Each already writes a log entry with the message. |
-| `explorer.ts:508`–`648` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |
+| `explorer.ts:570`–`711` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |
 
 ## Shared helpers and types
 
@@ -618,7 +618,6 @@ has a default that `simulationExternal.ts` does not; `percentile` in
 `quant-sim.ts` and `__bench__/harness.ts` use different index rules. Also kept
 local because each differs from every shared helper: `ipc.ts`
 `clampBlueprintNumber` and `clampNumber` (custom bounds, a fallback),
-`extractJsonBlock` (returns the substring, does not parse),
 `analysis-agents.ts` `clampInt` (0 on NaN), `simulation-manager.ts`
 `truncate`, and `quant-sim.ts` `round` (`toPrecision(4)`).
 
@@ -638,10 +637,9 @@ local because each differs from every shared helper: `ipc.ts`
   dynamic circuit summary is `CircuitNodeSummary`, taken from the fields
   `circuit_dynamic.py` writes.
 - `gpu-runtime.ts`: the download stream needed no cast.
-- Kept: `explorer.ts` reads the model's proposal through 40-odd nested
-  optional paths across every domain. Typing it is a per-domain schema, a
-  design change, so its seven inline `any`s became one documented alias,
-  `ModelProposal`.
+- `explorer.ts`: the model's proposal was at first one documented
+  `Record<string, any>` alias. It is now the `ModelProposal` interface (see
+  the third follow-up below).
 
 **No behaviour change, checked on the emitted JavaScript.** Both `50ba280`
 and this change were compiled with `tsc` and diffed. `gpu-runtime.js` and
@@ -685,10 +683,10 @@ With `helpers.ts` restored (`cmp` identical), all 88 passed. (That ran on
 
 **Casts left in explorer, lab-runner and pipeline.**
 `grep -nE 'as unknown as|: any|<any>|as any'` on the three files finds
-nothing. The only `any` left there is the `ModelProposal =
-Record<string, any>` alias in `explorer.ts`, which the grep does not match.
-It stays: it is the model's raw candidate, read defensively through
-40-odd nested optional paths, and typing it is a per-domain schema.
+nothing. A `Record<string, any>` alias in `explorer.ts`, which the grep did
+not match, was later replaced by the `ModelProposal` interface (third
+follow-up below). The TypeScript parser now finds no `any` type node in the
+three files.
 
 #### Follow-up: one module in labs
 
@@ -761,4 +759,59 @@ their local copies and call the import. `parseCadJson` calls
 `parseJsonFromResponse` inside the same try/catch. The brace slicing it
 moved inside the `try` cannot throw on a string, so a parse failure still
 returns null. `boundScore` calls `clampScore`.
+
+#### Follow-up: `extractJsonBlock` and a typed `ModelProposal`
+
+A third review found one more near-copy, and the one `any` left in the three
+files.
+
+**`ipc.ts` `extractJsonBlock` is gone.** Its only use was the blueprint
+reader, `JSON.parse(extractJsonBlock(response) ?? response)` inside a try
+whose catch returns null. That is exactly what `parseJsonFromResponse` does.
+The reader now calls `parseJsonFromResponse<…>(response)` in the same try.
+
+Tests in `util-helpers.test.ts`:
+
+- **Behaviour.** Bare, fenced and prose-wrapped blueprint replies read to
+  the same object. A refusal, an empty reply, truncated JSON and `} oops {`
+  all throw a `SyntaxError`, so the caller's catch still returns null. Each
+  case is compared against a verbatim copy of the old reader as well as a
+  pinned literal. These passed before the change; a planted mutation
+  (`parseJsonFromResponse` cutting at the first `}`) failed all three reads.
+- **Wiring.** A source check that `ipc.ts` no longer contains
+  `extractJsonBlock` and that the blueprint reader calls
+  `parseJsonFromResponse`. It failed on the old code ("Expected pattern: not
+  /extractJsonBlock/") and passes now.
+
+**`ModelProposal` is an interface, not `Record<string, any>`.** It lists
+every field `explorer.ts` reads from a proposal, grouped by domain:
+
+- **Read defensively, so `unknown`.** Any field read through `String()`,
+  `Number()`, `typeof`, `Array.isArray` or a truthiness check. Those reads
+  compile unchanged.
+- **Handed to a lab, so the lab's type.** `market`'s ranges
+  (`ProposalRange`), `measure_nodes` (`string[]`), physics `target`
+  (`string`), the circuit `netlist` (`CircuitComponent | NgspiceComponent`)
+  and `analysis` (the AC/transient solver's settings, or `{ type?: unknown }`
+  for the DC path).
+
+There is no index signature, because none is needed. Narrowing is needed at
+two read sites, both type-only:
+
+- The dynamic solver call is reached only when `analysisType` is "ac" or
+  "tran", so `analysis` is asserted to the named solver type there.
+- The netlist is asserted to the element type of the solver it goes to.
+
+The shared `num` and `clamp` helpers were not used at the read sites. Every
+read already narrows with `String()` or `Number()`, and `num` differs from
+`Number()` (for example `Number("abc")` is NaN, while `num("abc")` is
+undefined), so substituting it would change behaviour.
+
+**No behaviour change.** Compiled to JavaScript and diffed against
+`86f30e4`, `explorer.js` differs only in the parentheses left where the two
+assertions were erased and `analysis: analysis` for the shorthand
+`analysis`. `ipc.js` loses `extractJsonBlock` and calls the import.
+`grep -nE '\bany\b' labs/explorer.ts` now matches only English in comments
+and prompt strings. The TypeScript parser finds 0 `any` type nodes and 0
+`as unknown as` in `explorer.ts`, `lab-runner.ts` and `pipeline.ts`.
 

@@ -32,21 +32,83 @@ import {
   runUnitEconomics,
   runUniprotSequence,
   type TargetSite,
+  type CircuitComponent,
   type MathSolution,
+  type NgspiceComponent,
 } from "./lab-runner.js";
 import { clampScore, extractJsonObject as parseJsonLoose, type LabChatClient } from "./util.js";
 
 type LLMClient = LabChatClient;
 
+/** A low / likely / high estimate, as the market-size lab takes it. */
+type ProposalRange = { low: number; likely: number; high: number };
+/** A netlist element: the DC solver's kinds plus the AC/transient solver's `ac`. */
+type ProposalComponent = CircuitComponent | NgspiceComponent;
+/** The AC/transient solver's analysis settings, as runCircuitDynamic takes them. */
+type ProposalAnalysis = Parameters<typeof runCircuitDynamic>[0]["analysis"];
+
 /**
- * One candidate exactly as the model wrote it. Left untyped on purpose: each
- * domain reads its own nested fields (market.population, beam.length_m,
- * netlist, ...) defensively with `?.` and String()/Number(), and a per-domain
- * schema would be a design change, not a tidy-up. This alias is the one place
- * the explorer's model payload is `any`.
+ * One candidate as the model wrote it: every field the explorer reads, by
+ * domain. Fields read through String(), Number(), typeof or a truthiness check
+ * are `unknown`, because the model may send anything and those reads already
+ * cope. Fields handed straight to a lab carry that lab's parameter type.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ModelProposal = Record<string, any>;
+interface ModelProposal {
+  // Every domain: how the candidate is described and scored.
+  title?: unknown;
+  rationale?: unknown;
+  smiles?: unknown;
+  /** True (or "true") when the model invented the structure; see isInvented. */
+  novel?: unknown;
+  /** Refinement rounds: the seed this candidate refines. */
+  parent_title?: unknown;
+  /** Crossover: what each parent contributed. */
+  from_a?: unknown;
+  from_b?: unknown;
+  // drug, biology, chemistry
+  name?: unknown;
+  receptor_key?: unknown;
+  alphafold_target?: unknown;
+  uniprot?: unknown;
+  protein?: unknown;
+  disease?: unknown;
+  /** chemistry and engineering: a material name to look up. */
+  material?: unknown;
+  // physics
+  formula?: unknown;
+  substitutions?: unknown;
+  target?: string;
+  // circuit
+  /** AC or transient settings; another type, or none, means a DC operating point. */
+  analysis?: ProposalAnalysis | { type?: unknown };
+  measure_nodes?: string[];
+  vout_node?: unknown;
+  netlist?: ProposalComponent[];
+  target_voltage?: unknown;
+  // business
+  competitors_search_term?: unknown;
+  market?: {
+    population?: ProposalRange;
+    addressable_share?: ProposalRange;
+    spend_per_user_per_year?: ProposalRange;
+    sam_share?: ProposalRange;
+    som_share?: ProposalRange;
+    currency?: unknown;
+  };
+  unit_economics?: { arpu_per_month?: unknown; gross_margin_pct?: unknown; churn_per_month?: unknown; cac?: unknown };
+  // math
+  solve?: { equation?: unknown; unknown?: unknown };
+  conjecture?: unknown;
+  claim?: unknown;
+  conjecture_ranges?: unknown;
+  integer_only?: unknown;
+  observations?: { x?: unknown; y?: unknown };
+  sample_size_per_arm?: unknown;
+  // engineering
+  beam?: { length_m?: unknown; width_m?: unknown; height_m?: unknown; load_N_per_m?: unknown; youngsModulusPa?: unknown; yieldStrengthPa?: unknown };
+  column?: { length_m?: unknown; width_m?: unknown; height_m?: unknown; youngsModulusPa?: unknown; end_conditions?: unknown };
+  heat?: { thermalConductivityWPerMK?: unknown; area_m2?: unknown; thickness_m?: unknown; delta_T_K?: unknown };
+}
 
 /**
  * Everything the explorer reaches for outside itself: the Python labs and the
@@ -600,7 +662,8 @@ const runLabsForCandidate = async (
         const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
         try {
           const out = await runCircuitDynamic(
-            { netlist: candidate.data.netlist ?? [], analysis, measure_nodes: measureNodes },
+            // analysisType is "tran" or "ac" here, so analysis holds the solver's settings.
+            { netlist: (candidate.data.netlist ?? []) as NgspiceComponent[], analysis: analysis as ProposalAnalysis, measure_nodes: measureNodes },
             { pythonPath: options.pythonPath, signal: options.signal }
           );
           real.circuitBackend = out.backend;
@@ -626,7 +689,7 @@ const runLabsForCandidate = async (
         }
       } else {
         try {
-          const circuit = await runCircuit(candidate.data.netlist ?? [], { pythonPath: options.pythonPath, signal: options.signal });
+          const circuit = await runCircuit((candidate.data.netlist ?? []) as CircuitComponent[], { pythonPath: options.pythonPath, signal: options.signal });
           real.nodeVoltages = circuit.nodeVoltages;
           real.totalPowerW = circuit.totalResistorPowerW;
           real.circuitBackend = "mna-dc";

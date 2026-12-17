@@ -25,6 +25,8 @@ import {
   toNumber,
 } from "../labs/util.js";
 import type { ParsedIdeaInput } from "../db.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const idea = (fields: { title?: string; summary?: string; constraints?: string[] }) =>
   ({ title: "", summary: "", ...fields }) as unknown as ParsedIdeaInput;
@@ -389,5 +391,54 @@ describe("numIgnoringCommas (quant-sim)", () => {
     ["true (stringified, unlike num)", true],
   ])("passes NaN through for %s, unlike num", (_label, input) => {
     expect(numIgnoringCommas(input)).toBeNaN();
+  });
+});
+
+describe("parseJsonFromResponse as ipc.ts's blueprint reply reader", () => {
+  // ipc.ts read the blueprint reply as JSON.parse(extractJsonBlock(response) ?? response),
+  // inside a try whose catch returns null. This is that reader, verbatim, as the reference.
+  const oldIpcRead = (response: string) => {
+    const extractJsonBlock = (text: string) => {
+      const start = text.indexOf("{");
+      const end = text.lastIndexOf("}");
+      if (start === -1 || end === -1 || end <= start) {
+        return null;
+      }
+      return text.slice(start, end + 1);
+    };
+    return JSON.parse(extractJsonBlock(response) ?? response);
+  };
+  const blueprint = {
+    title: "Desk lamp",
+    dimensions: { width: 120, height: 300, depth: 120, unit: "mm" },
+    primitive: "cylinder",
+    callouts: ["M6 base screw"],
+    notes: ["Keep the stem hollow"],
+  };
+  const json = JSON.stringify(blueprint);
+
+  it.each<[string, string]>([
+    ["bare JSON", json],
+    ["fenced JSON", "```json\n" + json + "\n```"],
+    ["prose around JSON", "Here is the blueprint you asked for:\n" + json + "\nLet me know if you need changes."],
+  ])("reads %s to the blueprint, as the old reader did", (_label, reply) => {
+    expect(parseJsonFromResponse(reply)).toEqual(blueprint);
+    expect(parseJsonFromResponse(reply)).toEqual(oldIpcRead(reply));
+  });
+
+  it.each<[string, string]>([
+    ["a refusal", "Sorry, I can't produce a blueprint for that."],
+    ["an empty reply", ""],
+    ["truncated JSON", '{"title": "Desk lamp", "dimensions": {"width": 120'],
+    ["a closing brace before an opening one", "} oops {"],
+  ])("throws a SyntaxError for %s, as the old reader did, so the caller's catch still returns null", (_label, reply) => {
+    expect(() => parseJsonFromResponse(reply)).toThrow(SyntaxError);
+    expect(() => oldIpcRead(reply)).toThrow(SyntaxError);
+  });
+
+  it("is what ipc.ts's blueprint reader calls; the local extractJsonBlock copy is gone", () => {
+    const source = readFileSync(join(__dirname, "..", "ipc.ts"), "utf8");
+    expect(source).not.toMatch(/extractJsonBlock/);
+    expect(source).toMatch(/const parsedJson = parseJsonFromResponse<\{/);
   });
 });

@@ -85,7 +85,7 @@ import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
-import { inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf } from "./labs/util.js";
+import { inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf, parseJsonFromResponse } from "./labs/util.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
@@ -625,15 +625,6 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     return { available: false, error: error || "OpenSCAD not found" };
   };
 
-  const extractJsonBlock = (text: string) => {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start === -1 || end === -1 || end <= start) {
-      return null;
-    }
-    return text.slice(start, end + 1);
-  };
-
   const generateBlueprintSpecWithAI = async (
     projectId: string,
     dims: { width: number; height: number; depth: number; unit: string },
@@ -685,15 +676,14 @@ ${materialText}`;
       },
       { role: "user", content: prompt },
     ]);
-    const jsonText = extractJsonBlock(response) ?? response;
     try {
-      const parsedJson = JSON.parse(jsonText) as {
+      const parsedJson = parseJsonFromResponse<{
         title?: string;
         dimensions?: { width?: number; height?: number; depth?: number; unit?: string };
         primitive?: string;
         callouts?: string[];
         notes?: string[];
-      };
+      }>(response);
       const safe = buildBlueprintSpec({
         title: parsedJson.title ?? parsed.title,
         dimensions: {
