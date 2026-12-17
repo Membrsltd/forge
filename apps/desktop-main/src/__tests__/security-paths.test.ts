@@ -355,3 +355,328 @@ describe("path helpers against traversal, absolute, UNC, drive-letter, encoded a
     }
   });
 });
+
+/**
+ * SR-34: every write site checked its path as text (fileInside), so a link
+ * inside userData sent the write wherever the link points: a media/ or
+ * exports/ folder that is a link, or a link already sitting at a fixed export
+ * name such as prototype-<job>.stl, live or dangling.
+ */
+describe("links inside userData at write sites (SR-34)", () => {
+  const outside = path.join(tmp, "outside-target");
+  /** Swap a userData folder for a link to `outside` while fn runs, then put it back. */
+  const linkedFolder = async (relative: string, fn: () => Promise<void>) => {
+    const folder = path.join(userData, relative);
+    const aside = `${folder}.aside`;
+    fs.mkdirSync(folder, { recursive: true });
+    fs.renameSync(folder, aside);
+    fs.rmSync(outside, { recursive: true, force: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.symlinkSync(outside, folder, "dir");
+    try {
+      await fn();
+    } finally {
+      fs.unlinkSync(folder);
+      fs.renameSync(aside, folder);
+    }
+  };
+  const outcome = (promise: Promise<unknown>) =>
+    promise.then(
+      () => "resolved",
+      (error: Error) => error.message
+    );
+
+  const folderCases: Array<[string, string, () => any]> = [
+    ["media:save-video", "media", () => ({ projectId, jobId, data: new Uint8Array([1, 2, 3]).buffer })],
+    ["media:generate-image", "media", () => ({ projectId, jobId })],
+    ["cad:generate-blueprint", "media", () => ({ projectId, jobId })],
+    ["cad:export-stl", "exports", () => ({ projectId, jobId })],
+    ["cad:generate-preview", "exports", () => ({ projectId, jobId })],
+    ["simulation:export-bom", "exports", () => ({ projectId, jobId, format: "csv" })],
+    ["report:export-bundle", path.join("exports", "bundles"), () => ({ projectId, jobId, format: "zip", includePdf: false })],
+    ["report:export-bundle", path.join("exports", "bundles"), () => ({ projectId, jobId, format: "folder", includePdf: false })],
+  ];
+  for (const [channel, folder, payload] of folderCases) {
+    it(`${channel} (${payload().format ?? "default"}) writes nothing through a ${folder} folder that links outside userData`, async () => {
+      await linkedFolder(folder, async () => {
+        const result = await outcome(call(channel, payload()));
+        // Where anything landed is checked first, as above.
+        expect(fs.readdirSync(outside)).toEqual([]);
+        expect(result).toMatch(/outside/i);
+      });
+    });
+  }
+
+  it("cad:export-stl does not write through a link already at its file name, live or dangling", async () => {
+    const exportsDir = path.join(userData, "exports");
+    fs.mkdirSync(exportsDir, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    const victim = path.join(outside, "victim.txt");
+    const notYet = path.join(outside, "created-through-link.txt");
+    fs.writeFileSync(victim, "keep me");
+    fs.rmSync(notYet, { force: true });
+    for (const [name, target] of [
+      [`prototype-${jobId}.stl`, victim],
+      [`prototype-${jobId}.scad`, notYet],
+    ]) {
+      fs.rmSync(path.join(exportsDir, name), { force: true });
+      fs.symlinkSync(target, path.join(exportsDir, name));
+    }
+    try {
+      const result = await outcome(call("cad:export-stl", { projectId, jobId }));
+      expect(fs.readFileSync(victim, "utf8")).toBe("keep me");
+      expect(fs.existsSync(notYet)).toBe(false);
+      expect(result).toMatch(/outside/i);
+    } finally {
+      for (const name of [`prototype-${jobId}.stl`, `prototype-${jobId}.scad`]) fs.rmSync(path.join(exportsDir, name), { force: true });
+    }
+  });
+
+  it("still writes when the folders are real", async () => {
+    const stl = await call("cad:export-stl", { projectId, jobId });
+    expect(fs.readFileSync(stl.stlPath, "utf8")).toMatch(/solid/);
+    const video = await call("media:save-video", { projectId, jobId, data: new Uint8Array([7]).buffer });
+    expect(fs.readFileSync(video.filePath)).toEqual(Buffer.from([7]));
+  });
+
+  it("every output path in ipc.ts goes through writablePathInside, none through the text-only fileInside", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "ipc.ts"), "utf8");
+    expect(source.match(/\bfileInside\(/g) ?? []).toEqual([]);
+    // 22 output paths: 9 in media/, 10 in exports/, the two bundle paths and the Documents PDF.
+    expect((source.match(/\bwritablePathInside\(/g) ?? []).length).toBeGreaterThanOrEqual(22);
+  });
+});
+
+/**
+ * SR-35: report:export-bundle read every media file the database lists
+ * (readFileSync for a zip, copyFileSync for a folder) without checking where
+ * it really is, so a link in media/ pulled any file the user can read into the
+ * bundle the person then shares.
+ */
+describe("bundle export reads media only from inside userData (SR-35)", () => {
+  const secret = path.join(tmp, "secret-outside.txt");
+  let dbModule: typeof import("../db.js");
+
+  beforeAll(async () => {
+    dbModule = await import("../db.js");
+    fs.writeFileSync(secret, "TOP-SECRET-35");
+    const media = path.join(userData, "media");
+    fs.mkdirSync(media, { recursive: true });
+    fs.writeFileSync(path.join(media, "honest-35.png"), "HONEST-MEDIA-35");
+    fs.rmSync(path.join(media, "link-35.png"), { force: true });
+    fs.symlinkSync(secret, path.join(media, "link-35.png"));
+    const row = (label: string, filePath: string) =>
+      dbModule.saveReportMedia(db, { projectId, jobId, kind: "image", label, mime: "image/png", filePath } as any);
+    row("Honest", path.join(media, "honest-35.png"));
+    row("Linked", path.join(media, "link-35.png"));
+    row("Outside", secret);
+    row("Traversal", path.join(media, "..", "..", "secret-outside.txt"));
+  });
+
+  it("leaves linked, outside and traversal media out of a zip, and keeps the real media", async () => {
+    const bundle = await call("report:export-bundle", { projectId, jobId, format: "zip", includePdf: false });
+    const bytes = fs.readFileSync(bundle.bundlePath).toString("latin1");
+    expect(bytes).not.toContain("TOP-SECRET-35");
+    expect(bytes).toContain("HONEST-MEDIA-35");
+  });
+
+  it("leaves them out of a folder bundle too", async () => {
+    const bundle = await call("report:export-bundle", { projectId, jobId, format: "folder", includePdf: false });
+    const copied = fs.readdirSync(path.join(bundle.bundlePath, "media")).map((name) =>
+      fs.readFileSync(path.join(bundle.bundlePath, "media", name), "utf8")
+    );
+    expect(copied.join("\n")).not.toContain("TOP-SECRET-35");
+    expect(copied).toContain("HONEST-MEDIA-35");
+  });
+});
+
+describe("resolvesInside: the link-aware containment rule (safe-paths.ts)", () => {
+  const load = () => require("../safe-paths.js") as typeof import("../safe-paths.js");
+  const base = path.join(tmp, "contain");
+  const root = path.join(base, "root");
+  const away = path.join(base, "away");
+
+  beforeAll(() => {
+    fs.mkdirSync(path.join(root, "real"), { recursive: true });
+    fs.mkdirSync(away, { recursive: true });
+    fs.writeFileSync(path.join(away, "secret"), "s");
+    fs.writeFileSync(path.join(root, "real", "file"), "f");
+    fs.symlinkSync(away, path.join(root, "dir-out"), "dir");
+    fs.symlinkSync(path.join(away, "secret"), path.join(root, "file-out"));
+    fs.symlinkSync(path.join(away, "missing"), path.join(root, "dangling-out"));
+    fs.symlinkSync(path.join(root, "real", "file"), path.join(root, "file-in"));
+    fs.symlinkSync(root, path.join(base, "root-link"), "dir");
+  });
+
+  it("refuses links out (folder, file, dangling), traversal, sibling prefixes and NUL", () => {
+    const { resolvesInside } = load();
+    for (const candidate of [
+      path.join(root, "dir-out", "new-file"),
+      path.join(root, "dir-out", "a", "b", "c"),
+      path.join(root, "file-out"),
+      path.join(root, "dangling-out"),
+      path.join(root, "..", "away", "secret"),
+      `${root}-evil/x`,
+      path.join(root, "real", "file\0.png"),
+      "/etc/passwd",
+    ]) {
+      expect([candidate, resolvesInside(root, candidate)]).toEqual([candidate, false]);
+    }
+  });
+
+  it("allows files inside, ones not written yet, links that stay inside, and a root reached through a link", () => {
+    const { resolvesInside } = load();
+    for (const [r, candidate] of [
+      [root, path.join(root, "real", "file")],
+      [root, path.join(root, "real", "not-yet.txt")],
+      [root, path.join(root, "new-dir", "deeper", "not-yet.txt")],
+      [root, path.join(root, "file-in")],
+      [path.join(base, "root-link"), path.join(base, "root-link", "real", "file")],
+      [path.join(base, "root-link"), path.join(root, "real", "file")],
+    ]) {
+      expect([candidate, resolvesInside(r, candidate)]).toEqual([candidate, true]);
+    }
+  });
+
+  it("applies the same rule to Windows drive, UNC, backslash and junction paths", () => {
+    const { resolvesInside } = load();
+    const winRoot = "C:\\Users\\me\\AppData\\Roaming\\forge";
+    // A junction inside the profile that points at another drive.
+    const junctions: Record<string, string> = { [`${winRoot}\\exports`.toLowerCase()]: "D:\\elsewhere" };
+    const ops = {
+      p: path.win32,
+      lexists: (value: string) => !/not-yet/.test(value),
+      realpath: (value: string) => {
+        for (const [from, to] of Object.entries(junctions)) {
+          if (value.toLowerCase() === from || value.toLowerCase().startsWith(`${from}\\`)) return to + value.slice(from.length);
+        }
+        return value;
+      },
+    };
+    for (const candidate of [
+      `${winRoot}\\exports\\prototype.stl`,
+      `${winRoot}\\..\\..\\Desktop\\x.txt`,
+      `${winRoot}\\media/..\\..\\x`,
+      "D:\\forge\\x",
+      "\\\\server\\share\\x",
+      `${winRoot}-evil\\x`,
+    ]) {
+      expect([candidate, resolvesInside(winRoot, candidate, ops)]).toEqual([candidate, false]);
+    }
+    for (const candidate of [`${winRoot}\\media\\x.png`, `${winRoot}\\media\\not-yet\\x.png`, "c:\\users\\ME\\appdata\\roaming\\forge\\media\\x.png"]) {
+      expect([candidate, resolvesInside(winRoot, candidate, ops)]).toEqual([candidate, true]);
+    }
+  });
+
+  it("writablePathInside refuses before creating any folder through a link", () => {
+    const { writablePathInside } = load();
+    expect(() => writablePathInside(root, path.join(root, "dir-out", "made-here"), "x.txt")).toThrow(/outside/i);
+    expect(fs.existsSync(path.join(away, "made-here"))).toBe(false);
+    expect(() => writablePathInside(root, path.join(root, "real"), "../x.txt")).toThrow(/not a valid file name/i);
+    expect(writablePathInside(root, path.join(root, "made", "fresh"), "x.txt")).toBe(path.join(root, "made", "fresh", "x.txt"));
+    expect(fs.statSync(path.join(root, "made", "fresh")).isDirectory()).toBe(true);
+  });
+});
+
+describe("forge-app: and forge-media: path resolution (safe-paths.ts)", () => {
+  const load = () => require("../safe-paths.js") as typeof import("../safe-paths.js");
+  const base = path.join(tmp, "protocols");
+  const dist = path.join(base, "dist");
+  const media = path.join(base, "media");
+
+  beforeAll(() => {
+    fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
+    fs.mkdirSync(media, { recursive: true });
+    fs.writeFileSync(path.join(dist, "index.html"), "<!doctype html>");
+    fs.writeFileSync(path.join(dist, "assets", "app.js"), "js");
+    fs.writeFileSync(path.join(media, "render.png"), "png");
+    fs.writeFileSync(path.join(base, "secret.json"), "{}");
+    fs.symlinkSync(path.join(base, "secret.json"), path.join(dist, "assets", "leak.js"));
+    fs.symlinkSync(base, path.join(dist, "up"), "dir");
+    fs.symlinkSync(path.join(base, "secret.json"), path.join(media, "leak.png"));
+  });
+
+  it("forge-app: refuses traversal, encoded and double-encoded dots, backslashes, absolute, drive, UNC, NUL and links out", () => {
+    const { resolveForgeAppPath } = load();
+    expect(resolveForgeAppPath(dist, "forge-app://renderer/")).toBe(path.join(dist, "index.html"));
+    expect(resolveForgeAppPath(dist, "forge-app://renderer/assets/app.js")).toBe(path.join(dist, "assets", "app.js"));
+    for (const url of [
+      "forge-app://renderer/../secret.json",
+      "forge-app://renderer/..%2fsecret.json",
+      "forge-app://renderer/%2e%2e/secret.json",
+      "forge-app://renderer/%2E%2E%2Fsecret.json",
+      "forge-app://renderer/%252e%252e%252fsecret.json",
+      "forge-app://renderer/..%5Csecret.json",
+      `forge-app://renderer/${encodeURIComponent(path.join(base, "secret.json"))}`,
+      "forge-app://renderer/C:%5CWindows%5Cwin.ini",
+      "forge-app://renderer/%5C%5Cserver%5Cshare%5Cx",
+      "forge-app://renderer/index.html%00.png",
+      "forge-app://renderer/%E0%A4%A",
+      "forge-app://renderer/assets",
+      "forge-app://renderer/assets/leak.js",
+      "forge-app://renderer/up/secret.json",
+    ]) {
+      expect([url, resolveForgeAppPath(dist, url)]).toEqual([url, null]);
+    }
+  });
+
+  it("forge-media: refuses traversal, encoded forms, siblings, drive, UNC, NUL and links out", () => {
+    const { resolveForgeMediaPath } = load();
+    expect(resolveForgeMediaPath(media, `forge-media://${path.join(media, "render.png")}`)).toBe(path.join(media, "render.png"));
+    for (const url of [
+      `forge-media://${media}/../secret.json`,
+      `forge-media://${encodeURIComponent(path.join(media, "..", "secret.json"))}`,
+      `forge-media://${encodeURIComponent(encodeURIComponent(path.join(media, "..", "secret.json")))}`,
+      `forge-media://${media}%5C..%5C..%5Csecret.json`,
+      `forge-media://${media}-evil/x.png`,
+      `forge-media://${path.join(media, "render.png")}%00.txt`,
+      `forge-media://${path.join(media, "leak.png")}`,
+      "forge-media://C:/Windows/win.ini",
+      "forge-media://%5C%5Cserver%5Cshare%5Cx.png",
+      "forge-media://etc/passwd",
+      "forge-media://%E0%A4%A",
+    ]) {
+      expect([url, resolveForgeMediaPath(media, url)]).toEqual([url, null]);
+    }
+  });
+
+  it("both apply the rule with Windows paths: backslashes, drive letters, UNC and junctions", () => {
+    const { resolveForgeAppPath, resolveForgeMediaPath } = load();
+    const winDist = "C:\\Program Files\\Forge\\resources\\app\\apps\\desktop-renderer\\dist";
+    const winMedia = "C:\\Users\\me\\AppData\\Roaming\\forge\\media";
+    const ops = {
+      p: path.win32,
+      lexists: () => true,
+      isFile: () => true,
+      realpath: (value: string) => value.replace(/^C:\\Users\\me\\AppData\\Roaming\\forge\\media\\junction/i, "D:\\away"),
+    };
+    expect(resolveForgeAppPath(winDist, "forge-app://renderer/assets/app.js", ops)).toBe(`${winDist}\\assets\\app.js`);
+    for (const url of [
+      "forge-app://renderer/..%5C..%5C..%5Cconfig.json",
+      "forge-app://renderer/assets%5C..%5C..%5Cx",
+      "forge-app://renderer/C:%5CWindows%5Cwin.ini",
+      "forge-app://renderer/D:/x",
+      "forge-app://renderer/%5C%5Cserver%5Cshare%5Cx",
+    ]) {
+      expect([url, resolveForgeAppPath(winDist, url, ops)]).toEqual([url, null]);
+    }
+    expect(resolveForgeMediaPath(winMedia, `forge-media://${encodeURIComponent(`${winMedia}\\x.png`)}`, ops)).toBe(`${winMedia}\\x.png`);
+    for (const raw of [
+      `${winMedia}\\..\\..\\config.json`,
+      `${winMedia}\\junction\\x.png`,
+      "C:\\Windows\\win.ini",
+      "\\\\server\\share\\x.png",
+      `${winMedia}-evil\\x.png`,
+    ]) {
+      const url = `forge-media://${encodeURIComponent(raw)}`;
+      expect([url, resolveForgeMediaPath(winMedia, url, ops)]).toEqual([url, null]);
+    }
+  });
+
+  it("main.ts serves both schemes through these resolvers, not its own copy of the check", () => {
+    const source = fs.readFileSync(path.join(__dirname, "..", "main.ts"), "utf8");
+    expect(source).toMatch(/resolveForgeAppPath\(rendererRoot, request\.url\)/);
+    expect(source).toMatch(/resolveForgeMediaPath\(mediaRoot, request\.url\)/);
+    expect(source).not.toMatch(/const isPathWithin =/);
+  });
+});

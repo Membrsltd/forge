@@ -5,7 +5,8 @@
  * platform with path.win32.
  *
  * SECURITY_REVIEW.md: SR-02 (export destination), SR-03 (ids in file names),
- * SR-05 (model files read only inside userData).
+ * SR-05 (model files read only inside userData), SR-34 (writes through links),
+ * SR-35 (bundle media read through links), SR-36 (forge-app: through links).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -83,4 +84,142 @@ export const createDestinationGrants = (p: PathModule = path, caseInsensitive = 
       return typeof value === "string" && value !== "" && !value.includes("\0") && granted.has(key(value));
     },
   };
+};
+
+/**
+ * File system calls the link-aware checks make. Tests pass fakes, with
+ * path.win32, to apply the Windows rules (drive letters, UNC shares,
+ * junctions) on any platform.
+ */
+export type PathOps = {
+  p?: PathModule;
+  realpath?: (value: string) => string;
+  /** Whether anything, a dangling link included, is at value (lstat). */
+  lexists?: (value: string) => boolean;
+  isFile?: (value: string) => boolean;
+  mkdir?: (value: string) => void;
+};
+
+const withDefaults = (ops: PathOps = {}) => ({
+  p: ops.p ?? path,
+  realpath: ops.realpath ?? ((value: string) => fs.realpathSync(value)),
+  lexists:
+    ops.lexists ??
+    ((value: string) => {
+      try {
+        fs.lstatSync(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  isFile:
+    ops.isFile ??
+    ((value: string) => {
+      try {
+        return fs.statSync(value).isFile();
+      } catch {
+        return false;
+      }
+    }),
+  mkdir: ops.mkdir ?? ((value: string) => void fs.mkdirSync(value, { recursive: true })),
+});
+
+/**
+ * Where value really is: every link in the part that exists followed, and the
+ * part not created yet appended. Null when an existing part cannot be
+ * followed (a dangling link, a loop), since writing there would follow it.
+ */
+const realLocation = (value: string, o: ReturnType<typeof withDefaults>) => {
+  let existing = o.p.resolve(value);
+  const rest: string[] = [];
+  while (!o.lexists(existing)) {
+    const parent = o.p.dirname(existing);
+    if (parent === existing) return null;
+    rest.unshift(o.p.basename(existing));
+    existing = parent;
+  }
+  try {
+    return o.p.join(o.realpath(existing), ...rest);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Whether candidate, with every link followed, is root or inside root with
+ * every link followed. Works for files not written yet: the nearest part that
+ * exists is followed. A ".." segment is refused rather than resolved, because
+ * the file system applies it after following a link and path.resolve before.
+ */
+export const resolvesInside = (root: string, candidate: string, ops?: PathOps): boolean => {
+  if (typeof root !== "string" || typeof candidate !== "string" || !root || !candidate) return false;
+  if (root.includes("\0") || candidate.includes("\0")) return false;
+  const o = withDefaults(ops);
+  if (candidate.split(/[\\/]/).includes("..")) return false;
+  const realRoot = realLocation(root, o);
+  const real = realLocation(candidate, o);
+  return realRoot !== null && real !== null && isInside(realRoot, real, o.p);
+};
+
+/**
+ * dir/name for a file about to be written, after checking that dir and the
+ * file really are inside root with links followed. dir is created only after
+ * that check, so a folder that is a link out gets nothing created through it.
+ */
+export const writablePathInside = (root: string, dir: string, name: string, ops?: PathOps): string => {
+  const o = withDefaults(ops);
+  const full = fileInside(dir, name, o.p);
+  const refuse = () => new Error(`Refused: ${JSON.stringify(full.slice(0, 160))} resolves outside ${root}.`);
+  if (!resolvesInside(root, dir, o)) throw refuse();
+  o.mkdir(dir);
+  if (!resolvesInside(root, full, o)) throw refuse();
+  return full;
+};
+
+/**
+ * The file a forge-app: URL names inside the renderer folder, or null. The
+ * path is taken from the URL's pathname, decoded once; it must stay inside
+ * the folder both as written and with links followed, and be a file.
+ */
+export const resolveForgeAppPath = (rendererRoot: string, url: string, ops?: PathOps): string | null => {
+  const o = withDefaults(ops);
+  let requestPath: string;
+  try {
+    requestPath = decodeURIComponent(new URL(url).pathname);
+  } catch {
+    return null;
+  }
+  if (requestPath.includes("\0")) return null;
+  const relativePath = requestPath === "/" ? "index.html" : requestPath.slice(1);
+  const resolved = o.p.resolve(rendererRoot, relativePath);
+  if (!isInside(rendererRoot, resolved, o.p) || !resolvesInside(rendererRoot, resolved, o) || !o.isFile(resolved)) {
+    return null;
+  }
+  return resolved;
+};
+
+/**
+ * The file a forge-media: URL names inside the media folder, with links
+ * followed, or null. The URL carries an absolute path, decoded once.
+ */
+export const resolveForgeMediaPath = (mediaRoot: string, url: string, ops?: PathOps): string | null => {
+  const o = withDefaults(ops);
+  const prefix = "forge-media://";
+  if (typeof url !== "string" || !url.startsWith(prefix)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(url.slice(prefix.length));
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.includes("\0")) return null;
+  const resolved = o.p.resolve(decoded);
+  if (!isInside(mediaRoot, resolved, o.p) || !resolvesInside(mediaRoot, resolved, o)) return null;
+  try {
+    const real = o.realpath(resolved);
+    return o.isFile(real) ? real : null;
+  } catch {
+    return null;
+  }
 };

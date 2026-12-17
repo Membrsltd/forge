@@ -11,6 +11,7 @@ import { registerIpcHandlers } from "./ipc.js";
 import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
+import { resolveForgeAppPath, resolveForgeMediaPath } from "./safe-paths.js";
 import { installWebContentsGuards } from "./web-guards.js";
 import {
   MIN_SIZE,
@@ -96,16 +97,6 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-
-const isPathWithin = (root: string, candidate: string) => {
-  const relative = path.relative(path.resolve(root), path.resolve(candidate));
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
-};
 
 const openExternalUrl = async (target: string) => {
   try {
@@ -400,54 +391,17 @@ app.whenReady().then(() => {
     "desktop-renderer",
     "dist"
   );
+  // SR-14, SR-36: resolveForgeAppPath (safe-paths.ts) keeps every request
+  // inside the renderer folder, with links followed.
   protocol.registerFileProtocol("forge-app", (request, callback) => {
-    let requestPath: string;
-    try {
-      requestPath = decodeURIComponent(new URL(request.url).pathname);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const relativePath = requestPath === "/" ? "index.html" : requestPath.slice(1);
-    const resolvedPath = path.resolve(rendererRoot, relativePath);
-    if (
-      !isPathWithin(rendererRoot, resolvedPath) ||
-      !fs.existsSync(resolvedPath) ||
-      !fs.statSync(resolvedPath).isFile()
-    ) {
-      callback({ error: -6 });
-      return;
-    }
-    callback({ path: resolvedPath });
+    const resolvedPath = resolveForgeAppPath(rendererRoot, request.url);
+    callback(resolvedPath ? { path: resolvedPath } : { error: -6 });
   });
 
   const mediaRoot = path.join(app.getPath("userData"), "media");
   protocol.registerFileProtocol("forge-media", (request, callback) => {
-    const rawPath = request.url.replace("forge-media://", "");
-    let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(rawPath);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const resolvedPath = path.resolve(decodedPath);
-    const resolvedRoot = path.resolve(mediaRoot);
-    if (!isPathWithin(resolvedRoot, resolvedPath)) {
-      callback({ error: -6 });
-      return;
-    }
-    try {
-      const realRoot = fs.realpathSync(resolvedRoot);
-      const realPath = fs.realpathSync(resolvedPath);
-      if (!isPathWithin(realRoot, realPath) || !fs.statSync(realPath).isFile()) {
-        callback({ error: -6 });
-        return;
-      }
-      callback({ path: realPath });
-    } catch {
-      callback({ error: -6 });
-    }
+    const resolvedPath = resolveForgeMediaPath(mediaRoot, request.url);
+    callback(resolvedPath ? { path: resolvedPath } : { error: -6 });
   });
 
   const db = createDatabase();

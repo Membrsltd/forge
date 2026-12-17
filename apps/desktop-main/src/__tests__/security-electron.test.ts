@@ -336,6 +336,15 @@ describe("forge-app: and forge-media: protocols (SR-14 positive controls)", () =
     }
   });
 
+  it("forge-app: refuses a link in the renderer folder that points outside it (SR-36)", async () => {
+    fs.mkdirSync(path.join(rendererDist, "assets"), { recursive: true });
+    fs.symlinkSync(path.join(userData, "config.json"), path.join(rendererDist, "assets", "leak.js"));
+    fs.symlinkSync(userData, path.join(rendererDist, "profile"), "dir");
+    for (const attack of ["forge-app://renderer/assets/leak.js", "forge-app://renderer/profile/config.json"]) {
+      expect([attack, await requestProtocol("forge-app", attack)]).toEqual([attack, { error: -6 }]);
+    }
+  });
+
   it("forge-media: serves media and refuses traversal, sibling prefixes and symlinks out", async () => {
     expect(await requestProtocol("forge-media", `forge-media://${path.join(mediaRoot, "render.png")}`)).toEqual({
       path: fs.realpathSync(path.join(mediaRoot, "render.png")),
