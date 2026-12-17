@@ -168,6 +168,17 @@ def download_weights(args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if not boltz_available():
         return {"error": "boltz is not installed; set up GPU acceleration first.", "backend": "none"}
 
+    # The warm-up below sends a test protein to the public MSA server. With
+    # research off nothing may be looked up online, so it does not run.
+    if (args or {}).get("offline"):
+        return {
+            "skipped": True,
+            "message": "Research is off in Settings, so the Boltz-2 weights were not downloaded: the download "
+                       "runs a short warm-up prediction that sends a test protein sequence to the public MSA "
+                       "server. Turn research on in Settings to download them.",
+            "backend": "boltz2",
+        }
+
     before = weights_status()
     if before["present"] and not (args or {}).get("force"):
         return {"ok": True, "already_present": True, **before}

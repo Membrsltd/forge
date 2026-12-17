@@ -65,6 +65,8 @@ import { LAB_LOOKUP_TIMEOUT_MS } from "../labs/lab-fetch.js";
 import { withoutOnlineLookups } from "../labs/offline.js";
 import { realLabTools } from "../labs/agent.js";
 import { realLabs } from "../labs/explorer.js";
+import * as explorerModule from "../labs/explorer.js";
+import * as labRunnerModule from "../labs/lab-runner.js";
 import { createAnalysisAgents } from "../analysis-agents.js";
 import { runSimulation } from "../simulation-manager.js";
 import { createDatabase, createJob, createProject } from "../db.js";
@@ -1169,6 +1171,38 @@ describe("HTTP calls made by the IPC handlers", () => {
     fs.rmSync(mockUserDataDir, { recursive: true, force: true });
   });
 
+  describe("the Boltz-2 weight download, whose warm-up sends a test protein to the public MSA server", () => {
+    let download: jest.SpyInstance;
+    let progress: Array<{ phase?: string; message?: string }>;
+    const invokeWithProgress = () => {
+      progress = [];
+      const handler = mockHandlers.get("gpu:download-weights")!;
+      return handler({ sender: { isDestroyed: () => false, send: (_channel: string, value: { phase?: string; message?: string }) => progress.push(value) } });
+    };
+    beforeEach(() => {
+      download = jest.spyOn(labRunnerModule, "boltz2DownloadWeights").mockResolvedValue({ ok: true, present: true });
+    });
+    afterEach(() => download.mockRestore());
+
+    it("with research off, does not run the warm-up, and says why", async () => {
+      configure({ researchMode: "off" } as AppConfig);
+      const result = (await invokeWithProgress()) as { ok: boolean; skipped?: boolean; message?: string };
+      expect(download).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ ok: false, skipped: true });
+      expect(result.message).toMatch(/research is off/i);
+      expect(result.message).toMatch(/MSA server/);
+      expect(progress.at(-1)?.message).toBe(result.message); // the status line says so too
+    });
+
+    it("with research on, runs it", async () => {
+      configure({ researchMode: "basic" } as AppConfig);
+      const result = await invokeWithProgress();
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ ok: true });
+    });
+  });
+
   it("lists OpenAI models, and never returns the key in an error", async () => {
     configure({ openaiApiKey: KEYS.openai });
     respond(json({ data: [{ id: "gpt-b" }, { id: "gpt-a" }] }));
@@ -1329,6 +1363,30 @@ describe("the network guard every test runs under (setup/no-network.ts)", () => 
       });
     });
     expect(error?.message ?? "no error: the socket was not refused").toMatch(/network access is blocked in tests/i);
+  });
+
+  it("the weight warm-up script itself refuses the MSA server when told research is off", () => {
+    const runner = path.resolve(__dirname, "../../../../tools/lab-runner");
+    const script = [
+      "import sys, json, shutil, collections",
+      `sys.path.insert(0, ${JSON.stringify(runner)})`,
+      "import boltz2",
+      "asked = []",
+      "boltz2.boltz_available = lambda: True",
+      "boltz2.weights_status = lambda: {'present': False}",
+      "shutil.disk_usage = lambda p: collections.namedtuple('u', 'total used free')(0, 0, 100 * 1024**3)",
+      "boltz2.run_boltz2 = lambda args: asked.append(args) or {}",
+      "off = boltz2.download_weights({'offline': True})",
+      "on = boltz2.download_weights({})",
+      "print(json.dumps({'off': off, 'on': on, 'asked': asked}))",
+    ].join("\n");
+    const run = spawnSync("python3", ["-I", "-c", script], { encoding: "utf8", timeout: 20_000 });
+    expect(run.stderr).toBe("");
+    const out = JSON.parse(run.stdout) as { off: Record<string, unknown>; on: Record<string, unknown>; asked: Array<Record<string, unknown>> };
+    expect(out.off).toMatchObject({ skipped: true });
+    expect(String(out.off.message)).toMatch(/research is off/i);
+    expect(out.asked).toHaveLength(1); // only the research-on call ran a prediction
+    expect(out.asked[0]).toMatchObject({ allow_msa_server: true });
   });
 
   it("sends Python's web requests to a proxy that does not exist, so a lab script cannot go online either", () => {
@@ -1631,6 +1689,64 @@ describe("research mode off (labs)", () => {
     const { outcome, lookups } = await runRealworld("off");
     expect(outcome.labResults?.domain).toBe("business"); // the labs did run
     expect(lookups).toEqual([]);
+  }, 60_000);
+
+  // The explorer proposes candidates of its own and looks each one up (SEC
+  // EDGAR per business candidate). The reply to its prompt carries a search
+  // term of its own, so a request that uses it can only come from the explorer.
+  const EXPLORER_TERM = "sunlock-explorer-term";
+  const runWithExplorer = async (researchMode: string) => {
+    saveConfig({ llmProvider: "openai", openaiApiKey: KEYS.openai, researchMode, explorerDepth: "fast" } as AppConfig);
+    const candidate = { title: "Sun lock", rationale: "Solar-charged lock", competitors_search_term: EXPLORER_TERM, market: { population: { low: 1, likely: 2, high: 3 } } };
+    respond((call) => {
+      if (!/api\.openai\.com/.test(call.url)) return text("not found", 404);
+      const asked = String(call.init.body);
+      const content = /\{\\"candidates\\"/.test(asked) ? JSON.stringify({ candidates: [candidate, { ...candidate, title: "Sun lock 2" }] }) : ROUTE;
+      return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+    });
+    await createAnalysisAgents().realworld(idea, []);
+    const explorerAsked = calls.filter((call) => /api\.openai\.com/.test(call.url) && /\{\\"candidates\\"/.test(String(call.init.body))).length;
+    const lookups = calls.map((call) => call.url).filter((url) => !/api\.openai\.com/.test(url));
+    return { explorerAsked, lookups };
+  };
+
+  it("the explorer looks nothing up for its own candidates when research is off", async () => {
+    const { explorerAsked, lookups } = await runWithExplorer("off");
+    expect(explorerAsked).toBeGreaterThan(0); // the explorer ran and proposed candidates
+    expect(lookups).toEqual([]);
+    expect(lookups.filter((url) => url.includes(EXPLORER_TERM))).toEqual([]);
+  }, 60_000);
+
+  it("the explorer does look its candidates up when research is on (so the check above can see it)", async () => {
+    const { explorerAsked, lookups } = await runWithExplorer("basic");
+    expect(explorerAsked).toBeGreaterThan(0);
+    expect(lookups.some((url) => /sec\.gov/.test(url) && url.includes(EXPLORER_TERM))).toBe(true);
+  }, 60_000);
+
+  it("the explorer is never allowed the public MSA server when research is off, even when Settings allow it", async () => {
+    // Watches the call into the explorer and lets it run.
+    const spy = jest.spyOn(explorerModule, "runAutonomousExplorer");
+    const options = (n: number) => spy.mock.calls[n][0] as unknown as { allowMsaServer?: boolean; labs?: unknown };
+    try {
+      respond((call) =>
+        /api\.openai\.com/.test(call.url) ? json({ choices: [{ message: { content: ROUTE }, finish_reason: "stop" }] }) : text("not found", 404)
+      );
+      saveConfig({ llmProvider: "openai", openaiApiKey: KEYS.openai, researchMode: "off", allowMsaServer: true } as AppConfig);
+      await createAnalysisAgents().realworld(idea, []);
+      const offCalls = spy.mock.calls.length;
+      expect(offCalls).toBeGreaterThan(0);
+      for (let n = 0; n < offCalls; n += 1) {
+        expect(options(n).allowMsaServer).toBe(false);
+        expect(options(n).labs).toBeDefined(); // the offline labs
+      }
+
+      saveConfig({ llmProvider: "openai", openaiApiKey: KEYS.openai, researchMode: "basic", allowMsaServer: true } as AppConfig);
+      await createAnalysisAgents().realworld(idea, []);
+      expect(spy.mock.calls.length).toBeGreaterThan(offCalls);
+      expect(options(offCalls).allowMsaServer).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   }, 60_000);
 
   it("does look them up when research is on (so the check above can see them)", async () => {

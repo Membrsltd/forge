@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (441 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (447 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1798,7 +1798,9 @@ fail by breaking that code (then restoring it):
   masking word by word does not hide that word in network errors.
 - **Red, then green:** before the fix, all 24 new path tests (3 kinds of key ×
   8 paths) failed, as did 2 of the engine-message cases. With each part of the
-  rule removed in turn from a copy:
+  rule removed in turn from a copy (counts at 2013833; at 6953a9a the "limits"
+  tests add 1 or 2 to some of them, so word split gives 19, 8+ only 10 and start
+  masking 10):
   - JSON-escaped form removed: 8 fail.
   - Word split removed: 18 fail.
   - Words of 8+ only (the old rule): 9 fail.
@@ -1869,6 +1871,63 @@ fail by breaking that code (then restoring it):
   as zero reports" (429, 500, 503). All three failed before the fix
   (Received `totalReports: 0`) and pass after.
 
+### Corrections (review of 6953a9a)
+
+- **E-34 and QA-037 said the labs ask none of the public databases with
+  research off, but the explorer's own lookups were not tested.** The
+  existing test answered every AI request with the routing reply, so the
+  explorer never had candidates to look up. With its research-off guard
+  removed, every test passed, yet the review's probe showed it sending a
+  candidate's search term to SEC EDGAR. New tests answer the explorer's prompt
+  with candidates that carry a search term of their own:
+  - "the explorer looks nothing up for its own candidates when research is
+    off";
+  - "the explorer does look its candidates up when research is on (so the
+    check above can see it)".
+  With the guard removed, the first fails.
+- **The MSA-server guard had no test.** "the explorer is never allowed the
+  public MSA server when research is off, even when Settings allow it" watches
+  the call into the explorer. With the guard removed, it fails.
+- **docs/architecture.md's "complete" list was not complete, which contradicts
+  "All are listed now" in "Corrections (review of 2013833)".** It now lists the
+  update check, the GitHub downloads of the GPU runtime install (`uv`,
+  RFdiffusion), and the Boltz-2 weight download. Its line "there is no …
+  automatic update check" was false. It now says what the check does: it
+  reads a version number and shows a link.
+- **E-32 said the masking limits hold "on each of the 8 call paths".** They
+  are tested directly on `redactSecrets`, which every path uses. The per-path
+  tests check only the first 12 characters, and a copy that masks only those
+  12 passes all 24 path tests. E-32 now says which is which.
+- **QA-050's counts are dated.** They were measured at 2013833; at 6953a9a the
+  limit tests add to them (19, 10 and 10). See QA-050.
+
+### QA-052: with research off, downloading the Boltz-2 weights still sent a test protein to the public MSA server
+
+- **Severity:** medium. Boltz-2 has no download-only command. The weights come
+  with a short warm-up prediction, which ran with `allow_msa_server: True`
+  whatever the research mode, so a test protein sequence (an insulin chain)
+  went to the public MSA server with research off. The sequence was not the
+  person's, but "research off sends nothing online" did not hold.
+- **Status:** fixed.
+- **Repro:** set research to off, open Settings, GPU acceleration, and choose
+  "Download model weights". The warm-up asked the MSA server.
+- **Fix:** with research off, the download does not run. The handler returns
+  `{ ok: false, skipped: true }`, and the status line says why: "Research is
+  off in Settings, so the Boltz-2 weights were not downloaded: the download
+  runs a short warm-up prediction that sends a test protein sequence to the
+  public MSA server. Turn research on in Settings to download them."
+  `download_weights` in boltz2.py refuses too when given `offline`, for any
+  other caller. A warm-up without the MSA server (an alignment of the test
+  sequence alone) might also fetch the weights. Boltz is not installed here, so
+  that could not be checked, and the step is skipped as the decision said.
+- **Regression tests:**
+  - "with research off, does not run the warm-up, and says why" (and its
+    control, "with research on, runs it"): the IPC handler.
+  - "the weight warm-up script itself refuses the MSA server when told
+    research is off": boltz2.py.
+  Both failed before the fix and pass after. With either half removed again
+  from a copy, its test fails.
+
 ### Open (known, not fixed)
 
 These were found in reviews and left as they are by decision:
@@ -1886,4 +1945,19 @@ These were found in reviews and left as they are by decision:
   fetch does not.
 - The simulation engine's numbers must be JSON numbers. A viability or
   confidence sent as a string ("40") is read as 0.
+- A key pasted with quotes around it (`"sk-…"`, as copied from a .env file),
+  and echoed by the server without them, is not masked: the quotes are part of
+  the key as stored.
+- `redactSecrets` does not mask these forms:
+  - a JSON-escaped or percent-encoded start of a key;
+  - lower-case percent-encoding (`%2f`);
+  - `&`-style escaping;
+  - a key inside a Basic-auth base64 string.
+- The simulation engine's successful reply (`summary`, `findings`) is not
+  masked if the engine echoes the key there. That is report data, not an
+  error or a log.
+- openFDA's count request answering 200 without `meta.results.total` is still
+  read as 0 reports.
+- Masking by start is tested for the whole key, not for each word of a key
+  with a space in it, though the code applies it to both.
 

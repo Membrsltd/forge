@@ -156,18 +156,22 @@ The complete list of destinations the main process (and the lab runner it starts
 | Web search: the built-in research browser, or Tavily (`api.tavily.com`, the person's key) | Online research "browser" or "web" respectively |
 | The labs' public databases: UniProt, AlphaFold (EBI), openFDA, Crossref and arXiv, World Bank, SEC EDGAR, GitHub Search, Europe PMC, ChEMBL (EBI), ClinicalTrials.gov, Open Targets, Wikidata (material lookup) | Real-world stage and explorer, only while online research is on; short named terms only |
 | PubChem | Numerical stage, compound names only, only while online research is on |
-| The public MSA server (ColabFold) | Boltz-2, only while online research is on |
+| The public MSA server (ColabFold) | Boltz-2, only while online research is on; this includes the weight download's warm-up prediction, which does not run with research off |
+| Boltz-2's model host (the weights, about 8 GB) | Only when the person downloads the weights from Settings, and only while online research is on (the download is a warm-up prediction that also uses the MSA server) |
 | Python package indexes (PyPI, `download.pytorch.org`) | Only when the lab runner installs its packages or the GPU runtime |
+| GitHub downloads: the `uv` installer (`github.com/astral-sh/uv/releases`) and RFdiffusion (`git+https://github.com/RosettaCommons/RFdiffusion`) | Only when the person installs the GPU runtime from Settings |
+| GitHub releases API (`api.github.com/repos/…/releases/latest`) | Update check at startup, unless "check for updates" is switched off in Settings; it compares version numbers and offers a link, and downloads nothing |
 | OpenAI images API | Concept renders, only if OpenAI is the image provider |
 | Stable Diffusion WebUI (default `http://127.0.0.1:7860`) | Only if selected as image provider |
 | `nano-banana` CLI (spawned locally; it calls Google Gemini with the user's key) | Only if selected as image provider |
 | External simulation engine (`simulationBaseUrl`) | Only if the simulation engine is set to external |
 | Trellis adapter (`trellisBaseUrl`) | Only if Trellis is the CAD provider |
 
-There is no telemetry, analytics, crash reporting, licence activation server
-or automatic update check in the application. `electron-builder.yml` carries a
-GitHub `publish` block for release uploads; the app does not include an
-updater that reads it.
+There is no telemetry, analytics, crash reporting or licence activation server
+in the application. The update check above only reads the latest release's
+version number and shows a link; there is no updater that downloads or
+installs anything. `electron-builder.yml` carries a GitHub `publish` block for
+release uploads, which the app does not read.
 
 ## Local data
 

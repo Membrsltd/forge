@@ -2258,6 +2258,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const send = (progress: unknown) => {
       if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
     };
+    // Boltz-2 has no download-only command: the weights come with a short
+    // warm-up prediction, which sends a test protein sequence to the public
+    // MSA server. With research off nothing is looked up online, so the
+    // warm-up does not run, and the person is told why.
+    if (effectiveResearchMode(loadConfig()) === "off") {
+      const message =
+        "Research is off in Settings, so the Boltz-2 weights were not downloaded: the download runs a short warm-up prediction that sends a test protein sequence to the public MSA server. Turn research on in Settings to download them.";
+      weightsAbort = null;
+      send({ phase: "skipped", message });
+      return { ok: false, skipped: true, message };
+    }
     send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 8 GB)…", percent: 10 });
     try {
       const result = await boltz2DownloadWeights({}, { signal: weightsAbort.signal });
