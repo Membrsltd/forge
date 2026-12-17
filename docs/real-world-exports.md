@@ -1,0 +1,234 @@
+# Real-world exports
+
+Forge turns a report's CAD summary into files you can take into other tools:
+a 3D model (STL, glTF, GLB), a dimensioned blueprint (SVG, PDF) and two
+explainer animations (a turntable GLB and an animated build-sequence SVG).
+This page describes what each export contains, where the files go, and how
+the app records and shows them.
+
+## What the exports are built from
+
+Every export starts from one *export source*, gathered in
+`apps/desktop-main/src/ipc.ts` (`buildExportSource`) from the job's report.
+If that job has no report, the project's latest report is used, and the
+parsed idea fills in anything still missing.
+
+| Field | Source |
+|---|---|
+| Title | Project name, else the report summary, else the idea summary, else "Prototype" |
+| Shape and size | `report.payload.cad.primitive` and `.dimensions`, else inferred from the idea text (default 100 × 60 × 40 mm) |
+| Materials (BOM) | `report.payload.simulation.materials` |
+| Engine | `report.payload.cad.engineLabel`, else `.engine` |
+| Plan steps | `report.payload.prototypePlan`, or `report.payload.simulation.actionPlan` when `prototypePlan` has no non-blank entry |
+| Date | The date part of `report.payload.generatedAt` |
+
+The shapes are the four CAD primitives the report can name: box, cylinder,
+sphere and plate.
+
+## The export modules
+
+All file generation lives in `apps/desktop-main/src/exports/`. These modules
+are pure TypeScript with no Electron, Node, filesystem, database or
+third-party imports, so the desktop main process and the browser build run the
+same code. Their report types are declared in `exports/types.ts` rather than
+imported from `db.ts`.
+
+- **`mesh.ts`** builds a triangle mesh for each primitive, in millimetres.
+  - Axes: x = width, y = depth, z = height.
+  - Normals point outward.
+  - Minimum sizes: a 10 mm radius for cylinders and spheres. A plate is 15%
+    of the stated height thick, and at least 6 mm.
+- **`stl.ts`** writes the mesh as **ASCII STL** in mm.
+- **`gltf.ts`** writes glTF 2.0 in two forms:
+  - **`.gltf`**: JSON with the binary buffer embedded as a base64 data URI;
+  - **`.glb`**: a single binary file.
+
+  Following the glTF spec, units are metres and Y is up. The model is centred
+  on x/z and stands on y = 0. The node and mesh are named after the title.
+- **`blueprint.ts`** lays out a dimensioned engineering drawing.
+  - **Views:** top, front and right side views in third-angle projection,
+    drawn to scale. One standard scale (5:1 … 1:50) is chosen to fit an A3
+    landscape sheet.
+  - **Dimensions:** mm dimension lines with arrowheads and labels. Every size
+    comes from the same mesh as the 3D exports.
+  - **Title block:** title, scale, units, date, engine and projection. PDF
+    sheets also show "Sheet n of N".
+  - **Bill of materials:** a numbered table (No., Item, Qty, Notes,
+    Criticality) with one row per entry in `report.payload.simulation.materials`.
+    With no materials it has a single row, "<Primitive> body", with the part's
+    overall size.
+
+  Long text wraps rather than being cut off. `buildBlueprintSvg` draws a
+  single sheet that grows taller when the BOM is long.
+- **`pdf.ts`** draws the same layout as a **vector PDF 1.4**, written in plain
+  TypeScript: it doesn't use Electron's `printToPDF` and adds no dependencies.
+  - **Pages:** fixed A3 landscape. A long BOM continues on further pages under
+    a repeated header row.
+  - **Text:** the standard Helvetica fonts with WinAnsi encoding. Latin-1
+    characters, plus a few others such as Ø, × and —, print as-is; characters
+    outside WinAnsi print as "?". The SVG keeps all characters.
+- **`animation.ts`** makes two explainer animations:
+  - **Turntable:** the glTF model plus one animation that spins it a full
+    360° about the vertical axis. It uses 5 keyframes over 8 s with LINEAR
+    interpolation, and the loop is seamless. It is available as `.gltf` and
+    `.glb`; the app's animation export saves the `.glb`.
+  - **Build-sequence SVG:** an animated SVG drawing, timed with SMIL
+    (no JavaScript). After a 0.5 s pause, each step appears in turn, 1.5 s
+    apart:
+    - one step per BOM material (or the single-part fallback), each showing
+      a band of the part with "Step n of N", the item and the quantity;
+    - then one step per plan entry;
+    - finally the mm dimension lines appear, and the finished drawing holds
+      for 2.5 s before the loop restarts.
+- **`text-metrics.ts`** holds Helvetica character widths, used to wrap text
+  in the SVG and PDF.
+- **`bundle.ts`** maps an export kind to its files (name, MIME type, data,
+  media kind and label). Both the desktop handlers and the web build use it.
+
+## IPC channels
+
+Each channel takes `{ projectId: string; jobId: string }` and rejects with
+"Project and job id are required." when either id is missing. The files are
+written to **`<userData>/exports`**, the same folder as the existing STL
+export. The handler returns the saved paths:
+
+| Channel | `window.forge` method | Files written | Returns |
+|---|---|---|---|
+| `cad:export-gltf` | `exportGltf` | `prototype-<job>.gltf`, `prototype-<job>.glb` | `{ gltfPath, glbPath }` |
+| `cad:export-blueprint-svg` | `exportBlueprintSvg` | `blueprint-<job>.svg` | `{ svgPath }` |
+| `cad:export-blueprint-pdf` | `exportBlueprintPdf` | `blueprint-<job>.pdf` | `{ pdfPath }` |
+| `cad:export-animation` | `exportAnimation` | `turntable-<job>.glb`, `build-sequence-<job>.svg` | `{ glbPath, svgPath }` |
+
+Other failures reject with the export named, for example
+"glTF export failed: <reason>". In file names, `<job>` is the job id with each run
+of characters other than letters, digits, `_` and `-` replaced by one `_`
+(leading and trailing `_` dropped), so a job id can't point outside the folder. Exporting
+the same job again overwrites its files.
+
+The existing STL export, `cad:export-stl` (`exportPrototypeStl`), writes
+`prototype-<job>.stl` to the same folder. It uses OpenSCAD when that is
+installed, and the ASCII STL from `stl.ts` otherwise.
+
+A fifth channel, `cad:export-source`, returns the export source described
+above. The web build uses it.
+
+The channel names appear in four places that must agree:
+
+- `ipc.ts`, the handlers;
+- `preload.cts`, the Electron bridge;
+- `global.d.ts`, `window.forge`'s types and the `ForgeCadExportChannels` map;
+- `web-shim.ts`, the browser build.
+
+`apps/desktop-main/src/__tests__/export-ipc-contract.test.ts` checks this.
+
+## Report media
+
+Each exported file is also saved as report media for the job that was asked
+for (`saveReportMedia`), so it shows up on the report's Media tab:
+
+| File | Kind | Label |
+|---|---|---|
+| `prototype-<job>.gltf` | `model` | glTF model (.gltf) |
+| `prototype-<job>.glb` | `model` | glTF model (.glb) |
+| `blueprint-<job>.svg` | `image` | Blueprint (SVG export) |
+| `blueprint-<job>.pdf` | `document` | Blueprint (PDF) |
+| `turntable-<job>.glb` | `model` | Turntable animation (.glb) |
+| `build-sequence-<job>.svg` | `image` | Build sequence animation (SVG diagram) |
+
+- **The `document` kind** was added for the PDF. `report_media.kind` is a plain
+  text column with no constraint, so it needed no migration. The kinds are
+  defined once, as `ReportMediaKind` in `db.ts`.
+- **Re-exporting:** before saving, `deleteReportMediaForFile` removes the job's
+  earlier entry for the same file, so a re-export replaces its entry instead
+  of adding a duplicate.
+- **3D viewer:** it only opens OBJ and ASCII STL (`media:load-model`). So
+  "Open 3D" on the Media tab, and the project page's automatic mesh choice,
+  only consider files that `canOpenInMeshViewer`
+  (`features/report/media.ts`) accepts. glTF and GLB entries show their path
+  instead.
+- **Progress screen:** it picks its blueprint, 3D preview, infographic and
+  concept images with `pickProgressMedia`
+  (`features/analysis/progress-media.ts`), which ignores files in the exports
+  folder. An exported blueprint never replaces the one the analysis generated.
+
+## Serving exported files
+
+Report media is shown through two routes:
+
+- **`forge-media://`** in the desktop app (`main.ts`);
+- **`/media-abs?path=`** in the web build's server (`apps/web/src/server.ts`).
+
+Both use `apps/desktop-main/src/media-roots.ts`, which serves a file only if
+it is an existing regular file inside `<userData>/media` or
+`<userData>/exports`. Containment is checked both before and after following
+symlinks. Everything else is refused, including:
+
+- paths that climb out with `..`, plain or percent-encoded;
+- sibling folders whose names start the same way (e.g. `exports-old`);
+- symlinks pointing outside the folders;
+- directories, missing files and malformed escapes.
+
+`/media-abs` answers 403 for paths outside both folders and 404 for files that
+don't exist.
+
+## Web build: download only
+
+In the browser, `window.forge` comes from `apps/desktop-renderer/src/web-shim.ts`.
+There, the four export methods call only `cad:export-source` on the server.
+They then build the files in the browser with the same `bundle.ts` code and
+download them as blobs. Nothing is written to the server's `userData/exports`,
+nothing is recorded as report media, and the PDF doesn't use `printToPDF`.
+Each method returns the downloaded file names in place of saved paths.
+
+## Buttons in the report viewer
+
+`apps/desktop-renderer/src/features/report/CadExportButtons.tsx` renders four
+buttons:
+
+- Export glTF (.gltf + .glb)
+- Export blueprint (SVG)
+- Export blueprint (PDF)
+- Export animation (turntable + build sequence)
+
+`ReportViewer.tsx` shows them in two places: the **3D generation** panel on
+the Overview tab, and the **Media** tab, right after "Export STL". Both use
+one handler, `handleCadExport`:
+
+- While an export runs, all four buttons are disabled and the running one
+  reads "Exporting...".
+- On success, a note shows "<export> saved to: <paths>" and the Media tab's
+  list reloads.
+- On failure, the note shows "Unable to export <export>: <reason>".
+
+## Tests
+
+In `apps/desktop-main/src/__tests__/`:
+
+| Test file | What it covers |
+|---|---|
+| `export-stl.test.ts`, `export-gltf.test.ts`, `export-blueprint-svg.test.ts`, `export-blueprint-pdf.test.ts`, `export-animation.test.ts` | The file formats. Each output is read back with the test's own parser |
+| `export-bundle.test.ts` | Which files each export kind produces |
+| `export-ipc-handlers.test.ts` | Runs the real handlers with Electron and the database mocked |
+| `export-ipc-contract.test.ts` | The channel names agree across the four files |
+| `media-serving.test.ts` | What the two media routes serve and refuse |
+| `progress-media.test.ts` | The progress screen's media choice |
+| `export-wiring.test.ts`, `export-buttons.test.ts` | Preload, types, web build and UI wiring, checked from source (the renderer has no DOM test setup) |
+
+## Planned: MP4/WebM video (not implemented)
+
+**Nothing in this section exists yet.** No export produces a video file, and
+no code looks for or calls ffmpeg.
+
+The plan is an optional real video of the design, made with ffmpeg if it is
+installed:
+
+1. **Detect ffmpeg** on the user's machine (e.g. `ffmpeg -version` on the
+   `PATH`), the way the STL export checks for OpenSCAD.
+2. **Render frames** from the turntable animation: the same model and the
+   same 8 s, 360° rotation as `turntable-<job>.glb`, captured at a fixed
+   frame rate.
+3. **Encode** the frames with ffmpeg to MP4 (H.264) or WebM (VP9), and save
+   the result to `<userData>/exports` as `video` report media.
+4. **Fall back** when ffmpeg is missing or encoding fails: offer the existing
+   glTF turntable animation and the animated build-sequence SVG instead, and
+   say why no video was made.

@@ -11,6 +11,27 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Real-world CAD exports: glTF/GLB, blueprint SVG/PDF and animations.** The
+  report viewer's 3D generation panel and Media tab (next to Export STL) can
+  now export the design:
+  - **glTF 2.0:** `.gltf` with the buffer embedded, and `.glb`.
+  - **Dimensioned blueprint:** top, front and side views to scale, mm
+    dimension lines, a title block and a numbered BOM from the simulation's
+    materials. As an SVG, or as a multi-page A3 vector PDF written in plain
+    TypeScript (no `printToPDF`).
+  - **Animations:** a 360° turntable `.glb`, and an animated SVG build
+    sequence that reveals each part and plan step, then the dimensions.
+
+  New IPC channels: `cad:export-gltf`, `cad:export-blueprint-svg`,
+  `cad:export-blueprint-pdf` and `cad:export-animation`. Files are saved to
+  `userData/exports` and recorded as report media (GLB and glTF as `model`,
+  the PDF as a new `document` kind); re-exporting replaces the earlier entry.
+  The `forge-media://` and `/media-abs` routes now also serve
+  `userData/exports`. The web build builds the files in the browser and
+  downloads them without recording media. See
+  [docs/real-world-exports.md](docs/real-world-exports.md); MP4/WebM video via
+  ffmpeg is planned and not implemented.
+
 - **Whole-device survival across subsystems (Milestone 7).** A multi-part
   invention is now presented by subsystem so a passing primary structure cannot
   hide an untested or skipped companion discipline:
