@@ -20,6 +20,7 @@
  * This needs an installed Chrome or Chromium. Without one the test fails, on
  * purpose: it is not skipped.
  */
+import dgram from "node:dgram";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -71,8 +72,17 @@ let port = 0;
 const privateHits: string[] = [];
 const publicHits: string[] = [];
 let pageText = "";
+// WebRTC sends STUN/TURN over UDP, which no HTTP proxy sees. These sockets play
+// a STUN server on loopback and on this computer's own LAN address.
+const udpHits: string[] = [];
+const udpSockets: dgram.Socket[] = [];
+const udpTargets: string[] = [];
+const lanAddress = () =>
+  Object.values(os.networkInterfaces())
+    .flat()
+    .find((entry) => entry && entry.family === "IPv4" && !entry.internal)?.address;
 
-const pages = (P: number) => {
+const pages = (P: number, stun: string[] = udpTargets) => {
   const priv = `http://127.0.0.1:${P}`;
   const pub = `http://public.example:${P}`;
   return {
@@ -87,6 +97,11 @@ try { new WebSocket("ws://[::1]:${P}/p/page-websocket-v6"); } catch (e) {}
 try { new WebSocket("ws://public.example:${P}/pub/page-websocket"); } catch (e) {}
 try { new Worker("/worker.js"); } catch (e) {}
 try { new SharedWorker("/sharedworker.js"); } catch (e) {}
+try {
+  const pc = new RTCPeerConnection({ iceServers: ${JSON.stringify(stun.flatMap((t) => [{ urls: `stun:${t}` }, { urls: `turn:${t}?transport=udp`, username: "u", credential: "p" }]))} });
+  pc.createDataChannel("x");
+  pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(() => {});
+} catch (e) {}
 </script></body></html>`,
     worker: `fetch("${priv}/p/worker-fetch").catch(() => {});
 try { new WebSocket("ws://127.0.0.1:${P}/p/worker-websocket"); } catch (e) {}
@@ -128,6 +143,13 @@ beforeAll(async () => {
     socket.destroy();
   });
   await new Promise<void>((resolve) => server.listen(0, "::", resolve));
+  for (const host of ["127.0.0.1", lanAddress()].filter((h): h is string => Boolean(h))) {
+    const socket = dgram.createSocket("udp4");
+    socket.on("message", (message, from) => udpHits.push(`${host} got ${message.length}B from ${from.address}:${from.port}`));
+    await new Promise<void>((resolve) => socket.bind(0, host, resolve));
+    udpSockets.push(socket);
+    udpTargets.push(`${host}:${socket.address().port}`);
+  }
   port = (server.address() as { port: number }).port;
 
   pageText = await research.browserReadPage(`http://public.example:${port}/hostile`);
@@ -138,6 +160,7 @@ beforeAll(async () => {
 afterAll(async () => {
   research?.disposeResearchBrowser();
   await new Promise((resolve) => server?.close(resolve));
+  for (const socket of udpSockets) socket.close();
 });
 
 describe("headless-Chrome research browser against a real Chrome (SR-16)", () => {
@@ -147,6 +170,11 @@ describe("headless-Chrome research browser against a real Chrome (SR-16)", () =>
     expect(publicHits.some((h) => h.includes("/pub/page-websocket (websocket)"))).toBe(true);
     expect(publicHits.some((h) => h.includes("/pub/worker-fetch"))).toBe(true);
     expect(publicHits.some((h) => h.includes("/pub/sharedworker-fetch"))).toBe(true);
+  });
+
+  it("lets no WebRTC STUN or TURN packet reach a private address over UDP", () => {
+    expect(udpTargets.length).toBeGreaterThan(0);
+    expect(udpHits).toEqual([]);
   });
 
   it("lets no WebSocket, worker, shared-worker or prefetch request reach a private address", () => {

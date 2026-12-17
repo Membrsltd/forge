@@ -522,11 +522,15 @@ const createChromeLoader = (executable: string): PageLoader => {
         "--mute-audio",
         "--disable-extensions",
         "--window-size=1200,900",
-        // SR-16: every request goes through the address guard, loopback included,
-        // and WebRTC may not send UDP around it.
+        // SR-16: every request goes through the address guard, loopback included.
         `--proxy-server=http://127.0.0.1:${proxyPort}`,
         "--proxy-bypass-list=<-loopback>",
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        // WebRTC sends STUN/TURN over UDP, which no HTTP proxy sees. This policy
+        // allows it only through the proxy, so no UDP leaves at all. The
+        // "--force-" spelling of the same switch is ignored by current Chrome:
+        // with only that one, STUN still reached 127.0.0.1 and the LAN
+        // (security-research-chrome-live.test.ts).
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
       ],
       { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true }
     );
