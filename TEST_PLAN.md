@@ -104,3 +104,22 @@ Run the suites with `npm run test:main` (or `npm run test:coverage`).
 | E-35 | P0 | A feature is switched off while its service is set up | No AI provider, research off, no patent URL, simulation engine disabled or mock (also with research off, which does not switch it off), CAD primitive or disabled, second opinion off, image provider mock: each sends nothing; switched on, each sends its request | Covered by: `apps/desktop-main/src/__tests__/integrations-http.test.ts` |
 | E-36 | P1 | A local model's context is smaller than the tokens asked for | The retry asks for two thirds of the limit the server names (vLLM, LM Studio, llama.cpp wording), not of the status code; a refusal that names no limit returns the server's message | Covered by: `apps/desktop-main/src/__tests__/integrations-http.test.ts` |
 | E-37 | P0 | A test or probe would reach a real service | fetch and raw sockets to anything but this computer are refused before anything is sent, and Python started by a test gets a dead proxy; this computer stays reachable | Covered by: `apps/desktop-main/src/__tests__/integrations-http.test.ts` |
+
+## Coverage before and after
+
+`npm run test:coverage` with Node 22.22.2, desktop-main suite. Before is
+`docs/qa/coverage-baseline.json` (e26bd9b); after is `docs/qa/coverage-after.json`
+(ec02263). Covered and total counts are under `detail` in each file.
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| Lines | 49.39% (4815/9747) | 75.48% (7643/10125) | +26.09 points |
+| Statements | 50.00% (5528/11054) | 74.29% (8547/11504) | +24.29 points |
+| Branches | 39.09% (2971/7599) | 58.72% (4592/7820) | +19.63 points |
+| Functions | 46.22% (752/1627) | 72.51% (1245/1717) | +26.29 points |
+| Tests | 748 | 1478 | +730 |
+| Suites | 53 | 61 | +8 |
+
+`apps/desktop-main/jest.config.cjs` sets `coverageThreshold` (global: lines
+75, statements 74, branches 58, functions 72), a little below these numbers,
+so `npm run test:coverage` fails if coverage falls back.

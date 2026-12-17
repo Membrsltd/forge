@@ -3,17 +3,31 @@
   "node": "22.22.2",
   "command": "npm run test:coverage",
   "lines": 49.39,
-  "linesCovered": 4815,
-  "linesTotal": 9747,
   "statements": 50,
-  "statementsCovered": 5528,
-  "statementsTotal": 11054,
   "branches": 39.09,
-  "branchesCovered": 2971,
-  "branchesTotal": 7599,
   "functions": 46.22,
-  "functionsCovered": 752,
-  "functionsTotal": 1627,
   "tests": 748,
-  "suites": 53
+  "suites": 53,
+  "detail": {
+    "lines": {
+      "covered": 4815,
+      "total": 9747,
+      "pct": 49.39
+    },
+    "statements": {
+      "covered": 5528,
+      "total": 11054,
+      "pct": 50
+    },
+    "branches": {
+      "covered": 2971,
+      "total": 7599,
+      "pct": 39.09
+    },
+    "functions": {
+      "covered": 752,
+      "total": 1627,
+      "pct": 46.22
+    }
+  }
 }
