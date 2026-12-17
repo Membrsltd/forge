@@ -47,9 +47,13 @@ const attempt = (label: string, viability: number) =>
       nextSteps: [`${label} next step`],
     })
   );
-const MATERIALS = chat(
-  JSON.stringify({ materials: [{ item: "Monocrystalline panel", quantity: "1 x 2 W", notes: "IP67", criticality: "high" }] })
-);
+// A new Response for each request: a body can be read only once, so one shared
+// Response gave the materials only to the first run that asked, and a later run
+// (in another test order) got "body already used" and retried.
+const MATERIALS = () =>
+  chat(
+    JSON.stringify({ materials: [{ item: "Monocrystalline panel", quantity: "1 x 2 W", notes: "IP67", criticality: "high" }] })
+  );
 
 const isModels = (url: string) => /\/models$/.test(url);
 const isChat = (url: string) => /\/chat\/completions$/.test(url);
@@ -69,7 +73,7 @@ const attemptCalls = () => chatCalls().filter((call) => !isMaterials(call.body))
 const workingAi = (url: string, body: string): Reply => {
   if (isModels(url)) return json({ data: [{ id: "gpt-4o-mini" }] });
   if (isChat(url)) {
-    if (isMaterials(body)) return MATERIALS;
+    if (isMaterials(body)) return MATERIALS();
     const n = attemptCalls().length;
     return attempt(`Path ${n}`, [62, 91, 74][(n - 1) % 3]);
   }

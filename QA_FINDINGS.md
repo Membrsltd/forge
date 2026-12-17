@@ -3460,3 +3460,27 @@ each says why it is kept as a note.
   budget).
   - Exact names, as `file` › "describe › test":
     - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the explorer runs out of its time budget › QA-079: out of time before any candidate, the run log's real-world entry says it stopped on its time budget"
+
+## Found by the final gate
+
+### QA-080: one simulation test failed when the tests ran in random order
+
+- **Area:** Tests (simulation-manager.test.ts, the fake AI server)
+- **Severity:** low; a test bug, not an app bug. The app did the right thing.
+- **Status:** fixed. The fake server makes a new Response for each materials
+  request. No assertion changed.
+- **Repro:** `cd apps/desktop-main && npx jest --runInBand --randomize
+  --seed=-2051103325 src/__tests__/simulation-manager.test.ts`.
+- **Expected:** the run sends the connection test, three attempts and one
+  materials request, whatever order the tests run in.
+- **Actual:** with that seed, three materials requests. The fake server
+  returned one shared Response for every materials request, and a body can be
+  read only once. The first test to run a full simulation got the materials;
+  any later one got "body already used", and the app retried, as it should
+  for an answer it cannot read. In the default order the test that checks
+  the requests happens to run first, so `npm test` never showed it.
+- **Regression test:** It failed with that seed before the fix (three
+  "materials" where one was expected) and passes after; it also passed under
+  8 more random seeds.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "simulation lifecycle (simulation-manager.ts) › with an AI connected: checks the connection, runs each attempt, asks for materials, and reports the best path"
