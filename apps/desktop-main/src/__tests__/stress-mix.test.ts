@@ -1248,14 +1248,37 @@ describe("the analysis path", () => {
     expect(values).not.toContain(proposedCorner);
 
     /*
-     * And the margins were handed over rather than swept again. The per-
-     * subsystem labCalls cannot show this -- they count only this stage's own
-     * calls -- so the whole run's calls are counted instead: a second sweep
-     * inside the shared budget adds its entire bisection on top.
+     * And the margins were handed over rather than swept again.
+     *
+     * This used to be a flat ceiling on the whole run's calls, which only held
+     * while the chain ended at the stress mix. Hardening now re-runs the
+     * corner and the sample once per lever, so the honest form of the same
+     * check is per pass: every pass must cost about one corner plus its
+     * sample, because a pass that swept the margins again would carry a whole
+     * bisection on top of that. Per pass is also stricter than one total,
+     * which a single re-sweep could hide inside a larger budget.
      */
     const entry = stressMix?.subsystems[0];
-    expect(entry?.labCalls).toBeLessThanOrEqual((entry?.sample?.trials ?? 0) + 3);
-    expect(seen.length).toBeLessThanOrEqual(60);
+    const perPassCeiling = (entry?.sample?.trials ?? 0) + 3;
+    expect(entry?.labCalls).toBeLessThanOrEqual(perPassCeiling);
+
+    const hardening = outcome.labResults.explorer?.hardening;
+    const judgedAttempts = (hardening?.subsystems ?? []).flatMap((part) =>
+      part.attempts.filter((attempt) => attempt.corner !== undefined)
+    );
+    for (const attempt of judgedAttempts) {
+      expect(attempt.labCalls ?? 0).toBeLessThanOrEqual(perPassCeiling);
+    }
+    /*
+     * And the run as a whole: the stages before this one (variation, the
+     * repair, and the one margin sweep the chain is allowed) plus one pass
+     * each. A second sweep carries a full bisection per axis, which is well
+     * outside this.
+     */
+    const beforeStressMix = 33;
+    expect(seen.length).toBeLessThanOrEqual(
+      beforeStressMix + perPassCeiling * (1 + judgedAttempts.length)
+    );
   });
 
   it("persists the stress mix on each secondary winner too, not only the primary", async () => {
@@ -1272,9 +1295,54 @@ describe("the analysis path", () => {
     } as unknown as Parameters<typeof exploreCandidates>[1]);
 
     const secondaries = outcome.labResults.explorer?.secondarySurvival ?? [];
+    /*
+     * The guard below only means something if a secondary really did get a
+     * margin, so that is asserted rather than assumed: without this the loop
+     * passes on an empty list and reads like coverage it is not.
+     */
+    expect(secondaries.filter((entry) => entry.margin !== undefined).length).toBeGreaterThan(0);
     for (const entry of secondaries) {
       // Every secondary that got as far as a margin got a stress mix as well.
       if (entry.margin !== undefined) expect(entry.stressMix).toBeDefined();
+    }
+  });
+
+  it("runs the hardening pass after the stress mix and persists it on both entries", async () => {
+    const outcome = outcomeFor();
+    (outcome.labResults as unknown as { secondaryDomains: string[] }).secondaryDomains = ["business"];
+    await exploreCandidates(outcome, {
+      parsedIdea: { summary: "A divider for a sensor reference.", domain: "circuit", constraints: [] },
+      client: scriptedClient(),
+      depth: "fast",
+      labs: explorerLabs(),
+      variationLabs: labs({
+        runCircuit: (async (netlist: CircuitComponent[]) => solveDivider(netlist)) as unknown as VariationLabs["runCircuit"],
+      }),
+    } as unknown as Parameters<typeof exploreCandidates>[1]);
+
+    const explorer = outcome.labResults.explorer;
+    expect(explorer?.stressMix).toBeDefined();
+    expect(explorer?.hardening).toBeDefined();
+    expect(explorer?.hardening?.candidateId).toBe(explorer?.stressMix?.candidateId);
+
+    /*
+     * And it was decided from the corner the stress mix measured, not from
+     * nothing: either a corner broke and the pass ran, or none did and it says
+     * so. "Absent" is the one answer that would be wrong.
+     */
+    const broke = (explorer?.stressMix?.subsystems ?? []).some(
+      (entry) => entry.corner !== undefined && entry.corner.error === undefined && !entry.corner.held
+    );
+    if (broke) {
+      expect(explorer?.hardening?.attempted).toBe(true);
+    } else {
+      expect(explorer?.hardening?.stoppedBecause).toBe("nothing-to-harden");
+    }
+
+    const secondaries = outcome.labResults.explorer?.secondarySurvival ?? [];
+    expect(secondaries.filter((entry) => entry.stressMix !== undefined).length).toBeGreaterThan(0);
+    for (const entry of secondaries) {
+      if (entry.stressMix !== undefined) expect(entry.hardening).toBeDefined();
     }
   });
 

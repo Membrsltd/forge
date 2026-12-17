@@ -919,6 +919,30 @@ export const leverKeysFor = (domain: string | undefined, subsystem?: string): st
   return leversForKey(key).map((lever) => lever.key);
 };
 
+/**
+ * The levers themselves, for a caller that needs to apply one.
+ *
+ * labs/harden.ts tries the same changes against a broken worst-case corner.
+ * It takes them from here rather than keeping a second table, so a lever this
+ * software cannot really make can never appear in one report and not the
+ * other, and so a bound changed here changes there too.
+ *
+ * `resolve` is deliberately not exposed: a lever that needs the materials
+ * table resolved against the labs is `runRedesign`'s business, and a caller
+ * that only applies `apply` gets the bounded arithmetic levers.
+ */
+export const leversFor = (domain: string | undefined, subsystem?: string): DesignLever[] => {
+  const key = typeof subsystem === "string" && subsystem.trim().length > 0 ? subsystem.trim() : domain;
+  return leversForKey(key).map(({ key: leverKey, label, variable, rationale, targets, apply }) => ({
+    key: leverKey,
+    label,
+    variable,
+    rationale,
+    targets,
+    apply,
+  }));
+};
+
 export const runRedesign = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
   /** The proposal the candidate was measured from. */

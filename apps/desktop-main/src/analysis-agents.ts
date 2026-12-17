@@ -9,11 +9,13 @@ import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redes
 import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
 import { runMargin, describeMargin, type MarginReport } from "./labs/margin.js";
 import { runStressMix, describeStressMix } from "./labs/stress-mix.js";
+import { runHarden, describeHarden } from "./labs/harden.js";
 import type {
   LabResults,
   SecondarySurvivalEntry,
   StoredMarginReport,
   StoredStressMixReport,
+  StoredHardeningReport,
   StoredRedesignPathReport,
   StoredRedesignReport,
   StoredVariationReport,
@@ -555,6 +557,7 @@ const runSurvivalChain = async (args: {
   redesignPath?: StoredRedesignPathReport;
   margin?: StoredMarginReport;
   stressMix?: StoredStressMixReport;
+  hardening?: StoredHardeningReport;
   messages: string[];
   budgetExhausted: boolean;
   repairSkippedForTime?: "redesign" | "redesignPath";
@@ -724,6 +727,7 @@ const runSurvivalChain = async (args: {
    * rest of the chain.
    */
   let stressMix: StoredStressMixReport | undefined;
+  let hardening: StoredHardeningReport | undefined;
   /*
    * A stage that does not run still says why.
    *
@@ -745,6 +749,22 @@ const runSurvivalChain = async (args: {
     ],
   });
 
+  /*
+   * A skipped hardening pass says so, for the same reason the stress mix does:
+   * an absent record reads exactly like "nothing needed hardening", which is
+   * the opposite of "nobody looked".
+   */
+  const hardeningNotRun = (cancelled: boolean): StoredHardeningReport => ({
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    attempted: false,
+    subsystems: [],
+    stoppedBecause: cancelled ? "cancelled" : "budget",
+    notReached: [
+      `every subsystem: the ${cancelled ? "run was cancelled" : "shared budget ran out"} before any lever could be tried`,
+    ],
+  });
+
   if (budgetExhausted || args.signal?.aborted) {
     /*
      * The first cause, not the latest: a budget that ran out and was then
@@ -754,12 +774,16 @@ const runSurvivalChain = async (args: {
     if (args.signal?.aborted) noteStop("cancelled");
     stressMix = stressMixNotRun(stopCause() === "cancelled");
     messages.push(describeStressMix(stressMix));
+    hardening = hardeningNotRun(stopCause() === "cancelled");
+    messages.push(describeHarden(hardening));
   } else {
     const remaining = args.remainingBudgetMs?.();
     if (remaining !== undefined && remaining <= 0) {
       budgetExhausted = true;
       stressMix = stressMixNotRun(false);
       messages.push(describeStressMix(stressMix));
+      hardening = hardeningNotRun(false);
+      messages.push(describeHarden(hardening));
     }
     if (remaining === undefined || remaining > 0) {
       const mixReport = await runStressMix({
@@ -777,6 +801,36 @@ const runSurvivalChain = async (args: {
       stressMix = mixReport;
       messages.push(describeStressMix(mixReport));
       if (mixReport.stoppedBecause === "budget") budgetExhausted = true;
+
+      /*
+       * Then try to make it sturdier, if a measured corner broke.
+       *
+       * Same inputs (the repaired design when a repair was kept) and the same
+       * margins, so the levers are judged over the ranges the corner that
+       * triggered this was measured on. A fresh sweep here would compare the
+       * change against a different box.
+       */
+      const leftForHarden = args.remainingBudgetMs?.();
+      if (leftForHarden !== undefined && leftForHarden <= 0) {
+        budgetExhausted = true;
+        hardening = hardeningNotRun(stopCause() === "cancelled");
+        messages.push(describeHarden(hardening));
+      } else {
+        const hardenReport = await runHarden({
+          candidate: args.candidate,
+          inputs: repairedInputs ?? args.inputs,
+          stressMix: mixReport,
+          margin: marginMeasured,
+          labs: args.labs,
+          ...(leftForHarden !== undefined ? { budgetMs: leftForHarden } : {}),
+          ...(args.now ? { now: args.now } : {}),
+          pythonPath: args.pythonPath,
+          signal: args.signal,
+        });
+        hardening = hardenReport;
+        messages.push(describeHarden(hardenReport));
+        if (hardenReport.stoppedBecause === "budget") budgetExhausted = true;
+      }
     }
   }
 
@@ -786,7 +840,7 @@ const runSurvivalChain = async (args: {
 
   const repairSkip = skippedStages.find((item) => item.stage === "redesign" || item.stage === "redesignPath");
   return {
-    variation, redesign, redesignPath, margin, stressMix, messages, budgetExhausted, repairSkippedForTime,
+    variation, redesign, redesignPath, margin, stressMix, hardening, messages, budgetExhausted, repairSkippedForTime,
     ...(repairSkip ? { repairSkippedBecause: repairSkip.cause } : {}),
   };
 };
@@ -1031,6 +1085,9 @@ export const exploreCandidates = async (
             if (primarySurvival.stressMix) {
               outcome.labResults.explorer.stressMix = primarySurvival.stressMix;
             }
+            if (primarySurvival.hardening) {
+              outcome.labResults.explorer.hardening = primarySurvival.hardening;
+            }
             if (primarySurvival.repairSkippedForTime) {
               /*
                * Said for the primary winner too. runSurvivalChain reports which
@@ -1148,6 +1205,7 @@ export const exploreCandidates = async (
                 ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
                 ...(secondaryResult.margin ? { margin: secondaryResult.margin } : {}),
                 ...(secondaryResult.stressMix ? { stressMix: secondaryResult.stressMix } : {}),
+                ...(secondaryResult.hardening ? { hardening: secondaryResult.hardening } : {}),
                 ...(secondaryResult.repairSkippedForTime
                   ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
                   : {}),
