@@ -259,6 +259,20 @@ describe("research browser: reading results (research-browser.ts)", () => {
     expect(mockSpawned[0].child.killed).toBe(true);
   });
 
+  it("a search started inside the last one's idle minute is not cut off when that minute ends", async () => {
+    const SLOW = "nothing matches this query anywhere";
+    // The second search finds nothing, so it waits on every engine and runs well past the first one's minute.
+    pages = (url) => (url.includes(encodeURIComponent(SLOW)) ? EMPTY : url.startsWith(ENGINE.ddg) ? DDG_RESULTS : EMPTY);
+    await settle(browserSearch(QUERY));
+    await jest.advanceTimersByTimeAsync(50_000);
+    const second = await settle(browserSearch(SLOW));
+    expect(second.done).toBe(true);
+    // The same browser ran the whole second search: it was not closed under it and started again.
+    expect(mockSpawned).toHaveLength(1);
+    expect(mockSpawned[0].child.killed).toBe(false);
+    expect(visited.filter((url) => url.includes(encodeURIComponent(SLOW))).map(engineOf)).toEqual(["ddg", "ddgSimple", "qwant", "brave", "mojeek", "bing"]);
+  });
+
   it("one browser serves the searches that follow, and it is closed after a minute idle", async () => {
     await settle(browserSearch(QUERY));
     await settle(browserSearch("solar bike lock charging"));
@@ -335,6 +349,22 @@ describe("research browser: falling back from one engine to the next", () => {
       "https://forum.example/thread/9",
       "https://wiki.example/TPMS",
     ]);
+  });
+
+  it("the engine that gets through on the second try is the one taken off the blocked list, not whichever is first", async () => {
+    // DuckDuckGo fails to load (blocked, but not a check); its simple page is the first to ask for a check.
+    const simpleVisits = () => visited.filter((url) => engineOf(url) === "ddgSimple").length;
+    pages = (url) => {
+      const engine = engineOf(url);
+      if (engine === "ddg") return new Error("net::ERR_CONNECTION_RESET");
+      if (engine === "ddgSimple" && simpleVisits() >= 2) return DDG_RESULTS;
+      return CHALLENGE;
+    };
+    const { value } = await settle(browserSearch(QUERY));
+    expect(visited.map(engineOf)).toEqual(["ddg", "ddgSimple", "qwant", "brave", "mojeek", "bing", "ddgSimple"]);
+    expect(value!.engines).toEqual(["DuckDuckGo (simple page)"]);
+    expect(value!.blocked).toEqual(["DuckDuckGo", "Qwant", "Brave Search", "Mojeek", "Bing"]);
+    expect(value!.hits).toHaveLength(4);
   });
 
   it("every engine checking for a robot: tried once more, then reported as blocked by all six, with no hits", async () => {

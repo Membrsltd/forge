@@ -399,6 +399,40 @@ describe("guarantee mode (keep searching until the target or the time budget)", 
   });
 });
 
+describe("guarantee mode, further", () => {
+  const GUARANTEE = { ...AI, simulationGuaranteeMode: true, simulationViabilityThreshold: 95 };
+
+  it("keeps proposing new approaches past the listed attempts until one reaches the target", async () => {
+    const viabilities = [62, 70, 74, 80, 96];
+    route = (url, body) => {
+      if (isChat(url) && !isMaterials(body)) {
+        const n = attemptCalls().length;
+        return attempt(`Path ${n}`, viabilities[n - 1] ?? 50);
+      }
+      return workingAi(url, body);
+    };
+    const { value } = await settle(runSimulation(IDEA, GUARANTEE, { onAttempt, attempts: 3 }));
+    expect(value!.simulation.attempts?.map((a) => a.viability)).toEqual(viabilities);
+    expect(value!.simulation.success).toBe(true);
+    expect(log.some((line) => line.startsWith("Simulation testing Exploration 4: Propose a new approach"))).toBe(true);
+    expect(log).toContain("Target confidence 95% reached.");
+  });
+
+  it("says the network instability persists only after its three quiet retries", async () => {
+    route = (url, body) => (isChat(url) ? new TypeError("fetch failed") : workingAi(url, body));
+    let sentAtNotice = -1;
+    const noticeLog = (message: string) => {
+      if (message === "Network instability persists. Continuing retries within time budget." && sentAtNotice < 0) sentAtNotice = attemptCalls().length;
+      onAttempt(message);
+    };
+    await settle(runSimulation(IDEA, { ...GUARANTEE, simulationTimeBudgetMinutes: 1 }, { onAttempt: noticeLog, attempts: 3 }));
+    // Four tries of the attempt (the first and three retries), each sent twice by the client, before the notice.
+    expect(sentAtNotice).toBe(8);
+    // Guarantee mode does not count the quiet retries out loud.
+    expect(log.some((line) => line.startsWith("Network instability detected."))).toBe(false);
+  });
+});
+
 describe("simulation cancellation", () => {
   const run = (config: Parameters<typeof runSimulation>[1] = AI) => (signal: AbortSignal) =>
     runSimulation(IDEA, config, { signal, onAttempt, attempts: 3 });

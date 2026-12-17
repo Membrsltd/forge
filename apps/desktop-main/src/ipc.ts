@@ -4934,10 +4934,6 @@ ${evidenceList || "No evidence"}\n`;
           }
         );
 
-        if (result.simulation.attempts?.length) {
-          saveSimulationAttempts(db, projectId, result.simulation.attempts);
-        }
-
         let cadSummaryResult: Awaited<ReturnType<typeof buildCadSummary>> | null = null;
         try {
           cadSummaryResult = await buildCadSummary(parsed, { signal: controller.signal });
@@ -4947,6 +4943,12 @@ ${evidenceList || "No evidence"}\n`;
         // A cancel during the CAD summary is a cancel, not a missing summary:
         // nothing is saved over the report and the run ends cancelled.
         controller.signal.throwIfAborted();
+
+        // Kept only once the run is not cancelled: the next run treats saved
+        // attempts as already tried and steers away from them.
+        if (result.simulation.attempts?.length) {
+          saveSimulationAttempts(db, projectId, result.simulation.attempts);
+        }
         const latestReport = getLatestReport(db, projectId);
         const now = new Date().toISOString();
         const reportPayload = latestReport

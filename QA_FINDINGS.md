@@ -2192,9 +2192,17 @@ before commit; the code's behaviour is the right one in both:
   45/100", "Approach: I can't help with that.") before reporting the check as
   not run. The result is right; the job log's lines for that run are not.
 - **The zip writer has no Zip64.** Severity: low.
-  - More than 65,535 entries, or an entry, archive or offset past 4 GB, would
-    be written with wrapped counts and sizes, and the archive would not open.
-  - Repro: `addFile` 65,536 times and read the end record: it says 0 entries.
+  - More than 65,535 entries: the end record's count wraps.
+    - Repro: `addFile` 65,536 times and read the end record: it says 0
+      entries.
+    - The archive still opens: `unzip -l` lists "65536 files", `unzip -t`
+      reports no errors, and Python's zipfile reads all 65,536. Both walk
+      the central directory rather than trusting the count. A reader that
+      trusts the count would see none.
+    - (Corrected in the review of 56fecba: this first said "the archive would
+      not open".)
+  - An entry, archive or offset past 4 GB: sizes and offsets wrap, and the
+    archive is unreadable past that point. Not tried.
   - A report export holds a handful of files and media, far below either
     limit.
 - The research browser's desktop-app window (the Electron loader:
@@ -2240,11 +2248,24 @@ before commit; the code's behaviour is the right one in both:
   `buildCadSummary` is running: the job ended "completed", not "cancelled".
 - **Fix:** right after the CAD step, `controller.signal.throwIfAborted()`.
   The job's own catch then marks the stage and the job cancelled, records
-  the run as cancelled and saves nothing.
-- **Regression test (ipc-bridge.test.ts):** "simulation:run (Run simulation
-  again) cancelled while the CAD summary is built › ends cancelled: no report
-  saved over the last one, the run recorded as cancelled". It failed before
-  the fix (Expected "cancelled", Received "completed") and passes after. The
+  the run as cancelled and saves no report.
+- **Corrected (review of 56fecba):** this first said the job "saves
+  nothing". It still saved the cancelled run's simulation attempts, before
+  the CAD step, and the next run treats saved attempts as already tried and
+  steers away from them. They are now saved only after the cancel check.
+- **Regression tests (ipc-bridge.test.ts, "simulation:run (Run simulation
+  again) cancelled while the CAD summary is built"):**
+  - "ends cancelled: no report saved over the last one, the run recorded as
+    cancelled".
+    - It failed before the fix (Expected "cancelled", Received "completed").
+    - It now also checks that the run is recorded as cancelled, that no
+      attempts are kept and that nothing was spawned. Before, the recorded
+      run was in its name but was not checked.
+    - The attempts check failed before attempts moved after the cancel check
+      (Expected 0, Received 2).
+  - "with an earlier report: that report is left as it was". It passed when
+    added, because the fix was already in. It fails with the fix removed, and
+    with the run recorded as completed. The
   test makes `spawnSync` refuse for its duration, because OpenSCAD is
   installed on this machine and the job before the fix went on to run it.
 
@@ -2284,4 +2305,75 @@ before commit; the code's behaviour is the right one in both:
     older fixture triggered both detectors, so either one could be removed
     unnoticed.
 - **Found in the review, fixed:** QA-055 above.
+
+### Corrections (review of 56fecba)
+
+- **QA-055 corrections:**
+  - "saves nothing" was not true; see QA-055. Attempts are now saved only
+    after the cancel check.
+  - The QA-055 test now checks the recorded run, and a second case covers an
+    earlier report.
+- **Zip64:** "the archive would not open" was not true for the entry count;
+  see the Open list.
+- **Tests added where the code was right**, each shown failing against a
+  broken copy, with the file restored byte for byte after each:
+  - research-browser.test.ts, "the engine that gets through on the second
+    try is the one taken off the blocked list, not whichever is first". It
+    fails if the first blocked engine is removed instead
+    (`blocked.splice(0, 1)`). In the earlier test the engine was always first
+    in the list.
+  - research-browser.test.ts, "a search started inside the last one's idle
+    minute is not cut off when that minute ends". It fails if a new search
+    does not stop the last one's close timer: the browser is closed mid-search
+    and started again.
+  - simulation-manager.test.ts, guarantee mode: "keeps proposing new
+    approaches past the listed attempts until one reaches the target". It
+    fails if guarantee mode does not force the extended search, which stops
+    after the three listed attempts.
+  - simulation-manager.test.ts, guarantee mode: "says the network instability
+    persists only after its three quiet retries". It fails with the retry
+    limit at 0.
+  - The two search tests go in research-browser.test.ts, where the code they
+    test lives.
+
+### Open (review of 56fecba)
+
+- **A cancel after "Run simulation again" has completed.** Severity: low.
+  - The job runs its artifact steps (blueprint, CAD preview, infographic,
+    STL export with OpenSCAD) after it has marked itself completed, while it
+    is still listed as running.
+  - A cancel then answers as if it were running, logs "Cancellation requested
+    by user." on the completed job, and the artifact steps carry on. The
+    report and the run record are not changed.
+  - Repro (found by the review's probe and confirmed in the code; not a
+    test): mock agents. Start `simulation:run`, wait for the job to be
+    "completed", then call `analysis:cancel` with its id while the artifact
+    steps run. `ensureSimulationArtifacts` runs after `completeJob`, and
+    `activeJobs` is cleared only when it ends.
+- **Zip entries whose name ends in `/`.** Severity: low; the app never writes
+  one, as every name it passes is a file under `media/` or `assets/`.
+  - Such an entry is given a regular file's permissions (0644). unzip then
+    creates the folder without its execute bit, and the files inside it
+    cannot be opened.
+  - An entry like that holding data is extracted as an empty folder, and the
+    data is dropped (as before the Unix change).
+  - Repro: `addFile("assets/", empty)`, `addFile("assets/a.txt", "a")`,
+    `addFile("notes/", "data")`, then `unzip`. `assets` and `notes` are
+    `drw-r--r--`, `cat assets/a.txt` gives "Permission denied", and `notes`
+    is empty.
+- **Smaller untested details** (each passes with the code changed). Severity:
+  low; each is a detail of a rule the tests do pin.
+  - zipWriter.ts: the internal attributes, and the local header's "version
+    needed" (the test's parser checks only the central one).
+  - simulation-manager.ts:
+    - the engine name is lower-cased before it is matched;
+    - guarantee mode's default 3-minute network budget when no time budget
+      is set;
+    - the attempt loop's own abort re-throw, and each of the two abort checks
+      in `runSimulation`'s catch removed alone (the others cover each case;
+      removing both is caught);
+    - `delay`'s check for an already-cancelled signal, which cannot be
+      reached (every caller checks the signal first).
+  - research-parse.ts: the word "captcha" alone (the other words of a check
+    page still match).
 

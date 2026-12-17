@@ -1062,9 +1062,12 @@ describe("review of 553e422", () => {
 /* ------------------------------------------------------------------------ */
 
 describe("simulation:run (Run simulation again) cancelled while the CAD summary is built", () => {
-  it("ends cancelled: no report saved over the last one, the run recorded as cancelled", async () => {
-    // Nothing is started: the CAD summary waits for the cancel, and any
-    // program the job would run afterwards (OpenSCAD) is refused here.
+  /**
+   * Starts a re-run with mock agents and cancels it while the CAD summary is
+   * being built. Nothing is started: the CAD summary waits for the cancel,
+   * and any program the job would run afterwards (OpenSCAD) is refused here.
+   */
+  const cancelDuringCad = async (before?: (projectId: string) => void) => {
     const spawn = jest.spyOn(childProcess, "spawnSync").mockImplementation(
       () => ({ pid: 0, status: 1, signal: null, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), error: new Error("not run in tests") }) as never
     );
@@ -1087,6 +1090,7 @@ describe("simulation:run (Run simulation again) cancelled while the CAD summary 
         environment: ["Kitchen"],
         risks: ["Scale build-up"],
       });
+      before?.(project.id);
       const job = (await invoke("simulation:run", { projectId: project.id })) as { id: string };
       const until = async (done: () => boolean) => {
         for (let i = 0; i < 400 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -1097,16 +1101,42 @@ describe("simulation:run (Run simulation again) cancelled while the CAD summary 
       await until(() => getJob(db!, job.id)?.status !== "running");
       // Let anything the job would still do after finishing run its course.
       await new Promise((resolve) => setTimeout(resolve, 50));
-
-      const after = getJob(db!, job.id)!;
-      expect(after.status).toBe("cancelled");
-      expect(after.stages.simulation).toBe("cancelled");
-      expect(getLatestReport(db!, project.id)).toBeNull();
-      expect(after.logs.map((log) => log.message)).toContain("Simulation cancelled.");
-      expect(after.logs.map((log) => log.message)).not.toContain("Simulation generated with Mock (offline).");
+      const runs = (db!.prepare("SELECT status FROM analysis_runs WHERE project_id = ?").all(project.id) as { status: string }[]).map((run) => run.status);
+      const attempts = db!.prepare("SELECT COUNT(*) AS n FROM simulation_attempts WHERE project_id = ?").get(project.id) as { n: number };
+      return { project, job: getJob(db!, job.id)!, runs, attemptsSaved: attempts.n, spawned: spawn.mock.calls.length };
     } finally {
       cad.mockRestore();
       spawn.mockRestore();
     }
+  };
+
+  it("ends cancelled: no report saved over the last one, the run recorded as cancelled", async () => {
+    const { project, job: after, runs, attemptsSaved, spawned } = await cancelDuringCad();
+    expect(after.status).toBe("cancelled");
+    expect(after.stages.simulation).toBe("cancelled");
+    expect(getLatestReport(db!, project.id)).toBeNull();
+    expect(after.logs.map((log) => log.message)).toContain("Simulation cancelled.");
+    expect(after.logs.map((log) => log.message)).not.toContain("Simulation generated with Mock (offline).");
+    expect(runs).toEqual(["cancelled"]);
+    // A cancelled run's attempts are not kept: the next run would treat them as already tried.
+    expect(attemptsSaved).toBe(0);
+    expect(spawned).toBe(0);
+  });
+
+  it("with an earlier report: that report is left as it was", async () => {
+    let earlierJob = "";
+    const { project, job: after, runs } = await cancelDuringCad((projectId) => {
+      earlierJob = createJob(db!, projectId, ["simulation"]).id;
+      saveReport(db!, projectId, earlierJob, {
+        reportVersion: 1,
+        summary: "Earlier report",
+        simulation: { summary: "EARLIER SIMULATION", findings: ["kept"], confidence: 64 },
+      } as unknown as ReportPayload);
+    });
+    expect(after.status).toBe("cancelled");
+    expect(runs).toEqual(["cancelled"]);
+    const latest = getLatestReport(db!, project.id)!;
+    expect(latest.jobId).toBe(earlierJob);
+    expect(latest.payload.simulation).toEqual({ summary: "EARLIER SIMULATION", findings: ["kept"], confidence: 64 });
   });
 });
