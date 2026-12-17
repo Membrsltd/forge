@@ -3,7 +3,16 @@
  * Analysis smoke test: run a whole analysis through the real Electron app.
  *
  *   npm run native:electron && npm run build
- *   xvfb-run -a node scripts/smoke-analysis.mjs
+ *   xvfb-run -a node scripts/smoke-analysis.mjs [--timeout=SECONDS]
+ *
+ * (The outer xvfb-run is optional: the app gets a virtual display of its own
+ * inside the namespace described below.)
+ *
+ * No network and no real credentials: the script re-runs itself in a new
+ * network namespace that has only loopback (unprivileged `unshare`, as the
+ * same user) and checks that nothing outside answers before it starts the
+ * app. The app gets an environment with no API keys, tokens or secrets and
+ * a throwaway HOME, so ~/.claude and similar credentials are out of reach.
  *
  * Same harness as scripts/smoke-launch.mjs: the built app with a throwaway
  * --user-data-dir (deleted afterwards), a private D-Bus session bus when
@@ -18,6 +27,8 @@
  *   getJob(jobId) polled until it is completed, failed or cancelled
  *   getReportByJob(jobId)                 the saved report, read back
  *
+ * --timeout bounds the job (default 5 minutes; demo mode takes seconds).
+ *
  * Exit 0 only if the window loaded, the job finished "completed", a report
  * for that job was saved and reads back, the app exited 0, and there was
  * nothing on main-process stderr and no renderer console.error/assert,
@@ -30,13 +41,24 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { isAppPage, isOwnDevToolsBanner, rendererErrorFromEvent } from "./lib/smoke-core.mjs";
+import {
+  analysisVerdict,
+  appEnv,
+  lineSplitter,
+  networkReachable,
+  offlineReexec,
+  parseAnalysisArgs,
+  pollJob,
+  reportProblem,
+} from "./lib/smoke-analysis-core.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
 
 const LAUNCH_TIMEOUT_MS = 60_000; // until the window has loaded and mounted
 const SETTLE_MS = 2_000; // after load, before driving the app
-const ANALYSIS_TIMEOUT_MS = 5 * 60_000; // demo mode normally takes seconds
+const POLL_INTERVAL_MS = 1_000;
 const AFTER_ANALYSIS_MS = 3_000; // late errors from the finished job
 const QUIT_TIMEOUT_MS = 15_000;
 
@@ -46,17 +68,57 @@ const fail = (message) => {
 };
 
 // --- Preconditions -----------------------------------------------------------
+let options;
+try {
+  options = parseAnalysisArgs(process.argv.slice(2));
+} catch (error) {
+  fail(error.message);
+}
 const [major, minor] = process.versions.node.split(".").map(Number);
 if (major < 22 || (major === 22 && minor < 12)) {
   fail(`needs Node 22.12+ (this is ${process.version}); run \`nvm use\` first.`);
-}
-if (process.platform === "linux" && !process.env.DISPLAY) {
-  fail("no DISPLAY; run it under a virtual display: xvfb-run -a node scripts/smoke-analysis.mjs");
 }
 for (const built of ["apps/desktop-main/dist/main.js", "apps/desktop-renderer/dist/index.html"]) {
   if (!fs.existsSync(path.join(root, built))) fail(`${built} is missing; run \`npm run build\` first.`);
 }
 const electronBinary = require("electron");
+
+const onPath = (name) =>
+  (process.env.PATH ?? "").split(path.delimiter).some((dir) => fs.existsSync(path.join(dir, name)));
+
+// No network: re-run inside a loopback-only network namespace.
+const reexec = offlineReexec({
+  argv: process.argv.slice(2),
+  env: process.env,
+  uid: process.getuid(),
+  gid: process.getgid(),
+  execPath: process.execPath,
+  script: fileURLToPath(import.meta.url),
+});
+if (reexec) {
+  for (const tool of ["unshare", "ip", "xvfb-run"]) {
+    if (!onPath(tool)) fail(`\`${tool}\` is not on PATH; it is needed to run the app with no network.`);
+  }
+  console.log("smoke-analysis: re-running in a network namespace with only loopback (no network)");
+  const inner = spawn(reexec.command, reexec.args, { env: reexec.env, stdio: "inherit" });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => inner.kill(signal));
+  inner.on("exit", (code, signal) => {
+    if (code === null) process.exit(128 + (os.constants.signals[signal] ?? 1));
+    process.exit(code);
+  });
+  inner.on("error", (error) => fail(`could not start unshare: ${error.message}`));
+} else {
+  await main();
+}
+
+async function main() {
+if (process.platform === "linux" && !process.env.DISPLAY) {
+  fail("no DISPLAY inside the namespace; xvfb-run should have provided one.");
+}
+if (await networkReachable()) {
+  fail("the network is reachable from inside the namespace; refusing to run the app online.");
+}
+console.log("smoke-analysis: offline: no DNS, no route beyond loopback");
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -69,9 +131,6 @@ const freePort = () =>
   });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const onPath = (name) =>
-  (process.env.PATH ?? "").split(path.delimiter).some((dir) => fs.existsSync(path.join(dir, name)));
 
 const needsSessionBus = (env) => {
   if (process.platform !== "linux" || !onPath("dbus-daemon")) return false;
@@ -123,13 +182,6 @@ const connectCdp = (url) =>
     });
   });
 
-const describeRemote = (arg) => {
-  if (!arg) return "";
-  if (arg.type === "string") return arg.value;
-  if (arg.value !== undefined) return JSON.stringify(arg.value);
-  return arg.description ?? arg.type;
-};
-
 // --- Drive an analysis through window.forge ------------------------------------
 // Runs `body` (an async function body) inside the window and returns its
 // JSON-able result. Errors thrown inside come back as an Error here.
@@ -144,8 +196,6 @@ const inWindow = async (cdp, sessionId, body) => {
   }
   return result.value;
 };
-
-const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
 const runAnalysis = async (cdp, sessionId) => {
   const step = (text) => console.log(`smoke-analysis: ${text}`);
@@ -183,24 +233,30 @@ const runAnalysis = async (cdp, sessionId) => {
 
     const started = Date.now();
     let lastStages = "";
-    let current = job;
-    while (!TERMINAL.has(current?.status)) {
-      if (Date.now() - started > ANALYSIS_TIMEOUT_MS) {
-        throw new Error(`the job did not finish within ${ANALYSIS_TIMEOUT_MS / 1000}s (status ${current?.status})`);
-      }
-      await sleep(1000);
-      current = await inWindow(cdp, sessionId, `return await window.forge.getJob(${JSON.stringify(job.id)});`);
-      const stages = Object.entries(current?.stages ?? {}).map(([id, status]) => `${id}=${status}`).join(" ");
-      if (stages !== lastStages) {
-        step(`  ${current?.status}: ${stages}`);
-        lastStages = stages;
-      }
+    const polled = await pollJob({
+      getJob: () => inWindow(cdp, sessionId, `return await window.forge.getJob(${JSON.stringify(job.id)});`),
+      timeoutMs: options.timeoutMs,
+      intervalMs: POLL_INTERVAL_MS,
+      onUpdate: (current) => {
+        const stages = Object.entries(current.stages ?? {}).map(([id, status]) => `${id}=${status}`).join(" ");
+        if (stages !== lastStages) {
+          step(`  ${current.status}: ${stages}`);
+          lastStages = stages;
+        }
+      },
+    });
+    const current = polled.job;
+    analysis.status = current?.status ?? null;
+    analysis.timedOut = polled.timedOut;
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    if (polled.timedOut) {
+      step(`job did not finish within ${options.timeoutMs / 1000}s (last status ${analysis.status ?? "unknown"}); ${seconds}s`);
+    } else {
+      step(`job finished: ${current.status} in ${seconds}s`);
     }
-    analysis.status = current.status;
-    step(`job finished: ${current.status} in ${((Date.now() - started) / 1000).toFixed(1)}s`);
-    if (current.status !== "completed") {
+    if (current && !polled.timedOut && current.status !== "completed") {
       const lastLogs = (current.logs ?? []).slice(-5).map((entry) => `${entry.level ?? ""} ${entry.message ?? JSON.stringify(entry)}`);
-      analysis.problems.push(`job status is ${current.status}, not completed; last log entries:\n    ${lastLogs.join("\n    ")}`);
+      step(`last log entries:\n    ${lastLogs.join("\n    ")}`);
     }
 
     const report = await inWindow(
@@ -210,10 +266,9 @@ const runAnalysis = async (cdp, sessionId) => {
        return r && { id: r.id, jobId: r.jobId, projectId: r.projectId, createdAt: r.createdAt,
                      analysisMode: r.payload?.analysisMode, payloadKeys: Object.keys(r.payload ?? {}).length };`,
     );
-    if (!report) {
-      analysis.problems.push("no report was saved for the job (getReportByJob returned null)");
-    } else if (report.jobId !== job.id || report.projectId !== project.id || report.payloadKeys === 0) {
-      analysis.problems.push(`the report read back does not match the job: ${JSON.stringify(report)}`);
+    const problem = reportProblem(report, { jobId: job.id, projectId: project.id });
+    if (problem) {
+      analysis.problems.push(problem);
     } else {
       analysis.report = report;
       step(`report read back: ${report.id} (analysisMode ${report.analysisMode}, ${report.payloadKeys} payload fields)`);
@@ -234,7 +289,7 @@ const stderrLines = [];
 const rendererErrors = [];
 let loaded = false;
 let loadedUrl = "";
-const analysis = { jobId: null, status: null, report: null, problems: [] };
+const analysis = { jobId: null, status: null, timedOut: false, report: null, problems: [] };
 let child;
 let exit = null;
 let busPid = 0;
@@ -247,7 +302,10 @@ const killGroup = () => {
   }
 };
 
+let cleanedUp = false;
 const cleanUp = () => {
+  if (cleanedUp) return;
+  cleanedUp = true;
   if (child && exit === null) killGroup();
   if (busPid) {
     try {
@@ -258,24 +316,24 @@ const cleanUp = () => {
   }
   fs.rmSync(tempRoot, { recursive: true, force: true });
 };
-process.on("SIGINT", () => {
-  cleanUp();
-  process.exit(130);
-});
+process.on("exit", cleanUp);
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(signal, () => {
+    cleanUp();
+    process.exit(code);
+  });
+}
 
 try {
   const port = await freePort();
   // Chromium's reply to our own --remote-debugging-port: not an app error.
   // Only this exact line, for this port, is left out of the stderr check.
-  const isOwnDevToolsBanner = (line) =>
-    new RegExp(`^DevTools listening on ws://127\\.0\\.0\\.1:${port}/devtools/browser/[\\w-]+$`).test(line.trim());
-  const env = { ...process.env };
-  // A real launch, not Node mode or the dev server.
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.VITE_DEV_SERVER_URL;
-  // WSLg exports a Wayland socket; force X11 so the window opens on the
-  // xvfb display, never on the desktop.
-  delete env.WAYLAND_DISPLAY;
+  const isBanner = (line) => isOwnDevToolsBanner(line, port);
+  // No keys, tokens or secrets, a throwaway HOME, and a real X11 launch of
+  // the built app (WSLg's Wayland socket would put the window on the desktop).
+  const home = path.join(tempRoot, "home");
+  fs.mkdirSync(home);
+  const env = appEnv(process.env, { home });
 
   const electronArgs = [
     root,
@@ -306,18 +364,20 @@ try {
       resolve(exit);
     }),
   );
-  let stderrTail = "";
+  const stderrSplit = lineSplitter();
+  const keepStderr = (lines) => {
+    for (const line of lines) if (!isBanner(line)) stderrLines.push(line);
+  };
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    const lines = (stderrTail + chunk).split("\n");
-    stderrTail = lines.pop();
-    for (const line of lines) if (line.trim() && !isOwnDevToolsBanner(line)) stderrLines.push(line);
-  });
-  child.stderr.on("end", () => {
-    if (stderrTail.trim() && !isOwnDevToolsBanner(stderrTail)) stderrLines.push(stderrTail);
-  });
+  child.stderr.on("data", (chunk) => keepStderr(stderrSplit.push(chunk)));
+  child.stderr.on("end", () => keepStderr(stderrSplit.end()));
+  const stdoutSplit = lineSplitter();
+  const echoStdout = (lines) => {
+    for (const line of lines) console.log(`[main stdout] ${line}`);
+  };
   child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => process.stdout.write(chunk.replace(/^/gm, "[main stdout] ")));
+  child.stdout.on("data", (chunk) => echoStdout(stdoutSplit.push(chunk)));
+  child.stdout.on("end", () => echoStdout(stdoutSplit.end()));
 
   // Attach at the browser level as soon as DevTools is up.
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
@@ -375,21 +435,14 @@ try {
       return;
     }
     if (!sessionId || !pageSessions.has(sessionId)) return;
-    if (method === "Runtime.exceptionThrown") {
-      const details = params.exceptionDetails;
-      rendererErrors.push(`uncaught: ${details.exception?.description ?? details.text}`);
-    } else if (method === "Runtime.consoleAPICalled" && (params.type === "error" || params.type === "assert")) {
-      rendererErrors.push(`console.${params.type}: ${params.args.map(describeRemote).join(" ")}`);
-    } else if (method === "Log.entryAdded" && params.entry.level === "error") {
-      const { entry } = params;
-      rendererErrors.push(`log(${entry.source}): ${entry.text}${entry.url ? ` [${entry.url}]` : ""}`);
-    } else if (method === "Inspector.targetCrashed") {
-      rendererErrors.push("renderer crashed");
+    const error = rendererErrorFromEvent(method, params);
+    if (error) {
+      rendererErrors.push(error);
     } else if (method === "Page.loadEventFired") {
       // Wait for React to mount into #root, not just the load event.
       for (let i = 0; i < 100 && !loaded; i++) {
         const state = await checkMounted(sessionId).catch(() => null);
-        if (state?.mounted && state.href.startsWith("forge-app://")) {
+        if (state?.mounted && isAppPage({ type: "page", url: state.href }, { dev: false })) {
           loaded = true;
           loadedUrl = state.href;
           resolveLoaded();
@@ -435,7 +488,6 @@ try {
 }
 
 // --- Report -------------------------------------------------------------------
-const cleanExit = exit && exit.code === 0;
 console.log(`smoke-analysis: app exit ${JSON.stringify(exit)}; profile ${tempRoot} removed: ${!fs.existsSync(tempRoot)}`);
 console.log(`smoke-analysis: main-process stderr lines: ${stderrLines.length}`);
 for (const line of stderrLines) console.log(`  [stderr] ${line}`);
@@ -448,13 +500,18 @@ console.log(
 console.log(`smoke-analysis: analysis problems: ${analysis.problems.length}`);
 for (const line of analysis.problems) console.log(`  [analysis] ${line}`);
 
-const ok =
-  loaded &&
-  cleanExit &&
-  analysis.status === "completed" &&
-  analysis.report !== null &&
-  analysis.problems.length === 0 &&
-  stderrLines.length === 0 &&
-  rendererErrors.length === 0;
+const verdict = analysisVerdict({
+  loaded,
+  exit,
+  jobStatus: analysis.status,
+  timedOut: analysis.timedOut,
+  report: analysis.report,
+  problems: analysis.problems,
+  stderrLines,
+  rendererErrors,
+});
+for (const reason of verdict.reasons) console.log(`  [fail] ${reason}`);
+const ok = verdict.ok;
 console.log(ok ? "smoke-analysis: PASS" : "smoke-analysis: FAIL");
 process.exit(ok ? 0 : 1);
+}
