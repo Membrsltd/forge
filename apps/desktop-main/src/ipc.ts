@@ -80,7 +80,8 @@ import {
   probeLabs,
   registerManagedPython,
 } from "./labs/lab-runner.js";
-import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage, type RuntimeStateProblem } from "./labs/gpu-runtime.js";
+import { provisionGpuRuntime, removeGpuRuntime } from "./labs/gpu-runtime.js";
+import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
 import { requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
@@ -1972,17 +1973,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   ipcMain.handle("gpu:detect", async () => {
     const config = loadConfig();
-    try {
-      const report = await detectGpu({ pythonPath: config.pythonPath });
-      // A state file that is there but unusable still reads as "no runtime";
-      // stateProblem says why, and is only present when there is one.
-      let stateProblem: RuntimeStateProblem | undefined;
-      const state = await readRuntimeState(app.getPath("userData"), { onProblem: (problem) => { stateProblem = problem; } });
-      const diskBytes = await runtimeDiskUsage(app.getPath("userData"));
-      return { report, state, diskBytes, ...(stateProblem ? { stateProblem } : {}) };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : "GPU detection failed", state: null, diskBytes: 0 };
-    }
+    // Tested in gpu-runtime-wiring.test.ts: stateProblem is present only when
+    // the state file is there but unusable.
+    return gpuDetectReply(app.getPath("userData"), config.pythonPath);
   });
 
   let gpuProvisionAbort: AbortController | null = null;

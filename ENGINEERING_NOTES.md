@@ -441,7 +441,7 @@ before calling it.
 |---|---|---|
 | `lab-runner.ts:267`–`268` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
 | `stress-mix.ts:533` | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
-| `lab-runner.ts:478` (454 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
+| `lab-runner.ts:478` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
 | `lab-runner.ts:407` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
 | `explorer.ts:371` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
 | `explorer.ts:201` | `JSON.parse` of the model's reply. | Both callers (`explorer.ts:1442`, `:1596`) are inside `try` and log the failure for that round. |
@@ -482,7 +482,7 @@ sentence word for word. The pipeline stage and the job still complete.
 | 6 | **external-data.ts.** Same `safe()` and `!response.ok` pattern across UniProt, openFDA (label and adverse events), CrossRef, arXiv, World Bank, SEC EDGAR, GitHub and Europe PMC. Also, a failed openFDA total-count request silently became `totalReports: 0`. | `external-data.ts:18` (`safe`) → removed; non-2xx at `:40, 119, 147, 196, 225, 279, 334, 384, 422`; total count at `:154`–`155` (`:131` before fix 12 added the openFDA no-match check) | Same as 5. The total-count failure is reported, not thrown, so the reaction counts are kept and the total stays 0 as before. | `external-data-error-handling.test.ts` (25): network, HTTP and parse failures for each of the 7 fetchers (`describe.each`); "reports a failed openFDA total-count request and keeps the count at 0, as before"; "keeps an openFDA label when only the adverse-event request fails, and says which one failed"; guards: a World Bank code that is never sent, a UniProt success |
 | 7 | **agent.ts, data sources.** Every database call sat in a `try` that wrote the reason to `labResults.skipped`, but those catches could never fire, because of 5 and 6. A ChEMBL outage left no trace. World Bank, SEC EDGAR, GitHub and Europe PMC were not wrapped at all. | 12 fetcher calls, `agent.ts:358`–`800`; `sourceFailed` at `:311` | Each call passes `onFailure: sourceFailed`. That writes `describeSourceFailure(...)` into `skipped`, the field the report already reads, once per distinct reason. | `agent-error-handling.test.ts`: "records each failed source in skipped with the reason"; "records sources the agent calls outside any try block"; "records the same failure once, not once per request"; guard: "adds nothing to skipped" |
 | 8 | **agent.ts, the domain router.** A reply with no JSON, or a router call that threw (rate limit, network), fell through a bare `catch {}` into "general" mode. Every domain lab was then skipped with nothing said. | `agent.ts:275` → `:278`; recorded at `:298` (`:297` before fix 13 added one line above it) | The message is kept, and `skipped` gets "Domain routing failed (…), so only the general checks ran." A run stopped by its signal is not recorded as a routing failure. | "records a reply with no JSON in it"; "records a router call that failed outright" |
-| 9 | **gpu-runtime.ts.** `readRuntimeState` was one bare `catch { return null }`. "Never installed", "state file unreadable", "state file corrupt" and "interpreter deleted since" were all the same null, so Settings showed an installed runtime as absent. | `gpu-runtime.ts:222` → `:230`–`259` | A new type, `RuntimeStateProblem { kind: "unreadable" \| "corrupt" \| "stale", path, message }`, passed through an optional `onProblem`. A missing file (ENOENT) is not a problem. Callers: `ipc.ts` `gpu:detect` adds `stateProblem` to its reply only when there is one; `main.ts` logs it at startup. The renderer does not show it yet. | `gpu-runtime-error-handling.test.ts` (8): not JSON, no interpreter path, JSON `null`, deleted interpreter, unreadable (EISDIR); guards: no file, a good file, no options |
+| 9 | **gpu-runtime.ts.** `readRuntimeState` was one bare `catch { return null }`. "Never installed", "state file unreadable", "state file corrupt" and "interpreter deleted since" were all the same null, so Settings showed an installed runtime as absent. | `gpu-runtime.ts:222` → `:230`–`259` | A new type, `RuntimeStateProblem { kind: "unreadable" \| "corrupt" \| "stale", path, message }`, passed through an optional `onProblem`. A missing file (ENOENT) is not a problem. Callers: `ipc.ts` `gpu:detect` adds `stateProblem` to its reply only when there is one; `main.ts` logs it at startup. Both now go through `labs/gpu-runtime-status.ts` (fix 14). The renderer does not show it yet. | `gpu-runtime-error-handling.test.ts` (8): not JSON, no interpreter path, JSON `null`, deleted interpreter, unreadable (EISDIR); guards: no file, a good file, no options |
 | 10 | **stress-mix.ts, the trial loop.** A refused trial was counted in `notRun` and its error dropped, so "The lab refused all N sampled combinations" never said why. | `stress-mix.ts:533` → catch at `:539`, first refusal kept at `:541`; message at `:559` | The first refusal's message (cut to 140 characters, as the corner's is) is kept. Only the all-refused `error` carries it: " The lab said: …." is appended, and the existing sentence is unchanged. | `stress-mix-error-handling.test.ts`: "says why the lab refused, in the record and in the text"; "gives the first refusal's message when the messages differ"; "cuts a very long lab message to the same 140 characters the corner uses"; guard: "is reported exactly as before: counts only, no reason field" |
 | 11 | **pipeline.ts, report images.** Each concept render sat in a bare `catch {}`. The job log, which the user and the export read, showed a clean run with no images and no reason. | `pipeline.ts:535` | Each failed image adds one `warning` entry to the job log: `Report image "<label>" was not generated: <reason>`. The stage and the job still complete. A cancelled run stops the loop without a warning, and the next cancellation check reports it as cancelled, as before. | `pipeline-image-error-handling.test.ts`: "logs one warning per failed image, with its label and reason, and still completes"; "logs only the images that failed"; guards: "logs nothing extra when every image is generated", "does not log a cancelled render as a failed image" |
 
@@ -520,6 +520,34 @@ A review of the second pass found two gaps.
 
 The review also noted two harmless catches in `lab-runner.ts` that were
 missing from the tables. They are listed with the others below.
+
+#### Wiring follow-up (fix 14)
+
+The second review found that fix 9's two consumers had no test. They were
+inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
+(Electron, native sqlite).
+
+| # | Gap | Where | Fix | Tests |
+|---|---|---|---|---|
+| 14a | The `gpu:detect` reply's `stateProblem` field was untested. | `labs/gpu-runtime-status.ts` `gpuDetectReply`; `ipc.ts` `gpu:detect` now only returns `gpuDetectReply(app.getPath("userData"), config.pythonPath)` | Moved unchanged into a function whose dependencies can be passed in. The key is present only when the state file is there but unusable. A good state, no runtime, and a detection failure give exactly the reply they gave before. | `gpu-runtime-wiring.test.ts`: "carries stateProblem when the state file is corrupt"; "carries stateProblem when the runtime's interpreter was deleted"; "passes the configured Python to detection"; guards: "is exactly report, state and diskBytes for a good state: no stateProblem key", "is exactly report, null state and 0 bytes when nothing was ever installed", "keeps the old error reply when detection fails" |
+| 14b | The startup warning was untested. | `labs/gpu-runtime-status.ts` `loadStartupRuntime`; `main.ts` now only calls `loadStartupRuntime(app.getPath("userData"))` | Moved unchanged. An unusable state file gives one `console.warn`, "GPU runtime state ignored (<kind>): <message>", and registers no managed Python. A good state registers its interpreter and logs nothing. A rejected read registers none. | "warns once, naming the problem, and registers no managed Python for a corrupt state"; "warns for an interpreter that was deleted"; guards: "registers the interpreter and logs nothing for a good state", "logs nothing when nothing was ever installed", "still registers no managed Python if reading the state rejects outright" |
+| 14c | Nothing held the app to using the tested functions. | `ipc.ts`, `main.ts` | Source-level checks, the same approach `gpu-runtime.test.ts` uses for install commands. | `gpu-runtime-wiring-source.test.ts`: "answers with gpuDetectReply, passing the user data folder and the configured Python"; "does not build the reply itself"; "loads the runtime through loadStartupRuntime"; "does not read the runtime state itself"; guard: "is registered" |
+
+**Red, green and mutations.**
+
+- **Red:** run against `aa30b04`.
+  - `gpu-runtime-wiring-source.test.ts` failed 4 of 5 on assertions. The one
+    that passed is the "is registered" guard.
+  - `gpu-runtime-wiring.test.ts` could not run, because
+    `labs/gpu-runtime-status.js` did not exist yet.
+- **Why the mutations were needed:** the behaviour these tests check already
+  shipped in `6864ea5`. A test of it could not fail on assertions before the
+  extraction, so the tests were checked against planted mutations after green.
+  Each mutation was restored from a byte-identical backup:
+  - Dropping `stateProblem` from the reply: 2 failed.
+  - Always adding a `stateProblem` key: 1 failed (the good-state guard).
+  - Silencing the startup warning: 2 failed.
+- **Green:** 16 of 16.
 
 #### Found in the second pass and left as they are
 

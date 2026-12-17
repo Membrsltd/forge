@@ -8,8 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createDatabase } from "./db.js";
 import { disposeCodexAppServer } from "./integrations/codex.js";
 import { registerIpcHandlers } from "./ipc.js";
-import { readRuntimeState } from "./labs/gpu-runtime.js";
-import { registerManagedPython } from "./labs/lab-runner.js";
+import { loadStartupRuntime } from "./labs/gpu-runtime-status.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
 import {
   MIN_SIZE,
@@ -414,11 +413,9 @@ app.whenReady().then(() => {
   // Pick up a GPU runtime the user provisioned in an earlier session, so the
   // deep-learning labs are available immediately rather than after a visit to
   // Settings. Failure here is harmless: the classical labs do not need it.
-  void readRuntimeState(app.getPath("userData"), {
-    onProblem: (problem) => console.warn(`GPU runtime state ignored (${problem.kind}): ${problem.message}`),
-  })
-    .then((state) => registerManagedPython(state?.pythonPath ?? null))
-    .catch(() => registerManagedPython(null));
+  // An unusable state file is named in one console warning (tested in
+  // gpu-runtime-wiring.test.ts).
+  void loadStartupRuntime(app.getPath("userData"));
 
   createWindow();
 
