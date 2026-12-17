@@ -19,7 +19,9 @@
 // line "**Open findings are pinned with:** it.failing" (or "a plain failing
 // test"). With it.failing, each test an open entry names must be declared with
 // it.failing or test.failing, with a comment naming the entry's ID in the lines
-// just above it. A fixed entry's tests must be ordinary tests, not it.failing.
+// just above it. A name counts only where a test or describe declares it as
+// its title, not where the same words are an argument or a message. A fixed
+// entry's tests must be ordinary tests, not it.failing.
 //
 // Review notes: bullets under "Open ..." and "Observations ..." headings carry
 // no number. They are counted in the summary, not audited.
@@ -94,13 +96,57 @@ const sourceOf = (file) => {
   if (!sources.has(file)) sources.set(file, existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : null);
   return sources.get(file);
 };
-/** Where a title is declared: `(` then the title as a string, as in it("…", describe('…', it.each(…)(`…`. */
-const declarations = (source, title) => {
-  const re = new RegExp(`\\(\\s*(["'\`])${escapeRe(title)}\\1`, "g");
+/** The string literal starting at `at` (after spaces), as written between its quotes, or null. */
+const readString = (source, at) => {
+  while (/\s/.test(source[at] ?? "")) at += 1;
+  const quote = source[at];
+  if (!`"'\``.includes(quote) || quote === undefined) return null;
+  for (let i = at + 1; i < source.length; i += 1) {
+    if (source[i] === "\\") i += 1;
+    else if (source[i] === quote) return source.slice(at + 1, i);
+  }
+  return null;
+};
+/** The index just after the ")" that closes a "(" ending at `at`, skipping strings and comments. */
+const skipBalanced = (source, at) => {
+  let depth = 1;
+  for (let i = at; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "/" && source[i + 1] === "/") i = source.indexOf("\n", i) === -1 ? source.length : source.indexOf("\n", i);
+    else if (c === "/" && source[i + 1] === "*") i = source.indexOf("*/", i + 2) + 1;
+    else if (`"'\``.includes(c)) {
+      for (i += 1; i < source.length && source[i] !== c; i += 1) if (source[i] === "\\") i += 1;
+    } else if (c === "(") depth += 1;
+    else if (c === ")" && --depth === 0) return i + 1;
+  }
+  return -1;
+};
+/**
+ * Every title a test file declares, with where and how: it("…", test("…",
+ * describe("…", it.failing("…", and it.each(…)("…" or describe.each(…)("…".
+ * A string anywhere else (an argument, an expected message) is not a title.
+ */
+const CALL = /(?<![.\w$])(it|test|describe)((?:\.(?:only|failing|concurrent|skip))*)(\.each)?\s*\(/g;
+const titlesOf = new Map();
+const declaredTitles = (source) => {
+  if (titlesOf.has(source)) return titlesOf.get(source);
   const found = [];
-  for (let m; (m = re.exec(source)); ) found.push(m.index);
+  CALL.lastIndex = 0;
+  for (let m; (m = CALL.exec(source)); ) {
+    let at = CALL.lastIndex;
+    if (m[3]) {
+      at = skipBalanced(source, at);
+      const next = at === -1 ? null : /^\s*\(/.exec(source.slice(at));
+      if (!next) continue;
+      at += next[0].length;
+    }
+    const title = readString(source, at);
+    if (title !== null) found.push({ title, at: m.index, failing: /\.failing\b/.test(m[2]) });
+  }
+  titlesOf.set(source, found);
   return found;
 };
+const declarations = (source, title) => declaredTitles(source).filter((d) => d.title === title);
 
 const seen = new Map();
 for (const entry of entries) {
@@ -141,13 +187,11 @@ for (const entry of entries) {
       if (lastAt.length === 0) problem(where, `no describe, it or test titled "${part}" in ${file}`);
     }
     if (lastAt.length === 0 || !statusWord) continue;
-    // How the test itself is declared: the text just before its title.
-    const before = lastAt.map((at) => source.slice(Math.max(0, at - 40), at));
-    const isFailing = before.some((text) => /\b(?:it|test)\.failing\s*$/.test(text));
+    const isFailing = lastAt.some((d) => d.failing);
     if (statusWord === "fixed" && isFailing) problem(where, `fixed, but "${parts.at(-1)}" in ${file} is still it.failing`);
     if (statusWord === "open" && pinning === "it.failing") {
       if (!isFailing) problem(where, `open, but "${parts.at(-1)}" in ${file} is not declared with it.failing`);
-      const linked = lastAt.some((at) => {
+      const linked = lastAt.some(({ at }) => {
         const lineNo = source.slice(0, at).split("\n").length;
         const above = source.split("\n").slice(Math.max(0, lineNo - 1 - COMMENT_WINDOW), lineNo - 1);
         return above.some((line) => /^\s*(\/\/|\*|\/\*)/.test(line) && line.includes(entry.id));
@@ -160,11 +204,28 @@ if (entries.length === 0) problem("QA_FINDINGS.md", "no QA-NNN entries found");
 
 // Review notes without a number, under "Open ..." or "... observations ..."
 // headings: counted so the summary shows them, not audited.
+// A bullet that says "now QA-NNN" or "fixed later: QA-NNN" points to its
+// entry; the rest are kept notes.
 let notes = 0;
+let pointers = 0;
 for (const [k, start] of headingAt.entries()) {
   if (!/^#{2,3} (Open\b|(More )?Observations\b)/i.test(lines[start])) continue;
   const end = headingAt[k + 1] ?? lines.length;
-  notes += lines.slice(start + 1, end).filter((line) => /^- \*\*/.test(line)).length;
+  let bullet = null;
+  const close = () => {
+    if (bullet === null) return;
+    if (/\b(?:now|fixed later:) QA-\d{3}\b/i.test(bullet)) pointers += 1;
+    else notes += 1;
+    bullet = null;
+  };
+  for (const line of lines.slice(start + 1, end)) {
+    if (/^- /.test(line)) {
+      close();
+      bullet = line;
+    } else if (bullet !== null && /^\s+\S/.test(line)) bullet += ` ${line.trim()}`;
+    else close();
+  }
+  close();
 }
 
 /* ---- disabled tests ---- */
@@ -188,6 +249,6 @@ for (const text of problems) console.log(`FAIL ${text}`);
 const open = entries.filter((entry) => /^open\b/i.test(fieldsOf(entry.body).get("status") ?? "")).map((entry) => entry.id);
 console.log(
   `${problems.length === 0 ? "OK" : `${problems.length} problem(s)`}: ${entries.length} QA entries; open: ${open.join(", ") || "-"}; ` +
-    `open findings pinned with: ${pinning ?? "(not stated)"}; ${notes} unnumbered review notes (not audited); ${filesScanned} test files scanned for .skip/.only/.todo/xit/xdescribe`
+    `open findings pinned with: ${pinning ?? "(not stated)"}; ${notes} review notes kept as notes (not audited), ${pointers} pointing to their entries; ${filesScanned} test files scanned for .skip/.only/.todo/xit/xdescribe`
 );
 process.exit(problems.length === 0 ? 0 : 1);

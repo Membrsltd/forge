@@ -65,6 +65,12 @@ export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set(["meridian", "omnir
 export const redactSecrets = (text: string, secrets: Array<string | undefined>) => {
   const keys = secrets
     .map((secret) => secret?.trim())
+    // A key pasted with quotes around it (as copied from a .env file) is stored
+    // with them, and a server echoes it without them (QA-065).
+    .flatMap((secret) => {
+      const quoted = secret ? /^(["'])(.+)\1$/.exec(secret) : null;
+      return quoted ? [secret, quoted[2].trim()] : [secret];
+    })
     .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !isPlaceholder(secret)));
   if (keys.length === 0) return text;
   const pieces = keys.flatMap(keyPieces);
@@ -113,6 +119,25 @@ const maskStart = (text: string, piece: string): string => {
 };
 
 const SECRET_HEADER = /authorization|api[-_]?key|token|secret|cookie/i;
+
+/**
+ * Credentials written into an address (`https://user:KEY@host/v1`), for
+ * redactSecrets. fetch refuses such an address and quotes it whole (QA-064).
+ */
+export const addressSecrets = (url: string): string[] => {
+  try {
+    const { username, password } = new URL(url);
+    return [username, password].map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    }).filter(Boolean);
+  } catch {
+    return [];
+  }
+};
 
 /**
  * The credentials in a request's key-bearing headers, for redactSecrets. An
@@ -257,8 +282,9 @@ export const requestWithRetry = async (
       }
       if (attempt === retries) {
         // fetch can quote a header it refused (a key pasted with a line break
-        // in it), so the request's own keys are masked out of the message.
-        const message = redactSecrets(errorMessage(error), headerSecrets(init.headers));
+        // in it), or an address with credentials in it, so the request's own
+        // keys are masked out of the message.
+        const message = redactSecrets(errorMessage(error), [...headerSecrets(init.headers), ...addressSecrets(url)]);
         const networkError = new Error(`Network error: ${message}`);
         networkError.name = "NetworkError";
         clearTimeout(timeout);

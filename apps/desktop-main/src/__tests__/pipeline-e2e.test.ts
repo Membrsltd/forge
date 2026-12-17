@@ -521,3 +521,44 @@ describe("pipeline e2e cancellation", () => {
     expect(emitted[emitted.length - 1].jobStatus).toBe("cancelled");
   });
 });
+
+describe("a throw after the job has completed", () => {
+  // QA-074 (open, QA_FINDINGS.md): if recording the completed run (or
+  // announcing it) throws after completeJob("completed"), the pipeline's catch
+  // records a second, failed run and logs "Analysis failed" on a job that
+  // completed. completeJob keeps the status completed (QA-007); the trail is
+  // still wrong. Pinned with it.failing: it fails while the finding is open;
+  // once fixed, make it an it.
+  it.failing("QA-074: leaves no failed run and no failure in the log of a job that completed", async () => {
+    const store = createJobStore("job-1", "project-1");
+    // As the database does since QA-007: a finished job keeps its status.
+    const completeJob = (status: string) => (["completed", "failed", "cancelled"].includes(store.job.status) ? store.job : store.completeJob(status));
+    const runs: string[] = [];
+    const recordRun = (status: string) => {
+      runs.push(status);
+      if (status === "completed") throw new Error("disk full while recording the run");
+    };
+    let parsedIdea: ParsedIdeaInput | null = null;
+    await runAnalysisPipeline.execute({
+      jobId: "job-1",
+      projectId: "project-1",
+      emitStatus: () => undefined,
+      appendJobLog: store.appendJobLog,
+      updateJobStage: store.updateJobStage,
+      completeJob: completeJob as never,
+      recordRun,
+      loadDraft: () => draft,
+      loadParsedIdea: () => parsedIdea,
+      persistParsedIdea: (input) => {
+        parsedIdea = input;
+        return input;
+      },
+      saveEvidence: jest.fn(),
+      saveReport: jest.fn(),
+      isCancelled: () => false,
+    });
+    expect(store.job.status).toBe("completed");
+    expect(runs).toEqual(["completed"]);
+    expect(store.job.logs.filter((entry) => entry.status === "failed")).toEqual([]);
+  });
+});

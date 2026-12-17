@@ -2495,3 +2495,144 @@ describe("the masking rule's limits", () => {
     expect(errorText(result.error)).not.toMatch(/PASTEDHALF|SECONDHALF/);
   });
 });
+
+/* ------------------------------------------------------------------------ */
+/* Notes from the reviews, given QA numbers in the QA_FINDINGS audit          */
+/* ------------------------------------------------------------------------ */
+
+describe("review notes given QA numbers (HTTP)", () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  const ADDRESS_KEY = "sk-BASEURLKEY0123456789";
+
+  it("a key written into the server address is masked in the network error (QA-064)", async () => {
+    fetchMock.mockRestore(); // the real (guarded) fetch: it is fetch itself that quotes the address
+    const direct = await settle(
+      requestWithRetry(`http://user:${ADDRESS_KEY}@127.0.0.1:9/v1/chat/completions`, { method: "POST" }, { retries: 0 })
+    );
+    expect(direct.error).toMatchObject({ name: "NetworkError" });
+    expect(errorText(direct.error)).toMatch(/includes credentials/);
+    expect(errorText(direct.error)).not.toContain(ADDRESS_KEY);
+
+    // As a person would meet it: the OpenAI-compatible address set with the key in it.
+    const client = await settle(
+      createOpenAIClient({ apiKey: "sk-the-key-field-0123456789", baseUrl: `http://user:${ADDRESS_KEY}@127.0.0.1:9/v1` }).chat([
+        { role: "user", content: "hi" },
+      ]),
+      100
+    );
+    expect(errorText(client.error)).toMatch(/includes credentials/);
+    expect(errorText(client.error)).not.toContain(ADDRESS_KEY);
+  });
+
+  it.each([
+    ["double quotes", '"sk-proj-QUOTEDKEY0123456789"'],
+    ["single quotes", "'sk-proj-QUOTEDKEY0123456789'"],
+  ])("a key pasted with %s around it is masked when the server echoes it without them (QA-065)", (_label, stored) => {
+    expect(redactSecrets("invalid key sk-proj-QUOTEDKEY0123456789 for this project", [stored])).toBe(
+      "invalid key •••••••• for this project"
+    );
+  });
+
+  // QA-070 (open, QA_FINDINGS.md): redactSecrets masks a key whole, as written
+  // in an address (upper-case percent-encoding), form-encoded and JSON-escaped,
+  // but not in lower-case percent-encoding, HTML-escaped, or inside a
+  // Basic-auth value. Pinned with it.failing: it fails while the finding is
+  // open; once fixed, make it an it.
+  it.failing("QA-070: masks a key written in lower-case percent-encoding, HTML-escaped or inside a Basic-auth value", () => {
+    const key = "sk-live/0123456789+abcdefXYZ=";
+    const lowerPercent = encodeURIComponent(key).replace(/%[0-9A-F]{2}/g, (code) => code.toLowerCase());
+    const htmlEscaped = key.replace(/\//g, "&#x2F;");
+    const basic = Buffer.from(`user:${key}`).toString("base64");
+    const masked = redactSecrets(`rejected ${lowerPercent}; <p>${htmlEscaped}</p>; Authorization: Basic ${basic}`, [key]);
+    expect(masked).not.toContain(lowerPercent);
+    expect(masked).not.toContain(htmlEscaped);
+    expect(masked).not.toContain(basic);
+  });
+
+  // QA-071 (open, QA_FINDINGS.md): if the request is cancelled at the moment
+  // fetch refuses a key-bearing header, requestWithRetry rethrows fetch's own
+  // error, which quotes the header, instead of its masked network error. The
+  // race is made certain here: the mock cancels and then refuses, as fetch
+  // would. Pinned with it.failing: it fails while the finding is open; once
+  // fixed, make it an it.
+  it.failing("QA-071: a cancel at the moment fetch refuses a key-bearing header gives an error without the key", async () => {
+    const pasted = "sk-ant-api03-PASTEDHALF\nSECONDHALF-0123456789abcdef";
+    const cancel = new AbortController();
+    fetchMock.mockImplementation(async () => {
+      cancel.abort();
+      throw new TypeError(`Headers.append: "${pasted}" is an invalid header value.`);
+    });
+    const result = await settle(
+      requestWithRetry("http://127.0.0.1:9/v1/messages", { method: "POST", headers: { "x-api-key": pasted } }, { retries: 0, signal: cancel.signal })
+    );
+    expect(result.error).toBeDefined();
+    expect(pasted.split("\n").filter((part) => errorText(result.error).includes(part))).toEqual([]);
+  });
+
+  // QA-072 (open, QA_FINDINGS.md): Node's fetch says only "fetch failed" and
+  // keeps the reason (ENOTFOUND, ECONNREFUSED) in the error's cause, which
+  // requestWithRetry drops. Pinned with it.failing: it fails while the finding
+  // is open; once fixed, make it an it.
+  it.failing("QA-072: a network failure says why it failed, from the cause fetch keeps aside", async () => {
+    fetchMock.mockImplementation(async () => {
+      throw Object.assign(new TypeError("fetch failed"), {
+        cause: Object.assign(new Error("getaddrinfo ENOTFOUND api.example.invalid"), { code: "ENOTFOUND" }),
+      });
+    });
+    const result = await settle(requestWithRetry("https://api.example.invalid/v1/models", { method: "GET" }, { retries: 0 }));
+    expect(result.error).toMatchObject({ name: "NetworkError" });
+    expect(errorText(result.error)).toMatch(/ENOTFOUND/);
+  });
+
+  it("reads the simulation engine's numbers sent as text, and still refuses text that is not a number (QA-066)", async () => {
+    const idea = { title: "Solar lock", summary: "A lock", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] } as unknown as ParsedIdeaInput;
+    respond(json({ simulation: { summary: "Works", confidence: "65", attempts: [{ label: "A1", viability: "40" }, { label: "A2", viability: " 72.5 " }, { label: "A3", viability: "high" }] } }));
+    const result = await settle(runExternalSimulation({ idea }, { baseUrl: "https://sim.example.test/", apiKey: KEYS.simulation, timeoutMs: 2_000 }));
+    expect(result.value).toMatchObject({
+      confidence: 65,
+      attempts: [
+        { label: "A1", viability: 40 },
+        { label: "A2", viability: 72.5 },
+        { label: "A3", viability: 0 },
+      ],
+    });
+  });
+
+  // QA-077 (open, QA_FINDINGS.md): materials.py's Wikidata lookup catches
+  // URLError, HTTPError, TimeoutError and bad JSON, but a connection reset while
+  // the body is read raises a bare OSError, which fails the material lookup
+  // instead of finding nothing. Pinned with it.failing: it fails while the
+  // finding is open; once fixed, make it an it.
+  it.failing("QA-077: materials.py finds nothing, rather than failing, when the connection is reset mid-reply", () => {
+    const labRunner = path.resolve(__dirname, "../../../../tools/lab-runner");
+    const script = [
+      "import json, sys, urllib.request",
+      `sys.path.insert(0, ${JSON.stringify(labRunner)})`,
+      "def reset(*a, **k):",
+      "    raise ConnectionResetError(104, 'Connection reset by peer')",
+      "urllib.request.urlopen = reset",
+      "import materials",
+      'print(json.dumps(materials.material_lookup({"name": "unobtainium", "offline": False})))',
+    ].join("\n");
+    const run = spawnSync("python3", ["-I", "-c", script], { encoding: "utf8", timeout: 20_000 });
+    expect(run.stderr).toBe("");
+    expect(JSON.parse(run.stdout)).toEqual({ error: expect.stringMatching(/No curated or Wikidata match for 'unobtainium'/) });
+  });
+
+  // QA-073 (open, QA_FINDINGS.md): openFDA's count request answering 200 with
+  // no meta.results.total is still read as 0 reports (QA-051 fixed only a
+  // failed status). Pinned with it.failing: it fails while the finding is open;
+  // once fixed, make it an it.
+  it.failing("QA-073: reports the adverse-event lookup as failed when the count reply has no total, not as zero reports", async () => {
+    respond(byUrl([
+      [/label\.json/, () => json({ results: [{ openfda: { brand_name: ["Advil"], generic_name: ["IBUPROFEN"] } }] })],
+      [/count=/, () => json({ results: [{ term: "NAUSEA", count: 120 }] })],
+      [/event\.json/, () => json({ meta: { disclaimer: "Do not rely on openFDA to make decisions" }, results: [{}] })],
+    ]));
+    const result = await settle(fetchOpenFda("Ibuprofen"));
+    expect(result.error).toBeUndefined();
+    expect(result.value).toMatchObject({ label: { brandName: "Advil" } });
+    expect((result.value as { adverse?: unknown }).adverse).toBeUndefined();
+  });
+});

@@ -5129,6 +5129,10 @@ ${evidenceList || "No evidence"}\n`;
           log: doneLog,
         });
 
+        // The run is over: the artifact steps after it belong to a completed
+        // job, so a cancel now answers "not running" and logs nothing on it
+        // (QA-067).
+        activeJobs.delete(job.id);
         await ensureSimulationArtifacts();
       } catch (error) {
         if (controller.signal.aborted) {

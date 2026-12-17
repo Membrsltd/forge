@@ -360,6 +360,22 @@ describe("simulation failures", () => {
     expect(value!.simulation).toMatchObject({ engine: "disabled", engineLabel: "Not run", confidence: 0 });
   });
 
+  // QA-076 (open, QA_FINDINGS.md): the OpenAI client hands a refusal back as
+  // the reply's text, so the scenario check logs it as an attempt ("Attempt 1
+  // result: … viability 45/100", "Approach: I can't help with that.") before
+  // reporting the check as not run. The result is right; the job log is not.
+  // Pinned with it.failing: it fails while the finding is open; once fixed,
+  // make it an it.
+  it.failing("QA-076: a refusal is not logged as an attempt", async () => {
+    route = (url, body) =>
+      isChat(url) && !isMaterials(body)
+        ? json({ choices: [{ message: { content: null, refusal: "I can't help with that." }, finish_reason: "stop" }] })
+        : workingAi(url, body);
+    const { value } = await settle(runSimulation(IDEA, AI, { onAttempt, attempts: 3 }));
+    expect(value!.simulation).toMatchObject({ engine: "disabled", engineLabel: "Not run" });
+    expect(log.filter((line) => /^Attempt \d+ result:|^Approach: I can't help/.test(line))).toEqual([]);
+  });
+
   it("materials the AI cannot give fall back to the built-in plan, and the run still completes", async () => {
     route = (url, body) => (isChat(url) && isMaterials(body) ? chat("no json here") : workingAi(url, body));
     const { value } = await settle(runSimulation(IDEA, AI, { attempts: 3 }));

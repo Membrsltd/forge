@@ -22,12 +22,13 @@ is fixed, the test passes, `it.failing` reports that as a failure, and the
 entry must be marked fixed and the test made an ordinary `it`. The checker
 also refuses a fixed entry whose test is still `it.failing`.
 
-The "Open" and "Observations" lists in each section are review notes that
-were never given a number: risks, design limits and details no test pins
-down. They are not findings in the sense above. None of them is pinned by a
-test, and the checker counts them but does not audit them. Giving one a
-number means giving it every field and, while it is open, an `it.failing`
-test.
+The "Open" and "Observations" lists in each section hold review notes. Every
+note that describes a bug has been given a number (QA-062 to QA-079, at the end
+of this file) and its bullet now points to that entry. What is left under those
+headings is design notes, decided rules, limits and untested details, not bugs;
+each says why it is kept as a note. The checker counts them but does not audit
+them. A note found to be a bug gets a number, every field and, while it is
+open, an `it.failing` test.
 
 ## Flaky tests
 
@@ -663,62 +664,39 @@ passes now, and fails if any one field is dropped from `SECRET_FIELDS`
 
 ### Open, not fixed
 
-Logged from the reviews of eb919d2 and d0aa278. None of them is fixed.
+Logged from the reviews of eb919d2 and d0aa278. The bugs among them now have QA numbers (see each pointer); the rest are kept as notes, for the reason each gives.
 
-- **A blocked start waits SQLite's busy timeout.** Status: open. Severity:
-  low. If another connection holds the database, the startup checkpoint
+- **A blocked start waits SQLite's busy timeout.** Kept as a note, a limit
+  rather than a bug. Severity: low. If another connection holds the database, the startup checkpoint
   waits the default 5 s before giving up and logging. When a write lock
   also blocks the one-time `VACUUM`, that waits too, so that one start can
   take about 10 s. The app runs one connection and one instance, so this is
   not expected. Test: the blocked-cleanup and QA-012 guard tests exercise
   it (about 5 s and 10 s); none asserts a time limit.
-- **`saveDraft` reports the wrong field names.** Status: open. Severity:
-  low; only the message is wrong. Given no draft object, it throws "A parsed
-  idea object is required (title, summary, constraints, assumptions,
-  targetUsers, environment, risks)", the parsed idea's fields, not a
-  draft's. No test.
-- **A provider edit without a key would drop the stored key.** Status:
-  open. Severity: low, not reachable from today's UI. See the observation
-  below. No test.
-- **A damaged newest report hides older ones.** Status: open. Severity:
-  low; it needs a damaged row. See the observation below. Test: "does not
+- **`saveDraft` reported the wrong field names.** Now QA-062, fixed.
+- **A provider edit without a key would drop the stored key.** Now QA-068,
+  open, pinned with `it.failing`.
+- **A damaged newest report hides older ones.** Kept as a note, by decision
+  (see the observation below). Severity: low; it needs a damaged row. See the observation below. Test: "does not
   hand back a report it cannot read" covers a damaged report returning
   nothing; no test covers an older readable report being hidden.
 
 - **An undecryptable configuration secret is dropped on read, then erased on
-  save.** Status: open. Severity: low; a key is lost, not leaked. If the
-  keychain can no longer decrypt a value in `config.json` (for example after
-  an OS profile reset), `revealSecrets` drops that field. The next
-  `saveConfig` writes the config without it, erasing the stored value. Test:
-  for simulation provider keys, "does not hand back a key it can no longer
-  decrypt as if it were the key" checks that the undecryptable key comes
-  back undefined. No test covers the `config.json` drop or the erase on
-  save.
-- **Migrations are not run in a transaction.** Status: open. Severity: low.
+  save.** Now QA-069, open, pinned with `it.failing`.
+- **Migrations are not run in a transaction.** Kept as a note: the next start
+  re-runs a step safely, so nothing is left broken. Severity: low.
   `runMigrations` runs each step's DDL and the `user_version` update as
   separate statements. A crash part-way through one step could leave its
   tables created but the version not bumped. Each step uses
   `CREATE TABLE IF NOT EXISTS`, so the next start re-runs it safely. No test
   simulates a crash mid-migration.
-- **A throw after completion still leaves a failure trail on a completed
-  job.** Status: open. Severity: low. QA-007 keeps the job's status
-  `completed`, so no `completeJob` caller hits the new throw (every caller
-  passes a literal `completed`, `cancelled` or `failed`). But if `recordRun`
-  or `emit` throws after `completeJob("completed")`, the pipeline's `catch`
-  still records a second `failed` run in `analysis_runs` and appends an
-  "Analysis failed" log line. In the simulation runner (ipc.ts:4842-4876)
-  the `catch` also sets the `simulation` stage to `failed` or `cancelled`,
-  because `updateJobStage` is not guarded. In practice this needs the status
-  update to throw. Test: the QA-007 tests cover the stored status ("keeps a
-  completed job completed when something later tries to fail it"). No test
-  covers the extra run row, log line or stage.
+- **A throw after completion still leaves a failure trail on a completed job.**
+  Now QA-074, open, pinned with `it.failing`.
 
 ### Observations, not fixed (no reachable bug)
 
-- **A provider edit without a key would drop the stored key:**
-  `saveSimulationProvider` with an existing `id` and no `apiKey` replaces the
-  row with `api_key = null`. The renderer only ever creates providers and
-  never sends an existing `id`, so this cannot happen from the UI today.
+- **A provider edit without a key would drop the stored key:** now QA-068,
+  open, pinned with `it.failing`.
 - **Keys are plain text without a keychain:** when the OS keychain is
   unavailable, `protectLocalSecret` stores keys as given, by design. Since
   QA-008 they are encrypted at the first start with a keychain, and since
@@ -805,8 +783,8 @@ Checked and found correct, no bug:
   `forge-app://index.html`, `smb://attacker.example/share`, `ms-settings:`
   and "not a url"; and "opens an https sign-in page".
   - Exact names, as `file` › "describe › test":
-    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "never opens %s, and cancels the login"
-    - `apps/desktop-main/src/__tests__/research-challenge.test.ts` › "not a url"
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "non-http(s) URLs to shell.openExternal › never opens %s, and cancels the login"
+      (an `it.each` whose cases include "not a url")
     - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "opens an https sign-in page"
 
 ### QA-016: a bundle export wrote to any path the renderer named
@@ -1203,7 +1181,11 @@ defect instead (then restored):
 - **Regression test:** the open finding is pinned by the `it.failing` test
   below, with a comment naming QA-027 above it. It fails while the finding is
   open; once it is fixed the test passes, `it.failing` reports that as a
-  failure, and this entry must be updated. The handler's own refusal of
+  failure, and this entry must be updated. It calls web-shim.ts's own
+  `window.forge.saveReportVideo`, with the shim's fetch carried to the real
+  server, so a fix in the shim or the server makes it pass: with a stand-in
+  fix (the shim sending the bytes as base64) the plain `it` passed and the
+  `it.failing` turned red. The handler's own refusal of
   anything but real bytes is covered, and passes, in "saves a video only from
   real bytes of a sane size, and writes nothing otherwise" (QA-023).
   - Exact names, as `file` › "describe › test":
@@ -1239,8 +1221,10 @@ defect instead (then restored):
 ### Observations, not fixed
 
 - **Base URLs are returned as entered.** If someone typed credentials into a
-  server address (`https://user:pass@host`), `config:get` would return them;
-  only the nine key fields are masked. Found by reading the code, not tested.
+  server address (`https://user:pass@host`), `config:get` returns them; only
+  the nine key fields are masked. Kept as a note, not a bug: the Settings
+  screen shows the person the address they typed, and masking it would break
+  editing it. The place it leaked, the network error, is QA-064 (fixed).
 - **`shell:show-export` refuses a file whose name starts with two dots.** It
   tests `relative.startsWith("..")`, so `exports/..report.zip` is refused. It
   only errs on the safe side, and no export is named that way.
@@ -1249,10 +1233,10 @@ defect instead (then restored):
   Neither changes anything it should not, which the tests check.
   `project:rename` no longer coerces (QA-021).
 - **`media:load-model` follows a link inside the app's folder that leads
-  out.** Now logged as QA-028 (open).
+  out.** Now QA-028, open, pinned with `it.failing`.
 - **The three later channels' other file names still use the time in
-  milliseconds** (BOM, infographic, Trellis): two in the same millisecond
-  would collide. Not seen in use; only videos were asked for (QA-025).
+  milliseconds** (BOM, infographic, Trellis). Now QA-075, open, pinned with
+  `it.failing`.
 
 ## HTTP integrations (AI providers and online services)
 
@@ -1682,10 +1666,8 @@ URL each have two guards, and both had to be removed for the test to fail.
   conversion runs only when CAD is set to Trellis; the button on the project
   page sends the concept image to the Trellis address whenever one is set. It
   is an explicit request, so this is noted, not changed.
-- **materials.py's Wikidata lookup lets an OSError through.** It catches
-  URLError, HTTPError, TimeoutError and bad JSON. A connection reset while the
-  body is read raises a bare OSError and fails the material lookup instead of
-  finding nothing.
+- **materials.py's Wikidata lookup lets an OSError through.** Now QA-077, open,
+  pinned with `it.failing`.
 - **With research off, the redesign stage's material catalogue is not cached.**
   It caches only when it is given the real lookup, and the offline one is a
   wrapper, so the catalogue is read again for each design. It is slower, not
@@ -2091,7 +2073,6 @@ fail by breaking that code (then restoring it):
   array: ["External stream error."]) and passes after.
   - Exact names, as `file` › "describe › test":
     - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "a closing socket's late error is not reported as a stream error once the run is over"
-    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "External stream error."
 
 ### Corrections (review of c90489c)
 
@@ -2433,7 +2414,7 @@ fail by breaking that code (then restoring it):
 
 ### Open (known, not fixed)
 
-These were found in reviews and left as they are by decision:
+These were found in reviews. The bugs among them now have QA numbers (see each pointer); the rest are left as they are by decision:
 - A word of 3 characters or fewer in a key with a space in it is not masked,
   and neither is part of a word shorter than 12 characters (by the decided
   rule).
@@ -2442,49 +2423,33 @@ These were found in reviews and left as they are by decision:
   appears in that server's messages. For example, "••••••••: model 'llama3'
   not found". The placeholders the app fills in itself (meridian, omniroute,
   local) are not masked (QA-039).
-- A real network failure shows only "Network error: fetch failed". Node keeps
-  the reason (for example ENOTFOUND) in the error's `cause`, which is dropped.
-  The mocked "unknown host" tests put the reason in the message, which real
-  fetch does not.
-- The simulation engine's numbers must be JSON numbers. A viability or
-  confidence sent as a string ("40") is read as 0.
-- A key pasted with quotes around it (`"sk-…"`, as copied from a .env file),
-  and echoed by the server without them, is not masked: the quotes are part of
-  the key as stored.
-- `redactSecrets` does not mask these forms:
-  - a JSON-escaped or percent-encoded start of a key;
-  - lower-case percent-encoding (`%2f`);
-  - `&`-style escaping;
-  - a key inside a Basic-auth base64 string.
+- A real network failure shows only "Network error: fetch failed": now QA-072,
+  open, pinned with `it.failing`.
+- The simulation engine's numbers sent as text ("40") were read as 0: now
+  QA-066, fixed.
+- A key pasted with quotes around it was not masked when echoed without them:
+  now QA-065, fixed.
+- `redactSecrets` does not mask some encoded forms of a key (lower-case
+  percent-encoding, HTML escaping, a Basic-auth value): now QA-070, open,
+  pinned with `it.failing`. A JSON-escaped or percent-encoded start of a key
+  (not the whole key) is not pinned; masking by start covers the plain start
+  only, by the decided rule.
 - The simulation engine's successful reply (`summary`, `findings`) is not
   masked if the engine echoes the key there. That is report data, not an
   error or a log.
-- openFDA's count request answering 200 without `meta.results.total` is still
-  read as 0 reports.
+- openFDA's count request answering 200 without `meta.results.total` is read as
+  0 reports: now QA-073, open, pinned with `it.failing`.
 - Masking by start is tested for the whole key, not for each word of a key
   with a space in it, though the code applies it to both.
 - **A key written into a configured base URL** (`https://user:KEY@host/v1`).
-  Severity: low. A person who puts the credential in the address rather than
-  the key field gets the whole URL, key included, in the error. Repro: set
-  the OpenAI-compatible address to `http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1`
-  and ask anything. fetch refuses with "Request cannot be constructed from a
-  URL that includes credentials: http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1/chat/completions",
-  and requestWithRetry passes it on as a network error. Only the key field
-  and the request's headers are masked, not credentials in the address.
-- **A cancel that arrives as fetch refuses a header.** Severity: low, and a
-  narrow race. If the request is cancelled at the moment fetch rejects a
-  key-bearing header (a key with a line break in it), requestWithRetry
-  rethrows fetch's original error rather than its masked network error. That
-  error quotes the header. Found in the code: requestWithRetry's catch checks
-  whether the cancel signal has fired before anything else, and if so rethrows
-  the error as it is (`http.ts`, `if (externalSignal?.aborted) { … throw
-  error; }`). Repro: a key with a line break, real fetch, and a cancel fired
-  on the same tick as the call. The error is fetch's TypeError, `Headers.append:
-  "<the key>" is an invalid header value.` Not reproduced as a test, because
-  the timing is not deterministic.
+  Now QA-064, fixed.
+- **A cancel that arrives as fetch refuses a header.** Now QA-071, open, pinned
+  with `it.failing`.
 - **Electron's spellchecker** is left on (`main.ts`). On Linux, Electron
-  fetches Hunspell dictionaries from Google's CDN by default. Not verified
-  here, and not in docs/architecture.md's list.
+  fetches Hunspell dictionaries from Google's CDN by default. Kept as a note
+  because it is not verified here that this app's window does so; if it does,
+  it is a bug (a request the README's offline promise does not allow) and needs
+  a number.
 
 ## Simulation, research browser and report export
 
@@ -2668,10 +2633,8 @@ before commit; the code's behaviour is the right one in both:
 
 ### Open (simulation, research browser, report export)
 
-- The OpenAI client hands a refusal back as the reply's text. The scenario
-  check therefore logs it as an attempt ("Attempt 1 result: … viability
-  45/100", "Approach: I can't help with that.") before reporting the check as
-  not run. The result is right; the job log's lines for that run are not.
+- The OpenAI client hands a refusal back as the reply's text, and the scenario
+  check logs it as an attempt: now QA-076, open, pinned with `it.failing`.
 - **The zip writer has no Zip64.** Severity: low.
   - More than 65,535 entries: the end record's count wraps.
     - Repro: `addFile` 65,536 times and read the end record: it says 0
@@ -2826,29 +2789,9 @@ before commit; the code's behaviour is the right one in both:
 
 ### Open (review of 56fecba)
 
-- **A cancel after "Run simulation again" has completed.** Severity: low.
-  - The job runs its artifact steps (blueprint, CAD preview, infographic,
-    STL export with OpenSCAD) after it has marked itself completed, while it
-    is still listed as running.
-  - A cancel then answers as if it were running, logs "Cancellation requested
-    by user." on the completed job, and the artifact steps carry on. The
-    report and the run record are not changed.
-  - Repro (found by the review's probe and confirmed in the code; not a
-    test): mock agents. Start `simulation:run`, wait for the job to be
-    "completed", then call `analysis:cancel` with its id while the artifact
-    steps run. `ensureSimulationArtifacts` runs after `completeJob`, and
-    `activeJobs` is cleared only when it ends.
-- **Zip entries whose name ends in `/`.** Severity: low; the app never writes
-  one, as every name it passes is a file under `media/` or `assets/`.
-  - Such an entry is given a regular file's permissions (0644). unzip then
-    creates the folder without its execute bit, and the files inside it
-    cannot be opened.
-  - An entry like that holding data is extracted as an empty folder, and the
-    data is dropped (as before the Unix change).
-  - Repro: `addFile("assets/", empty)`, `addFile("assets/a.txt", "a")`,
-    `addFile("notes/", "data")`, then `unzip`. `assets` and `notes` are
-    `drw-r--r--`, `cat assets/a.txt` gives "Permission denied", and `notes`
-    is empty.
+- **A cancel after "Run simulation again" has completed.** Now QA-067, fixed.
+- **Zip entries whose name ends in `/`.** Now QA-078, open, pinned with
+  `it.failing`.
 - **Smaller untested details** (each passes with the code changed). Severity:
   low; each is a detail of a rule the tests do pin.
   - zipWriter.ts: the internal attributes, and the local header's "version
@@ -3016,31 +2959,15 @@ for byte after each.
 
 ### Open (journeys)
 
-- **A run cut off by closing the app keeps a stage "running".** Severity: low.
-  - On the next start, `failInterruptedJobs` marks the job failed, but leaves
-    its stages as they were. The stage that was running still shows "In
-    progress", and the later stages show "Waiting".
-  - QA-056's fix is in `completeJob`; this path writes the job's status
-    directly.
-  - Repro (from the code, not a test): start an analysis, quit the app
-    mid-run, start it again, then open that run.
-- **Out of time before any candidate: the stop shows only in the report.**
-  Severity: low.
-  - The reason is added to the report's lab results ("Autonomous exploration
-    stopped on its time budget after 360s, before any candidate finished: 6
-    were abandoned."). The real-world stage's line in the run log does not
-    mention it.
-  - When some candidates did finish, the explorer's own message, which says
-    it stopped, is added to the stage's message.
-  - Repro: J-44's first journey. The report has the reason; the job log's
-    real-world entry does not.
-- **The free-text parse cannot be cancelled.** Severity: low.
-  - It passes no abort signal to the AI client, so nothing can stop it once
-    sent. It ends only when the HTTP layer's own limits do: a timeout per
-    request (15 seconds by default in integrations/http.ts) and the client's
-    retries.
-  - Repro: the "fails mid-parse" test takes about 4 seconds of real time,
-    for the client's retries of a refused connection, before it fails.
+- **A run cut off by closing the app kept a stage "running".** Now QA-063,
+  fixed.
+- **Out of time before any candidate: the stop shows only in the report.** Now
+  QA-079, open, pinned with `it.failing`.
+- **The free-text parse cannot be cancelled.** It passes no abort signal to the
+  AI client, and nothing in the app offers a cancel for it. Kept as a note, a
+  limit rather than a bug: the parse ends within the HTTP layer's own limits, a
+  timeout per request (15 seconds by default) and the client's retries; the
+  "fails mid-parse" test takes about 4 seconds for those retries.
 
 ### QA-060: the browser version served the whole app to a browser without the launch key
 
@@ -3163,3 +3090,358 @@ for byte after each.
     - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › the key stays in the address until the session is given: a refused key or a failed request leaves it there"
     - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the browser version without and with its launch key › the session route reached through an encoded path is refused as encoded, even with the key"
 
+## Review notes given QA numbers (QA-062 to QA-079)
+
+The QA_FINDINGS audit (review of 182a4c8) went through every note under the
+"Open" and "Observations" headings. Each note that describes a bug now has an
+entry here: the small, clear ones are fixed with a regression test, and the
+rest are open and pinned with `it.failing`. The notes left under those headings
+are design notes, decided rules, limits and untested details, not bugs, and
+each says why it is kept as a note.
+
+### QA-062: saveDraft named a parsed idea's fields when given no draft
+
+- **Area:** Persistence (db.ts, saveDraft)
+- **Severity:** low; only the message was wrong.
+- **Status:** fixed. The message names a draft's own fields.
+- **Repro:** call `saveDraft(db, projectId, undefined)`.
+- **Expected:** "A draft object is required (title, summary, description,
+  constraints, assumptions, targetUsers, environment)."
+- **Actual:** "A parsed idea object is required (title, summary, constraints,
+  assumptions, targetUsers, environment, risks).", the parsed idea's fields.
+- **Regression test:** It failed before the fix with the parsed idea's message,
+  and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "database persistence on disk › drafts › names a draft's own fields when it is given no draft (QA-062)"
+
+### QA-063: a run cut off by closing the app kept a stage running
+
+- **Area:** Persistence (db.ts, failInterruptedJobs)
+- **Severity:** low.
+- **Status:** fixed. On the next start the stage that was running is marked
+  failed and the stages after it skipped, as completeJob does for a run that
+  stopped short (QA-056).
+- **Repro:** start an analysis, quit the app mid-run, start it again, then open
+  that run. In a test: a job with `parse` completed and `evidence` running,
+  then `failInterruptedJobs`.
+- **Expected:** the job is failed, the stage it was in is failed, and the
+  stages it never reached are skipped.
+- **Actual:** the job was failed but its stages were left as they were:
+  `evidence` still "running" ("In progress") and the rest "pending"
+  ("Waiting").
+- **Regression test:** It failed before the fix (Received "running" and
+  "pending"), and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "database persistence on disk › jobs › marks the stage a cut-off run was in as failed and the ones it never reached as skipped (QA-063)"
+
+### QA-064: a key written into a configured server address showed in the network error
+
+- **Area:** HTTP integrations (http.ts, requestWithRetry)
+- **Severity:** low. It needs the credential typed into the address rather than
+  the key field.
+- **Status:** fixed. Credentials in the request's address are masked out of the
+  network error, like the request's key headers.
+- **Repro:** set the OpenAI-compatible address to
+  `http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1` and ask anything. fetch
+  refuses an address with credentials and quotes it whole.
+- **Expected:** the error says the address includes credentials, with the key
+  masked.
+- **Actual:** "Network error: Request cannot be constructed from a URL that
+  includes credentials:
+  http://user:sk-BASEURLKEY0123456789@127.0.0.1:9/v1/chat/completions".
+- **Regression test:** It uses the real (guarded) fetch, called directly and
+  through the OpenAI client. It failed before the fix, showing the key, and
+  passes after. `config:get` still returns a typed address as it was entered:
+  see the observation "Base URLs are returned as entered".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › a key written into the server address is masked in the network error (QA-064)"
+
+### QA-065: a key pasted with quotes around it was not masked when the server echoed it without them
+
+- **Area:** HTTP integrations (http.ts, redactSecrets)
+- **Severity:** low.
+- **Status:** fixed. A key stored with matching quotes around it is also masked
+  without them.
+- **Repro:** store the key as `"sk-proj-QUOTEDKEY0123456789"` (copied from a
+  .env file), and have the server echo `sk-proj-QUOTEDKEY0123456789` in an
+  error.
+- **Expected:** "invalid key •••••••• for this project".
+- **Actual:** "invalid key sk-proj-QUOTEDKEY0123456789 for this project".
+- **Regression test:** For double and single quotes. Both failed before the fix
+  and pass after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › a key pasted with %s around it is masked when the server echoes it without them (QA-065)"
+
+### QA-066: the simulation engine's numbers sent as text were read as 0
+
+- **Area:** HTTP integrations (simulationExternal.ts, the external simulation
+  engine)
+- **Severity:** low; an engine that writes numbers as text had every attempt
+  scored 0.
+- **Status:** fixed. Numbers written as text ("40", " 72.5 ") are read; text
+  that is not a number still falls back to 0.
+- **Repro:** an engine answering `{"simulation": {"confidence": "65",
+  "attempts": [{"viability": "40"}]}}`.
+- **Expected:** confidence 65 and viability 40.
+- **Actual:** confidence 0 and viability 0.
+- **Regression test:** It failed before the fix and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › reads the simulation engine's numbers sent as text, and still refuses text that is not a number (QA-066)"
+
+### QA-067: a cancel after "Run simulation again" had completed was logged on the completed job
+
+- **Area:** Simulation: "Run simulation again" (simulation:run and
+  analysis:cancel in ipc.ts)
+- **Severity:** low.
+- **Status:** fixed. Once the job is completed it leaves the list of running
+  jobs, so a cancel answers "not-running" and logs nothing; the artifact steps
+  finish as part of the completed run.
+- **Repro:** mock agents. Start `simulation:run`, wait for the job to be
+  "completed", then call `analysis:cancel` with its id while the artifact steps
+  (blueprint, preview, infographic, STL) run.
+- **Expected:** `{ status: "not-running" }`, nothing logged, and the job, its
+  simulation stage and its run record stay completed.
+- **Actual:** `{ status: "cancelling" }`, and "Cancellation requested by user."
+  was logged on the completed job.
+- **Regression test:** The blueprint's AI call is held, so the cancel arrives
+  after completion every time. It failed before the fix (Received "cancelling")
+  and passes after.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "simulation:run (Run simulation again) cancelled after it has completed › answers that the run is no longer running, logs nothing on it, and leaves it completed (QA-067)"
+
+### QA-068: editing a simulation provider without a key drops its stored key
+
+- **Area:** Persistence (db.ts, saveSimulationProvider)
+- **Severity:** low; not reachable from today's UI, which only creates
+  providers.
+- **Status:** open.
+- **Repro:** save a provider with a key, then `saveSimulationProvider` with its
+  `id`, a new name and no `apiKey`.
+- **Expected:** the provider is renamed and keeps its key.
+- **Actual:** the row is replaced with `api_key = null`; the key is gone.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-068 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with `apiKey: undefined` where the key was
+  expected.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "QA-068: keeps a provider's stored key when the provider is edited without one"
+
+### QA-069: a configuration secret the keychain cannot decrypt is erased at the next save
+
+- **Area:** Persistence (env.ts, loadConfig and saveConfig)
+- **Severity:** low; a key is lost, not leaked.
+- **Status:** open.
+- **Repro:** save a key with the keychain available; start once with the
+  keychain unavailable (an OS profile reset, a locked keyring) and save any
+  setting; start again with the keychain back.
+- **Expected:** the stored key is kept in config.json, and reads back once the
+  keychain is back.
+- **Actual:** `loadConfig` drops the field it cannot decrypt (right), and
+  `saveConfig` then writes the file without it, so the key is erased.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-069 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with the stored value expected and `undefined`
+  received.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/db-persistence.test.ts` › "QA-069: keeps a configuration secret it cannot decrypt when the settings are saved again"
+
+### QA-070: redactSecrets misses a key written in some encoded forms
+
+- **Area:** HTTP integrations (http.ts, redactSecrets)
+- **Severity:** low; it needs a server that echoes the key in one of these
+  forms.
+- **Status:** open.
+- **Repro:** `redactSecrets` over a message holding the key in lower-case
+  percent-encoding (`%2f`), HTML-escaped (`&#x2F;`), or inside a Basic-auth
+  value (base64 of `user:KEY`).
+- **Expected:** each form is masked.
+- **Actual:** none of the three is masked.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-070 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with the lower-case percent-encoded key still
+  in the text.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › QA-070: masks a key written in lower-case percent-encoding, HTML-escaped or inside a Basic-auth value"
+
+### QA-071: a cancel at the moment fetch refuses a key-bearing header rethrows fetch's error, key included
+
+- **Area:** HTTP integrations (http.ts, requestWithRetry)
+- **Severity:** low, and a narrow race.
+- **Status:** open.
+- **Repro:** a key with a line break in it, and a cancel fired on the same tick
+  as the call. requestWithRetry's catch checks the cancel first and rethrows
+  the error as it is. The test makes the race certain: its fetch cancels, then
+  refuses the header as fetch does.
+- **Expected:** an error without the key (a cancel, or the masked network
+  error).
+- **Actual:** fetch's TypeError, `Headers.append: "<the key>" is an invalid
+  header value.`
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-071 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with both halves of the key in the error.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › QA-071: a cancel at the moment fetch refuses a key-bearing header gives an error without the key"
+
+### QA-072: a real network failure loses its cause
+
+- **Area:** HTTP integrations (http.ts, requestWithRetry)
+- **Severity:** low; the error is right but says nothing of why.
+- **Status:** open.
+- **Repro:** a request to a host that does not resolve. Node's fetch throws
+  "fetch failed" and keeps the reason (ENOTFOUND, ECONNREFUSED) in the error's
+  `cause`.
+- **Expected:** the network error names the cause, e.g. ENOTFOUND.
+- **Actual:** "Network error: fetch failed".
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-072 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with "NetworkError: Network error: fetch
+  failed".
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › QA-072: a network failure says why it failed, from the cause fetch keeps aside"
+
+### QA-073: openFDA's count answering 200 without a total is read as 0 reports
+
+- **Area:** HTTP integrations (labs/external-data.ts, fetchOpenFda)
+- **Severity:** low; QA-051 fixed the failed-status case, not this one.
+- **Status:** open.
+- **Repro:** openFDA's count request (`event.json?...&limit=1`) answers 200
+  with no `meta.results.total`.
+- **Expected:** the adverse-event lookup is reported as failed, as for a failed
+  status.
+- **Actual:** `totalReports: 0`, as if the drug had no reports.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-073 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with `totalReports: 0` received.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › QA-073: reports the adverse-event lookup as failed when the count reply has no total, not as zero reports"
+
+### QA-074: a throw after completion leaves a failure trail on a completed job
+
+- **Area:** Analysis pipeline (pipeline.ts)
+- **Severity:** low; it needs recording or announcing the completed run to
+  throw.
+- **Status:** open.
+- **Repro:** make `recordRun("completed")` throw. completeJob keeps the job
+  completed (QA-007), but the pipeline's catch records a second, failed run and
+  logs "Analysis failed". In the simulation runner the same catch also rewrites
+  the simulation stage.
+- **Expected:** one completed run, and no failure in the log of a job that
+  completed.
+- **Actual:** runs `["completed", "failed"]`, and an "Analysis failed" log
+  line.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-074 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with the extra "failed" run.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/pipeline-e2e.test.ts` › "a throw after the job has completed › QA-074: leaves no failed run and no failure in the log of a job that completed"
+
+### QA-075: a bill of materials, infographic or Trellis mesh made twice in one millisecond collides
+
+- **Area:** IPC bridge (ipc.ts: simulation:export-bom,
+  simulation:generate-infographic, cad:generate-trellis)
+- **Severity:** low; not seen in use.
+- **Status:** open.
+- **Repro:** call one of the three channels twice with `Date.now` fixed
+  (QA-025's method).
+- **Expected:** two different files, both kept.
+- **Actual:** both calls return the same path; the second overwrites the first.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-075 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` each of the three fails with the second path equal to
+  the first.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "the three later channels, twice in one millisecond › QA-075: %s gives two results in the same millisecond different files"
+
+### QA-076: a refusal from the AI is logged as a scenario attempt
+
+- **Area:** Simulation (simulation-manager.ts, runSimulation)
+- **Severity:** low; the result is right (not run), the job log is not.
+- **Status:** open.
+- **Repro:** the OpenAI client answers with a refusal (`content: null, refusal:
+  "I can't help with that."`).
+- **Expected:** no attempt is logged for a refusal.
+- **Actual:** "Attempt 1 result: Energy balance viability 45/100" and
+  "Approach: I can't help with that.", for each of three attempts.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-076 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with the six log lines.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/simulation-manager.test.ts` › "QA-076: a refusal is not logged as an attempt"
+
+### QA-077: materials.py fails the material lookup on a connection reset
+
+- **Area:** Labs (tools/lab-runner/materials.py, the Wikidata fallback)
+- **Severity:** low.
+- **Status:** open.
+- **Repro:** a material not in the curated table, research on, and a connection
+  reset while Wikidata's reply is read (a bare OSError).
+- **Expected:** "No curated or Wikidata match for 'unobtainium'", as for any
+  other network failure.
+- **Actual:** the lookup fails with a traceback: `ConnectionResetError: [Errno
+  104] Connection reset by peer`.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-077 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. The test replaces `urlopen` in the Python it starts; nothing is sent.
+  As a plain `it` it fails on the traceback.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/integrations-http.test.ts` › "review notes given QA numbers (HTTP) › QA-077: materials.py finds nothing, rather than failing, when the connection is reset mid-reply"
+
+### QA-078: a zip entry whose name ends in / gets a file's permissions
+
+- **Area:** Report export (integrations/zipWriter.ts)
+- **Severity:** low; the app never writes such an entry today.
+- **Status:** open.
+- **Repro:** `addFile("assets/", empty)`, `addFile("assets/a.txt", "a")`, then
+  unzip: `assets` is `drw-r--r--` and `cat assets/a.txt` gives "Permission
+  denied".
+- **Expected:** the folder entry's external attributes say a folder (040755).
+- **Actual:** 0100644, a regular file's.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-078 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails with "100644" received for `assets/`. An entry
+  like that holding data is still extracted as an empty folder; that part is
+  not pinned.
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/zip-writer.test.ts` › "QA-078: an entry whose name ends in / is marked as a folder (040755), so its files can be opened after unzip"
+
+### QA-079: out of time before any candidate, the stop shows only in the report
+
+- **Area:** Analysis pipeline: the real-world stage and the explorer
+- **Severity:** low.
+- **Status:** open.
+- **Repro:** J-44's first journey: each request for candidates takes six
+  minutes against a five-minute budget.
+- **Expected:** the real-world stage's entry in the run log says it stopped on
+  its time budget.
+- **Actual:** only the report's lab results say so; the run log's real-world
+  entries do not.
+- **Regression test:** the open finding is pinned by the `it.failing` test
+  below, with a comment naming QA-079 above it. It fails while the finding is
+  open; once it is fixed the test passes, `it.failing` reports that as a
+  failure, and this entry must be marked fixed and the test made an ordinary
+  `it`. As a plain `it` it fails (no real-world log entry mentions the time
+  budget).
+  - Exact names, as `file` › "describe › test":
+    - `apps/desktop-main/src/__tests__/journeys-e2e.test.ts` › "journey: the explorer runs out of its time budget › QA-079: out of time before any candidate, the run log's real-world entry says it stopped on its time budget"

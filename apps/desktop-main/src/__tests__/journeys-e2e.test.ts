@@ -531,6 +531,24 @@ describe("journey: the explorer runs out of its time budget", () => {
     expect(runStatuses(project.id)).toEqual(["completed"]);
   });
 
+  // QA-079 (open, QA_FINDINGS.md): out of time before any candidate finished,
+  // the reason is added to the report's lab results, but the real-world
+  // stage's entries in the run log do not mention the stop. Pinned with
+  // it.failing: it fails while the finding is open; once fixed, make it an it.
+  it.failing("QA-079: out of time before any candidate, the run log's real-world entry says it stopped on its time budget", async () => {
+    let clock = 0;
+    const client = explorerClient(() => (clock += 6 * MINUTE));
+    exploringRealworld({ client, labs: explorerLabs({ runCheminfo: async () => { throw new Error("not reached"); } }), now: () => clock });
+    const project = await newProject(IDEAS.health);
+    const started = (await invoke("analysis:start", { projectId: project.id })) as JobRecord;
+    const job = await finished(started.id);
+
+    expect(job.status).toBe("completed");
+    const realworld = job.logs.filter((entry) => entry.stage === "realworld").map((entry) => entry.message);
+    expect(realworld.length).toBeGreaterThan(0);
+    expect(realworld.some((message) => /time budget/i.test(message))).toBe(true);
+  });
+
   it("after the first round: the second round is not run, and the report records the stop with what was found", async () => {
     let clock = 0;
     // Four minutes per request: the first round is measured, the second is asked for and then abandoned.
@@ -652,6 +670,57 @@ const NOTICE = "Open Forge from the address printed when it started.";
  * are this test's: its Electron stand-in reports this test's folders, and the
  * handlers it registers are the real ones, on this test's database.
  */
+/**
+ * The browser version's real web-shim.ts, run against a fake window whose
+ * address carries the launch key. Its fetch goes to the real server through
+ * fastify.inject: the request is built with the platform's Request, so a body
+ * of any kind the shim sends (JSON text, bytes, a Blob, a form) reaches the
+ * server as the browser would send it. Returns the window.forge it installs.
+ */
+const loadWebShim = (server: { inject: (options: any) => Promise<any> }): any => {
+  const source = fs.readFileSync(path.resolve(__dirname, "../../../desktop-renderer/src/web-shim.ts"), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  let cookie = "";
+  const fakeFetch = async (url: string, init: RequestInit = {}) => {
+    const request = new Request(new URL(url, "http://localhost"), init);
+    // A browser on the printed address sends its own origin and host.
+    const headers: Record<string, string> = { origin: "http://localhost", host: "localhost" };
+    request.headers.forEach((value, name) => {
+      headers[name] = value;
+    });
+    if (cookie) headers.cookie = cookie;
+    const body = request.body ? Buffer.from(await request.arrayBuffer()) : undefined;
+    const reply = await server.inject({ method: request.method, url, headers, payload: body });
+    const setCookie = reply.headers["set-cookie"];
+    if (setCookie) cookie = String(Array.isArray(setCookie) ? setCookie[0] : setCookie).split(";")[0];
+    return new Response(reply.rawPayload.length ? reply.rawPayload : null, {
+      status: reply.statusCode,
+      headers: { "content-type": String(reply.headers["content-type"] ?? "") },
+    });
+  };
+  const fakeWindow: any = {
+    location: { hash: `#k=${LAUNCH_KEY}`, pathname: "/", search: "", reload: () => undefined },
+    history: { replaceState: () => undefined },
+    addEventListener: () => undefined,
+    setTimeout: () => 0,
+    open: () => null,
+  };
+  const fakeDocument = { getElementById: () => null, createElement: () => ({ style: {}, setAttribute() {}, append() {} }), body: { append() {} } };
+  const module = { exports: {} };
+  new Function("window", "document", "fetch", "require", "exports", "module", outputText)(
+    fakeWindow,
+    fakeDocument,
+    fakeFetch,
+    require,
+    module.exports,
+    module
+  );
+  expect(fakeWindow.forge).toBeDefined();
+  return fakeWindow.forge;
+};
+
 const loadWebServer = async () => {
   const webSrc = path.resolve(__dirname, "../../../web/src");
   // The server finds the renderer build next to itself: give it a folder with a page shell in it.
@@ -925,21 +994,26 @@ describe("journey: the browser version without and with its launch key", () => {
 
   // QA-027 (open, QA_FINDINGS.md): the web shim sends every call as JSON, which
   // turns a video's ArrayBuffer into {}, so a video saved from the browser
-  // version is refused. Pinned with it.failing: this fails while the finding is
-  // open, and the suite goes red once it is fixed, so the entry must be updated.
+  // version is refused. This goes through the shim's own saveReportVideo and
+  // the real server, carrying whatever body the shim builds, so a fix in either
+  // (a binary body, a form upload, a new route) makes it pass. Pinned with
+  // it.failing: it fails while the finding is open, and the suite goes red once
+  // it is fixed, so the entry must then be marked fixed and this made an it.
   it.failing("QA-027: a video saved from the browser version arrives with its bytes and is stored", async () => {
     const { server } = await loadWebServer();
     try {
       const project = await newProject(IDEAS.hardware);
       const job = createJob(db!, project.id, STAGES);
-      const session = await server.inject({ method: "GET", url: "/api/session", headers: { "x-forge-launch": LAUNCH_KEY } });
-      const headers = { origin: "http://localhost:80", "content-type": "application/json", cookie: String(session.headers["set-cookie"]).split(";")[0], "x-forge-csrf": session.json().csrfToken };
+      const forge = loadWebShim(server);
       const video = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]).buffer;
-      // Exactly what web-shim.ts sends for window.forge.saveReportVideo(payload).
-      const body = JSON.stringify({ args: [{ projectId: project.id, jobId: job.id, label: "Simulation timelapse", mime: "video/webm", data: video }] });
-      const saved = await server.inject({ method: "POST", url: "/api/ipc/media:save-video", headers, payload: body });
-      expect(saved.statusCode).toBe(200);
-      expect(fs.readFileSync(saved.json().result.filePath)).toEqual(Buffer.from(video));
+      const saved = await forge.saveReportVideo({
+        projectId: project.id,
+        jobId: job.id,
+        label: "Simulation timelapse",
+        mime: "video/webm",
+        data: video,
+      });
+      expect(fs.readFileSync(saved.filePath)).toEqual(Buffer.from(video));
     } finally {
       await server.close();
     }

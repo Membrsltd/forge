@@ -1833,8 +1833,8 @@ export const completeJob = (
  */
 export const failInterruptedJobs = (db: Database.Database): number => {
   const rows = db
-    .prepare("SELECT id, logs_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
-    .all() as { id: string; logs_json: string | null }[];
+    .prepare("SELECT id, logs_json, stages_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
+    .all() as { id: string; logs_json: string | null; stages_json: string | null }[];
   const now = new Date().toISOString();
   for (const row of rows) {
     let logs: unknown[] = [];
@@ -1852,11 +1852,24 @@ export const failInterruptedJobs = (db: Database.Database): number => {
       status: "failed",
       message: "The app was closed while this analysis was running. Run it again to finish.",
     });
-    db.prepare("UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ? WHERE id = ?").run(
-      now,
-      JSON.stringify(logs),
-      row.id
+    // The stage it was in failed with it, and the ones it never reached will not
+    // run: as completeJob records for a run that stopped short (QA-056, QA-063).
+    let stages: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.stages_json ?? "{}") as unknown;
+      stages = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      stages = {};
+    }
+    const settled = Object.fromEntries(
+      Object.entries(stages).map(([stageId, stageStatus]) => [
+        stageId,
+        stageStatus === "running" ? "failed" : stageStatus === "pending" ? "skipped" : stageStatus,
+      ])
     );
+    db.prepare(
+      "UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ?, stages_json = ? WHERE id = ?"
+    ).run(now, JSON.stringify(logs), JSON.stringify(settled), row.id);
   }
   return rows.length;
 };
@@ -2897,9 +2910,10 @@ export const saveDraft = (
   // JSON.stringify(undefined) is undefined, not "undefined", so a missing input
   // used to reach SQLite as a absent bind parameter and surface the driver's
   // "Too few parameter values were provided" — a message that points at the
-  // database rather than at the caller's mistake.
+  // database rather than at the caller's mistake. It names a draft's fields,
+  // not a parsed idea's (QA-062).
   if (!input || typeof input !== "object") {
-    throw new Error("A parsed idea object is required (title, summary, constraints, assumptions, targetUsers, environment, risks).");
+    throw new Error("A draft object is required (title, summary, description, constraints, assumptions, targetUsers, environment).");
   }
   const dataJson = JSON.stringify(input);
 

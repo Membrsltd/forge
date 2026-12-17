@@ -272,6 +272,23 @@ describe("report export zip (integrations/zipWriter.ts)", () => {
     }
   });
 
+  // QA-078 (open, QA_FINDINGS.md): an entry whose name ends in "/" is a
+  // folder, but it is given a regular file's permissions (0644), so unzip makes
+  // the folder without its execute bit and the files in it cannot be opened.
+  // The app never writes one today. Pinned with it.failing: it fails while the
+  // finding is open; once fixed, make it an it.
+  it.failing("QA-078: an entry whose name ends in / is marked as a folder (040755), so its files can be opened after unzip", () => {
+    const zip = build([
+      { name: "assets/", data: Buffer.alloc(0) },
+      { name: "assets/a.txt", data: Buffer.from("a") },
+    ]);
+    const { entries } = parseZip(zip);
+    expect(entries.map((entry) => [entry.name, (entry.externalAttributes >>> 16).toString(8)])).toEqual([
+      ["assets/", "40755"],
+      ["assets/a.txt", "100644"],
+    ]);
+  });
+
   it("toBuffer can be called twice and gives the same archive", () => {
     const writer = createZipWriter();
     writer.addFile("a.txt", Buffer.from("a"));

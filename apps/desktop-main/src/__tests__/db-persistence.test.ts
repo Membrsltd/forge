@@ -182,6 +182,14 @@ describe("database persistence on disk", () => {
   });
 
   describe("drafts", () => {
+    it("names a draft's own fields when it is given no draft (QA-062)", () => {
+      const db = startApp();
+      const project = createProject(db, "Kettle");
+      expect(() => saveDraft(db, project.id, undefined as never)).toThrow(
+        "A draft object is required (title, summary, description, constraints, assumptions, targetUsers, environment)."
+      );
+    });
+
     it("loads a saved draft back, field for field, after the app restarts", () => {
       let db = startApp();
       const project = createProject(db, "Kettle");
@@ -298,6 +306,24 @@ describe("database persistence on disk", () => {
 
       // A second start finds nothing left to fail.
       expect(failInterruptedJobs(db)).toBe(0);
+    });
+
+    it("marks the stage a cut-off run was in as failed and the ones it never reached as skipped (QA-063)", () => {
+      let db = startApp();
+      const project = createProject(db, "Kettle");
+      const job = createJob(db, project.id, STAGES);
+      updateJobStage(db, job.id, "parse", "completed");
+      updateJobStage(db, job.id, "evidence", "running");
+      quit(db);
+
+      db = startApp();
+      expect(failInterruptedJobs(db)).toBe(1);
+      expect(getJob(db, job.id).stages).toEqual({
+        parse: "completed",
+        evidence: "failed",
+        technical: "skipped",
+        scoring: "skipped",
+      });
     });
 
     it("tells an unknown job apart from a missing one", () => {
@@ -973,6 +999,42 @@ describe("database persistence on disk", () => {
       const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
       mockEncryptionAvailable = false;
       expect(getSimulationProvider(db, saved.id)?.apiKey).toBeUndefined();
+    });
+
+    // QA-068 (open, QA_FINDINGS.md): saveSimulationProvider with an existing id
+    // and no apiKey replaces the row with api_key = null. The renderer only
+    // creates providers today, so it is not reachable from the UI. Pinned with
+    // it.failing: it fails while the finding is open; once fixed, make it an it.
+    it.failing("QA-068: keeps a provider's stored key when the provider is edited without one", () => {
+      const db = startApp();
+      const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
+      saveSimulationProvider(db, { id: saved.id, name: "Sim, renamed", baseUrl: "https://sim.example.com" });
+      expect(getSimulationProvider(db, saved.id)).toMatchObject({ name: "Sim, renamed", apiKey: KEY });
+    });
+
+    // QA-069 (open, QA_FINDINGS.md): a configuration secret the keychain cannot
+    // decrypt on this start is left out of what loadConfig returns (right: it is
+    // not handed back as if it were the key), and the next saveConfig writes the
+    // file without it, so the stored key is erased. Pinned with it.failing: it
+    // fails while the finding is open; once fixed, make it an it.
+    it.failing("QA-069: keeps a configuration secret it cannot decrypt when the settings are saved again", () => {
+      mockEncryptionAvailable = true;
+      fs.mkdirSync(mockUserDataDir, { recursive: true });
+      const file = path.join(mockUserDataDir, "config.json");
+      saveConfig({ openaiApiKey: KEY, llmProvider: "openai" } as Parameters<typeof saveConfig>[0]);
+      const stored = JSON.parse(fs.readFileSync(file, "utf8")).openaiApiKey;
+      expect(stored).not.toContain(KEY);
+
+      // On this start the keychain cannot be reached.
+      mockEncryptionAvailable = false;
+      const config = loadConfig();
+      expect(config.openaiApiKey).toBeUndefined();
+      saveConfig({ ...config, openaiModel: "gpt-5.4" } as Parameters<typeof saveConfig>[0]);
+
+      // The keychain is back: the key the person saved is still there.
+      mockEncryptionAvailable = true;
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).openaiApiKey).toBe(stored);
+      expect(loadConfig()).toMatchObject({ openaiApiKey: KEY, openaiModel: "gpt-5.4" });
     });
 
     it("writes API keys and tokens to the configuration file encrypted, and reads them back", () => {

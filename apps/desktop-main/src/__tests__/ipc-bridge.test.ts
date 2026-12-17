@@ -79,6 +79,7 @@ jest.mock("../integrations/codex.js", () => ({
 
 import childProcess from "node:child_process";
 import * as cadEngine from "../cad-engine.js";
+import * as llmModule from "../integrations/llm.js";
 import { MAX_VIDEO_BYTES, registerIpcHandlers } from "../ipc.js";
 import { openWebLink, toWebUrl } from "../shell.js";
 import { createDatabase, createJob, createProject, getJob, getLatestReport, listJobs, listProjects, saveReport, saveReportMedia } from "../db.js";
@@ -901,6 +902,30 @@ describe("review of 553e422", () => {
     fs.rmSync(escapeDir(), { recursive: true, force: true });
   });
 
+  describe("the three later channels, twice in one millisecond", () => {
+    const channels = ["simulation:export-bom", "simulation:generate-infographic", "cad:generate-trellis"];
+    const fileOf = (result: unknown): string => {
+      const record = result as { filePath?: string; meshPath?: string } | string;
+      return typeof record === "string" ? record : (record.meshPath ?? record.filePath ?? "");
+    };
+
+    // QA-075 (open, QA_FINDINGS.md): the bill of materials, the infographic and
+    // the Trellis mesh are named with the time in milliseconds alone, so a
+    // second one in the same millisecond collides with the first (QA-025 gave
+    // videos a random part; these three were not asked for then). Pinned with
+    // it.failing: it fails while the finding is open; once fixed, make it an it.
+    it.failing.each(channels)("QA-075: %s gives two results in the same millisecond different files", async (channel) => {
+      const { project, job } = seedSimulation();
+      await prepareTrellis(project.id, job.id);
+      jest.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+      const first = fileOf(await invoke(channel, payloadFor(channel, project.id, job.id)));
+      const second = fileOf(await invoke(channel, payloadFor(channel, project.id, job.id)));
+      expect(first).not.toBe("");
+      expect(second).not.toBe(first);
+      expect(fs.existsSync(first) && fs.existsSync(second)).toBe(true);
+    }, 30_000);
+  });
+
   describe("QA-020, the three channels it missed", () => {
     const channels = ["simulation:export-bom", "simulation:generate-infographic", "cad:generate-trellis"];
 
@@ -1155,6 +1180,58 @@ describe("simulation:run (Run simulation again) cancelled while the CAD summary 
     const latest = getLatestReport(db!, project.id)!;
     expect(latest.jobId).toBe(earlierJob);
     expect(latest.payload.simulation).toEqual({ summary: "EARLIER SIMULATION", findings: ["kept"], confidence: 64 });
+  });
+});
+
+describe("simulation:run (Run simulation again) cancelled after it has completed", () => {
+  it("answers that the run is no longer running, logs nothing on it, and leaves it completed (QA-067)", async () => {
+    const spawn = jest.spyOn(childProcess, "spawnSync").mockImplementation(
+      () => ({ pid: 0, status: 1, signal: null, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), error: new Error("not run in tests") }) as never
+    );
+    // The blueprint, the first step after the job completes, asks the AI: held
+    // here, so the cancel arrives while the job is completed and still working.
+    let release: (error: Error) => void = () => undefined;
+    const held = new Promise<never>((_resolve, reject) => (release = reject));
+    held.catch(() => undefined);
+    const chat = jest.fn(() => held);
+    jest.spyOn(llmModule, "resolveLlm").mockReturnValue({ provider: "openai", apiKey: "sk-test-held", model: "m" } as never);
+    jest.spyOn(llmModule, "createLLMClient").mockReturnValue({ chat } as never);
+    try {
+      await invoke("config:save", { useMockAgents: true });
+      const project = (await invoke("project:create", "Kettle")) as { id: string };
+      await invoke("settings:accept-disclaimer", project.id);
+      await invoke("parsed:save", project.id, {
+        title: "Kettle",
+        summary: "A kettle that boils faster",
+        constraints: ["Under 2 kW"],
+        assumptions: ["Mains power"],
+        targetUsers: ["Home cooks"],
+        environment: ["Kitchen"],
+        risks: ["Scale build-up"],
+      });
+      const job = (await invoke("simulation:run", { projectId: project.id })) as { id: string };
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 400 && !done(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+        expect(done()).toBe(true);
+      };
+      await until(() => chat.mock.calls.length > 0);
+      expect(getJob(db!, job.id)?.status).toBe("completed");
+
+      await expect(invoke("analysis:cancel", job.id)).resolves.toEqual({ status: "not-running" });
+      release(new Error("blueprint held by the test"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      const after = getJob(db!, job.id)!;
+      expect(after.status).toBe("completed");
+      expect(after.stages.simulation).toBe("completed");
+      expect(after.logs.map((log) => log.message)).not.toContain("Cancellation requested by user.");
+      const runs = (db!.prepare("SELECT status FROM analysis_runs WHERE project_id = ?").all(project.id) as { status: string }[]).map((run) => run.status);
+      expect(runs).toEqual(["completed"]);
+    } finally {
+      release(new Error("blueprint held by the test"));
+      jest.restoreAllMocks();
+      spawn.mockRestore();
+    }
   });
 });
 
