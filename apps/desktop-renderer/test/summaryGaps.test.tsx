@@ -7,6 +7,8 @@ import { CandidateTree } from "../src/features/projects/CandidateTree";
 import { ReportViewer, type ReportViewerReport } from "../src/features/report/ReportViewer";
 import { byClass, findAll, hasClass, render, text, visibleText, type El } from "./html";
 import { explorer, project, report as result } from "./fixtures/result";
+import { demoCircuitVariationReport } from "../src/features/projects/demoProject";
+import { firstSentence } from "../src/lib/text";
 import { report as fullReport } from "./fixtures/report";
 
 const noop = () => undefined;
@@ -119,5 +121,71 @@ describe("gap 4: the stress test keeps what nothing could model in view", () => 
 
   it("shows it once, not again inside the stress-test fold", () => {
     expect(text(tree).split("Not modelled by anything here:").length - 1).toBe(1);
+  });
+});
+
+describe("gap 5: the second-discipline stress test keeps what nothing could model in view", () => {
+  const circuit = demoCircuitVariationReport;
+  const tree = render(
+    <CandidateTree
+      explorer={{
+        ...explorer,
+        variation: { ...explorer.variation!, notModelled: [] },
+        secondarySurvival: [
+          { domain: "circuit", candidateId: circuit.candidateId, candidateTitle: circuit.candidateTitle, variation: circuit },
+        ],
+      }}
+    />,
+  );
+  const fold = findAll(tree, (x) => x.tag === "details").find((d) => text(d).includes("Secondary discipline survival"))!;
+
+  it("the circuit stress test has a condition nothing modelled", () => {
+    expect(circuit.notModelled.length).toBeGreaterThan(0);
+  });
+
+  it("shows the not-modelled warning and each condition without opening anything", () => {
+    expect(visibleText(tree)).toContain("Not modelled by anything here:");
+    expect(visibleText(tree)).toContain("untested is not fine");
+    for (const item of circuit.notModelled) expect(visibleText(tree)).toContain(item.label);
+  });
+
+  it("shows it once, not again inside the fold", () => {
+    expect(text(tree).split("Not modelled by anything here:").length - 1).toBe(1);
+  });
+
+  it("counts it in the fold's hint", () => {
+    expect(text(byClass(fold, "fold__hint")!)).toContain(`${circuit.notModelled.length} not modelled`);
+  });
+});
+
+describe("gap 6: the takeaway ends at a lowercase unit, and protects the rest", () => {
+  it.each<[string, string]>([
+    ["It holds for 50 h. The target is 72 h.", "It holds for 50 h."],
+    ["Runs at approx. 3 W. Battery life is the limit.", "Runs at approx. 3 W."],
+    ["The arm reaches 2 m. The base is too light.", "The arm reaches 2 m."],
+    ["Similar products sell in the U.S. market for $120. Margins look healthy.", "Similar products sell in the U.S. market for $120."],
+    ["Cheap parts, i.e. hobby-grade servos, will do. Wear is the risk.", "Cheap parts, i.e. hobby-grade servos, will do."],
+    ["Uses fans, pumps etc. Nothing needs custom tooling.", "Uses fans, pumps etc. Nothing needs custom tooling."],
+    ["Dr. Patel's 2019 study supports it. Field data is thin.", "Dr. Patel's 2019 study supports it."],
+    ["Part No. 5 is the limit. Everything else fits.", "Part No. 5 is the limit."],
+    ["The pack weighs 2.5 kg and holds for 50 hours. That is short of 72.", "The pack weighs 2.5 kg and holds for 50 hours."],
+  ])("%s", (input, expected) => {
+    expect(firstSentence(input)).toBe(expected);
+  });
+
+  const unit = "It holds for 50 h. The target is 72 h.";
+  it("on the result page", () => {
+    const page = resultPage(
+      withPayload({ scorecard: { ...result.payload.scorecard, rationale: { ...result.payload.scorecard.rationale, overall: unit } } }),
+    );
+    expect(lede(page)).toBe("It holds for 50 h.");
+  });
+
+  it("in the full report", () => {
+    const r: ReportViewerReport = {
+      ...fullReport,
+      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: unit } },
+    };
+    expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe("It holds for 50 h.");
   });
 });

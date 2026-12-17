@@ -215,52 +215,72 @@ const CandidateNode = ({
 
 const SecondarySurvivalSection = ({ statuses }: { statuses: SecondaryDisciplineStatus[] }) => {
   if (statuses.length === 0) return null;
+  // Each stressed discipline's own "not modelled" conditions stay outside the
+  // fold, as the main stress test's do: a gap stays as loud as a result.
+  const notModelled = statuses.flatMap((item) =>
+    item.status === "stressed" && item.survival?.variation && item.survival.variation.notModelled.length > 0
+      ? [{ domain: item.domain, variation: item.survival.variation }]
+      : [],
+  );
+  const notModelledCount = notModelled.reduce((sum, item) => sum + item.variation.notModelled.length, 0);
 
   return (
-    <Details
-      className="candidate-tree__fold"
-      label="Secondary discipline survival"
-      hint={`${statuses.filter((item) => item.status === "stressed").length} stressed · ${
-        statuses.filter((item) => item.status !== "stressed").length
-      } not stressed`}
-    >
-      <ul className="overlap-list">
-        {statuses.map((item) => (
-          <li key={item.domain}>
-            <div>
-              {item.status === "stressed" ? (
-                <span className="badge badge--go">stressed</span>
-              ) : item.status === "skipped-for-time" ? (
-                <span className="badge badge--nogo badge--overlap-high">skipped for time</span>
-              ) : (
-                <span className="badge badge--nogo badge--overlap-high">never stressed</span>
-              )}{" "}
-              <strong>{formatSubsystemLabel(item.domain)}</strong>
-              {item.candidateTitle && (
-                <span style={{ color: "var(--color-ink-muted)" }}> — {item.candidateTitle}</span>
-              )}
-            </div>
-            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-              {item.detail}
-              {item.status !== "stressed" ? " Untested is not survival." : ""}
-            </p>
-            {item.status === "stressed" && item.survival?.variation && (
-              <>
-                <SurvivalPanel variation={item.survival.variation} />
-                {(item.survival.redesign || item.survival.redesignPath) && (
-                  <RedesignPanel
-                    redesign={item.survival.redesign}
-                    redesignPath={item.survival.redesignPath}
-                    breaks={item.survival.variation?.broke}
-                    untested={item.survival.variation?.untested}
-                  />
+    <>
+      <Details
+        className="candidate-tree__fold"
+        label="Secondary discipline survival"
+        hint={[
+          `${statuses.filter((item) => item.status === "stressed").length} stressed`,
+          `${statuses.filter((item) => item.status !== "stressed").length} not stressed`,
+          notModelledCount ? `${notModelledCount} not modelled` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <ul className="overlap-list">
+          {statuses.map((item) => (
+            <li key={item.domain}>
+              <div>
+                {item.status === "stressed" ? (
+                  <span className="badge badge--go">stressed</span>
+                ) : item.status === "skipped-for-time" ? (
+                  <span className="badge badge--nogo badge--overlap-high">skipped for time</span>
+                ) : (
+                  <span className="badge badge--nogo badge--overlap-high">never stressed</span>
+                )}{" "}
+                <strong>{formatSubsystemLabel(item.domain)}</strong>
+                {item.candidateTitle && (
+                  <span style={{ color: "var(--color-ink-muted)" }}> — {item.candidateTitle}</span>
                 )}
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-    </Details>
+              </div>
+              <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+                {item.detail}
+                {item.status !== "stressed" ? " Untested is not survival." : ""}
+              </p>
+              {item.status === "stressed" && item.survival?.variation && (
+                <>
+                  <SurvivalPanel variation={item.survival.variation} showNotModelled={false} />
+                  {(item.survival.redesign || item.survival.redesignPath) && (
+                    <RedesignPanel
+                      redesign={item.survival.redesign}
+                      redesignPath={item.survival.redesignPath}
+                      breaks={item.survival.variation?.broke}
+                      untested={item.survival.variation?.untested}
+                    />
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Details>
+      {notModelled.map((item) => (
+        <div key={item.domain}>
+          {notModelled.length > 1 && <strong>{formatSubsystemLabel(item.domain)}</strong>}
+          <NotModelledNote variation={item.variation} />
+        </div>
+      ))}
+    </>
   );
 };
 
