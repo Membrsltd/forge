@@ -57,6 +57,11 @@ const num = (value: unknown): number | undefined => {
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 
+const materialUnresolvedReason = (block: Record<string, unknown>): string | undefined =>
+  typeof block.materialUnresolved === "string" && block.materialUnresolved.trim()
+    ? block.materialUnresolved.trim()
+    : undefined;
+
 const tidy = (value: number): number => Number(value.toFixed(6));
 
 /**
@@ -562,13 +567,18 @@ export const verdictReaderFor = (
   if (domain === "engineering") {
     return async (inputs) => {
       if (subsystem === "beam" && inputs.beam) {
-        const reply = (await labs.runBeamBending(inputs.beam as Record<string, number>, options)) as Record<string, unknown>;
+        const beam = inputs.beam as Record<string, unknown>;
+        const unresolved = materialUnresolvedReason(beam);
+        if (unresolved) return { noLine: unresolved };
+        const reply = (await labs.runBeamBending(beam as Record<string, number>, options)) as Record<string, unknown>;
         if (reply.error) throw new Error(String(reply.error));
         const verdict = String(reply.safety_verdict ?? "unknown");
         return { verdict, rank: SAFETY_RANK[verdict] ?? 2 };
       }
       if (subsystem === "column" && inputs.column) {
         const column = inputs.column as Record<string, unknown>;
+        const unresolved = materialUnresolvedReason(column);
+        if (unresolved) return { noLine: unresolved };
         const stated = num(column.axial_load_kN ?? column.axialLoadKN);
         if (stated === undefined) {
           return {
@@ -582,6 +592,9 @@ export const verdictReaderFor = (
         return critical <= stated ? { verdict: "buckles", rank: 0 } : { verdict: "stands", rank: 2 };
       }
       if (subsystem === "conduction" && inputs.conduction) {
+        const conduction = inputs.conduction as Record<string, unknown>;
+        const unresolved = materialUnresolvedReason(conduction);
+        if (unresolved) return { noLine: unresolved };
         return {
           noLine:
             "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip.",

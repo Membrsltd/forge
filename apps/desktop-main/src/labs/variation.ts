@@ -627,6 +627,11 @@ const dynamicsConditionsFor = (
   ];
 };
 
+const materialUnresolvedReason = (block: Record<string, unknown>): string | undefined =>
+  typeof block.materialUnresolved === "string" && block.materialUnresolved.trim()
+    ? block.materialUnresolved.trim()
+    : undefined;
+
 const scale = (inputs: Record<string, unknown>, key: string, factor: number): Record<string, unknown> => {
   const value = num(inputs[key]);
   return value === undefined ? inputs : { ...inputs, [key]: value * factor };
@@ -1114,6 +1119,8 @@ export const runVariations = async (args: {
     if (domain === "engineering" && args.inputs.beam) {
       const subsystemError = await (async (): Promise<string | undefined> => {
       const beam = args.inputs.beam as Record<string, unknown>;
+      const unresolved = materialUnresolvedReason(beam);
+      if (unresolved) return unresolved;
       const baseReply = (await labs.runBeamBending(beam as Record<string, number>, options)) as Record<string, unknown>;
       if (baseReply.error) return `The beam lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = {
@@ -1228,6 +1235,8 @@ export const runVariations = async (args: {
     if (domain === "engineering" && args.inputs.column) {
       const subsystemError = await (async (): Promise<string | undefined> => {
       const column = args.inputs.column as Record<string, unknown>;
+      const unresolved = materialUnresolvedReason(column);
+      if (unresolved) return unresolved;
       const axialLoadKN = num(column.axial_load_kN ?? column.axialLoadKN);
       const COLUMN_WATCHED = columnWatched(axialLoadKN);
       const baseReply = (await labs.runColumnBuckling(column, options)) as Record<string, unknown>;
@@ -1257,6 +1266,8 @@ export const runVariations = async (args: {
       // temperature difference across the wall -- so unlike every other
       // domain, this one can really be measured hot.
       const conduction = args.inputs.conduction as Record<string, unknown>;
+      const unresolved = materialUnresolvedReason(conduction);
+      if (unresolved) return unresolved;
       const baseReply = (await labs.runHeatConduction(conduction as Record<string, number>, options)) as Record<string, unknown>;
       if (baseReply.error) return `The heat lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
       base.baseline = { heatFlowW: num(baseReply.heat_flow_W) ?? 0 };
