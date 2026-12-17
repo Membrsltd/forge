@@ -11,6 +11,10 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ### Added
 
+- **Make the winner sturdier (Milestone 10).**
+  - **Hardening pass (`labs/harden.ts`):**
+    - *What it does:* Runs when a measured subsystem's worst-case corner breaks (`corner.held` is `false` with a real lab). Tries one controllable design lever at a time on the repaired winning candidate and re-runs the stress-mix corner and a paired-seed sample over the same operating ranges. Keeps a change only if it passes the keep rule — either flipping the worst-case corner to held or producing non-overlapping Wilson 95% confidence intervals in the right direction — and persists the result as `hardening`, shown in the app and exports.
+    - *What it does not do:* It does not re-measure operating ranges, does not report a real-world failure rate, and any kept changes are computational predictions rather than tested builds.
 - **Combined-condition stress mix (Milestone 9).**
   - **Worst-case corner and sampled combinations (`labs/stress-mix.ts`):** For each measured subsystem (primary and secondary) of the repaired winning candidate, runs a worst-case corner (every stressor at its worst at once, judged by that subsystem's own lab) and a seeded, reproducible sample of combined conditions inside the shared wall-clock budget, persisted as `stressMix` (rather than `variation.combined`) and shown in the app and exports.
   - **Wilson 95% interval:** Summarizes the sampled combinations with a Wilson 95% confidence interval labelled `"share of sampled combinations within these ranges"`, explicitly marked as not a real-world failure rate.

@@ -437,3 +437,11 @@ Milestone 9: worst-case corner per measured subsystem judged by its own lab,
 seeded reproducible sample with Wilson 95% interval labelled `"share of sampled
 combinations within these ranges"` and explicitly not a real-world failure rate,
 `stressMix` persistence, and app/export display) are implemented.
+
+**Milestone 10 status:** Hardening (`apps/desktop-main/src/labs/harden.ts`,
+Milestone 10: triggered when a measured subsystem's worst-case corner breaks with
+`corner.held` false and a real lab, testing one lever at a time with a paired
+seed over the same ranges, keeping changes only on a corner flip or
+non-overlapping Wilson 95% intervals, persisting as `hardening`, and displaying
+in the app and exports as computational predictions rather than tested builds
+with no re-measured ranges or real-world failure rate) is implemented.
