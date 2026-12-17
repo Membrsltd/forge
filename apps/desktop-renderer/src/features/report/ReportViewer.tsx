@@ -283,6 +283,105 @@ type ReportViewerProps = {
 
 export type ReportTab = "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles";
 
+const REPORT_TABS: { id: ReportTab; label: string }[] = [
+  { id: "verdict", label: "Verdict" },
+  { id: "overview", label: "Overview" },
+  { id: "scorecard", label: "Scorecard" },
+  { id: "evidence", label: "Evidence" },
+  { id: "simulation", label: "Scenarios" },
+  { id: "media", label: "Images & files" },
+  { id: "bundles", label: "Exports" },
+];
+
+// Every sub-score is higher-is-better; the same plain labels as the result page.
+const SUB_SCORES: { key: "technicalPlausibility" | "noveltyRisk" | "complexity" | "costRealism" | "assumptionImpact"; label: string }[] = [
+  { key: "technicalPlausibility", label: "Buildable" },
+  { key: "noveltyRisk", label: "Original" },
+  { key: "complexity", label: "Simple to build" },
+  { key: "costRealism", label: "Cost realistic" },
+  { key: "assumptionImpact", label: "Resilient" },
+];
+
+const slug = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/**
+ * Opens the fold inside the section with this id, scrolls to it and moves
+ * focus to its summary, so a jump lands on something that can be read.
+ */
+export const jumpToFold = (id: string, doc: Pick<Document, "getElementById"> = document): boolean => {
+  const section = doc.getElementById(id);
+  const fold = section?.querySelector("details") as HTMLDetailsElement | null | undefined;
+  if (!section || !fold) return false;
+  fold.open = true;
+  section.scrollIntoView({ behavior: "smooth", block: "start" });
+  (fold.querySelector("summary") as HTMLElement | null)?.focus({ preventScroll: true });
+  return true;
+};
+
+type IndexEntry = { id: string; label: string };
+
+/**
+ * Gives every top-level fold in a tab an anchor and lists it. Works on the
+ * elements the tab built, so the index always matches what is on screen:
+ * a section left out by its condition is not there to list.
+ */
+const anchorFolds = (node: React.ReactNode, prefix: string, entries: IndexEntry[]): React.ReactNode =>
+  React.Children.map(node, (child) => {
+    if (!React.isValidElement(child)) return child;
+    const element = child as React.ReactElement<{ label?: React.ReactNode; children?: React.ReactNode }>;
+    if (element.type === Details) {
+      const label = typeof element.props.label === "string" ? element.props.label : `Section ${entries.length + 1}`;
+      let id = `${prefix}-${slug(label)}`;
+      while (entries.some((entry) => entry.id === id)) id += "-2";
+      entries.push({ id, label });
+      return (
+        <div id={id} className="report__anchor">
+          {element}
+        </div>
+      );
+    }
+    if (typeof element.type !== "string" && element.type !== React.Fragment) return element;
+    if (element.props.children === undefined) return element;
+    return React.cloneElement(element, undefined, anchorFolds(element.props.children, prefix, entries));
+  });
+
+/** A long tab: its folds, with an index above them that jumps to each. */
+const IndexedTab = ({ tab, title, children }: { tab: ReportTab; title?: string; children: React.ReactNode }) => {
+  const entries: IndexEntry[] = [];
+  const body = anchorFolds(children, `report-${tab}`, entries);
+  return (
+    <>
+      {title && <h2 className="report__tab-heading">{title}</h2>}
+      {entries.length > 0 && (
+        <nav className="report__index" aria-label={`Sections in ${REPORT_TABS.find((item) => item.id === tab)?.label ?? tab}`}>
+          <span className="report__index-label">Jump to</span>
+          <ul>
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <a
+                  href={`#${entry.id}`}
+                  aria-controls={entry.id}
+                  onClick={(event) => {
+                    if (jumpToFold(entry.id)) event.preventDefault();
+                  }}
+                >
+                  {entry.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+      {body}
+    </>
+  );
+};
+
 const renderList = (items: string[], emptyLabel: string, limit?: number) => {
   if (!items.length) {
     return <span className="report__empty">{emptyLabel}</span>;
@@ -502,6 +601,17 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const wordCount = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
   const scoreLabel = (key: string) => key.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
+  const subScores = report
+    ? SUB_SCORES.flatMap((part) => {
+        const value = report.payload.scorecard[part.key];
+        return typeof value === "number" ? [{ ...part, value }] : [];
+      })
+    : [];
+  // The first of the lowest, as on the result page.
+  const weakestSubScore = subScores.reduce<(typeof subScores)[number] | null>(
+    (low, part) => (low === null || part.value < low.value ? part : low),
+    null
+  );
   const scoreReasons: [string, string][] = report
     ? Object.entries(report.payload.scorecard.rationale ?? {})
         .filter(([, reason]) => Boolean(reason?.trim()))
@@ -1172,7 +1282,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
           title={verdict.meaning}
           lede={whyText ? takeaway(whyText, verdict.meaning) : undefined}
           facts={[
-            { label: "Overall score", value: `${verdictScore ?? "--"}/100`, note: "Go from 78 · Hold from 55" },
+            { label: "Overall score", value: `${verdictScore ?? "--"}/100`, note: "Go 78+ · Hold 55+" },
             {
               label: "Confidence",
               value: `${verdictConfidence ?? report.payload.simulation?.confidence ?? "--"}%`,
@@ -1180,9 +1290,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
             {
               label: "Sources checked",
               value: String(report.payload.evidence.count),
-              note: evidenceCredibility ? `${evidenceCredibility.tier} credibility` : undefined,
+              // Only a caveat earns the space: the tier is on the Verdict and Evidence tabs.
+              note: evidenceCredibility?.tier === "low" ? "low credibility" : undefined,
             },
-            { label: "Risks flagged", value: String(report.payload.risks.length) },
           ]}
           action={{
             label: "Do this next",
@@ -1194,6 +1304,27 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
             ),
           }}
         >
+          <div className="report__subscores">
+            <h3 className="report__subscores-title" id="report-subscores-title">
+              Scorecard
+            </h3>
+            <ul aria-labelledby="report-subscores-title">
+              {subScores.map((part) => (
+                <li
+                  key={part.key}
+                  className={`report__subscore${part.key === weakestSubScore?.key ? " is-weakest" : ""}`}
+                >
+                  <span>{part.label}</span> <strong>{part.value}</strong>
+                  {part.key === weakestSubScore?.key && (
+                    <>
+                      {" "}
+                      <em className="report__subscore-flag">Weakest</em>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
           <Details
             label="Why, and the full plan"
             hint={topNextSteps.length > 1 ? `Reasoning and ${count(topNextSteps.length, "step")}` : "Reasoning"}
@@ -1203,7 +1334,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
             {topNextSteps.length > 0 && renderList(topNextSteps, "No immediate steps captured.")}
             {topRisks.length > 0 && (
               <>
-                <h4>Top risks</h4>
+                <h3>Top risks</h3>
                 {renderList(topRisks, "No major risks flagged.")}
               </>
             )}
@@ -1337,19 +1468,13 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
         <>
           {bundleMessage && <div className="report__note">{bundleMessage}</div>}
           <div className="tabs report__tabs" role="tablist" aria-label="Report sections">
-            {[
-              { id: "verdict", label: "Verdict" },
-              { id: "overview", label: "Overview" },
-              { id: "scorecard", label: "Scorecard" },
-              { id: "evidence", label: "Evidence" },
-              { id: "simulation", label: "Scenarios" },
-              { id: "media", label: "Images & files" },
-              { id: "bundles", label: "Exports" },
-            ].map((tab) => (
+            {REPORT_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
+                id={`report-tab-${tab.id}`}
+                aria-controls={`report-panel-${tab.id}`}
                 aria-selected={activeTab === tab.id}
                 className={`tabs__tab ${activeTab === tab.id ? "is-active" : ""}`}
                 onClick={() =>
@@ -1375,6 +1500,12 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
             </div>
           )}
 
+          <div
+            className="report__tabpanel"
+            role="tabpanel"
+            id={`report-panel-${activeTab}`}
+            aria-labelledby={`report-tab-${activeTab}`}
+          >
           {activeTab === "verdict" && (
             <div className="report__grid report__grid--verdict">
               <div className="report__panel report__panel--verdict">
@@ -1383,7 +1514,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                     <span className={`report__verdict-pill report__verdict-pill--${verdictTone}`}>
                       {verdictStatus}
                     </span>
-                    <h3>One-page verdict</h3>
+                    <h2>One-page verdict</h2>
                     <Details className="report__fold" label="Summary" hint={`About ${wordCount(summarizeText(report.payload.summary, 2))} words`}>
                       <p className="report__muted">{summarizeText(report.payload.summary, 2)}</p>
                     </Details>
@@ -1410,7 +1541,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 </div>
               </div>
               <div className="report__panel">
-                <h4>Top risks</h4>
+                <h3>Top risks</h3>
                 {topRisks.length ? (
                   <Details className="report__fold" label="The risks" hint={count(Math.min(topRisks.length, 3), "risk")}>
                     {renderList(topRisks, "No major risks flagged.", 3)}
@@ -1420,7 +1551,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </div>
               <div className="report__panel">
-                <h4>Next actions</h4>
+                <h3>Next actions</h3>
                 {topNextSteps.length ? (
                   <Details className="report__fold" label="The steps" hint={count(Math.min(topNextSteps.length, 3), "step")}>
                     {renderList(topNextSteps, "No immediate steps captured.", 3)}
@@ -1430,7 +1561,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </div>
               <div className="report__panel">
-                <h4>Constraint gates</h4>
+                <h3>Constraint gates</h3>
                 {topGates.length ? (
                   <Details
                     className="report__fold"
@@ -1454,7 +1585,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </div>
               <div className="report__panel">
-                <h4>Funding ask</h4>
+                <h3>Funding ask</h3>
                 {executiveBrief?.fundingAsk ? (
                   <p className="report__muted">
                     {executiveBrief.fundingAsk.currency ?? "USD"}{" "}
@@ -1466,7 +1597,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </div>
               <div className="report__panel">
-                <h4>Scenario</h4>
+                <h3>Scenario</h3>
                 {scenarioAnalysis ? (
                   <Details className="report__fold" label="Best, expected and worst case" hint="What each outcome looks like">
                   <div className="report__scenario">
@@ -1489,6 +1620,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
           )}
 
           {activeTab === "overview" && (
+            <IndexedTab tab="overview" title="Overview">
             <div className="report__stack">
               {quickScan && (
                 <Details className="report__section" label="All key numbers" hint={"Buildable, originality, scenario check, top risk and next step"}>
@@ -1553,7 +1685,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                   </p>
                   {report.payload.decision.nextSteps.length > 0 && (
                     <>
-                      <h4>Immediate next steps</h4>
+                      <h3>Immediate next steps</h3>
                       {renderList(
                         report.payload.decision.nextSteps,
                         "No immediate steps captured.",
@@ -1750,12 +1882,13 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </Details>
             </div>
+            </IndexedTab>
           )}
 
           {activeTab === "scorecard" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
-                <h3>Scorecard</h3>
+                <h2>Scorecard</h2>
                 <div className="report__scorecard">
                   {Object.entries(report.payload.scorecard).map(([key, value]) => {
                     if (key === "rationale") {
@@ -1794,7 +1927,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
           {activeTab === "evidence" && (
             <div className="report__grid">
               <div className="report__panel">
-                <h3>Evidence highlights</h3>
+                <h2>Evidence highlights</h2>
                 {report.payload.evidence.highlights.length === 0 ? (
                   <span className="report__empty">No evidence highlights yet.</span>
                 ) : (
@@ -1829,9 +1962,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
           )}
 
           {activeTab === "simulation" && (
+            <IndexedTab tab="simulation">
             <div className="report__grid">
               <div className="report__panel report__panel--simulation">
-                <h3>Simulation summary</h3>
+                <h2>Simulation summary</h2>
                 {report.payload.simulation ? (
                   <>
                     {report.payload.simulation.engineLabel && (
@@ -2552,13 +2686,14 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
                 )}
               </div>
             </div>
+            </IndexedTab>
           )}
 
           {activeTab === "media" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
               <div className="report__media-header">
-                <h3>Generated visuals</h3>
+                <h2>Generated visuals</h2>
                 <div className="report__media-actions">
                   {openScadStatus && (
                     <span
@@ -2716,7 +2851,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
           {activeTab === "bundles" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
-                <h3>Export bundles</h3>
+                <h2>Export bundles</h2>
                 {bundleDestination && (
                   <p className="report__muted">Destination: {bundleDestination}</p>
                 )}
@@ -2740,6 +2875,18 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
               </div>
             </div>
           )}
+          </div>
+          {/* The other tabs' panels, empty until chosen, so every tab names one. */}
+          {REPORT_TABS.filter((tab) => tab.id !== activeTab).map((tab) => (
+            <div
+              key={tab.id}
+              className="report__tabpanel"
+              role="tabpanel"
+              id={`report-panel-${tab.id}`}
+              aria-labelledby={`report-tab-${tab.id}`}
+              hidden
+            />
+          ))}
         </>
       )}
 
