@@ -276,7 +276,12 @@ type ReportViewerProps = {
   onBack: () => void;
   /** A saved report to show instead of loading one: for previews and tests. */
   initialReport?: ReportSnapshot;
+  /** The tab to open on, and whether "Show all detail" starts on: for previews and tests. */
+  initialTab?: ReportTab;
+  initialDetail?: boolean;
 };
+
+export type ReportTab = "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles";
 
 const renderList = (items: string[], emptyLabel: string, limit?: number) => {
   if (!items.length) {
@@ -345,7 +350,7 @@ export const reportVoiceText = (report: ReportSnapshot, summarizeText: (text: st
     .join(" ");
 };
 
-export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: ReportViewerProps) => {
+export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialTab, initialDetail }: ReportViewerProps) => {
   const [report, setReport] = useState<ReportSnapshot | null>(initialReport ?? null);
   const [media, setMedia] = useState<
     {
@@ -371,7 +376,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
   const [exportingPitchPack, setExportingPitchPack] = useState(false);
   const [exportingExecutive, setExportingExecutive] = useState(false);
   const [exportingExecutiveReel, setExportingExecutiveReel] = useState(false);
-  const [executiveMode, setExecutiveMode] = useState(true);
+  const [executiveMode, setExecutiveMode] = useState(!initialDetail);
   const [hudMode, setHudMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
@@ -380,9 +385,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
   });
   const [speaking, setSpeaking] = useState(false);
   const [voiceStyle, setVoiceStyle] = useState<"jarvis" | "neutral" | "fast">("jarvis");
-  const [activeTab, setActiveTab] = useState<
-    "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles"
-  >("overview");
+  const [activeTab, setActiveTab] = useState<ReportTab>(initialTab ?? "overview");
   const [generatingImage, setGeneratingImage] = useState(false);
   const [refreshingMedia, setRefreshingMedia] = useState(false);
   const [generatingBlueprint, setGeneratingBlueprint] = useState(false);
@@ -497,6 +500,13 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
     [];
   const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
   const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const wordCount = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
+  const scoreLabel = (key: string) => key.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
+  const scoreReasons: [string, string][] = report
+    ? Object.entries(report.payload.scorecard.rationale ?? {})
+        .filter(([, reason]) => Boolean(reason?.trim()))
+        .map(([key, reason]) => [scoreLabel(key), reason])
+    : [];
   // The same reason the result page leads with, picked in the same order.
   // The pipeline's decision.rationale ("Score N/100. Scenario check …") only
   // repeats the numbers beside it, so it comes late and also stays in the
@@ -1374,9 +1384,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                       {verdictStatus}
                     </span>
                     <h3>One-page verdict</h3>
-                    <p className="report__muted">
-                      {summarizeText(report.payload.summary, 2)}
-                    </p>
+                    <Details className="report__fold" label="Summary" hint={`About ${wordCount(summarizeText(report.payload.summary, 2))} words`}>
+                      <p className="report__muted">{summarizeText(report.payload.summary, 2)}</p>
+                    </Details>
                   </div>
                   <div className="report__verdict-score">
                     <div>
@@ -1402,7 +1412,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
               <div className="report__panel">
                 <h4>Top risks</h4>
                 {topRisks.length ? (
-                  renderList(topRisks, "No major risks flagged.", 3)
+                  <Details className="report__fold" label="The risks" hint={count(Math.min(topRisks.length, 3), "risk")}>
+                    {renderList(topRisks, "No major risks flagged.", 3)}
+                  </Details>
                 ) : (
                   <p className="report__muted">No major risks flagged.</p>
                 )}
@@ -1410,7 +1422,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
               <div className="report__panel">
                 <h4>Next actions</h4>
                 {topNextSteps.length ? (
-                  renderList(topNextSteps, "No immediate steps captured.", 3)
+                  <Details className="report__fold" label="The steps" hint={count(Math.min(topNextSteps.length, 3), "step")}>
+                    {renderList(topNextSteps, "No immediate steps captured.", 3)}
+                  </Details>
                 ) : (
                   <p className="report__muted">No immediate steps captured.</p>
                 )}
@@ -1418,6 +1432,11 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
               <div className="report__panel">
                 <h4>Constraint gates</h4>
                 {topGates.length ? (
+                  <Details
+                    className="report__fold"
+                    label="Each gate and why"
+                    hint={`${count(topGates.length, "gate")}, ${topGates.filter((gate) => gate.status !== "pass").length} not passed`}
+                  >
                   <div className="report__gates">
                     {topGates.map((gate, index) => (
                       <div key={`${gate.gate}-${index}`} className={`report__gate report__gate--${gate.status}`}>
@@ -1429,6 +1448,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                       </div>
                     ))}
                   </div>
+                  </Details>
                 ) : (
                   <p className="report__muted">No constraint gates generated.</p>
                 )}
@@ -1448,6 +1468,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
               <div className="report__panel">
                 <h4>Scenario</h4>
                 {scenarioAnalysis ? (
+                  <Details className="report__fold" label="Best, expected and worst case" hint="What each outcome looks like">
                   <div className="report__scenario">
                     <p>
                       <strong>Best:</strong> {scenarioAnalysis.bestCase}
@@ -1459,6 +1480,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                       <strong>Worst:</strong> {scenarioAnalysis.worstCase}
                     </p>
                   </div>
+                  </Details>
                 ) : (
                   <p className="report__muted">Scenario analysis not available.</p>
                 )}
@@ -1739,20 +1761,32 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                     if (key === "rationale") {
                       return null;
                     }
-                    const label = key
-                      .replace(/([A-Z])/g, " $1")
-                      .replace(/^./, (char) => char.toUpperCase());
+                    const label = scoreLabel(key);
                     return (
                       <div key={key} className="report__score">
                         <span>{label}</span>
                         <strong>{typeof value === "number" ? value : "--"}/100</strong>
-                        {report.payload.scorecard.rationale?.[key] && (
-                          <p>{report.payload.scorecard.rationale[key]}</p>
-                        )}
                       </div>
                     );
                   })}
                 </div>
+                {scoreReasons.length > 0 && (
+                  /* The reasons, and offline the scoring formula, are one click away. */
+                  <Details
+                    className="report__fold"
+                    label="What each score is based on"
+                    hint={count(scoreReasons.length, "reason")}
+                  >
+                    <dl className="report__reasons">
+                      {scoreReasons.map(([label, reason]) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{reason}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </Details>
+                )}
               </div>
             </div>
           )}
@@ -1771,11 +1805,13 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                       <div key={hit.id} className="report__evidence-item">
                         <div>
                           <strong>{hit.title}</strong>
-                          <p>
-                            {hit.snippet
-                              ? summarizeText(hit.snippet, 2)
-                              : "No summary available."}
-                          </p>
+                          {hit.snippet ? (
+                            <Details className="report__fold" label="What it says" hint={`About ${wordCount(summarizeText(hit.snippet, 2))} words`}>
+                              <p>{summarizeText(hit.snippet, 2)}</p>
+                            </Details>
+                          ) : (
+                            <p className="report__muted">No summary available.</p>
+                          )}
                         </div>
                         {hit.url ? (
                           <a href={hit.url} target="_blank" rel="noreferrer">
@@ -1818,8 +1854,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                         Recommended path: {report.payload.simulation.recommendedPath}
                       </p>
                     )}
-                    <div className="report__block">
-                      <span className="report__label">Simulation infographic</span>
+                    <Details className="report__fold" label="Simulation infographic" hint={simulationInfographic ? "1 image" : "Not made yet"}>
                       {simulationInfographic ? (
                         <img
                           src={mediaUrl(simulationInfographic.filePath)}
@@ -1829,27 +1864,31 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                       ) : (
                         <span className="report__empty">No infographic yet.</span>
                       )}
-                    </div>
-                    {renderList(
-                      report.payload.simulation.findings,
-                      "No simulation findings.",
-                      listLimit
+                    </Details>
+                    {report.payload.simulation.findings.length ? (
+                      <Details
+                        className="report__fold"
+                        label="Findings"
+                        hint={count(report.payload.simulation.findings.length, "finding")}
+                      >
+                        {renderList(report.payload.simulation.findings, "No simulation findings.", listLimit)}
+                      </Details>
+                    ) : (
+                      renderList(report.payload.simulation.findings, "No simulation findings.", listLimit)
                     )}
                     {report.payload.simulation.parameterSweep?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Parameter sweep</span>
+                      <Details className="report__fold" label="Parameter sweep" hint={count(report.payload.simulation.parameterSweep?.length ?? 0, "setting")}>
                         {renderList(
                           report.payload.simulation.parameterSweep,
                           "No parameter sweep generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.parameterSweepDetails &&
                     (report.payload.simulation.parameterSweepDetails.focus ||
                       report.payload.simulation.parameterSweepDetails.ranges?.length) ? (
-                      <div className="report__block">
-                        <span className="report__label">Sweep focus</span>
+                      <Details className="report__fold" label="Sweep focus" hint={"What the sweep varied"}>
                         {report.payload.simulation.parameterSweepDetails.focus ? (
                           <p className="report__muted">
                             {report.payload.simulation.parameterSweepDetails.focus}
@@ -1872,11 +1911,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               ))}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.testMatrix?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Test matrix</span>
+                      <Details className="report__fold" label="Test matrix" hint={count(report.payload.simulation.testMatrix?.length ?? 0, "condition")}>
                         <div className="report__matrix">
                           {report.payload.simulation.testMatrix
                             .slice(0, executiveMode ? 4 : 8)
@@ -1907,11 +1945,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               );
                             })}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.timeline?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Simulation timeline</span>
+                      <Details className="report__fold" label="Simulation timeline" hint={count(report.payload.simulation.timeline?.length ?? 0, "step")}>
                         <div className="report__timeline">
                           {report.payload.simulation.timeline
                             .slice(0, executiveMode ? 4 : 8)
@@ -1941,11 +1978,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.scenarioHeatmap ? (
-                      <div className="report__block">
-                        <span className="report__label">Scenario heatmap</span>
+                      <Details className="report__fold" label="Scenario heatmap" hint={`${report.payload.simulation.scenarioHeatmap?.rows.length ?? 0} × ${report.payload.simulation.scenarioHeatmap?.cols.length ?? 0} scenarios`}>
                         <div className="report__heatmap">
                           <div
                             className="report__heatmap-grid"
@@ -1981,11 +2017,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             ))}
                           </div>
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.failureModes?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Failure modes</span>
+                      <Details className="report__fold" label="Failure modes" hint={count(report.payload.simulation.failureModes?.length ?? 0, "failure mode")}>
                         <div className="report__table">
                           {report.payload.simulation.failureModes
                             .slice(0, executiveMode ? 3 : 6)
@@ -2013,11 +2048,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               );
                             })}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.realityGap ? (
-                      <div className="report__block">
-                        <span className="report__label">Reality gap</span>
+                      <Details className="report__fold" label="Reality gap" hint={`Score ${report.payload.simulation.realityGap?.score ?? "--"}/100`}>
                         <p className="report__muted">
                           {report.payload.simulation.realityGap.label} ·{" "}
                           {report.payload.simulation.realityGap.score}/100
@@ -2039,27 +2073,24 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               ))}
                           </ul>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.actionPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Action plan</span>
+                      <Details className="report__fold" label="Action plan" hint={count(report.payload.simulation.actionPlan?.length ?? 0, "step")}>
                         {renderList(
                           report.payload.simulation.actionPlan,
                           "No action plan generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {buildPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Build roadmap</span>
+                      <Details className="report__fold" label="Build roadmap" hint={count(buildPlan?.length ?? 0, "step")}>
                         {renderList(buildPlan, "No build roadmap generated.", listLimit)}
-                      </div>
+                      </Details>
                     ) : null}
                     {buildTimeline.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Milestone timeline</span>
+                      <Details className="report__fold" label="Milestone timeline" hint={count(buildTimeline.length, "milestone")}>
                         <div className="report__timeline">
                           {buildTimeline.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.label}-${index}`} className="report__timeline-item">
@@ -2080,11 +2111,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {buildBudget ? (
-                      <div className="report__block">
-                        <span className="report__label">Budget envelope</span>
+                      <Details className="report__fold" label="Budget envelope" hint={"Cost range and what drives it"}>
                         <div className="report__budget">
                           <div>
                             <span className="report__muted">Low</span>
@@ -2108,21 +2138,19 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             ))}
                           </ul>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {complianceChecklist.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Compliance checklist</span>
+                      <Details className="report__fold" label="Compliance checklist" hint={count(complianceChecklist.length, "item")}>
                         {renderList(
                           complianceChecklist,
                           "No compliance checklist generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {supplierScout.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Supplier scout</span>
+                      <Details className="report__fold" label="Supplier scout" hint={count(supplierScout.length, "supplier")}>
                         <div className="report__table">
                           {supplierScout.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.category}-${index}`} className="report__table-row">
@@ -2145,11 +2173,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {assumptionMap.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Assumption lab</span>
+                      <Details className="report__fold" label="Assumption lab" hint={count(assumptionMap.length, "assumption")}>
                         <div className="report__table">
                           {assumptionMap
                             .slice(0, executiveMode ? 3 : 8)
@@ -2176,11 +2203,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {ipStrategy ? (
-                      <div className="report__block">
-                        <span className="report__label">IP strategy</span>
+                      <Details className="report__fold" label="IP strategy" hint={"Claim themes, filing plan and IP risks"}>
                         <p className="report__muted">{ipStrategy.summary}</p>
                         {ipStrategy.claimThemes.length ? (
                           <div className="report__block">
@@ -2200,16 +2226,14 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             {renderList(ipStrategy.risks, "No IP risks mapped.", listLimit)}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {experimentsLoading ? (
-                      <div className="report__block">
-                        <span className="report__label">Experiment ledger</span>
+                      <Details className="report__fold" label="Experiment ledger" hint={"Loading…"}>
                         <span className="report__muted">Loading experiments...</span>
-                      </div>
+                      </Details>
                     ) : experiments.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Experiment ledger</span>
+                      <Details className="report__fold" label="Experiment ledger" hint={count(experiments.length, "experiment")}>
                         <div className="report__table">
                           {experiments
                             .slice(0, executiveMode ? 3 : 8)
@@ -2228,16 +2252,14 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {decisionsLoading ? (
-                      <div className="report__block">
-                        <span className="report__label">Decision log</span>
+                      <Details className="report__fold" label="Decision log" hint={"Loading…"}>
                         <span className="report__muted">Loading decisions...</span>
-                      </div>
+                      </Details>
                     ) : decisions.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Decision log</span>
+                      <Details className="report__fold" label="Decision log" hint={count(decisions.length, "decision")}>
                         <div className="report__table">
                           {decisions
                             .slice(0, executiveMode ? 3 : 8)
@@ -2256,11 +2278,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {goToMarket ? (
-                      <div className="report__block">
-                        <span className="report__label">Go-to-market</span>
+                      <Details className="report__fold" label="Go-to-market" hint={"Segments, channels, launch plan and metrics"}>
                         {goToMarket.positioning && (
                           <p className="report__muted">
                             Positioning: {goToMarket.positioning}
@@ -2336,11 +2357,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             )}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {pricingStrategy || revenueModel ? (
-                      <div className="report__block">
-                        <span className="report__label">Pricing & revenue</span>
+                      <Details className="report__fold" label="Pricing & revenue" hint={"Pricing, margins and revenue streams"}>
                         {pricingStrategy?.model && (
                           <p className="report__muted">Pricing model: {pricingStrategy.model}</p>
                         )}
@@ -2390,11 +2410,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                         {revenueModel?.breakEven && (
                           <p className="report__muted">Break-even: {revenueModel.breakEven}</p>
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {operationsPlan ? (
-                      <div className="report__block">
-                        <span className="report__label">Operations & fulfillment</span>
+                      <Details className="report__fold" label="Operations & fulfillment" hint={"Manufacturing, QA, logistics and support"}>
                         {operationsPlan.manufacturing?.length ? (
                           <div className="report__block">
                             <span className="report__label">Manufacturing</span>
@@ -2435,11 +2454,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             )}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {riskBurndown.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Risk burn-down</span>
+                      <Details className="report__fold" label="Risk burn-down" hint={count(riskBurndown.length, "risk")}>
                         <div className="report__risk">
                           {riskBurndown.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.stage}-${index}`} className="report__risk-item">
@@ -2457,11 +2475,10 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.materials?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Material plan (BOM)</span>
+                      <Details className="report__fold" label="Material plan (BOM)" hint={count(report.payload.simulation.materials?.length ?? 0, "item")}>
                         <div className="report__table">
                           {report.payload.simulation.materials
                             .slice(
@@ -2485,21 +2502,19 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.validationPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Validation plan</span>
+                      <Details className="report__fold" label="Validation plan" hint={count(report.payload.simulation.validationPlan?.length ?? 0, "step")}>
                         {renderList(
                           report.payload.simulation.validationPlan,
                           "No validation plan generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.attempts?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Simulation attempts</span>
+                      <Details className="report__fold" label="Simulation attempts" hint={count(report.payload.simulation.attempts?.length ?? 0, "attempt")}>
                         <ul>
                           {report.payload.simulation.attempts
                             .slice(
@@ -2529,7 +2544,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport }: Report
                             </li>
                           ))}
                         </ul>
-                      </div>
+                      </Details>
                     ) : null}
                   </>
                 ) : (

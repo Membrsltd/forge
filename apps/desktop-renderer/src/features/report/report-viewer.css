@@ -284,3 +284,26 @@
   .report__grid { grid-template-columns: 1fr; }
   .report__panel { break-inside: avoid; }
 }
+
+/* A fold inside a tab panel: the panel keeps its heading and numbers, the
+   long text sits one click below. */
+.report__fold {
+  margin-top: var(--space-xs);
+}
+
+/* What each score is based on, one reason per score. */
+.report__reasons {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+}
+.report__reasons dt {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+  color: var(--color-ink-dim);
+}
+.report__reasons dd {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+}

@@ -101,6 +101,8 @@ The four steps of the core loop, as a first-time user meets them.
 | UX-18 | Result, report | confusing label | docs/ux-review/before/08-export.png ("ID: mock-self-watering-planter-…"), docs/ux-review/before/06-report.png | Low | Internal names leak: "last run with Mock (offline)", "Engine: Primitive", "ID: mock-self-watering-planter-…", and "Technology readiness Level 3 of 9 — proof of concept" with nothing on what the scale means. (M-12, L-7, L-9) | Replace with the user's words ("sample run", "simple box model") and add a one-line explanation of readiness level. | open |
 | UX-19 | Result | confusing label | docs/ux-review/before/05-results.png ("6:12 PM") vs docs/ux-review/before/08b-export-pdf-browser.png ("6:13 PM") | Low | The "Analysed" time moved from 6:12 PM to 6:13 PM between visits with no re-run (cause not checked). (L-8) | Show the run's finish time, not a time that changes on later reads or saves. | open |
 
+Known limitation (item 4): a saved report with no overall or technical reason can lead with the idea title ("Feasibility assessment of …") or "Score N/100." as its one-line takeaway.
+
 ### J4. Export
 
 | ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
