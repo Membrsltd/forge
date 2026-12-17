@@ -329,3 +329,153 @@ describe("the build plan's link to the exports opens them", () => {
     expect(source).toMatch(/revealSection\(id\)/);
   });
 });
+
+// ------------------------------------------------ making the 3D model
+
+type Step = { label: string; term?: string; until: number };
+type Conversion = {
+  MODEL_STEPS: Step[];
+  modelPhase: (percent: number) => string;
+  MODEL_MESSAGES: { unavailable: string; saved: (path: string) => string; made: string; failed: string };
+  ModelMessage: React.FC<{ message: string }>;
+};
+const conversion = () => load<Conversion>("modelConversion", "MODEL_STEPS")
+  ? (require(join(__dirname, "..", "src", "features", "projects", "workshop", "modelConversion")) as Conversion)
+  : undefined;
+const PLAIN_STEPS = [
+  "Preparing the image",
+  "Reading its shape",
+  "Sketching the rough form",
+  "Refining the shape",
+  "Adding surface and colour",
+  "Saving the files",
+];
+const MODEL_JARGON = /Trellis|\bmesh|latent|conditioning|sparse|adapter|\bAPI\b/i;
+
+/** Renders the conversion dialog; its animated overlay reads localStorage. */
+const conversionDialog = (props: Record<string, unknown>) => {
+  const Dialog = load<React.FC<Record<string, unknown>>>("ModelConversionDialog", "ModelConversionDialog")!;
+  const g = globalThis as { window?: unknown };
+  const hadWindow = "window" in g;
+  const previous = g.window;
+  g.window = { localStorage: { getItem: () => "seed", setItem: () => undefined } };
+  try {
+    return render(React.createElement(Dialog, { setTrellisProgress: () => undefined, formatEta: () => "2:00", trellisMessage: null, ...props }));
+  } finally {
+    if (hadWindow) g.window = previous;
+    else delete g.window;
+  }
+};
+
+describe("making the 3D model, in plain words", () => {
+  it("names the six steps plainly, in order", () => {
+    const mod = conversion();
+    expect(mod).toBeDefined();
+    expect(mod!.MODEL_STEPS.map((s) => s.label)).toEqual(PLAIN_STEPS);
+    expect(mod!.MODEL_STEPS.map((s) => s.until)).toEqual([12, 28, 55, 78, 92, 100]);
+  });
+
+  it("keeps each step's technical name in a tooltip, and shows none on screen", () => {
+    const mod = conversion();
+    expect(mod).toBeDefined();
+    const dialog = conversionDialog({
+      trellisProgress: { status: "running", percent: 60, phase: mod!.modelPhase(60), etaMs: 120000 },
+      trellisSteps: mod!.MODEL_STEPS,
+    });
+    const shown = visibleText(dialog);
+    for (const label of PLAIN_STEPS) expect(shown).toContain(label);
+    expect(shown).not.toMatch(MODEL_JARGON);
+    for (const label of PLAIN_STEPS) {
+      const [span] = findAll(dialog, (x) => x.tag === "span" && text(x) === label);
+      expect({ label, title: span?.attrs.title ?? "" }).toEqual({ label, title: expect.stringMatching(/\w/) });
+    }
+    expect(titled(dialog, /Trellis 2/).length).toBeGreaterThan(0);
+    expect(titled(dialog, /mesh/i).length).toBeGreaterThan(0);
+  });
+
+  it("reports the phase in the same plain words, at the same points", () => {
+    const mod = conversion();
+    expect(mod).toBeDefined();
+    expect([0, 11, 12, 40, 60, 80, 92, 100].map(mod!.modelPhase)).toEqual([
+      "Preparing the image",
+      "Preparing the image",
+      "Reading its shape",
+      "Sketching the rough form",
+      "Refining the shape",
+      "Adding surface and colour",
+      "Saving the files",
+      "Saving the files",
+    ]);
+  });
+
+  it("says plainly when making the model failed, with the adapter in a tooltip", () => {
+    const dialog = conversionDialog({
+      trellisProgress: { status: "error", percent: 40, phase: "Failed", etaMs: 0 },
+      trellisSteps: [{ label: "Preparing the image", term: "Prep concept input", until: 12 }],
+    });
+    expect(visibleText(dialog)).toContain("Making the 3D model failed");
+    expect(visibleText(dialog)).not.toMatch(MODEL_JARGON);
+    expect(titled(dialog, /adapter/).length).toBeGreaterThan(0);
+  });
+
+  it("words the messages plainly", () => {
+    const mod = conversion();
+    expect(mod).toBeDefined();
+    expect(mod!.MODEL_MESSAGES.unavailable).toBe("The AI 3D model service isn't available.");
+    expect(mod!.MODEL_MESSAGES.saved("/home/u/forge/p1/model.glb")).toBe("3D model saved: /home/u/forge/p1/model.glb");
+    expect(mod!.MODEL_MESSAGES.failed).toMatch(/^Making the 3D model failed/);
+    for (const message of [mod!.MODEL_MESSAGES.unavailable, mod!.MODEL_MESSAGES.made, mod!.MODEL_MESSAGES.failed]) {
+      expect(message).not.toMatch(MODEL_JARGON);
+    }
+  });
+
+  it("shows a message with Trellis 2 and the mesh in its tooltip", () => {
+    const mod = conversion();
+    expect(mod).toBeDefined();
+    const note = render(React.createElement(mod!.ModelMessage, { message: mod!.MODEL_MESSAGES.saved("/p/model.glb") }));
+    expect(visibleText(note)).toContain("3D model saved");
+    expect(titled(note, /Trellis 2/).length).toBeGreaterThan(0);
+    expect(titled(note, /mesh/i).length).toBeGreaterThan(0);
+  });
+
+  it("calls a stored model the AI 3D model, keeping its stored name in a tooltip", () => {
+    const ModelReadyNote = load<React.FC<{ label: string; onOpen: () => void }>>("ModelReadyNote", "ModelReadyNote")!;
+    const note = render(React.createElement(ModelReadyNote, { label: "Prototype pack Trellis mesh", onOpen: () => undefined }));
+    expect(visibleText(note)).toContain("AI 3D model");
+    expect(visibleText(note)).not.toMatch(MODEL_JARGON);
+    expect(titled(note, /Prototype pack Trellis mesh/).length).toBe(1);
+  });
+
+  it("leaves none of the old wording in the page's sources", () => {
+    const DIR = join(__dirname, "..", "src", "features", "projects");
+    const files = ["ProjectDetails.tsx", "workshop/WorkshopPanel.tsx", "workshop/ModelConversionDialog.tsx"];
+    const all = files.map((f) => readFileSync(join(DIR, f), "utf8")).join("\n");
+    for (const old of [
+      "Encode image conditioning", "Encoding image conditioning", "Refine shape latents", "Refining shape latents",
+      "Extract mesh + textures", "Extracting mesh + textures", "Sample sparse structure", "Sampling sparse structure",
+      "Trellis converter API unavailable", "Saved mesh:", "Mesh generated.", "Review the adapter logs", "Trellis conversion failed.",
+    ]) {
+      expect({ old, found: all.includes(old) }).toEqual({ old, found: false });
+    }
+  });
+
+  it("still sends the backend the stored label it reads", () => {
+    const source = readFileSync(join(__dirname, "..", "src", "features", "projects", "ProjectDetails.tsx"), "utf8");
+    expect(source).toContain('label: "Trellis 2 mesh"');
+  });
+});
+
+describe("the page's smaller cleanups", () => {
+  const page = workshop(withTools);
+
+  it("heads the dates panel Dates, so it is not taken for the overview", () => {
+    const panel = byId(page, "section-overview")!;
+    expect(text(findAll(panel, (x) => x.tag === "h2")[0]!)).toBe("Dates");
+    expect(findAll(page, (x) => x.tag === "h2" && text(x) === "Project overview")).toHaveLength(0);
+  });
+
+  it("imports no export component it no longer renders", () => {
+    const source = readFileSync(join(__dirname, "..", "src", "features", "projects", "ProjectDetails.tsx"), "utf8");
+    expect(source).not.toMatch(/import \{ JobExport(Pdf)? \}/);
+  });
+});

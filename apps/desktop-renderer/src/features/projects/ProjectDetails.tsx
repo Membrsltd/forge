@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./project-details.css";
-import { JobExport } from "./JobExport";
-import { JobExportPdf } from "./JobExportPdf";
 import { extractJobExplorer } from "./redesignFormat";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
@@ -14,6 +12,7 @@ import { WorkshopSummary } from "./workshop/WorkshopSummary";
 import { WorkshopSectionNav, type WorkshopSection } from "./workshop/WorkshopSectionNav";
 import { StressAndRepairs } from "./workshop/StressAndRepairs";
 import { revealSection } from "./workshop/revealSection";
+import { MODEL_MESSAGES, MODEL_STEPS, modelPhase } from "./workshop/modelConversion";
 import { ModelConversionDialog } from "./workshop/ModelConversionDialog";
 import { WorkshopPanel } from "./workshop/WorkshopPanel";
 import { BuildPlanPanel } from "./workshop/BuildPlanPanel";
@@ -2323,33 +2322,9 @@ export const ProjectDetails = ({
     return `${minutes}:${seconds.toString().padStart(2, "0")}`;
   };
 
-  const getTrellisPhase = (percent: number) => {
-    if (percent < 12) {
-      return "Preparing concept input";
-    }
-    if (percent < 28) {
-      return "Encoding image conditioning";
-    }
-    if (percent < 55) {
-      return "Sampling sparse structure";
-    }
-    if (percent < 78) {
-      return "Refining shape latents";
-    }
-    if (percent < 92) {
-      return "Extracting mesh + textures";
-    }
-    return "Writing output files";
-  };
-
-  const trellisSteps = [
-    { label: "Prep concept input", until: 12 },
-    { label: "Encode image conditioning", until: 28 },
-    { label: "Sample sparse structure", until: 55 },
-    { label: "Refine shape latents", until: 78 },
-    { label: "Extract mesh + textures", until: 92 },
-    { label: "Write output files", until: 100 },
-  ];
+  // Same thresholds as before; the wording is plain, technical names in tooltips.
+  const getTrellisPhase = modelPhase;
+  const trellisSteps = MODEL_STEPS;
 
   const startTrellisProgress = () => {
     const totalMs =
@@ -2425,7 +2400,7 @@ export const ProjectDetails = ({
       return;
     }
     if (!window.forge?.generateTrellisMesh) {
-      setTrellisMessage("Trellis converter API unavailable.");
+      setTrellisMessage(MODEL_MESSAGES.unavailable);
       return;
     }
     setTrellisConverting(true);
@@ -2438,7 +2413,7 @@ export const ProjectDetails = ({
         mediaId: activeConcept.id,
         label: "Trellis 2 mesh",
       });
-      const path = result?.meshPath ? `Saved mesh: ${result.meshPath}` : "Mesh generated.";
+      const path = result?.meshPath ? MODEL_MESSAGES.saved(result.meshPath) : MODEL_MESSAGES.made;
       setTrellisMessage(path);
       if (result?.meshPath) {
         setTrellisMesh({ path: result.meshPath, label: "Trellis 2 mesh" });
@@ -2446,7 +2421,7 @@ export const ProjectDetails = ({
       stopTrellisProgress("success");
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Trellis conversion failed.";
+        error instanceof Error ? error.message : MODEL_MESSAGES.failed;
       setTrellisMessage(message);
       stopTrellisProgress("error");
     } finally {
@@ -2955,13 +2930,13 @@ export const ProjectDetails = ({
             stopTrellisProgress("success");
           } catch (error) {
             trellisWarning =
-              error instanceof Error ? error.message : "Trellis conversion failed.";
+              error instanceof Error ? error.message : MODEL_MESSAGES.failed;
             stopTrellisProgress("error");
           } finally {
             setPackTrellisConverting(false);
           }
         } else {
-          trellisWarning = "Concept image missing for Trellis conversion.";
+          trellisWarning = MODEL_MESSAGES.noConcept;
         }
       }
       if (window.forge?.exportPrototypeStl) {
@@ -2982,7 +2957,7 @@ export const ProjectDetails = ({
         setPackInfographicGenerating(false);
       }
       if (trellisWarning) {
-        setBuildPackMessage(`Prototype pack generated (Trellis: ${trellisWarning}).`);
+        setBuildPackMessage(`Prototype pack generated (AI 3D model: ${trellisWarning}).`);
       } else {
         setBuildPackMessage("Prototype pack generated.");
       }
@@ -3104,7 +3079,7 @@ export const ProjectDetails = ({
 
       <div className="details__panel details__panel--secondary" id="section-overview">
         <div>
-          <h2>Project overview</h2>
+          <h2>Dates</h2>
           <p>Manage project details before running feasibility analysis.</p>
         </div>
         <div className="details__meta">

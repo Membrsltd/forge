@@ -1,5 +1,6 @@
 import React from "react";
 import { ModelReadyNote } from "./ModelReadyNote";
+import { ModelMessage } from "./modelConversion";
 import { Details } from "../../common/Details";
 import { InfinityLoader } from "../../common/InfinityLoader";
 import type { ApiConfig, ConceptImage, EvidenceSnapshot, JobSummary, ParsedIdea, Project, ReportSnapshot } from "../ProjectDetails";
@@ -534,9 +535,7 @@ export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navi
               ) : (
                 <p className="details__muted">Concept image not available yet.</p>
               )}
-              {trellisMessage && (
-                <div className="details__build-message">{trellisMessage}</div>
-              )}
+              {trellisMessage && <ModelMessage message={trellisMessage} />}
               {trellisMesh && (
                 <ModelReadyNote label={trellisMesh.label} onOpen={() => setMeshViewerOpen(true)} />
               )}

@@ -1,4 +1,5 @@
 import React from "react";
+import { MODEL_MESSAGES, modelStepAt, type ModelStep } from "./modelConversion";
 import { FuiOverlay } from "../../common/FuiOverlay";
 
 export type ModelConversionDialogProps = {
@@ -6,7 +7,7 @@ export type ModelConversionDialogProps = {
   setTrellisProgress: React.Dispatch<React.SetStateAction<{ percent: number; phase: string; etaMs: number; status: "running" | "success" | "error"; } | null>>;
   trellisMessage: string | null;
   trellisProgress: { percent: number; phase: string; etaMs: number; status: "running" | "success" | "error"; } | null;
-  trellisSteps: { label: string; until: number; }[];
+  trellisSteps: ModelStep[];
 };
 
 /**
@@ -48,7 +49,9 @@ export const ModelConversionDialog = ({
               />
             </div>
             <div className="details__trellis-progress-meta">
-              <span>{trellisProgress.phase}</span>
+              <span title={trellisProgress.status === "running" ? modelStepAt(trellisProgress.percent).term : undefined}>
+                {trellisProgress.phase}
+              </span>
               <span>
                 {trellisProgress.status === "running"
                   ? `ETA ${formatEta(trellisProgress.etaMs)}`
@@ -74,15 +77,15 @@ export const ModelConversionDialog = ({
                     }`}
                   >
                     <span className="details__trellis-step-dot" />
-                    <span>{step.label}</span>
+                    <span title={step.term}>{step.label}</span>
                     <span>{isDone ? "Done" : isActive ? "Active" : "Pending"}</span>
                   </div>
                 );
               })}
             </div>
             {trellisProgress.status === "error" && (
-              <div className="details__trellis-progress-error">
-                {trellisMessage ?? "Conversion failed. Review the adapter logs."}
+              <div className="details__trellis-progress-error" title={MODEL_MESSAGES.failedNote}>
+                {trellisMessage ?? MODEL_MESSAGES.failed}
               </div>
             )}
           </div>
