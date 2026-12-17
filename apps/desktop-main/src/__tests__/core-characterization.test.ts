@@ -37,11 +37,30 @@ jest.mock("../env.js", () => ({
   revealLocalSecret: (value?: string) => value,
 }));
 
+/*
+ * Python is a scripted fake: spawn goes to mockSpawn, which each test either
+ * scripts or leaves throwing. Every other way of starting a process is blocked
+ * outright and recorded, and afterEach fails the test if one was attempted,
+ * so a caller that catches the error cannot hide a real process launch.
+ */
 const mockSpawn = jest.fn();
-jest.mock("node:child_process", () => ({
-  ...jest.requireActual("node:child_process"),
-  spawn: (...args: unknown[]) => mockSpawn(...args),
-}));
+const mockBlockedProcessCalls: string[] = [];
+jest.mock("node:child_process", () => {
+  const blocked = (name: string) => () => {
+    mockBlockedProcessCalls.push(name);
+    throw new Error(`child_process.${name} is not allowed in the characterisation tests.`);
+  };
+  return {
+    ...jest.requireActual("node:child_process"),
+    spawn: (...args: unknown[]) => mockSpawn(...args),
+    spawnSync: blocked("spawnSync"),
+    execFile: blocked("execFile"),
+    execFileSync: blocked("execFileSync"),
+    exec: blocked("exec"),
+    execSync: blocked("execSync"),
+    fork: blocked("fork"),
+  };
+});
 
 import * as agentsModule from "../analysis-agents.js";
 import { exploreCandidates } from "../analysis-agents.js";
@@ -83,16 +102,38 @@ const plain = <T,>(value: T): unknown => JSON.parse(JSON.stringify(value));
 
 /**
  * Compare against the value the code returns today, captured once and written
- * into EXPECTED at the end of this file. Every entry there must be asserted by
- * some test, so an expectation cannot go stale without anyone noticing.
+ * into EXPECTED at the end of this file.
+ *
+ * Two guards keep EXPECTED honest. Every test that runs must pin at least one
+ * value. And when the whole file runs, every entry in EXPECTED must have been
+ * asserted, so an expectation cannot go stale without anyone noticing. That
+ * second check is skipped when only some tests ran (`jest -t ...`), because
+ * the entries belonging to the filtered-out tests are then unasserted by
+ * design. Tests are counted through the `it` wrapper below, which every test
+ * in this file is registered with.
  */
 const asserted = new Set<string>();
+const registeredTests: string[] = [];
+let testsRun = 0;
+let pinsInCurrentTest = 0;
 const pin = (name: string, actual: unknown) => {
   asserted.add(name);
+  pinsInCurrentTest += 1;
   expect(Object.prototype.hasOwnProperty.call(EXPECTED, name)).toBe(true);
   expect(scrub(plain(actual))).toEqual(EXPECTED[name]);
 };
+const jestIt = globalThis.it;
+const it = (name: string, fn: () => unknown) => {
+  registeredTests.push(name);
+  jestIt(name, async () => {
+    testsRun += 1;
+    pinsInCurrentTest = 0;
+    await fn();
+    expect(pinsInCurrentTest).toBeGreaterThan(0);
+  });
+};
 afterAll(() => {
+  if (testsRun < registeredTests.length) return;
   expect(Object.keys(EXPECTED).filter((name) => !asserted.has(name))).toEqual([]);
 });
 
@@ -118,9 +159,18 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
-  if (fetchSpy) expect(fetchSpy).not.toHaveBeenCalled();
-  jest.restoreAllMocks();
-  jest.useRealTimers();
+  // Restore in `finally`: if a guard fails, the spies and timers must still be
+  // reset, or one stray call would fail every later test in the file as well.
+  const blockedCalls = mockBlockedProcessCalls.splice(0);
+  const fetchCalls = fetchSpy?.mock.calls.length ?? 0;
+  try {
+    expect(fetchCalls).toBe(0);
+    expect(blockedCalls).toEqual([]);
+  } finally {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+    fetchSpy = undefined;
+  }
 });
 
 // ================================================================== (a)
