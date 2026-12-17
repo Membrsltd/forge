@@ -16,6 +16,7 @@ import {
   extractJsonObject,
   inferPrimitive,
   num,
+  numIgnoringCommas,
   parseDimensions,
   parseJsonFromResponse,
   round1,
@@ -287,6 +288,15 @@ describe("parseDimensions (cad-engine, pipeline, ipc)", () => {
     expect(parseDimensions(input)).toEqual(expected);
   });
 
+  it("reads unit letters in any case: a rod 40 CM long is a 400 mm cube", () => {
+    expect(parseDimensions(idea({ summary: "a rod 40 CM long", constraints: [] }))).toEqual({ width: 400, height: 400, depth: 400, unit: "mm" });
+    expect(parseDimensions(idea({ summary: "2 M x 30 CM", constraints: [] }))).toEqual({ width: 500, height: 300, depth: 400, unit: "mm" });
+  });
+
+  it("ignores a size that appears only in the title", () => {
+    expect(parseDimensions(idea({ title: "Box 50mm", summary: "a storage box", constraints: [] }))).toEqual(fallback);
+  });
+
   it("returns a fresh fallback each time", () => {
     const first = parseDimensions(null);
     first.width = 1;
@@ -351,5 +361,33 @@ describe("round1 (scoring)", () => {
     [9.99, 10],
   ])("round1(%p) is %p", (input, expected) => {
     expect(round1(input)).toBe(expected);
+  });
+});
+
+describe("numIgnoringCommas (quant-sim)", () => {
+  it.each<[string, unknown, number]>([
+    ["a number", 1500, 1500],
+    ["a thousands separator", "1,500", 1500],
+    ["several separators", "2,000,000", 2000000],
+    ["a decimal string", "12.5", 12.5],
+    ["separators and decimals", "1,234.56", 1234.56],
+    ["a negative with a separator", "-4,000", -4000],
+    ["a negative number", -3, -3],
+    ["an empty string", "", 0],
+    ["a blank string", "  ", 0],
+    ["null", null, 0],
+    ["undefined", undefined, 0],
+    ["Infinity, passed through", Infinity, Infinity],
+  ])("%s", (_label, input, expected) => {
+    expect(numIgnoringCommas(input)).toBe(expected);
+  });
+
+  it.each<[string, unknown]>([
+    ["words", "abc"],
+    ["a currency sign", "£1,000"],
+    ["NaN", NaN],
+    ["true (stringified, unlike num)", true],
+  ])("passes NaN through for %s, unlike num", (_label, input) => {
+    expect(numIgnoringCommas(input)).toBeNaN();
   });
 });

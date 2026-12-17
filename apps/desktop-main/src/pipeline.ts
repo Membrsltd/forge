@@ -93,7 +93,7 @@ const asStringList = (value: unknown, limit = 8) =>
         .slice(0, limit)
     : [];
 
-const boundScore = (value: unknown) => Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+const boundScore = (value: unknown) => clampScore(Number(value) || 0);
 
 /** Model output is untrusted JSON; keep only well-formed fields. */
 const sanitizeTechnical = (analysis: TechnicalAnalysis | null): ReportPayload["technical"] => {

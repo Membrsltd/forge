@@ -603,11 +603,13 @@ then found three copies under other names and two named helpers not moved
 | `clamp`, `round1` | `scoring.ts:141`, `:142` (only copies) | `labs/util.ts`, same names |
 
 Two `num`s were different functions under the same name, so they were
-renamed rather than merged: `quant-sim.ts:229` strips thousands separators
-and passes `NaN` through (now `numIgnoringCommas`), and the bench's
-`__bench__/fixtures.ts:58` takes the first finite of several keys (now
-`firstFiniteArg`). `grep -rhE '^(export )?const num =' apps/desktop-main/src`
-now finds only `labs/util.ts`.
+renamed rather than merged. `quant-sim.ts:229` strips thousands separators
+and passes `NaN` through. It is now `numIgnoringCommas`, which moved into
+`labs/util.ts` in the second follow-up below. The bench's
+`__bench__/fixtures.ts:58` takes the first finite of several keys and is now
+`firstFiniteArg`; it stays in the bench, as bench-only code.
+`grep -rhE '^(export )?const num =' apps/desktop-main/src` now finds only
+`labs/util.ts`.
 
 Left alone: same name, different code. `wasTruncated`, `summarizeResponse`
 and `extractTextFromResponse` in `integrations/anthropic.ts` and `openai.ts`
@@ -648,7 +650,7 @@ removed local copy, or a rename; the moved bodies (`num`, `tidy`,
 `inferPrimitive`, `parseDimensions`) were diffed against the old copies and
 are identical.
 
-**Unit tests.** `__tests__/util-helpers.test.ts` (135 tests) imports from
+**Unit tests.** `__tests__/util-helpers.test.ts` (153 tests after the second follow-up) imports from
 `labs/util` and covers every function in it: `num`, `tidy`, `round2`,
 `clampScore`, `extractJsonObject`, `parseJsonFromResponse`, `delay`,
 `buildAttemptSignature`, `toNumber`, `clamp`, `round1`, `inferPrimitive` and
@@ -716,4 +718,47 @@ passed. After the move, all 135 pass against the real `labs/util.ts`.
 import path, a removed copy, or a call renamed from `clampConfidence` to
 `clampScore`. `util.js` is exactly the old `helpers.js` plus `cad-shape.js`,
 with the three moved bodies added verbatim.
+
+#### Follow-up: the last `num` copies
+
+A second review found two more gaps, and one more weak spot in the tests:
+
+- **`compound-check.ts:81` `number`.** This was a fifth copy of `num` under
+  another name, with an identical body. The first sweep matched by name, so
+  it missed it. Its 7 calls now use `num`.
+- **`quant-sim.ts` `numIgnoringCommas`.** It was one of the four local
+  `num`s the spec names, but it was renamed, not moved. It now lives in
+  `labs/util.ts` under that name, with its behaviour unchanged. Its stale
+  comment, which pointed to the deleted `helpers.num`, is gone.
+- **Two near-copies.** `cad-engine.ts` `parseCadJson` repeated
+  `parseJsonFromResponse` inside a try/catch that returns null; it now wraps
+  it. `pipeline.ts` `boundScore` repeated `clampScore` after a coercion, and
+  is now `clampScore(Number(value) || 0)`.
+- **Left alone on purpose:** one-off inline expressions with the same
+  arithmetic as `clampScore` or `delay`. These are in
+  `integrations/simulationExternal.ts`, `ipc.ts`,
+  `integrations/claude-signin.ts` and `labs/gpu-runtime.ts`. None is a named
+  helper.
+
+**Red and green.** 18 tests were added first:
+
+- **16 for `numIgnoringCommas`.** They are pinned to the values the
+  quant-sim copy returned: "1,500" is 1500, "" and null are 0, "abc" and
+  "£1,000" are NaN, and Infinity passes through. Before the move all 16
+  failed with `numIgnoringCommas is not a function`.
+- **2 for `parseDimensions`.** "a rod 40 CM long" is a 400 mm cube, and a
+  size given only in the title is ignored. They pin behaviour the code
+  already had, so they passed. Their red was the two mutations that survived
+  the review, each planted and restored (`cmp` identical). Dropping the
+  regex's `i` flag failed the "40 CM" test; also reading the title failed the
+  title-only test.
+
+After the move, all 153 pass.
+
+**Emitted JavaScript, `9ed3bef` against this change.** `util.js` gains only
+`numIgnoringCommas`, verbatim. `compound-check.js` and `quant-sim.js` lose
+their local copies and call the import. `parseCadJson` calls
+`parseJsonFromResponse` inside the same try/catch. The brace slicing it
+moved inside the `try` cannot throw on a string, so a parse failure still
+returns null. `boundScore` calls `clampScore`.
 

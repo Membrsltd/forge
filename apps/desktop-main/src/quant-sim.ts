@@ -10,6 +10,8 @@
 // Formulas are evaluated by the small parser below. Nothing the AI writes is
 // ever executed as code.
 
+import { numIgnoringCommas } from "./labs/util.js";
+
 export type SimInput = {
   name: string;
   label: string;
@@ -226,8 +228,6 @@ const evaluate = (node: Node, scope: Record<string, number>): number => {
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const text = (value: unknown, limit: number) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
-/** A number from model output, ignoring thousands separators. Unlike helpers.num, NaN is passed through. */
-const numIgnoringCommas = (value: unknown) => (typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, "")));
 
 /** Cleans up a model written by the AI and throws a plain-English Error if it cannot be run. */
 /**

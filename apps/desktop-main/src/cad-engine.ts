@@ -1,7 +1,7 @@
 import { createLLMClient, resolveLlm, type LLMResolution } from "./integrations/llm.js";
 import { loadConfig } from "./env.js";
 import type { CadSummary, ParsedIdeaInput } from "./db.js";
-import { inferPrimitive, parseDimensions } from "./labs/util.js";
+import { inferPrimitive, parseDimensions, parseJsonFromResponse } from "./labs/util.js";
 
 type CadProvider = "primitive" | "text-to-cad" | "trellis-2" | "disabled";
 
@@ -18,21 +18,16 @@ const buildPrimitiveCad = (parsed: ParsedIdeaInput): CadSummary => {
   };
 };
 
+/** The model's CAD reply, or null when it does not parse. */
 const parseCadJson = (response: string) => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
   try {
-    return JSON.parse(parsedJson) as {
+    return parseJsonFromResponse<{
       summary?: string;
       outputs?: string[];
       notes?: string[];
       primitive?: CadSummary["primitive"];
       dimensions?: CadSummary["dimensions"];
-    };
+    }>(response);
   } catch {
     return null;
   }

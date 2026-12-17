@@ -10,7 +10,10 @@
 // research-challenge.ts; buildAttemptSignature from db.ts and
 // simulation-manager.ts; inferPrimitive and parseDimensions from cad-engine.ts,
 // pipeline.ts and ipc.ts; toNumber from integrations/simulationExternal.ts;
-// clamp and round1 from scoring.ts. Unit tests: __tests__/util-helpers.test.ts.
+// clamp and round1 from scoring.ts; numIgnoringCommas from quant-sim.ts; num
+// also from compound-check.ts (named `number` there). Callers that wrap these
+// rather than copy them: cad-engine's parseCadJson and pipeline's boundScore.
+// Unit tests: __tests__/util-helpers.test.ts.
 
 import crypto from "node:crypto";
 import type { ParsedIdeaInput } from "../db.js";
@@ -91,6 +94,13 @@ export const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math
 
 /** One decimal place. */
 export const round1 = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * A number from model output, ignoring thousands separators ("1,500" is 1500).
+ * Unlike num, NaN and Infinity are passed through, and null, undefined and ""
+ * are 0. From quant-sim.ts.
+ */
+export const numIgnoringCommas = (value: unknown) => (typeof value === "number" ? value : Number(String(value ?? "").replace(/,/g, "")));
 
 // What shape and size a quick CAD primitive should be, read from the idea's
 // own words. A missing idea gives a box of the default size.
