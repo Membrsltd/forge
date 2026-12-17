@@ -3,6 +3,89 @@
 Working notes on performance. Each section records what was measured, how,
 and on what, so a later change can be compared against it number for number.
 
+## Summary
+
+Branch `lily/team-185407980-1`. The baseline is `05b68a5`; this work is every
+commit after it on the branch. Nothing is pushed.
+
+**Method.** Measured on one machine throughout: Intel Core i7-13700K, 24
+logical CPUs, 31 GiB, WSL2, Node v22.22.2.
+
+- **Benchmarks:** `npm --workspace apps/desktop-main run bench`. Offline and
+  with no LLM: the labs and the model are stubs, and `fetch` and every
+  child-process call throw. 3 untimed warm-up runs, then 15 timed runs; the
+  figure is the median. Sub-millisecond lab benchmarks use 51 runs, and
+  `exploreCandidates` deep uses 7.
+- **Test suites:** each suite alone, wall-clock time of the Jest process,
+  median of 3, old and new run alternately in one session.
+
+**Hotspots.** "Baseline" and "After" are as recorded in each section.
+"Final run" is the bench run made for this summary, at load average 2.0.
+
+| Hotspot | Baseline | Change made | After | Final run | Status |
+|---|---|---|---|---|---|
+| Explorer seed selection, `selectDiverseSeeds` 1000 keep 8 | 152.63 ms | Each candidate's distance inputs computed once per call; each candidate's distance to the nearest seed updated incrementally, O(n·keep²) → O(n·keep), identical picks | 20.11 ms | 17.70 ms | **Deferred, not signed off** (see below) |
+| Explorer seed selection, 200 keep 8 | 30.91 ms | (same) | 3.63 ms | 3.52 ms | (same) |
+| `runAutonomousExplorer`, 200 candidates | 13.35 ms | (same) | 7.59 ms | 6.36 ms | (same) |
+| `runAutonomousExplorer`, 50 candidates | 3.50 ms | (same) | 1.91 ms | 1.77 ms | (same) |
+| Demo-mode pipeline, `runAnalysisPipeline` (warm process) | 32.80 ms | The fixed sample model is simulated once per process, and each caller gets a deep copy | 0.16 ms | 0.24 ms | Done. The first run in a process is unchanged, at about 41 ms. |
+| `untrusted-input.test.ts` | 15.77 s | One Python parses every formula, instead of one Python per formula (21 → 2 processes) | 2.18 s | — | Done |
+| `renderer-contract.test.ts` | 8.20 s | Parsed source files shared between the drift tests' programs; overrides never shared | 2.47 s | — | Done |
+
+Notes on the table:
+
+- **Pipeline figures.** The pipeline section also records a same-day
+  "before" of 46.80 ms, because the machine drifted after the baseline.
+- **Test-suite figures** come from one session at load 10.4–19.4. An
+  earlier, quieter session gave 12.10 → 1.54 s and 4.97 → 1.47 s. The new
+  suite that guards the shared setup, `slow-suite-setup.test.ts`, costs
+  5.02 s in the same session. The three suites take 9.67 s, against 23.97 s
+  for the two before.
+- **Each row has a section below**, with its profile, its tests (written
+  red first) and its full before-and-after.
+
+**The explorer item is deferred, not done.** The seed-selection change is in
+(`c5e593f`, `8d2a6a1`) and measured above. Its equivalence suite passes, and
+both commands the item names pass locally:
+
+- `jest --runInBand src/__tests__/explor`: 95 tests;
+- `run bench`.
+
+But the item's owner's check still reports it as failing, and the cause was
+not found. Nothing in the repo implements that check. This branch is not
+pushed, and neither explorer commit is on `main`, so a check against either
+would not see the work. On 2026-12-17 the owner chose to come back to it
+later. Not done either: the next explorer cost, `featureDistance`, about 28%
+of the engine's self time at the end of this work. Its two throwaway arrays
+per call could go, with bit-identical results.
+
+**Also done, with no timing to report:**
+
+- **Error handling.** 14 fixes, test-first, to swallowed errors and fragile
+  error paths in the labs, data sources and pipeline.
+- **Shared helpers and types.** Duplicated numeric and text helpers moved
+  into `labs/util.ts`, with 219 unit tests. The `any` types and
+  `as unknown as` casts in `explorer.ts`, `lab-runner.ts` and `pipeline.ts`
+  are gone; the parser counts 0 of each.
+
+**Known follow-ups, left alone with reasons in their sections:**
+
+- the repeated `quant-sim` simulations on the LLM path;
+- the repeated lab calls in the survival chain, which existing tests define
+  by call count;
+- `candidateDistance` over all pairs, which nothing calls pairwise any more.
+
+**Tests.**
+
+| | Suites | Tests |
+|---|---|---|
+| Baseline (`05b68a5`) | 54 | 763 |
+| End of this work | 72 | 1205 |
+
+- No test was deleted, skipped or weakened.
+- No pinned value in `core-characterization.test.ts` changed after it was
+  written (`982b31e`, guards tightened in `681f516`).
+
 ## Baseline
 
 Measured on 2026-12-17, on branch `lily/team-185407980-1` at `05b68a5`. The
@@ -140,6 +223,10 @@ the profile's self time summarised.
 ## Explorer
 
 `apps/desktop-main/src/labs/explorer.ts`: diversity seeding (`selectDiverseSeeds`).
+
+**Status: deferred, not signed off.** The change below is in and measured,
+but the item's owner's check still reports it as failing, for a reason not
+found. See "## Summary".
 Measured 2026-12-17 on the same machine, Node v22.22.2, and the same harness
 and method as the baseline: `npm --workspace apps/desktop-main run bench`,
 15 timed runs after 3 warm-ups, median.
@@ -419,16 +506,18 @@ error paths: swallowed errors, unguarded
 missing abort handling. Each fix was test-first: the test was written and run
 red against the unchanged code, then the fix turned it green. Line numbers
 are for the code after the fix; "was" gives the line before it. All current
-line numbers in this section were re-mapped after the shared-helpers change
-(see "## Shared helpers and types"), which moved lines in most of these files.
+line numbers in this section were re-mapped to the final code of this work
+(the commit that adds "## Summary"), after the shared-helpers and slow-suite
+changes moved lines in `explorer.ts`, `lab-runner.ts`, `stress-mix.ts` and
+`labs/util.ts`. Each re-mapped line was checked to be the same statement.
 
 ### Fixed
 
 | # | Fragility | Where | Fix | Tests |
 |---|---|---|---|---|
-| 1 | Missing abort handling: a signal already aborted before the call never fires `"abort"`, so the lab still started, ran to completion and returned a result for a cancelled run (measured: a real child ran 737 ms and its reply came back). | `lab-runner.ts:259` (`runPython`; was 251) | Reject with the existing `"The lab was stopped."` before spawning. | `labs-error-handling.test.ts`: "rejects with the lab's own stop message and never starts Python"; guard: "still runs normally when the signal is live, and when there is none" |
-| 2 | Unhandled `EPIPE`: when Python exits before reading its input, a payload larger than the pipe buffer fails with `EPIPE` on `child.stdin`, which had no `"error"` listener. That is an uncaught exception in the main process; reproduced with a real child (`UNCAUGHT: EPIPE write EPIPE`). | `lab-runner.ts:337` (was 316) | Attach a no-op `"error"` listener to stdin. The `"close"` handler still reports the real outcome: the exit code, or a reply the child wrote before it went. | "listens for stdin errors, so a failed write cannot become an uncaught exception"; "reports the child's own failure instead of crashing the process"; "still returns a reply the child managed to write before the pipe broke" |
-| 3 | A throwing lab aborts a whole run: `listTargets` read the receptors folder unguarded, so a folder that exists but cannot be read (a file in its place, no permission) threw out of every caller. The explorer calls it once per run (`explorer.ts:1383`), so the whole exploration ended. | `lab-runner.ts:457` (was 418; 446 before fix 13) | Unreadable folder returns `[]`, the same answer as no runner at all. Fix 13 later added the reason, which this catch had dropped. | "returns no targets rather than throwing (receptors is a file, not a folder)"; guard: "still lists the bundled receptors normally" |
+| 1 | Missing abort handling: a signal already aborted before the call never fires `"abort"`, so the lab still started, ran to completion and returned a result for a cancelled run (measured: a real child ran 737 ms and its reply came back). | `lab-runner.ts:262` (`runPython`; was 251) | Reject with the existing `"The lab was stopped."` before spawning. | `labs-error-handling.test.ts`: "rejects with the lab's own stop message and never starts Python"; guard: "still runs normally when the signal is live, and when there is none" |
+| 2 | Unhandled `EPIPE`: when Python exits before reading its input, a payload larger than the pipe buffer fails with `EPIPE` on `child.stdin`, which had no `"error"` listener. That is an uncaught exception in the main process; reproduced with a real child (`UNCAUGHT: EPIPE write EPIPE`). | `lab-runner.ts:340` (was 316) | Attach a no-op `"error"` listener to stdin. The `"close"` handler still reports the real outcome: the exit code, or a reply the child wrote before it went. | "listens for stdin errors, so a failed write cannot become an uncaught exception"; "reports the child's own failure instead of crashing the process"; "still returns a reply the child managed to write before the pipe broke" |
+| 3 | A throwing lab aborts a whole run: `listTargets` read the receptors folder unguarded, so a folder that exists but cannot be read (a file in its place, no permission) threw out of every caller. The explorer calls it once per run (`explorer.ts:1386`), so the whole exploration ended. | `lab-runner.ts:460` (was 418; 446 before fix 13) | Unreadable folder returns `[]`, the same answer as no runner at all. Fix 13 later added the reason, which this catch had dropped. | "returns no targets rather than throwing (receptors is a file, not a folder)"; guard: "still lists the bundled receptors normally" |
 | 4 | A throwing lab aborts a whole run: each subsystem's first lab call (and the circuit's reply parsing) ran unguarded. A lab that *answered* with an error was contained to its subsystem; one that *threw* (timeout, crash, spawn failure) went to the catch at the bottom, and every other subsystem's measurements were discarded with the bare message "Varying the conditions failed". | `variation.ts:469` (`guardSubsystem`), `variation.ts:1014`; catch at 1023 (was 996), first unguarded call was 509 | Each subsystem runs inside `guardSubsystem`: a throw becomes that subsystem's `error` and the others are still measured. Two cases keep the old report exactly: a cancelled run still ends the whole run, and when no subsystem measured anything the report is the one the first throw produced. | `variation-error-handling.test.ts`: "keeps every other subsystem's measurements and names the one that failed"; "gives the same report as a lab that answered with an error, apart from the reason"; "contains a lab that throws synchronously, not only one that rejects"; guards: "is unchanged when nothing else was measured: the old whole-run message, exactly", "is unchanged on cancellation: a lab stopped by the abort still ends the whole run" |
 
 Red before the fixes: 8 of the 12 new tests failed; the four guards passed, as
@@ -441,12 +530,12 @@ before calling it.
 
 | Where | What | Why not changed |
 |---|---|---|
-| `lab-runner.ts:270`–`271` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
-| `stress-mix.ts:539` (was 533 before fix 10) | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
-| `lab-runner.ts:481` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
-| `lab-runner.ts:410` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
-| `explorer.ts:439` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
-| `labs/util.ts:40` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1511`, `:1665`) are inside `try` and log the failure for that round. |
+| `lab-runner.ts:273`–`274` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
+| `stress-mix.ts:514` (was 533 before fix 10) | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
+| `lab-runner.ts:484` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
+| `lab-runner.ts:413` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
+| `explorer.ts:442` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
+| `labs/util.ts:89` (was `explorer.ts:201`) | `JSON.parse` of the model's reply, in `extractJsonObject`, which the explorer imports as `parseJsonLoose`. | Both callers (`explorer.ts:1514`, `:1668`) are inside `try` and log the failure for that round. |
 
 Unchecked inputs: none found with a realistic failure, but this was not
 tested input by input, so it is not a claim that none exist. Unguarded
@@ -485,7 +574,7 @@ sentence word for word. The pipeline stage and the job still complete.
 | 7 | **agent.ts, data sources.** Every database call sat in a `try` that wrote the reason to `labResults.skipped`, but those catches could never fire, because of 5 and 6. A ChEMBL outage left no trace. World Bank, SEC EDGAR, GitHub and Europe PMC were not wrapped at all. | 12 fetcher calls, `agent.ts:368`–`810`; `sourceFailed` at `:321` | Each call passes `onFailure: sourceFailed`. That writes `describeSourceFailure(...)` into `skipped`, the field the report already reads, once per distinct reason. | `agent-error-handling.test.ts`: "records each failed source in skipped with the reason"; "records sources the agent calls outside any try block"; "records the same failure once, not once per request"; guard: "adds nothing to skipped" |
 | 8 | **agent.ts, the domain router.** A reply with no JSON, or a router call that threw (rate limit, network), fell through a bare `catch {}` into "general" mode. Every domain lab was then skipped with nothing said. | `agent.ts:275` → `:288`; recorded at `:308` (`:297` before fix 13 added one line above it) | The message is kept, and `skipped` gets "Domain routing failed (…), so only the general checks ran." A run stopped by its signal is not recorded as a routing failure. | "records a reply with no JSON in it"; "records a router call that failed outright" |
 | 9 | **gpu-runtime.ts.** `readRuntimeState` was one bare `catch { return null }`. "Never installed", "state file unreadable", "state file corrupt" and "interpreter deleted since" were all the same null, so Settings showed an installed runtime as absent. | `gpu-runtime.ts:222` → `:230`–`259` | A new type, `RuntimeStateProblem { kind: "unreadable" \| "corrupt" \| "stale", path, message }`, passed through an optional `onProblem`. A missing file (ENOENT) is not a problem. Callers: `ipc.ts` `gpu:detect` adds `stateProblem` to its reply only when there is one; `main.ts` logs it at startup. Both now go through `labs/gpu-runtime-status.ts` (fix 14). The renderer does not show it yet. | `gpu-runtime-error-handling.test.ts` (8): not JSON, no interpreter path, JSON `null`, deleted interpreter, unreadable (EISDIR); guards: no file, a good file, no options |
-| 10 | **stress-mix.ts, the trial loop.** A refused trial was counted in `notRun` and its error dropped, so "The lab refused all N sampled combinations" never said why. | `stress-mix.ts:533` → catch at `:539`, first refusal kept at `:541`; message at `:559` | The first refusal's message (cut to 140 characters, as the corner's is) is kept. Only the all-refused `error` carries it: " The lab said: …." is appended, and the existing sentence is unchanged. | `stress-mix-error-handling.test.ts`: "says why the lab refused, in the record and in the text"; "gives the first refusal's message when the messages differ"; "cuts a very long lab message to the same 140 characters the corner uses"; guard: "is reported exactly as before: counts only, no reason field" |
+| 10 | **stress-mix.ts, the trial loop.** A refused trial was counted in `notRun` and its error dropped, so "The lab refused all N sampled combinations" never said why. | `stress-mix.ts:533` → catch at `:514`, first refusal kept at `:516`; message at `:534` | The first refusal's message (cut to 140 characters, as the corner's is) is kept. Only the all-refused `error` carries it: " The lab said: …." is appended, and the existing sentence is unchanged. | `stress-mix-error-handling.test.ts`: "says why the lab refused, in the record and in the text"; "gives the first refusal's message when the messages differ"; "cuts a very long lab message to the same 140 characters the corner uses"; guard: "is reported exactly as before: counts only, no reason field" |
 | 11 | **pipeline.ts, report images.** Each concept render sat in a bare `catch {}`. The job log, which the user and the export read, showed a clean run with no images and no reason. | `pipeline.ts:536` | Each failed image adds one `warning` entry to the job log: `Report image "<label>" was not generated: <reason>`. The stage and the job still complete. A cancelled run stops the loop without a warning, and the next cancellation check reports it as cancelled, as before. | `pipeline-image-error-handling.test.ts`: "logs one warning per failed image, with its label and reason, and still completes"; "logs only the images that failed"; guards: "logs nothing extra when every image is generated", "does not log a cancelled render as a failed image" |
 
 **Red and green.** All 61 new tests were run against the unchanged code
@@ -506,7 +595,7 @@ A review of the second pass found two gaps.
 | # | Gap | Where | Fix | Tests |
 |---|---|---|---|---|
 | 12 | **A regression from fix 6.** openFDA answers a search with no matches with HTTP 404 `{"error":{"code":"NOT_FOUND","message":"No matches found!"}}`, its documented empty result, which any uncommon compound gets. Fix 6 made every non-2xx a reported failure. A successful drug run therefore gained "openFDA: the service answered HTTP 404." in `skipped`, so output changed for an input that succeeds. | `external-data.ts:97` (`isOpenFdaNoMatch`); label `:123`, adverse events `:151`, total count `:159` | On all three openFDA requests, a 404 whose body has `error.code === "NOT_FOUND"` is no record: the request returns null (total stays 0) and nothing is reported. Any other 404 is still a reported HTTP failure, including one whose body is not JSON, so `isOpenFdaNoMatch`'s own catch hides nothing. | `openfda-no-match.test.ts`: "label and adverse events both NOT_FOUND: null, nothing reported"; "label NOT_FOUND, adverse events found: adverse kept, nothing reported"; "label found, adverse events NOT_FOUND: label kept, nothing reported"; "total count NOT_FOUND: total stays 0, nothing reported"; "has the same skipped list as before the error-handling pass, with no openFDA note"; guard: "a 404 that is not openFDA's NOT_FOUND is still a reported failure" |
-| 13 | **A silent catch added by fix 3.** `listTargets` returned `[]` for an unreadable receptors folder with no reason. The agent then offered no receptor, and the router's receptor allowlist was empty, with nothing said. | `lab-runner.ts:439` (`listTargets`, new `TargetsProblem` type), reason at `:458`; `agent.ts:218` (call), `:313` (note) | `listTargets` takes an optional `onProblem` and reports `{ kind: "unreadable", path, message }`. It still returns `[]`. The agent records "Docking targets: the receptors folder could not be read (…), so no receptor was offered." in `skipped`, for every domain, since the empty list also went into the router prompt. The message is read structurally, because fs errors from another realm (Jest's sandbox) fail `instanceof Error`. The explorer's call (`explorer.ts:1383`) passes no options and is unchanged. | `lab-targets-error-handling.test.ts`: "reports an unreadable receptors folder, and still returns no targets"; "says in skipped why no docking target was offered"; guards: "lists a readable folder exactly as before and reports nothing", "is unchanged with the bundled, readable folder" |
+| 13 | **A silent catch added by fix 3.** `listTargets` returned `[]` for an unreadable receptors folder with no reason. The agent then offered no receptor, and the router's receptor allowlist was empty, with nothing said. | `lab-runner.ts:442` (`listTargets`, new `TargetsProblem` type), reason at `:461`; `agent.ts:218` (call), `:313` (note) | `listTargets` takes an optional `onProblem` and reports `{ kind: "unreadable", path, message }`. It still returns `[]`. The agent records "Docking targets: the receptors folder could not be read (…), so no receptor was offered." in `skipped`, for every domain, since the empty list also went into the router prompt. The message is read structurally, because fs errors from another realm (Jest's sandbox) fail `instanceof Error`. The explorer's call (`explorer.ts:1386`) passes no options and is unchanged. | `lab-targets-error-handling.test.ts`: "reports an unreadable receptors folder, and still returns no targets"; "says in skipped why no docking target was offered"; guards: "lists a readable folder exactly as before and reports nothing", "is unchanged with the bundled, readable folder" |
 
 **Red and green for 12 and 13.**
 
@@ -564,30 +653,32 @@ inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
 |---|---|---|
 | `gpu-runtime-status.ts:67` | `loadStartupRuntime`'s `.catch(() => use.registerManagedPython(null))` drops a rejection from reading the state without a word. | This is the old `main.ts` catch, moved unchanged in fix 14. `readRuntimeState` turns every file problem into null plus an `onProblem` report, which `loadStartupRuntime` already warns about. So this catch only fires if `readRuntimeState` itself throws unexpectedly. The outcome is the safe one: no managed Python is registered, the classical labs do not need it, and Settings' `gpu:detect` still reports the state. Pinned by "still registers no managed Python if reading the state rejects outright". |
 | `gpu-runtime-status.ts:38` | `gpuDetectReply` catches a detection failure. | Not swallowed: the message goes into the reply's `error` field, the old `gpu:detect` reply exactly. Pinned by "keeps the old error reply when detection fails". |
-| `lab-runner.ts:27`, `:172` | The `import.meta` fallback for the module directory, and a missing python.org install folder while looking for Python. | Neither hides a failure. `:27` falls back to `process.cwd()` where `import.meta` does not exist (CommonJS, Jest), and the runner search then tries its other candidates. `:172` only means no guesses come from that folder; the other guesses follow, and a Python that is never found is reported by the probe's install hint. |
-| `stress-mix.ts:539` (partial refusals) | When only some trials are refused, the sample still has counts and no reason. | Pinned: `d.stressMix.labThrowsMidway` has `notRun: 3` and no reason field, compared with `toEqual`. Fix 10 covers the all-refused case, which no pin reaches. |
+| `lab-runner.ts:30`, `:175` | The `import.meta` fallback for the module directory, and a missing python.org install folder while looking for Python. | Neither hides a failure. `:30` falls back to `process.cwd()` where `import.meta` does not exist (CommonJS, Jest), and the runner search then tries its other candidates. `:175` only means no guesses come from that folder; the other guesses follow, and a Python that is never found is reported by the probe's install hint. |
+| `stress-mix.ts:514` (partial refusals) | When only some trials are refused, the sample still has counts and no reason. | Pinned: `d.stressMix.labThrowsMidway` has `notRun: 3` and no reason field, compared with `toEqual`. Fix 10 covers the all-refused case, which no pin reaches. |
 | `gpu-runtime.ts:284` (was 249) | `runtimeDiskUsage`: an unreadable directory counts as 0 bytes. | The result is a byte count for the Settings pane, with nowhere to put a reason. The root's existence is checked first, so this only undercounts a subfolder. |
 | `gpu-runtime.ts:300` (was 265) | A file vanishing mid-walk is skipped. | Deliberate and commented. |
 | `gpu-runtime.ts:584` (was 549) | Unparseable verify output does not fail the install. | Deliberate and commented. The `RuntimeVerificationError` checks are rethrown, and `gpu-runtime.test.ts` pins that. |
 | `gpu-runtime.ts:508` (was 473) | A failed model pack is reported through progress. For RFdiffusion, the progress detail is a fixed sentence rather than the error. | Not swallowed: the user is told it failed and why it often does. Changing the sentence would change user-visible text. |
 | `gpu-runtime.ts:152`, `:555` (was 520) | `withRetries`, and PyTorch import during verification. | Both rethrow. |
 | `agent.ts`, the 23 `catch (error)` blocks around lab calls | Each lab call's failure. | Already written to `skipped`, with the message. |
-| `stress-mix.ts:444`, `:489` | The nominal read and the corner. | Already recorded as `entry.error` and `corner.error`. |
+| `stress-mix.ts:419`, `:464` | The nominal read and the corner. | Already recorded as `entry.error` and `corner.error`. |
 | `pipeline.ts:296`, `:1066` (was 1118), `:1082` (was 1134) | Stage failure, bundle export, whole run. | Each already writes a log entry with the message. |
-| `explorer.ts:570`–`711` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |
+| `explorer.ts:573`–`714` | The explorer calls the same fetchers without `onFailure`, so its catches there still never fire. | `explorer.ts` belonged to the first pass, and its candidates' `failures` are pinned in core-characterization (for example `"sec_edgar: SEC EDGAR (offline) is not installed"`). A follow-up could pass `onFailure` and push to `failures`. |
 
 ## Shared helpers and types
 
 All shared numeric, text and shape helpers live in one module,
 `apps/desktop-main/src/labs/util.ts`. Duplicates were first found with
 `grep -rnE '^(export )?const <name> = '` per name and a sweep for every
-top-level `const` defined in more than one file (lines at `50ba280`). That
+top-level `const` defined in more than one file. Line numbers in the table
+are where each copy was before it moved: at `50ba280`, or for copies found
+by a later review, at the commit before that review's fix. That
 first pass put them in `src/helpers.ts` and `src/cad-shape.ts`. A review
 then found three copies under other names and two named helpers not moved
 (see "Follow-up: one module in labs" below). Both files are now folded into
 `labs/util.ts` and deleted.
 
-| Helper | Copies (identical bodies) | Now |
+| Helper | Copies (identical bodies), where they were | Now |
 |---|---|---|
 | `num` | `labs/margin.ts:50`, `labs/redesign.ts:141`, `labs/variation.ts:151` | `labs/util.ts` |
 | `tidy` | `labs/margin.ts:55`, `labs/redesign.ts:147`, `labs/stress-mix.ts:56` | `labs/util.ts` |
@@ -620,9 +711,11 @@ read two different response shapes; `normalizeBaseUrl` in `local-image.ts`
 has a default that `simulationExternal.ts` does not; `percentile` in
 `quant-sim.ts` and `__bench__/harness.ts` use different index rules. Also kept
 local because each differs from every shared helper: `ipc.ts`
-`clampBlueprintNumber` and `clampNumber` (custom bounds, a fallback),
-`analysis-agents.ts` `clampInt` (0 on NaN), `simulation-manager.ts`
-`truncate`, and `quant-sim.ts` `round` (`toPrecision(4)`).
+`clampBlueprintNumber` (NaN for a unit string, the bound for Infinity; see
+the fifth follow-up), `simulation-manager.ts` `truncate`, and `quant-sim.ts`
+`round` (`toPrecision(4)`). `ipc.ts` `clampNumber` and `analysis-agents.ts`
+`clampInt` were at first kept local too; the fifth follow-up found they are
+one function and both now call `clampRounded`.
 
 **Types in labs and pipeline.** `pipeline.ts` had no `any`. In labs:
 
@@ -651,11 +744,13 @@ removed local copy, or a rename; the moved bodies (`num`, `tidy`,
 `inferPrimitive`, `parseDimensions`) were diffed against the old copies and
 are identical.
 
-**Unit tests.** `__tests__/util-helpers.test.ts` (153 tests after the second follow-up) imports from
-`labs/util` and covers every function in it: `num`, `tidy`, `round2`,
-`clampScore`, `extractJsonObject`, `parseJsonFromResponse`, `delay`,
-`buildAttemptSignature`, `toNumber`, `clamp`, `round1`, `inferPrimitive` and
-`parseDimensions`, plus one test for each of the 16 shape keywords. Every
+**Unit tests.** `__tests__/util-helpers.test.ts` (219 tests at the end of
+this work; 153 after the second follow-up) imports from `labs/util` and
+covers every function in it: `num`, `tidy`, `round2`, `clampScore`,
+`clampRounded`, `seedFromId`, `makeRandom`, `extractJsonObject`,
+`parseJsonFromResponse`, `delay`, `buildAttemptSignature`, `toNumber`,
+`clamp`, `round1`, `significantWords`, `numIgnoringCommas`, `inferPrimitive`
+and `parseDimensions`, plus one test for each of the 16 shape keywords. Every
 expected value was produced by running the old copies on the same inputs:
 verbatim from `50ba280`, and for `toNumber`, `clamp` and `round1`, from
 `23f9f92`, where they were still local. They include the odd corners the old code had, which a
