@@ -7,6 +7,9 @@
  * SECURITY_REVIEW.md lists every launch site and which of these it uses.
  */
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 /** Raised for program input that is refused. `expected` keeps it out of crash reports. */
 export class ExecInputError extends Error {
@@ -75,6 +78,95 @@ const scadCode = (source: string) => {
  */
 const FILE_READING = /\b(include|use)[\s>]*<|\bimport\w*\b|\bsurface\b|\bdxf_\w+|\bfile\s*=/;
 
+/** OpenSCAD's numeric built-ins and constants, allowed in an extrusion's unnamed arguments. */
+const SCAD_NUMERIC_NAMES = new Set([
+  "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "floor", "round", "ceil",
+  "ln", "log", "pow", "sqrt", "exp", "min", "max", "norm", "PI", "true", "false", "undef",
+]);
+
+/** The top-level comma-separated arguments of the call whose "(" is at `open`. */
+const callArguments = (code: string, open: number) => {
+  const args: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (let i = open + 1; i < code.length; i += 1) {
+    const ch = code[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth === 0) {
+        args.push(current);
+        return args.map((arg) => arg.trim()).filter(Boolean);
+      }
+      depth -= 1;
+    }
+    if (ch === "," && depth === 0) {
+      args.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  return args.map((arg) => arg.trim()).filter(Boolean);
+};
+
+const NAME = /(?<![\w.$])[$A-Za-z_]\w*/g;
+const isNamedArgument = (arg: string) => /^[$A-Za-z_]\w*\s*=(?!=)/.test(arg);
+
+/**
+ * The unnamed arguments of `linear_extrude(…)` and `rotate_extrude(…)` that
+ * are not plainly numeric. The first unnamed parameter of both is `file`, so
+ * OpenSCAD 2021.01 reads a DXF from a string there (`linear_extrude("/x.dxf")`,
+ * or through a variable). A number there is the height, so `linear_extrude(1)`
+ * stays. An unnamed argument is accepted only when it is made of numbers,
+ * operators, OpenSCAD's numeric built-ins, and names that are assigned in this
+ * source, never to anything holding a string, and are not module or function
+ * parameters (whose callers could pass a string). Anything else is refused,
+ * which can refuse an unusual but harmless model; the caller then renders its
+ * built-in shape.
+ */
+const extrudeFileArguments = (code: string) => {
+  const params = new Set<string>();
+  for (const m of code.matchAll(/\b(?:module|function)\s+[$\w]+\s*\(([^)]*)\)/g)) {
+    for (const param of m[1].split(",")) {
+      const name = param.split("=")[0].trim();
+      if (name) params.add(name);
+    }
+  }
+  // Every name = value in the source (assignments, let/for bindings, named
+  // arguments and parameter defaults alike), and every function body.
+  const values = new Map<string, string[]>();
+  const record = (name: string, value: string) => values.set(name, [...(values.get(name) ?? []), value]);
+  for (const m of code.matchAll(/([$A-Za-z_]\w*)\s*=(?!=)([^;]*)/g)) record(m[1], m[2]);
+  for (const m of code.matchAll(/\bfunction\s+([$\w]+)\s*\([^)]*\)\s*=([^;]*)/g)) record(m[1], m[2]);
+  // Names that hold, or may hold, a string: a string literal, str()/chr(), or
+  // another such name in any of their values, followed to a fixed point.
+  const stringy = new Set<string>();
+  const holdsString = (expr: string) =>
+    /""/.test(expr) || /\b(str|chr)\s*\(/.test(expr) || [...expr.matchAll(NAME)].some((m) => stringy.has(m[0]));
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [name, list] of values) {
+      if (!stringy.has(name) && list.some(holdsString)) {
+        stringy.add(name);
+        changed = true;
+      }
+    }
+  }
+  const refused: string[] = [];
+  for (const m of code.matchAll(/\b(linear_extrude|rotate_extrude)\s*\(/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    for (const arg of callArguments(code, open)) {
+      if (isNamedArgument(arg)) continue;
+      const names = [...arg.matchAll(NAME)].map((n) => n[0]);
+      const numeric =
+        !holdsString(arg) &&
+        names.every((name) => SCAD_NUMERIC_NAMES.has(name) || (values.has(name) && !stringy.has(name) && !params.has(name)));
+      if (!numeric) refused.push(`${m[1]}(${arg}…)`);
+    }
+  }
+  return refused;
+};
+
 /** Returns `source` if OpenSCAD may run it; throws ExecInputError otherwise. */
 export const checkScadSource = (source: string) => {
   if (typeof source !== "string" || !source.trim()) throw new ExecInputError("OpenSCAD source is empty.");
@@ -82,8 +174,13 @@ export const checkScadSource = (source: string) => {
     throw new ExecInputError(`OpenSCAD source is too long (over ${MAX_SCAD_SOURCE} characters).`);
   }
   if (source.includes("\0")) throw new ExecInputError("OpenSCAD source contains a NUL byte.");
-  const match = FILE_READING.exec(scadCode(source));
+  const code = scadCode(source);
+  const match = FILE_READING.exec(code);
   if (match) throw new ExecInputError(`OpenSCAD source refused: it reads another file (${match[0].trim()}).`);
+  const extrudeFile = extrudeFileArguments(code);
+  if (extrudeFile.length) {
+    throw new ExecInputError(`OpenSCAD source refused: it may pass a file to ${extrudeFile[0]} (SR-10).`);
+  }
   return source;
 };
 
@@ -100,13 +197,27 @@ export type OpenScadRun = {
  * Runs OpenSCAD with a time limit. It is synchronous, so a model that never
  * finishes rendering used to freeze the whole main process (SR-58); now it is
  * killed after `timeoutMs`. No shell is used, and the program is looked up on
- * the PATH of this process's environment.
+ * the PATH of this process's environment. As defence in depth it runs in a new,
+ * empty temporary folder, removed afterwards, so nothing OpenSCAD resolves
+ * against its working folder finds the app's files. (A relative path inside
+ * SCAD source resolves against the .scad file's own folder, which is why
+ * checkScadSource is the real control.)
  */
 export const runOpenScad = (args: string[], options: { timeoutMs?: number } = {}): OpenScadRun => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "forge-openscad-"));
+  try {
+    return runOpenScadIn(cwd, args, options.timeoutMs ?? OPENSCAD_TIMEOUT_MS);
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
+};
+
+const runOpenScadIn = (cwd: string, args: string[], timeoutMs: number): OpenScadRun => {
   const result = spawnSync("openscad", args, {
+    cwd,
     encoding: "utf8",
     env: process.env,
-    timeout: options.timeoutMs ?? OPENSCAD_TIMEOUT_MS,
+    timeout: timeoutMs,
     killSignal: "SIGKILL",
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,

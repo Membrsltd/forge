@@ -74,6 +74,8 @@ const setScad = (source: string) => ((globalThis as any).__forgeSecExecScad = so
 // Stub programs, first on PATH, before any module loads.
 const stubBin = path.join(tmp, "stub-bin");
 const openscadLog = path.join(tmp, "openscad.log");
+// One line per OpenSCAD run (not --version): its working folder and how many entries it held.
+const openscadCwdLog = path.join(tmp, "openscad-cwd.log");
 const nanoLog = path.join(tmp, "nano.log");
 const shellMarker = path.join(tmp, "shell-metacharacters-ran");
 fs.mkdirSync(stubBin, { recursive: true });
@@ -81,6 +83,7 @@ fs.writeFileSync(
   path.join(stubBin, "openscad"),
   `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "OpenSCAD version 2021.01 (stub)"; exit 0; fi
+echo "$(pwd -P) $(ls -A | wc -l)" >> "${openscadCwdLog}"
 for last; do :; done
 out=""; prev=""
 for a in "$@"; do if [ "$prev" = "-o" ]; then out="$a"; fi; prev="$a"; done
@@ -179,6 +182,7 @@ afterAll(() => {
 
 beforeEach(() => {
   fs.rmSync(openscadLog, { force: true });
+  fs.rmSync(openscadCwdLog, { force: true });
   fs.rmSync(nanoLog, { force: true });
 });
 
@@ -203,6 +207,19 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     ["dxf_cross()", 'x = dxf_cross(file="/home/someone/secret.dxf");\ncube(1);'],
     ["linear_extrude(file=)", 'linear_extrude(height = 1, file = "/home/someone/secret.dxf");'],
     ["rotate_extrude(file=)", 'rotate_extrude(file="/home/someone/secret.dxf");'],
+    // The first unnamed parameter of both extrusions is `file`: OpenSCAD 2021.01
+    // reads a DXF from a string there (run on the installed OpenSCAD: all three
+    // produced the DXF's geometry with the "reading files in …_extrude" warning).
+    ["linear_extrude(\"<path>\", …)", 'linear_extrude("/tmp/a.dxf", height=3);'],
+    ["linear_extrude(<string variable>, …)", 'f="/tmp/a.dxf"; linear_extrude(f, height=3);'],
+    ["rotate_extrude(\"<path>\")", 'rotate_extrude("/tmp/a.dxf");'],
+    ["linear_extrude with spaces and a newline", 'linear_extrude (\n  "/tmp/a.dxf" , height = 3);'],
+    ["a string variable set from another", 'a = "/tmp/a.dxf";\nb = a;\nlinear_extrude(b, height = 3);'],
+    ["a string built with str()", 'linear_extrude(str("/tmp/", "a.dxf"), height = 3);'],
+    ["a string from a list", 'files = ["/tmp/a.dxf"];\nlinear_extrude(files[0], height = 3);'],
+    ["a string from a function", 'function p() = "/tmp/a.dxf";\nrotate_extrude(p());'],
+    ["a string through a module parameter", 'module m(f) { linear_extrude(f, height = 3); }\nm("/tmp/a.dxf");'],
+    ["a string as a later unnamed argument", 'linear_extrude(height = 3, "/tmp/a.dxf");'],
   ];
   for (const [name, source] of FILE_READS) {
     it(`cad:export-stl does not run renderer-chosen source with ${name}`, async () => {
@@ -233,6 +250,43 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     const runs = openscadRuns();
     expect(runs.length).toBe(2);
     for (const run of runs) expect(run.scad.length).toBeLessThan(200);
+  });
+
+  const EXTRUDES_THAT_STAY: Array<[string, string]> = [
+    ["linear_extrude(1)", "linear_extrude(1) square(10);"],
+    ["linear_extrude(height=5)", "linear_extrude(height=5) square(10);"],
+    ["a numeric variable", "h = 5;\nlinear_extrude(h) square(10);"],
+    ["a numeric expression", "w = 40; h = 10;\nlinear_extrude(h * 2 + 1, center = true) square([w, 20]);"],
+    ["a math function", "linear_extrude(max(2, sqrt(16)), twist = 90, slices = 20) circle(r = 5);"],
+    ["rotate_extrude with named arguments", "rotate_extrude(angle = 270, convexity = 4, $fn = 48) translate([10, 0]) circle(r = 2);"],
+    ["rotate_extrude with no arguments", "rotate_extrude() translate([10, 0]) square(2);"],
+  ];
+  for (const [name, source] of EXTRUDES_THAT_STAY) {
+    it(`still runs extrusion source with ${name} unchanged`, async () => {
+      setScad(source);
+      await call("cad:export-stl", { projectId, jobId });
+      const runs = openscadRuns();
+      expect(runs.length).toBe(1);
+      expect(runs[0].scad).toBe(source);
+    });
+  }
+
+  it("runs OpenSCAD in an empty temporary folder, removed afterwards (defence in depth)", async () => {
+    setScad("cube([40, 20, 10]);");
+    await call("cad:export-stl", { projectId, jobId });
+    await call("cad:generate-preview", { projectId, jobId });
+    const lines = fs.readFileSync(openscadCwdLog, "utf8").trim().split("\n");
+    expect(lines).toHaveLength(2);
+    const appCwd = fs.realpathSync(process.cwd());
+    const tmpRoot = fs.realpathSync(os.tmpdir());
+    for (const line of lines) {
+      const [dir, entries] = line.split(" ");
+      expect(dir).not.toBe(appCwd);
+      expect(dir.startsWith(tmpRoot + path.sep)).toBe(true);
+      expect(Number(entries)).toBe(0);
+      expect(fs.existsSync(dir)).toBe(false);
+    }
+    expect(new Set(lines.map((line) => line.split(" ")[0])).size).toBe(2);
   });
 
   it("still runs ordinary generated source unchanged, including comments that mention import", async () => {
