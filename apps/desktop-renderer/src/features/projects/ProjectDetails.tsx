@@ -6304,6 +6304,7 @@ export const ProjectDetails = ({
                   margin={selectedJobExplorer?.margin}
                   stressMix={selectedJobExplorer?.stressMix}
                   hardening={selectedJobExplorer?.hardening}
+                  buildRoute={selectedJobExplorer?.buildRoute}
                   explorer={selectedJobExplorer ?? undefined}
                 />
                 <JobExport
@@ -6314,6 +6315,7 @@ export const ProjectDetails = ({
                   margin={selectedJobExplorer?.margin}
                   stressMix={selectedJobExplorer?.stressMix}
                   hardening={selectedJobExplorer?.hardening}
+                  buildRoute={selectedJobExplorer?.buildRoute}
                   explorer={selectedJobExplorer ?? undefined}
                 />
               </div>

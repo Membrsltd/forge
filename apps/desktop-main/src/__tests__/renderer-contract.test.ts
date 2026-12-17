@@ -1737,5 +1737,15 @@ export type SecondarySurvivalEntry = {`
         ])
       );
     });
+
+    it("wires explorer and buildRoute explicitly into JobExport and JobExportPdf in ProjectDetails", () => {
+      const details = readFileSync(
+        resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", "ProjectDetails.tsx"),
+        "utf8"
+      );
+
+      expect((details.match(/buildRoute=\{selectedJobExplorer\?\.buildRoute\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect((details.match(/explorer=\{selectedJobExplorer \?\? undefined\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    });
   });
 });

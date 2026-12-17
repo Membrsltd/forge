@@ -481,14 +481,18 @@ export const formatBuildRouteMarkdown = (route?: ForgeBuildRoute): string => {
   const textLines = formatBuildRouteTextLines(route);
   if (textLines.length === 0) return "";
   const lines: string[] = ["", `## ${textLines[0]}`, ""];
+  let inStep = false;
   for (const line of textLines.slice(1)) {
     if (line.startsWith("  - ")) {
-      lines.push(`- ${line.slice(4)}`);
+      lines.push(inStep ? `   - ${line.slice(4)}` : `- ${line.slice(4)}`);
     } else if (/^  \d+\. /.test(line)) {
+      inStep = true;
       lines.push(line.slice(2));
     } else if (/^[A-Za-z][^:]*:$/.test(line.trim())) {
+      inStep = false;
       lines.push("", `### ${line.trim().slice(0, -1)}`);
     } else {
+      inStep = false;
       lines.push(line);
     }
   }

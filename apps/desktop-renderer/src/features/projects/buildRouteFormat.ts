@@ -4,7 +4,7 @@ import { formatSubsystemLabel } from "./redesignFormat";
 export const UNGROUNDED_STEP_TEXT =
   "nothing measured in this run — this step rests on judgement alone.";
 
-const formatChangeValue = (value: number | string): string =>
+export const formatDesignChangeValue = (value: number | string): string =>
   typeof value === "number" ? formatMarginNumber(value) : String(value);
 
 export const formatDesignChangeStage = (
@@ -18,7 +18,7 @@ export const formatDesignChangeLine = (
     ? `${formatDesignChangeStage(change.stage)} · ${formatSubsystemLabel(change.subsystem)}`
     : formatDesignChangeStage(change.stage);
   const whyPart = change.why?.trim() ? ` — ${change.why.trim()}` : "";
-  return `[${stageTag}] ${change.label} (${change.variable}: ${formatChangeValue(change.from)} -> ${formatChangeValue(change.to)})${whyPart}`;
+  return `[${stageTag}] ${change.label} (${change.variable}: ${formatDesignChangeValue(change.from)} -> ${formatDesignChangeValue(change.to)})${whyPart}`;
 };
 
 export const formatRouteVerdict = (

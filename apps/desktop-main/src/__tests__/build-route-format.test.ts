@@ -4,12 +4,14 @@ import ts from "typescript";
 
 const RENDERER = resolve(__dirname, "../../../desktop-renderer/src/features/projects");
 
-/** Transpile one renderer module, resolving its sibling imports the same way. */
-const load = (name: string): Record<string, unknown> => {
-  const cleanName = name.replace(/\.js$/, "");
-  const file = existsSync(resolve(RENDERER, `${cleanName}.ts`))
-    ? resolve(RENDERER, `${cleanName}.ts`)
-    : resolve(RENDERER, `${cleanName}.tsx`);
+const loadFile = (filePath: string): Record<string, unknown> => {
+  const cleanPath = filePath.replace(/\.js$/, "");
+  const file = existsSync(`${cleanPath}.ts`)
+    ? `${cleanPath}.ts`
+    : existsSync(`${cleanPath}.tsx`)
+      ? `${cleanPath}.tsx`
+      : cleanPath;
+  const dir = resolve(file, "..");
   const js = ts.transpileModule(readFileSync(file, "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -20,7 +22,9 @@ const load = (name: string): Record<string, unknown> => {
   }).outputText;
   const module = { exports: {} as Record<string, unknown> };
   const req = (request: string): Record<string, unknown> => {
-    if (request.startsWith("./")) return load(request.slice(2));
+    if (request.startsWith("./") || request.startsWith("../")) {
+      return loadFile(resolve(dir, request));
+    }
     if (request.endsWith(".css")) return {};
     if (request === "../../lib/toast") return { notify: () => {} };
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -31,6 +35,9 @@ const load = (name: string): Record<string, unknown> => {
   return module.exports;
 };
 
+/** Transpile one renderer module, resolving its sibling imports the same way. */
+const load = (name: string): Record<string, unknown> => loadFile(resolve(RENDERER, name));
+
 const loadBuildRouteFormatter = () => {
   const mod = load("buildRouteFormat");
   if (typeof mod.formatBuildRouteTextLines !== "function") {
@@ -38,6 +45,7 @@ const loadBuildRouteFormatter = () => {
   }
   return mod as {
     formatBuildRouteTextLines: (route: unknown) => string[];
+    formatDesignChangeValue: (value: number | string) => string;
     formatCostUsd: (usd: number | null | undefined, note?: string) => string;
     formatTimeDays: (days: number | null | undefined, note?: string) => string;
   };
@@ -366,5 +374,164 @@ describe("buildRouteFormat", () => {
     expect(errHtml).toContain("Route generation failed.");
     expect(errHtml).toContain("20% lower acquisition cost");
     expect(errHtml).toContain("Clinic retention shifts under price increases were not modelled.");
+  });
+
+  it("exports formatDesignChangeValue and uses it in BuildRouteView instead of raw String()", () => {
+    const { formatDesignChangeValue } = loadBuildRouteFormatter();
+    expect(typeof formatDesignChangeValue).toBe("function");
+    expect(formatDesignChangeValue(0.0160000001)).toBe("0.016");
+    expect(formatDesignChangeValue("6061-T6")).toBe("6061-T6");
+
+    const { BuildRouteView } = load("CandidateTree") as {
+      BuildRouteView: (props: unknown) => unknown;
+    };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { renderToStaticMarkup } = require("react-dom/server") as {
+      renderToStaticMarkup: (node: unknown) => string;
+    };
+
+    const html = renderToStaticMarkup(
+      BuildRouteView({
+        route: {
+          ...sampleRouteWithChanges,
+          designChanges: [
+            {
+              stage: "repair",
+              subsystem: "unitEconomics",
+              label: "Lower monthly churn",
+              variable: "unitEconomics.churnPerMonth",
+              from: 0.0200000001,
+              to: 0.0160000001,
+              why: "Fixed LTV/CAC under churn doubled.",
+            },
+          ],
+        },
+      })
+    );
+    expect(html).toContain("0.02");
+    expect(html).toContain("0.016");
+    expect(html).not.toContain("0.0200000001");
+    expect(html).not.toContain("0.0160000001");
+  });
+
+  it("nests each step's sub-lines under its number in formatBuildRouteMarkdown", () => {
+    const { formatBuildRouteMarkdown } = load("JobExport") as {
+      formatBuildRouteMarkdown: (route?: unknown) => string;
+    };
+
+    const md = formatBuildRouteMarkdown(sampleRouteWithChanges);
+    const lines = md.split("\n");
+
+    // Design to build bullets remain top-level
+    expect(lines).toContain(
+      "- [repair · Unit economics] 20% lower acquisition cost (unitEconomics.cac: 450 -> 360) — Fixed payback period under acquisition cost +50%."
+    );
+
+    // Step 1 and its nested sub-lines (3 spaces)
+    const step1Idx = lines.indexOf(
+      "1. Pilot onboarding workflow with 5 rural clinics at £55/mo and £360 target CAC."
+    );
+    expect(step1Idx).toBeGreaterThan(-1);
+    expect(lines[step1Idx + 1]).toBe(
+      "   - Done when: At least 4 of 5 clinics complete onboarding under £360 acquisition cost."
+    );
+    expect(lines[step1Idx + 2]).toBe(
+      "   - Grounded in: lifetime value over customer acquisition cost = 4"
+    );
+    expect(lines[step1Idx + 3]).toBe(
+      "   - Assumes: Clinics accept £55/mo subscription without extra churn."
+    );
+    expect(lines[step1Idx + 4]).toBe(
+      "   - Estimated: cost: $800 (pilot hardware and travel); time: 14 days"
+    );
+
+    // Step 2 and its nested sub-lines (3 spaces)
+    const step2Idx = lines.indexOf("2. Run 30-day retention check with clinic pharmacists.");
+    expect(step2Idx).toBe(step1Idx + 5);
+    expect(lines[step2Idx + 1]).toBe("   - Done when: Monthly churn stays at or below 1.6%.");
+    expect(lines[step2Idx + 2]).toContain("   - Grounded in: nothing measured");
+    expect(lines[step2Idx + 3]).toBe(
+      "   - Assumes: Support tickets remain low without dedicated staff."
+    );
+    expect(lines[step2Idx + 4]).toBe("   - Estimated: cost: $450; time: 7 days");
+
+    // Unmeasured bullets after steps return to top-level
+    expect(lines).toContain("- Field battery life at 55 C ambient temperature");
+  });
+
+  it("keeps demoBuildRoute.designChanges consistent with demoRedesignReport, demoRedesignPath, and demoHardeningReport", () => {
+    const demo = load("demoProject") as {
+      demoBuildRoute: {
+        designChanges?: {
+          stage: "repair" | "hardening";
+          subsystem?: string;
+          label: string;
+          variable: string;
+          from: number | string;
+          to: number | string;
+        }[];
+      };
+      demoRedesignReport: {
+        kept?: { label: string; variable: string; from: number | string; to: number | string };
+      };
+      demoRedesignPath: {
+        steps: { label: string; variable: string; from: number | string; to: number | string }[];
+      };
+      demoHardeningReport: {
+        subsystems: {
+          subsystem: string;
+          kept?: { label: string; variable: string; from: number | string; to: number | string };
+        }[];
+      };
+    };
+
+    const changes = demo.demoBuildRoute.designChanges ?? [];
+    const repairChanges = changes.filter((c) => c.stage === "repair");
+    const hardeningChanges = changes.filter((c) => c.stage === "hardening");
+
+    expect(repairChanges.length).toBeGreaterThan(0);
+    expect(hardeningChanges.length).toBeGreaterThan(0);
+    expect(changes.length).toBe(repairChanges.length + hardeningChanges.length);
+
+    // First repair change matches demoRedesignReport.kept
+    expect(demo.demoRedesignReport.kept).toBeDefined();
+    expect(repairChanges[0]).toMatchObject({
+      stage: "repair",
+      variable: demo.demoRedesignReport.kept!.variable,
+      from: demo.demoRedesignReport.kept!.from,
+      to: demo.demoRedesignReport.kept!.to,
+    });
+
+    // All repair changes match demoRedesignPath.steps
+    expect(
+      repairChanges.map(({ stage, variable, from, to }) => ({ stage, variable, from, to }))
+    ).toEqual(
+      demo.demoRedesignPath.steps.map(({ variable, from, to }) => ({
+        stage: "repair",
+        variable,
+        from,
+        to,
+      }))
+    );
+
+    // All hardening changes match demoHardeningReport kept entries
+    const expectedHardening = demo.demoHardeningReport.subsystems
+      .filter((s) => s.kept)
+      .map((s) => ({
+        stage: "hardening",
+        subsystem: s.subsystem,
+        variable: s.kept!.variable,
+        from: s.kept!.from,
+        to: s.kept!.to,
+      }));
+    expect(
+      hardeningChanges.map(({ stage, subsystem, variable, from, to }) => ({
+        stage,
+        subsystem,
+        variable,
+        from,
+        to,
+      }))
+    ).toEqual(expectedHardening);
   });
 });

@@ -31,6 +31,7 @@ import {
   UNGROUNDED_STEP_TEXT,
   formatCostUsd,
   formatDesignChangeStage,
+  formatDesignChangeValue,
   formatRouteVerdict,
   formatStepEstimates,
   formatStepGrounding,
@@ -390,7 +391,7 @@ const BuildRouteDesignSummary = ({ route }: { route: ForgeBuildRoute }) => {
                   )}{" "}
                   <strong>{change.label}</strong>{" "}
                   <span style={{ color: "var(--color-ink-muted)" }}>
-                    ({change.variable}: {String(change.from)} → {String(change.to)})
+                    ({change.variable}: {formatDesignChangeValue(change.from)} → {formatDesignChangeValue(change.to)})
                   </span>
                   {change.why && (
                     <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{change.why}</p>
