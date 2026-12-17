@@ -20,6 +20,7 @@ import {
   runCircuit,
   runColumnBuckling,
   runDock,
+  runDynamics,
   runHeatConduction,
   runBoltz2,
   runCircuitDynamic,
@@ -31,6 +32,7 @@ import {
   runPhysicsCheck,
   runUnitEconomics,
   runUniprotSequence,
+  type DynamicsArgs,
   type TargetSite,
 } from "./lab-runner.js";
 
@@ -72,6 +74,7 @@ export type ExplorerLabs = {
   runBeamBending: typeof runBeamBending;
   runColumnBuckling: typeof runColumnBuckling;
   runHeatConduction: typeof runHeatConduction;
+  runDynamics?: typeof runDynamics;
   runBoltz2: typeof runBoltz2;
   runUniprotSequence: typeof runUniprotSequence;
   fetchChemblBioactivity: typeof fetchChemblBioactivity;
@@ -99,6 +102,7 @@ export const realLabs: ExplorerLabs = {
   runBeamBending,
   runColumnBuckling,
   runHeatConduction,
+  runDynamics,
   runBoltz2,
   runUniprotSequence,
   fetchChemblBioactivity,
@@ -264,6 +268,39 @@ const scoreDrug = (realNumbers: Record<string, unknown>, outcomes: string[]): nu
   return clampScore(score);
 };
 
+const formatDynamicsKind = (kind: string): string => {
+  switch (kind) {
+    case "spring_mass_damper": return "spring-mass-damper";
+    case "lumped_thermal": return "lumped thermal";
+    case "battery_discharge": return "battery discharge";
+    default: return kind.replace(/_/g, " ");
+  }
+};
+
+const applyDynamicsScore = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
+  const kind = typeof realNumbers.dynamicsKind === "string" ? realNumbers.dynamicsKind.trim() : "";
+  if (!kind) return 0;
+  const label = formatDynamicsKind(kind);
+  const verdict = realNumbers.dynamicsVerdict;
+  const limit = typeof realNumbers.dynamicsLimit === "string" && realNumbers.dynamicsLimit.trim()
+    ? realNumbers.dynamicsLimit.trim()
+    : null;
+  if (verdict === "meets") {
+    outcomes.push(`dynamics (${label}) meets ${limit ?? "stated limit"}`);
+    return 15;
+  }
+  if (verdict === "fails") {
+    outcomes.push(`dynamics (${label}) fails ${limit ?? "stated limit"}`);
+    return -20;
+  }
+  outcomes.push(
+    limit
+      ? `dynamics (${label}) simulated; no verdict because ${limit} was not reached`
+      : `dynamics (${label}) simulated with no stated pass/fail limit`
+  );
+  return 0;
+};
+
 const scorePhysics = (realNumbers: Record<string, unknown>, outcomes: string[]): number => {
   let score = 40;
   const dimsOk = Boolean(realNumbers.dimensionsMatch);
@@ -276,6 +313,7 @@ const scorePhysics = (realNumbers: Record<string, unknown>, outcomes: string[]):
     else if (deviation < 0.5) { score += 15; outcomes.push(`formula within 2× of target (ratio ${ratio})`); }
     else { score -= 15; outcomes.push(`formula off by ${ratio}× — real-world won't match target`); }
   }
+  score += applyDynamicsScore(realNumbers, outcomes);
   return clampScore(score);
 };
 
@@ -336,6 +374,7 @@ const scoreEngineering = (realNumbers: Record<string, unknown>, outcomes: string
   }
   const deflection = Number(realNumbers.deflectionMm);
   if (Number.isFinite(deflection) && deflection < 20) score += 10;
+  score += applyDynamicsScore(realNumbers, outcomes);
   return clampScore(score);
 };
 
@@ -430,10 +469,41 @@ const runLabsForCandidate = async (
   const runBeamBending = guard(options.labs.runBeamBending);
   const runColumnBuckling = guard(options.labs.runColumnBuckling);
   const runHeatConduction = guard(options.labs.runHeatConduction);
+  const runDynamics = guard(
+    options.labs.runDynamics ??
+      (async () => {
+        throw new Error("the dynamics lab is not installed");
+      })
+  );
   const fetchChemblBioactivity = guard(options.labs.fetchChemblBioactivity);
   const fetchClinicalTrials = guard(options.labs.fetchClinicalTrials);
   const fetchOpenFda = guard(options.labs.fetchOpenFda);
   const fetchSecEdgar = guard(options.labs.fetchSecEdgar);
+
+  const runDynamicsIfSupplied = async () => {
+    const dyn = candidate.data?.dynamics;
+    if (!dyn || typeof dyn !== "object") return;
+    try {
+      const out = await runDynamics(dyn as DynamicsArgs, { pythonPath: options.pythonPath, signal: options.signal });
+      real.dynamicsKind = out.kind;
+      real.dynamicsVerdict = out.verdict ?? null;
+      if (out.limit && typeof out.limit === "object") {
+        real.dynamicsLimit = `${out.limit.figure} ${out.limit.op} ${out.limit.value}`;
+      }
+      if (out.figures && typeof out.figures === "object") {
+        for (const [fig, val] of Object.entries(out.figures)) {
+          if (typeof val === "number" && Number.isFinite(val)) {
+            real[`dyn_${fig}`] = val;
+          } else if (val === null) {
+            real[`dyn_${fig}`] = null;
+          }
+        }
+      }
+    } catch (error) {
+      if (error instanceof ExplorerAbortedError) throw error;
+      failures.push(`dynamics: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+    }
+  };
 
   /**
    * Biology is run down the drug path on purpose.
@@ -568,21 +638,24 @@ const runLabsForCandidate = async (
         }
       }
     } else if (candidate.domain === "physics") {
-      try {
-        const check = await runPhysicsCheck({
-          formula: String(candidate.data.formula ?? ""),
-          substitutions: (candidate.data.substitutions ?? {}) as Record<string, string>,
-          target: candidate.data.target,
-          tolerancePct: 5,
-        }, { pythonPath: options.pythonPath, signal: options.signal });
-        real.dimensionsMatch = check.dimensionsMatch;
-        real.ratioActualOverTarget = check.ratioActualOverTarget;
-        real.siValue = check.siValue;
-        real.withinTolerance = check.withinTolerance;
-      } catch (error) {
-        if (error instanceof ExplorerAbortedError) throw error;
-        failures.push(`physics_check: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+      if (candidate.data?.formula || !candidate.data?.dynamics) {
+        try {
+          const check = await runPhysicsCheck({
+            formula: String(candidate.data.formula ?? ""),
+            substitutions: (candidate.data.substitutions ?? {}) as Record<string, string>,
+            target: candidate.data.target,
+            tolerancePct: 5,
+          }, { pythonPath: options.pythonPath, signal: options.signal });
+          real.dimensionsMatch = check.dimensionsMatch;
+          real.ratioActualOverTarget = check.ratioActualOverTarget;
+          real.siValue = check.siValue;
+          real.withinTolerance = check.withinTolerance;
+        } catch (error) {
+          if (error instanceof ExplorerAbortedError) throw error;
+          failures.push(`physics_check: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+        }
       }
+      await runDynamicsIfSupplied();
     } else if (candidate.domain === "circuit") {
       const analysis = candidate.data?.analysis;
       const analysisType = analysis?.type ?? "op";
@@ -819,6 +892,7 @@ const runLabsForCandidate = async (
           failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
         }
       }
+      await runDynamicsIfSupplied();
     }
   } catch (error) {
     if (error instanceof ExplorerAbortedError) return { real, failures, aborted: true };
@@ -1231,11 +1305,11 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     // by a real materials table, so an invented molecule earns its score the
     // same way a known one does.
     chemistry: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string for the key molecule","name":"compound name","novel":true if you are inventing this structure, false if it is established,"material":"optional real engineering material name (eg PTFE, 6061 aluminium, graphite) that Forge looks up for real density, modulus and conductivity"}`,
-    physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit"}`,
+    physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit","dynamics":"optional time-domain simulation block: {\"kind\":\"motion|spring_mass_damper|lumped_thermal|battery_discharge\", ...SI parameters, \"duration_s\":n, \"limit\":{\"figure\":\"...\",\"op\":\"<=|>=\",\"value\":n}} (omit limit when no requirement is stated)"}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0,"wave":{"type":"sine|pulse|step|pwl|dc","amplitude":n,"freq":n,"low":n,"high":n,"width":n,"period":n}}],"vout_node":"name of output node","target_voltage":number,"output_tolerance_pct":number,"resistor_power_rating_W":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"method":"backward_euler|trapezoidal","use_initial_conditions":true,"sweep":"dec","points_per_decade":20,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]} — all three analyses are always available (DC operating point, transient, and AC frequency sweep) on Forge's own solver. Use "ac" with a source carrying "ac":1.0 to get the -3 dB corner and roll-off of a filter; use "tran" with a "wave" on the source for step/switching behaviour, ripple and settling time. Op-amps (OA) take nodes [+in, -in, out]. State "output_tolerance_pct" (how far the output may drift from target_voltage and still be acceptable) and "resistor_power_rating_W" (what the resistors are rated for) whenever the design actually has such a requirement: they are the only pass/fail lines a circuit gets, because the solver reports voltages and currents and judges nothing. Omit them if the design genuinely has no such requirement -- Forge will then report every circuit figure as having no pass/fail line rather than inventing one.`,
     business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"conjecture":"optional claim to put to the test, as lhs=rhs or lhs<=rhs — a relation the idea depends on being true","conjecture_ranges":{"x":[low,high]},"integer_only":optional boolean,"observations":{"x":[numbers],"y":[numbers]},"sample_size_per_arm":optional integer}`,
-    engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n}}`,
+    engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n},"dynamics":"optional time-domain simulation block: {\"kind\":\"motion|spring_mass_damper|lumped_thermal|battery_discharge\", ...SI parameters, \"duration_s\":n, \"limit\":{\"figure\":\"...\",\"op\":\"<=|>=\",\"value\":n}} (omit limit when no requirement is stated)"}`,
   };
   const schema = (inputs.domain ? domainSchemas[inputs.domain] : null) ?? inputs.domainSchema ?? null;
   if (!schema) {
@@ -1398,7 +1472,12 @@ You may propose molecules that do not exist yet, and you should when an existing
         // Counted after the labs have run and before the candidate is built,
         // so the record carries both halves of the answer: how good the
         // numbers were, and how many of them there are.
-        const tested = measureCoverage({ domain: args.domain, realNumbers: real, novel: isInvented(proposal) });
+        const tested = measureCoverage({
+          domain: args.domain,
+          realNumbers: real,
+          novel: isInvented(proposal),
+          dynamicsRequested: Boolean(proposal?.dynamics && typeof proposal.dynamics === "object"),
+        });
         const parentId = seeds.find((seed) => proposal.parent_title === seed.title)?.id;
         const candidate: ExplorerCandidate = {
           id: `${args.idPrefix}${idOf(round, i)}`,
@@ -1432,7 +1511,7 @@ You may propose molecules that do not exist yet, and you should when an existing
         break;
       }
       if (budgetExhausted) break;
-      if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics) break;
+      if (!probe.canCheminfo && !probe.canDock && !probe.canCircuit && !probe.canPhysics && !probe.canDynamics) break;
     }
 
     return {
@@ -1561,7 +1640,12 @@ You may propose molecules that do not exist yet, and you should when an existing
             outcomes,
             realNumbers: real,
             failures: failures.length ? failures : undefined,
-            tested: measureCoverage({ domain: inputs.domain, realNumbers: real, novel: true }),
+            tested: measureCoverage({
+              domain: inputs.domain,
+              realNumbers: real,
+              novel: true,
+              dynamicsRequested: Boolean(proposal?.dynamics && typeof proposal.dynamics === "object"),
+            }),
             inputs: proposal as Record<string, unknown>,
           };
           const logLine = `Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
