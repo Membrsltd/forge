@@ -66,7 +66,8 @@ const has = (real: Record<string, unknown>, key: string) => real[key] !== undefi
 const checksFor = (
   domain: LabResults["domain"],
   real: Record<string, unknown>,
-  novel: boolean
+  novel: boolean,
+  dynamicsRequested: boolean
 ): { checks: CoverageCheck[]; notApplicable: string[] } => {
   const notApplicable: string[] = [];
   const recordsExcluded = () => {
@@ -102,14 +103,16 @@ const checksFor = (
       else checks.push({ label: "measured bioactivities (ChEMBL)", satisfied: has(real, "chemblActivities") });
       return { checks, notApplicable };
     }
-    case "physics":
-      return {
-        checks: [
-          { label: "units and dimensions checked (SymPy)", satisfied: has(real, "dimensionsMatch") },
-          { label: "computed value compared with the target", satisfied: has(real, "ratioActualOverTarget") },
-        ],
-        notApplicable,
-      };
+    case "physics": {
+      const checks: CoverageCheck[] = [
+        { label: "units and dimensions checked (SymPy)", satisfied: has(real, "dimensionsMatch") },
+        { label: "computed value compared with the target", satisfied: has(real, "ratioActualOverTarget") },
+      ];
+      if (dynamicsRequested || has(real, "dynamicsKind")) {
+        checks.push({ label: "time-domain dynamics simulated", satisfied: has(real, "dynamicsKind") });
+      }
+      return { checks, notApplicable };
+    }
     case "circuit": {
       // A frequency sweep answers a different question from an operating
       // point, so whichever analysis the candidate asked for is the one it is
@@ -165,6 +168,9 @@ const checksFor = (
       ];
       if (has(real, "heatFlowW")) checks.push({ label: "conductive heat flow computed", satisfied: true });
       else notApplicable.push("conductive heat flow — this candidate describes no thermal path");
+      if (dynamicsRequested || has(real, "dynamicsKind")) {
+        checks.push({ label: "time-domain dynamics simulated", satisfied: has(real, "dynamicsKind") });
+      }
       return { checks, notApplicable };
     }
     default:
@@ -184,8 +190,9 @@ export const measureCoverage = (args: {
   domain: LabResults["domain"];
   realNumbers: Record<string, unknown>;
   novel?: boolean;
+  dynamicsRequested?: boolean;
 }): CandidateCoverage => {
-  const { checks, notApplicable } = checksFor(args.domain, args.realNumbers, args.novel === true);
+  const { checks, notApplicable } = checksFor(args.domain, args.realNumbers, args.novel === true, args.dynamicsRequested === true);
   const measured = checks.filter((check) => check.satisfied).map((check) => check.label);
   const missing = checks.filter((check) => !check.satisfied).map((check) => check.label);
   // Nothing applicable means nothing testable was proposed, which is the

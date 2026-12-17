@@ -56,6 +56,7 @@ export type LabCapabilities = {
   canNgspice: boolean;
   canBoltz2: boolean;
   canRfdiffusion: boolean;
+  canDynamics?: boolean;
   /** Set when the GPU packs were found in Forge's own managed runtime. */
   managedRuntimePython?: string;
   /** How to get the missing bits, written for a non-developer. */
@@ -339,6 +340,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: false,
       canBoltz2: false,
       canRfdiffusion: false,
+      canDynamics: false,
       // Says where it looked, because "reinstall" is the wrong advice when the
       // files are present and only the path lookup missed them. That happens in
       // the browser adapter, whose working directory is apps/web rather than the
@@ -376,6 +378,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: reply.can_ngspice === true,
       canBoltz2: reply.can_boltz2 === true,
       canRfdiffusion: reply.can_rfdiffusion === true,
+      canDynamics: reply.can_dynamics === true,
     };
     // The GPU packs live in the managed runtime, not the user's Python, so the
     // probe above cannot see them. Ask that interpreter separately.
@@ -406,6 +409,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: false,
       canBoltz2: false,
       canRfdiffusion: false,
+      canDynamics: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
@@ -753,6 +757,39 @@ export const runColumnBuckling = (args: Record<string, unknown>, options?: { pyt
 
 export const runHeatConduction = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("heat_conduction", args, options);
+
+export type DynamicsKind = "motion" | "spring_mass_damper" | "lumped_thermal" | "battery_discharge";
+
+export type DynamicsLimit = {
+  figure: string;
+  op: "<=" | ">=";
+  value: number;
+};
+
+export type DynamicsArgs = {
+  kind: DynamicsKind;
+  duration_s: number;
+  limit?: DynamicsLimit;
+  [parameter: string]: unknown;
+};
+
+export type DynamicsResult = {
+  kind: DynamicsKind;
+  figures: Record<string, number | null>;
+  series: { t_s: number[]; [channel: string]: number[] };
+  convergence_pct: number;
+  verdict: "meets" | "fails" | null;
+  verdict_reason?: string;
+  limit?: DynamicsLimit;
+  stopped_because: string;
+  assumptions: string[];
+};
+
+export const runDynamics = (
+  args: DynamicsArgs,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; timeoutMs?: number }
+): Promise<DynamicsResult> =>
+  runOneShot("dynamics", args as Record<string, unknown>, { ...options, timeoutMs: options?.timeoutMs ?? 60_000 }) as Promise<DynamicsResult>;
 
 export type AlphaFoldDockResult = {
   target: { key: string; label: string; uniprot: string; pdb: string; description: string };
