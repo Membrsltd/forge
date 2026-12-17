@@ -50,16 +50,21 @@ const LAUNCH_NOTICE =
 /**
  * All a browser without a session is given: no app shell, no app code, no app
  * files. Opening the printed address loads this page too, as a browser never
- * sends the fragment that carries the key; its one script takes the key out
- * of the address, trades it for the session cookie and reloads, and the
- * reload is served the app. Its content security policy lets that script, and
- * nothing else, run, and lets it talk only to this server.
+ * sends the fragment that carries the key. Its one script trades the key in
+ * the address for the session cookie, then takes the key out of the address
+ * and reloads, and the reload is served the app. The key stays in the address
+ * until the session is given, so a failed request can be retried by reloading.
+ * It also listens for the address's fragment changing: pasting the printed
+ * address into a tab already showing this page changes only the fragment,
+ * which does not reload the page. Its content security policy lets that
+ * script, and nothing else, run, and lets it talk only to this server.
  */
 const NOTICE_SCRIPT =
-  '(function(){var f=new URLSearchParams(location.hash.replace(/^#/,""));var k=f.get("k");if(!k)return;' +
-  'f.delete("k");var r=f.toString();history.replaceState(null,"",location.pathname+location.search+(r?"#"+r:""));' +
+  "(function(){function go(){var f=new URLSearchParams(location.hash.replace(/^#/,\"\"));var k=f.get(\"k\");if(!k)return;" +
   'fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{"X-Forge-Launch":k}})' +
-  ".then(function(s){if(s.ok)location.reload();});})();";
+  '.then(function(s){if(!s.ok)return;f.delete("k");var r=f.toString();' +
+  'history.replaceState(null,"",location.pathname+location.search+(r?"#"+r:""));location.reload();},function(){});}' +
+  'if(typeof addEventListener==="function")addEventListener("hashchange",go);go();})();';
 const NOTICE_PAGE =
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Forge</title>' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -168,9 +173,10 @@ fastify.addHook("onRequest", async (request, reply) => {
     reply.header("Content-Security-Policy", NOTICE_CSP);
     return reply.code(401).type("text/html; charset=utf-8").send(NOTICE_PAGE);
   }
-  if (isProtected) {
-    // The fixed part of a protected route is never legitimately encoded. Refuse
-    // rather than guess, so no later check can be handed a disguised path.
+  if (isProtected || route === "/api/session") {
+    // The fixed part of a protected route, or of the session route, is never
+    // legitimately encoded. Refuse rather than guess, so no later check can be
+    // handed a disguised path.
     const literalPrefix = route.split(/[:*]/, 1)[0];
     if (!rawPath.startsWith(literalPrefix)) {
       return reply.code(400).send({ error: "encoded route path refused" });

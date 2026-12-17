@@ -820,6 +820,109 @@ describe("journey: the browser version without and with its launch key", () => {
     }
   });
 
+  /** Runs the notice page's one script in a fake browser tab at /projects/7?tab=report with the given fragment. */
+  const noticeTab = (script: string, hash: string, session: (key: string) => number | Error) => {
+    const tab = {
+      calls: [] as { url: string; headers: Record<string, string> }[],
+      replaced: [] as string[],
+      reloaded: 0,
+      listeners: new Map<string, (() => void)[]>(),
+      location: { hash, pathname: "/projects/7", search: "?tab=report", reload: () => (tab.reloaded += 1) },
+      /** The person pastes an address that differs only in its fragment: no reload, just the event. */
+      pasteFragment: async (next: string) => {
+        tab.location.hash = next;
+        for (const listener of tab.listeners.get("hashchange") ?? []) listener();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    };
+    const history = {
+      replaceState: (_state: unknown, _title: string, url: string) => {
+        tab.replaced.push(url);
+        const at = url.indexOf("#");
+        tab.location.hash = at >= 0 ? url.slice(at) : "";
+      },
+    };
+    const fetchSession = async (url: string, init: { headers?: Record<string, string> }) => {
+      tab.calls.push({ url, headers: init.headers ?? {} });
+      const answer = session(init.headers?.["X-Forge-Launch"] ?? "");
+      if (answer instanceof Error) throw answer;
+      return { ok: answer === 200, status: answer };
+    };
+    const addEventListener = (type: string, listener: () => void) => tab.listeners.set(type, [...(tab.listeners.get(type) ?? []), listener]);
+    new Function("location", "history", "fetch", "URLSearchParams", "addEventListener", script)(tab.location, history, fetchSession, URLSearchParams, addEventListener);
+    return tab;
+  };
+  const noticeScript = async (server: Awaited<ReturnType<typeof loadWebServer>>["server"]) => {
+    const page = await server.inject({ method: "GET", url: "/" });
+    const scripts = [...page.body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+    expect(scripts).toHaveLength(1);
+    const hash = require("node:crypto").createHash("sha256").update(scripts[0]).digest("base64");
+    expect(String(page.headers["content-security-policy"])).toContain(`script-src 'sha256-${hash}'`);
+    return scripts[0];
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("a key pasted into a notice page that is already open is picked up, traded for the session, and the page reloads", async () => {
+    const { server } = await loadWebServer();
+    try {
+      const script = await noticeScript(server);
+      // Opened without the key: nothing is sent.
+      const tab = noticeTab(script, "", (key) => (key === LAUNCH_KEY ? 200 : 401));
+      await settle();
+      expect(tab.calls).toEqual([]);
+      // A fragment without the key changes nothing either.
+      await tab.pasteFragment("#view=2");
+      expect(tab.calls).toEqual([]);
+      // The printed address pasted into the same tab: only the fragment changes.
+      await tab.pasteFragment(`#k=${LAUNCH_KEY}&view=2`);
+      expect(tab.calls).toEqual([{ url: "/api/session", headers: { "X-Forge-Launch": LAUNCH_KEY } }]);
+      expect(tab.replaced).toEqual(["/projects/7?tab=report#view=2"]);
+      expect(tab.reloaded).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("the key stays in the address until the session is given: a refused key or a failed request leaves it there", async () => {
+    const { server } = await loadWebServer();
+    try {
+      const script = await noticeScript(server);
+      for (const answer of [401, new TypeError("Failed to fetch")]) {
+        const tab = noticeTab(script, `#k=${LAUNCH_KEY}&view=2`, () => answer);
+        await settle();
+        expect(tab.calls).toHaveLength(1);
+        expect(tab.replaced).toEqual([]);
+        expect(tab.location.hash).toBe(`#k=${LAUNCH_KEY}&view=2`);
+        expect(tab.reloaded).toBe(0);
+      }
+      // Given the session, the key leaves the address before the reload.
+      const tab = noticeTab(script, `#k=${LAUNCH_KEY}`, () => 200);
+      await settle();
+      expect(tab.replaced).toEqual(["/projects/7?tab=report"]);
+      expect(tab.location.hash).toBe("");
+      expect(tab.reloaded).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("the session route reached through an encoded path is refused as encoded, even with the key", async () => {
+    const { server } = await loadWebServer();
+    try {
+      for (const url of ["/%61pi/session", "/api/%73ession", "/%61%70%69/session"]) {
+        const reply = await server.inject({ method: "GET", url, headers: { "x-forge-launch": LAUNCH_KEY } });
+        expect({ url, status: reply.statusCode }).toEqual({ url, status: 400 });
+        expect(reply.headers["set-cookie"]).toBeUndefined();
+        expect(reply.body).not.toContain("csrfToken");
+      }
+      // The plain path still works.
+      const plain = await server.inject({ method: "GET", url: "/api/session", headers: { "x-forge-launch": LAUNCH_KEY } });
+      expect(plain.statusCode).toBe(200);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("with the key: the session is given, and the app's API works on the real handlers", async () => {
     const { server } = await loadWebServer();
     try {

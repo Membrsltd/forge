@@ -2586,3 +2586,47 @@ for byte after each.
   - It passed when added (the code was right). It fails against a broken copy
     that exports the latest report.
 
+### QA-061: the notice page ignored a key pasted into a tab that was already open, and dropped the key before the session was given
+
+- **Severity:** low to medium. This was a regression from QA-060's fix.
+- **Pasted key ignored.**
+  - The notice page tells the person to open the address Forge printed.
+    Pasting that address into the tab already showing the notice changes
+    only the fragment (`#k=…`). The browser does not reload, and the page's
+    script had run once at load.
+  - So nothing happened until the person reloaded by hand.
+  - Before QA-060 the app's own web-shim.ts handled this with a `hashchange`
+    listener. Since QA-060 that code is no longer served without a session.
+- **Key dropped too early.** The script took the key out of the address
+  before asking for the session. If that one request failed (the server
+  restarting, a dropped connection), the key was gone, and the person had to
+  find the printed address again.
+- **Encoded session path.** `/%61pi/session` with the key also gave a
+  session. Every protected route refuses an encoded path; the session route
+  did not. This is harmless, since the key is still needed, but it was
+  inconsistent.
+- **Status:** fixed in apps/web/src/server.ts.
+  - The notice script listens for `hashchange` and runs again when the
+    fragment changes.
+  - It removes the key from the address only after `/api/session` succeeds,
+    then reloads. A refusal or a failed request leaves the key and the notice
+    in place.
+  - The encoded-path check now covers the session route too (400).
+  - The content security policy still allows only that one script, by its
+    hash. Without a session, no other script or app file is served, as the
+    QA-060 tests still check.
+- **Repro (before the fix):** run the notice page's script with no fragment,
+  then set the fragment to the printed `#k=…` and fire `hashchange`. No
+  request was sent and no reload happened. Then answer the session request
+  with 401: the key had already been removed from the address.
+  `GET /%61pi/session` with the key header answered 200 with a cookie.
+- **Regression tests (journeys-e2e.test.ts, "journey: the browser version
+  without and with its launch key"):**
+  - "a key pasted into a notice page that is already open is picked up,
+    traded for the session, and the page reloads";
+  - "the key stays in the address until the session is given: a refused key
+    or a failed request leaves it there";
+  - "the session route reached through an encoded path is refused as
+    encoded, even with the key".
+  - Each failed against the page and server of 694add3 and passes after.
+
