@@ -237,3 +237,151 @@ quadratic with per-call tokenising, but nothing in the explorer calls it
 pairwise; seeding now uses the feature path. At the explorer's current limits
 (at most 125 candidates per domain) the engine costs single-digit
 milliseconds, and real runs are dominated by the labs and the model.
+
+## Pipeline and lab-runner
+
+Scope: `pipeline.ts`, `analysis-agents.ts`, `labs/lab-runner.ts`,
+`labs/variation.ts`, `labs/stress-mix.ts`. Measured 2026-12-17, same machine,
+Node v22.22.2, same harness and method as the baseline (15 timed runs after 3
+warm-ups, median; the bench's own `runs` overrides where it sets them).
+
+### Hotspot
+
+`node --cpu-prof` over `pipeline.bench.ts` and `labs.bench.ts` (40 timed runs
+each). Self time:
+
+| Bench | Where | Share of samples |
+|---|---|---|
+| pipeline | `quant-sim.ts` (the 20,000-trial loop, `triangular`, `evaluate`, `meets`) | 65.6% |
+| pipeline | module loading, `spawn` from Jest's own start-up, GC | ~20% |
+| pipeline | `explorer.ts` | 2.5% |
+| pipeline | `analysis-agents.ts` | 1.5% |
+| labs | module loading and Jest start-up | ~65% |
+| labs | `stress-mix.ts` / `variation.ts` / `margin.ts` | 2.6% / 1.0% / 4.1% |
+
+Inclusive time attributed to the five files shows that the whole quant-sim
+cost comes from one caller: `modelling` in `analysis-agents.ts`, at 66.8% of
+the pipeline bench. With no LLM (demo mode, or no key configured), `modelling`
+builds a fixed sample model and simulates it. The model is a constant and
+`runSimulation` is seeded, so every pipeline run simulated the same 20,000
+trials to the same answer. In the labs bench no target-file function reaches
+10% inclusive (`runStressMix` 9.1%, including the margin sweep it runs itself).
+
+### Change
+
+- `analysis-agents.ts`: the sample model is simulated once per process, on
+  first use, and each caller receives its own deep copy.
+- The copy is a small plain-data copier (`copyPlainData`), not a JSON round
+  trip and not `structuredClone`. The result has keys that hold `undefined`
+  (`source`) and a `mainDriver` that is the same object as `drivers[0]`. JSON
+  would drop the first and split the second. `structuredClone` was tried first
+  and the new test rejected it: under Jest it builds its copy with the outer
+  realm's `Object.prototype`, which a caller can observe.
+- Nothing else changed. The real-LLM path in `modelling`, the stages, the
+  labs and their order are untouched.
+
+Tests: `src/__tests__/pipeline-e2e-sample-model.test.ts` (7 tests), written
+first.
+
+- Red on the old code: 4 simulations for 4 calls where 1 was expected, and 2
+  for 2 on the no-key path. The other tests passed on the old code, as an
+  equivalence test should.
+- Green after the change.
+- It keeps a verbatim copy of the old mock branch as the reference, simulated
+  afresh each time.
+- Every comparison uses a fingerprint stricter than `toEqual`: key order,
+  undefined-valued keys, NaN/-0, prototypes, and which objects are shared.
+- It covers the first call and the cached calls, the no-key route, two agent
+  instances, deep mutation of one result never reaching the next, a full demo
+  pipeline run twice (the cold and the cached run save byte-identical
+  reports), and a missing brief never touching the sample.
+
+Six planted mutations, each applied alone to `analysis-agents.ts` and then
+reverted with `git checkout`:
+
+| Mutation | Tests failed |
+|---|---|
+| hand out the cached object itself | 1 of 7 |
+| JSON round-trip copy | 3 of 7 |
+| shallow spread copy | 1 of 7 |
+| `structuredClone` | 3 of 7 |
+| deep copy that splits shared objects | 3 of 7 |
+| cache a 2,000-trial simulation instead of 20,000 | 4 of 7 |
+
+`core-characterization.test.ts` passes unchanged, including its pinned
+demo-pipeline output.
+
+### Before and after (median, ms)
+
+"Before" is the same command run today immediately before the change; the
+`## Baseline` figure is shown for reference, as the machine has drifted.
+
+| Benchmark | Baseline | Before | After |
+|---|---|---|---|
+| `runAnalysisPipeline`, demo mode (warm process) | 32.80 | 46.80 | 0.16 |
+| `exploreCandidates`, fast | 1.38 | 1.98 | 1.41 |
+| `exploreCandidates`, deep | 9.50 | 7.08 | 6.37 |
+| `runVariations`, engineering (code unchanged) | 0.072 | 0.153 | 0.137 |
+| `runStressMix`, engineering, 24 trials (code unchanged) | 0.228 | 0.278 | 0.280 |
+| `runStressMix`, engineering, 200 trials (code unchanged) | 1.218 | 1.358 | 1.910 |
+| `findLabRunner` + `listTargets` (code unchanged) | 0.040 | 0.077 | 0.075 |
+
+The bench's warm-up runs fill the cache, so the "after" pipeline figure is the
+steady state of a process that has already run one analysis. A process's
+first run still pays for the one simulation. An interleaved A/B with fresh
+module registries (15 runs each, median), old and new `analysis-agents.ts`
+swapped in alternately:
+
+| | Old (round 1 / 2) | New (round 1 / 2) |
+|---|---|---|
+| first demo run in a process | 40.80 / 43.47 | 41.55 / 43.72 |
+| every later run | 37.30 / 39.96 | 0.17 / 0.17 |
+
+The `exploreCandidates` and lab rows run code this item did not change. Their
+movement is run-to-run noise.
+
+### Looked at and not changed
+
+- **Lab calls repeated across the survival chain.** One chain (variation →
+  redesign → margin → stress mix) sends the same input to the same lab more
+  than once: 12 of 95 calls, 22 of 171 and 7 of 62 in three stub scenarios.
+  Each stage re-measures the design as proposed, and in production every one
+  is a Python spawn. A per-chain memo would remove them, but the existing
+  tests define behaviour by lab-call count. For example,
+  `analysis-subsystems.test.ts` exhausts the budget "on the 6th beam call,
+  inside runRedesign", and `stress-mix.test.ts` aborts after N calls. Fewer
+  calls moves those points and changes the outcome, so this is a behaviour
+  change by the repo's own contract and needs a decision first.
+- **Sequential awaits.**
+  - Pipeline stages run in order, with a cancellation check and a status
+    emit between each.
+  - Variation conditions and stress-mix trials check `signal.aborted` and the
+    budget between lab calls.
+  - Report images are saved in completion order, under a `Date.now()` file
+    name.
+
+  Running any of these concurrently changes log or event order, partial
+  results on abort or budget, or media order, so none were parallelised.
+- **JSON clone/parse.** None is repeated: `runPython` parses each reply once,
+  `parseJsonFromResponse` parses once, and the five files contain no JSON
+  clone.
+- **lab-runner per call.** Before each spawn, `guessPython` and
+  `findLabRunner` run up to about 20 `existsSync` checks. That cost is microseconds
+  against a Python start-up, and caching it would stop a newly installed
+  Python or runner from being picked up.
+
+### Still open
+
+The largest remaining analysis cost is in `quant-sim.ts`, outside this item's
+files. With an LLM configured, `modelling` runs the model, then `diagnose`,
+then `findLevers`. By the code that is 4 + 4n simulations of 20,000 trials for
+n inputs, and half of them are exact repeats:
+
+- `diagnose` and `findLevers` each re-run the baseline that `modelling`
+  already ran.
+- Both compute the same favourable end of every input, at two simulations per
+  input.
+
+For a 4-input model this measured 626 ms against 36 ms for one simulation
+(17.4×). Sharing those results inside `quant-sim.ts` would remove about half
+of it with identical output.
