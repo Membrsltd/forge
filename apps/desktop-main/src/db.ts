@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { app } from "electron";
-import { protectLocalSecret, revealLocalSecret } from "./env.js";
+import { protectLocalSecret, revealLocalSecret, scrubSecrets } from "./env.js";
 import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
 
 export type DraftInput = {
@@ -1671,7 +1671,8 @@ export const appendJobLog = (
   entry: JobLogEntry
 ): JobRecord => {
   const job = getJob(db, jobId);
-  const nextLogs = [...job.logs, entry];
+  // SR-65: a log line can quote a server's error, which can quote a key.
+  const nextLogs = [...job.logs, { ...entry, message: scrubSecrets(entry.message) }];
   db.prepare("UPDATE analysis_jobs SET logs_json = ? WHERE id = ?").run(
     JSON.stringify(nextLogs),
     jobId
@@ -1733,7 +1734,7 @@ export const failInterruptedJobs = (db: Database.Database): number => {
     });
     db.prepare("UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ? WHERE id = ?").run(
       now,
-      JSON.stringify(logs),
+      scrubSecrets(JSON.stringify(logs)),
       row.id
     );
   }
@@ -1861,7 +1862,8 @@ const parseJobRow = (row: {
   let stages: Record<string, string> = {};
 
   try {
-    logs = JSON.parse(row.logs_json) as JobLogEntry[];
+    // SR-65: also rows written before keys were scrubbed on the way in.
+    logs = JSON.parse(scrubSecrets(row.logs_json)) as JobLogEntry[];
   } catch {
     logs = [];
   }
@@ -2010,7 +2012,8 @@ export const saveEvidence = (
 
 const parseReportPayload = (dataJson: string): ReportPayload | null => {
   try {
-    const parsed = JSON.parse(dataJson) as ReportPayload;
+    // SR-65: also reports saved before keys were scrubbed on the way in.
+    const parsed = JSON.parse(scrubSecrets(dataJson)) as ReportPayload;
     if (!parsed || parsed.reportVersion !== 1) {
       return null;
     }
@@ -2028,7 +2031,8 @@ export const saveReport = (
 ): ReportSnapshot => {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const dataJson = JSON.stringify(payload);
+  // SR-65: a report can quote a server's error (a failed simulation's summary).
+  const dataJson = scrubSecrets(JSON.stringify(payload));
 
   db.prepare(
     "INSERT INTO analysis_reports (id, project_id, job_id, data_json, created_at) VALUES (?, ?, ?, ?, ?)"

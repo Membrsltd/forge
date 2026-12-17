@@ -62,6 +62,8 @@ import {
   mergeConfigSecrets,
   redactConfigSecrets,
   saveConfig,
+  scrubSecrets,
+  scrubSecretsDeep,
   type AppConfig,
   staleKeyForChangedAddress,
 } from "./env.js";
@@ -100,13 +102,35 @@ import { assertHttpUrl, checkedHandler, checkPythonPath } from "./ipc-validate.j
 import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOption } from "./exec-guards.js";
 
 /**
+ * SR-65: what a handler returns or throws goes to the renderer, which is never
+ * shown a key. A reply can quote a server's answer, and a server can quote the
+ * key it was sent, so every reply and error has the known keys replaced.
+ */
+const withoutSecrets =
+  (listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+  (event: Electron.IpcMainInvokeEvent, ...args: any[]): unknown => {
+    let result: unknown;
+    try {
+      result = listener(event, ...args);
+    } catch (error) {
+      throw scrubSecretsDeep(error);
+    }
+    if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+      return Promise.resolve(result).then(scrubSecretsDeep, (error: unknown) => {
+        throw scrubSecretsDeep(error);
+      });
+    }
+    return scrubSecretsDeep(result);
+  };
+
+/**
  * Every channel below is registered through this, so its arguments are checked
  * against its rule in ipc-validate.ts before the handler runs, and a channel
- * with no rule fails at registration.
+ * with no rule fails at registration. Its reply and errors carry no key (SR-65).
  */
 const ipcMain = {
   handle: (channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
-    electronIpcMain.handle(channel, checkedHandler(channel, listener)),
+    electronIpcMain.handle(channel, checkedHandler(channel, withoutSecrets(listener))),
 };
 
 export type IpcHooks = {
@@ -122,7 +146,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     // Older databases without the jobs table: nothing to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
-  const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
+  const emitAnalysisStatus = (unscrubbed: AnalysisStatusPayload) => {
+    // SR-65: a status line can quote a server's error; it goes to the renderer
+    // and to notifications.
+    const payload = scrubSecretsDeep(unscrubbed);
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
     });
@@ -1536,7 +1563,8 @@ Keep code short and parametric. Use mm units.`;
       } catch (error) {
         console.warn(
           "[nano-banana] image generation failed, falling back to SVG:",
-          error instanceof Error ? error.message : error
+          // SR-65: the program's error output can repeat the key it was given.
+          scrubSecrets(error instanceof Error ? error.message : String(error))
         );
         writeFallback();
       }
