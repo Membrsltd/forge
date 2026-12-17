@@ -76,6 +76,12 @@ The four steps of the core loop, as a first-time user meets them.
 | UX-03 | Home → "Check this idea" | confusing label | docs/ux-review/before/03-create.png, docs/ux-review/before/03b-brief.png | Medium | "Check this idea" doesn't check anything; it opens a review step, and the real start is a second button, "Start analysis". (M-6) | Rename it to **Next: review details** so the two-step flow is expected. | open |
 | UX-04 | Review your idea → Add detail | confusing label | docs/ux-review/before/03c-brief-detail.png | Low | The placeholders don't match the example the user picked ("Commuter cyclists in cities…" for a herb planter). (L-4) | Use neutral placeholders, or ones that match the chosen example chip. | open |
 
+Accepted exception (item 7):
+
+| ID | Screen | Status | Reason |
+|---|---|---|---|
+| Item 7 | Review your idea (IdeaBrief and the idea wizard) | accepted exception | Item 7 asked for fewer competing calls to action. This screen keeps the same count as at e26bd9b: 4 in every state, with one primary ("Start analysis", or "Connect an AI" when no AI is set up). It still meets "one clear primary action" and "plain labels and help text". The count stays as it is because the wizard needs its steps. |
+
 ### J2. Run the analysis
 
 | ID | Screen | Symptom | Evidence | Severity | Problem | Fix | Status |
