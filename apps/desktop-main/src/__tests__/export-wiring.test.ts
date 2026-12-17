@@ -106,12 +106,15 @@ describe("preload, types, web build and report viewer", () => {
     const handler = viewer.slice(viewer.indexOf("const handleCadExport"), viewer.indexOf("const handleCadExport") + 1500);
     expect(handler).toContain("setCadExportBusy(");
     expect(handler).toMatch(/catch \(error\)/);
-    expect(panel).toMatch(new RegExp(`onClick=\\{\\(\\) => handleCadExport\\("${method}"`));
+    // the panel renders the shared buttons, wired to this handler and its busy state
+    expect(panel).toMatch(/<CadExportButtons busy=\{cadExportBusy\} onExport=\{handleCadExport\} \/>/);
+    const shared = read("apps/desktop-renderer/src/features/report/CadExportButtons.tsx");
+    expect(shared).toMatch(new RegExp(`onClick=\\{\\(\\) => onExport\\("${method}"`));
     // this button's own markup: disabled while any CAD export runs, and its own loading label
-    const at = panel.indexOf(`handleCadExport("${method}"`);
-    const button = panel.slice(panel.lastIndexOf("<button", at), panel.indexOf("</button>", at));
-    expect(button).toContain("disabled={cadExportBusy !== null}");
-    expect(button).toContain(`cadExportBusy === "${method}" ? "Exporting..."`);
+    const at = shared.indexOf(`onExport("${method}"`);
+    const button = shared.slice(shared.lastIndexOf("<button", at), shared.indexOf("</button>", at));
+    expect(button).toContain("disabled={busy !== null}");
+    expect(button).toContain(`busy === "${method}" ? "Exporting..."`);
     expect(panel).toContain("cadExportMessage");
   });
 });

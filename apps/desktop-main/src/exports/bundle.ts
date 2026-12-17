@@ -30,11 +30,17 @@ export type ExportSource = {
 /** File role; the saved path comes back to the renderer as `${role}Path`. */
 export type ExportRole = "gltf" | "glb" | "svg" | "pdf";
 
+/** Report media kind each file is recorded as (db.ts ReportMediaKind). */
+export type ExportMediaKind = "model" | "image" | "document";
+
 export type ExportFile = {
   role: ExportRole;
   fileName: string;
   mime: string;
   data: string | Uint8Array;
+  mediaKind: ExportMediaKind;
+  /** Report media label. Avoids "concept"/"render" so it is never picked as a concept image. */
+  label: string;
 };
 
 const hasText = (entry: unknown) => typeof entry === "string" && entry.trim() !== "";
@@ -73,21 +79,63 @@ export const buildExportFiles = (kind: ExportKind, source: ExportSource, jobId: 
   switch (kind) {
     case "gltf":
       return [
-        { role: "gltf", fileName: `prototype-${id}.gltf`, mime: GLTF_MIME, data: buildGltf(cad, source.title) },
-        { role: "glb", fileName: `prototype-${id}.glb`, mime: GLB_MIME, data: buildGlb(cad, source.title) },
+        {
+          role: "gltf",
+          fileName: `prototype-${id}.gltf`,
+          mime: GLTF_MIME,
+          data: buildGltf(cad, source.title),
+          mediaKind: "model",
+          label: "glTF model (.gltf)",
+        },
+        {
+          role: "glb",
+          fileName: `prototype-${id}.glb`,
+          mime: GLB_MIME,
+          data: buildGlb(cad, source.title),
+          mediaKind: "model",
+          label: "glTF model (.glb)",
+        },
       ];
     case "blueprint-svg":
-      return [{ role: "svg", fileName: `blueprint-${id}.svg`, mime: SVG_MIME, data: buildBlueprintSvg(spec()) }];
+      return [
+        {
+          role: "svg",
+          fileName: `blueprint-${id}.svg`,
+          mime: SVG_MIME,
+          data: buildBlueprintSvg(spec()),
+          mediaKind: "image",
+          label: "Blueprint (SVG export)",
+        },
+      ];
     case "blueprint-pdf":
-      return [{ role: "pdf", fileName: `blueprint-${id}.pdf`, mime: PDF_MIME, data: buildBlueprintPdf(spec()) }];
+      return [
+        {
+          role: "pdf",
+          fileName: `blueprint-${id}.pdf`,
+          mime: PDF_MIME,
+          data: buildBlueprintPdf(spec()),
+          mediaKind: "document",
+          label: "Blueprint (PDF)",
+        },
+      ];
     case "animation":
       return [
-        { role: "glb", fileName: `turntable-${id}.glb`, mime: GLB_MIME, data: buildTurntableGlb(cad, source.title) },
+        {
+          role: "glb",
+          fileName: `turntable-${id}.glb`,
+          mime: GLB_MIME,
+          data: buildTurntableGlb(cad, source.title),
+          mediaKind: "model",
+          label: "Turntable animation (.glb)",
+        },
         {
           role: "svg",
           fileName: `build-sequence-${id}.svg`,
           mime: SVG_MIME,
           data: buildBuildSequenceSvg(spec(), pickPlan(source.prototypePlan, source.actionPlan)),
+          mediaKind: "image",
+          // "diagram" keeps it out of the Trellis image-to-3D source pick (isBlueprintLabel)
+          label: "Build sequence animation (SVG diagram)",
         },
       ];
     default:

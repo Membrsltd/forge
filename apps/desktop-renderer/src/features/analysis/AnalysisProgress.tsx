@@ -655,7 +655,8 @@ export const AnalysisProgress = ({
           (item) =>
             !/blueprint/i.test(item.label) &&
             !/3d preview/i.test(item.label) &&
-            !/simulation infographic/i.test(item.label)
+            !/simulation infographic/i.test(item.label) &&
+            !/build sequence/i.test(item.label)
         );
         if (imageItems.length > 0) {
           setImages(filteredImages);

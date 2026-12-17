@@ -3614,9 +3614,22 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     };
   };
 
+  /** Builds, saves to userData/exports, and records each file as report media of the requested job. */
   const exportCadFiles = (kind: ExportKind, projectId: string, jobId: string) => {
     const source = buildExportSource(projectId, jobId);
-    return saveExportFiles(cadExportDir(), buildExportFiles(kind, source, jobId));
+    const files = buildExportFiles(kind, source, jobId);
+    const saved = saveExportFiles(cadExportDir(), files);
+    for (const file of files) {
+      saveReportMedia(db, {
+        projectId,
+        jobId,
+        kind: file.mediaKind,
+        label: file.label,
+        mime: file.mime,
+        filePath: saved[`${file.role}Path`],
+      });
+    }
+    return saved;
   };
 
   const requireExportIds = (payload: { projectId?: unknown; jobId?: unknown } | undefined) => {

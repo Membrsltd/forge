@@ -921,7 +921,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;
@@ -956,7 +956,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;

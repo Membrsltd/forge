@@ -4,6 +4,9 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
 import { mediaUrl } from "../../web-helpers";
 import { notify } from "../../lib/toast";
+import { CadExportButtons, CadExportNote } from "./CadExportButtons";
+import type { CadExportMessage, CadExportMethod } from "./CadExportButtons";
+import { canOpenInMeshViewer } from "./media";
 
 type EvidenceHit = {
   id: string;
@@ -270,8 +273,6 @@ type ReportViewerProps = {
   onBack: () => void;
 };
 
-type CadExportMethod = "exportGltf" | "exportBlueprintSvg" | "exportBlueprintPdf" | "exportAnimation";
-
 const renderList = (items: string[], emptyLabel: string, limit?: number) => {
   if (!items.length) {
     return <span className="report__empty">{emptyLabel}</span>;
@@ -325,7 +326,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       id: string;
       projectId: string;
       jobId: string;
-      kind: "image" | "video" | "model";
+      kind: "image" | "video" | "model" | "document";
       label: string;
       mime: string;
       filePath: string;
@@ -366,10 +367,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   const [generatingBuildPlan, setGeneratingBuildPlan] = useState(false);
   const [exportingStl, setExportingStl] = useState(false);
   const [cadExportBusy, setCadExportBusy] = useState<CadExportMethod | null>(null);
-  const [cadExportMessage, setCadExportMessage] = useState<{
-    tone: "success" | "error";
-    text: string;
-  } | null>(null);
+  const [cadExportMessage, setCadExportMessage] = useState<CadExportMessage | null>(null);
   const [experiments, setExperiments] = useState<ExperimentEntry[]>([]);
   const [experimentsLoading, setExperimentsLoading] = useState(false);
   const [decisions, setDecisions] = useState<DecisionLogEntry[]>([]);
@@ -1732,47 +1730,9 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                   <p className="report__muted">3D generation output not available.</p>
                 )}
                 <div className="report__actions">
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => handleCadExport("exportGltf", "glTF")}
-                    disabled={cadExportBusy !== null}
-                  >
-                    {cadExportBusy === "exportGltf" ? "Exporting..." : "Export glTF (.gltf + .glb)"}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => handleCadExport("exportBlueprintSvg", "Blueprint SVG")}
-                    disabled={cadExportBusy !== null}
-                  >
-                    {cadExportBusy === "exportBlueprintSvg" ? "Exporting..." : "Export blueprint (SVG)"}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => handleCadExport("exportBlueprintPdf", "Blueprint PDF")}
-                    disabled={cadExportBusy !== null}
-                  >
-                    {cadExportBusy === "exportBlueprintPdf" ? "Exporting..." : "Export blueprint (PDF)"}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => handleCadExport("exportAnimation", "Animation")}
-                    disabled={cadExportBusy !== null}
-                  >
-                    {cadExportBusy === "exportAnimation" ? "Exporting..." : "Export animation (turntable + build sequence)"}
-                  </button>
+                  <CadExportButtons busy={cadExportBusy} onExport={handleCadExport} />
                 </div>
-                {cadExportMessage && (
-                  <div
-                    className="report__note"
-                    role={cadExportMessage.tone === "error" ? "alert" : "status"}
-                  >
-                    {cadExportMessage.text}
-                  </div>
-                )}
+                <CadExportNote message={cadExportMessage} />
               </div>
             </div>
           )}
@@ -2674,6 +2634,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                     >
                       {exportingStl ? "Exporting..." : "Export STL"}
                     </button>
+                    <CadExportButtons busy={cadExportBusy} onExport={handleCadExport} />
                     <button
                       type="button"
                       className="ghost"
@@ -2693,6 +2654,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                   </div>
                 </div>
                 {mediaMessage && <div className="report__note">{mediaMessage}</div>}
+                <CadExportNote message={cadExportMessage} />
                 {media.length === 0 ? (
                   <p className="report__muted">No media generated yet.</p>
                 ) : (
@@ -2711,6 +2673,26 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             <img src={src} alt={item.label} />
                           ) : item.kind === "video" ? (
                             <video src={src} controls />
+                          ) : item.kind === "document" ? (
+                            <div className="report__media-model">
+                              <div className="report__media-model-icon">PDF</div>
+                              <div className="report__media-model-meta">
+                                <span className="report__media-model-title">{item.mime}</span>
+                                <span className="report__media-path">{item.filePath}</span>
+                                <div className="report__media-model-actions">
+                                  <a className="ghost" href={src} target="_blank" rel="noreferrer">
+                                    Open
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="ghost"
+                                    onClick={() => handleCopyPath(item.filePath)}
+                                  >
+                                    Copy path
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
                           ) : (
                             <div className="report__media-model">
                               <div className="report__media-model-icon">3D</div>
@@ -2718,13 +2700,15 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                                 <span className="report__media-model-title">{item.mime}</span>
                                 <span className="report__media-path">{item.filePath}</span>
                                 <div className="report__media-model-actions">
-                                  <button
-                                    type="button"
-                                    className="ghost"
-                                    onClick={() => handleOpenMeshViewer(item.filePath, item.label)}
-                                  >
-                                    Open 3D
-                                  </button>
+                                  {canOpenInMeshViewer(item.filePath) && (
+                                    <button
+                                      type="button"
+                                      className="ghost"
+                                      onClick={() => handleOpenMeshViewer(item.filePath, item.label)}
+                                    >
+                                      Open 3D
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="ghost"

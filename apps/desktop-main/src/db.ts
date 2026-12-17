@@ -1160,11 +1160,17 @@ export type ReportSnapshot = {
   payload: ReportPayload;
 };
 
+/**
+ * Stored in report_media.kind (TEXT, no CHECK constraint), so adding a kind
+ * needs no migration; older rows keep their values.
+ */
+export type ReportMediaKind = "image" | "video" | "model" | "document";
+
 export type ReportMediaRecord = {
   id: string;
   projectId: string;
   jobId: string;
-  kind: "image" | "video" | "model";
+  kind: ReportMediaKind;
   label: string;
   mime: string;
   filePath: string;
@@ -2172,7 +2178,7 @@ export const listReportMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;
@@ -2209,7 +2215,7 @@ export const listProjectMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;
