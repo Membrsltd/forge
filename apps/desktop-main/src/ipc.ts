@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain as electronIpcMain, dialog, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
@@ -97,6 +97,17 @@ import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
+import { assertHttpUrl, checkedHandler, checkPythonPath } from "./ipc-validate.js";
+
+/**
+ * Every channel below is registered through this, so its arguments are checked
+ * against its rule in ipc-validate.ts before the handler runs, and a channel
+ * with no rule fails at registration.
+ */
+const ipcMain = {
+  handle: (channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+    electronIpcMain.handle(channel, checkedHandler(channel, listener)),
+};
 
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
@@ -2112,6 +2123,20 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
+    // Settings that name a program are not the renderer's to choose (SR-01).
+    // nanoBananaBin has no control in Settings: it is set in config.json or by
+    // NANO_BANANA_BIN, so whatever the renderer sends is ignored. pythonPath is
+    // chosen in Settings, so a changed value must be a real Python program;
+    // an unchanged one (including one set by hand in config.json) is kept.
+    normalized.nanoBananaBin = current.nanoBananaBin;
+    if (normalized.pythonPath !== undefined && normalized.pythonPath !== current.pythonPath) {
+      normalized.pythonPath = checkPythonPath(normalized.pythonPath);
+    }
+    // meridianBaseUrl is not checked by normalizeConfig (an empty value means the
+    // built-in gateway). A changed one must be an http(s) address.
+    if (normalized.meridianBaseUrl && normalized.meridianBaseUrl !== current.meridianBaseUrl) {
+      assertHttpUrl(normalized.meridianBaseUrl, "Claude gateway address");
+    }
     // A key saved for one server must not follow a change of address.
     if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
       normalized.omnirouteApiKey = undefined;
@@ -2132,6 +2157,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       ["patentBaseUrl", "patentApiKey"],
       ["simulationBaseUrl", "simulationApiKey"],
       ["trellisBaseUrl", "trellisApiKey"],
+      // The Hugging Face token goes to the Trellis address too (SR-15).
+      ["trellisBaseUrl", "trellisHfToken"],
     ] as const;
     for (const [address, key] of pairs) {
       if (staleKeyForChangedAddress(normalized[address], previous[address], incoming[key])) {

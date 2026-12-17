@@ -77,8 +77,10 @@ export const generateNanoBananaImage = async (
   const bin = config.binPath ?? DEFAULT_BIN;
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "forge-nb-"));
   const outName = `nb-${Date.now()}`;
+  // The prompt is the first argument. One that starts with "-" would be read
+  // as an option, so it is given a leading space, which the model ignores.
   const args = [
-    prompt,
+    prompt.startsWith("-") ? ` ${prompt}` : prompt,
     "-o",
     outName,
     "-d",
