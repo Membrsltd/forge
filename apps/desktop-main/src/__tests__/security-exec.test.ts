@@ -220,6 +220,38 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     ["a string from a function", 'function p() = "/tmp/a.dxf";\nrotate_extrude(p());'],
     ["a string through a module parameter", 'module m(f) { linear_extrude(f, height = 3); }\nm("/tmp/a.dxf");'],
     ["a string as a later unnamed argument", 'linear_extrude(height = 3, "/tmp/a.dxf");'],
+    // OpenSCAD names may start with a digit (review of 7d0d963: real OpenSCAD read the DXF).
+    ["a variable named 2f", '2f="/tmp/a.dxf"; linear_extrude(2f, height=3);'],
+    ["a variable named 9p in rotate_extrude", '9p="/tmp/a.dxf"; rotate_extrude(9p);'],
+    // The lexer reads 1.5 as a number, then `include<`.
+    ["include right after a number", "x = 1.5include</tmp/x.scad>;"],
+    ["use right after a number", "x = 2.0use</tmp/x.scad>;"],
+    // A string literal naming a path or a file OpenSCAD reads, anywhere as an
+    // argument: here through a module parameter, the route that parametric
+    // modules (allowed again) would otherwise open.
+    ...[
+      "/tmp/a",
+      "C:\\Users\\someone\\a",
+      "C:secret",
+      "a.dxf",
+      "a.svg",
+      "a.stl",
+      "a.off",
+      "a.amf",
+      "a.3mf",
+      "a.csv",
+      "a.png",
+      "a.dat",
+      "a.scad",
+      "A.DXF",
+    ].map((name): [string, string] => [
+      `the string ${JSON.stringify(name)} through a module parameter`,
+      `module m(f) { linear_extrude(f, height = 3); }\nm(${JSON.stringify(name)});`,
+    ]),
+    ["a slash written as \\x2f", 'module m(f) { linear_extrude(f, height = 3); }\nm("\\x2ftmp\\x2fa");'],
+    ["a slash written as \\u002f", 'module m(f) { linear_extrude(f, height = 3); }\nm("\\u002ftmp\\u002fa");'],
+    ["a path in echo()", 'echo("/etc/passwd");\ncube(1);'],
+    ["a name built with chr()", "module m(f) { linear_extrude(f, height = 3); }\nm(chr(47));"],
   ];
   for (const [name, source] of FILE_READS) {
     it(`cad:export-stl does not run renderer-chosen source with ${name}`, async () => {
@@ -260,6 +292,11 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     ["a math function", "linear_extrude(max(2, sqrt(16)), twist = 90, slices = 20) circle(r = 5);"],
     ["rotate_extrude with named arguments", "rotate_extrude(angle = 270, convexity = 4, $fn = 48) translate([10, 0]) circle(r = 2);"],
     ["rotate_extrude with no arguments", "rotate_extrude() translate([10, 0]) square(2);"],
+    ["a parametric module", "module boss(h=5) { linear_extrude(h) circle(r = 3); }\nboss();"],
+    ["a parametric module called with a value", "module plate(t=3, w=40) { linear_extrude(t) square([w, 20]); }\nplate(t = 4);\nplate(6, 30);"],
+    ["text(\"Hello\")", 'linear_extrude(2) text("Hello", size = 10);'],
+    ["a text label built with str()", 'w = 40;\nlinear_extrude(1) text(str("W = ", w, " mm"), size = 4);'],
+    ["a number in exponent form", "linear_extrude(1e+1) square(5);"],
   ];
   for (const [name, source] of EXTRUDES_THAT_STAY) {
     it(`still runs extrusion source with ${name} unchanged`, async () => {

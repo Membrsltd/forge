@@ -76,7 +76,7 @@ const scadCode = (source: string) => {
  * of OpenSCAD's file-reading forms; a new OpenSCAD release that adds one needs
  * an entry here.
  */
-const FILE_READING = /\b(include|use)[\s>]*<|\bimport\w*\b|\bsurface\b|\bdxf_\w+|\bfile\s*=/;
+const FILE_READING = /(?<![$A-Za-z_])(include|use)[\s>]*<|(?<![$A-Za-z_])import\w*|(?<![$A-Za-z_])surface(?!\w)|(?<![$A-Za-z_])dxf_\w+|(?<![$A-Za-z_])file\s*=|(?<![$A-Za-z_])chr\s*\(/;
 
 /** OpenSCAD's numeric built-ins and constants, allowed in an extrusion's unnamed arguments. */
 const SCAD_NUMERIC_NAMES = new Set([
@@ -109,8 +109,79 @@ const callArguments = (code: string, open: number) => {
   return args.map((arg) => arg.trim()).filter(Boolean);
 };
 
-const NAME = /(?<![\w.$])[$A-Za-z_]\w*/g;
-const isNamedArgument = (arg: string) => /^[$A-Za-z_]\w*\s*=(?!=)/.test(arg);
+/**
+ * The text of every string literal in the source, with OpenSCAD's escapes
+ * decoded (`\x2f` and `\u002f` are "/"), skipping comments the same way
+ * `scadCode` does.
+ */
+const scadStrings = (source: string) => {
+  const strings: string[] = [];
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") i += 1;
+    } else if (ch === "/" && next === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? source.length : end + 2;
+    } else if (ch === '"') {
+      let text = "";
+      i += 1;
+      while (i < source.length && source[i] !== '"') {
+        if (source[i] !== "\\") {
+          text += source[i];
+          i += 1;
+          continue;
+        }
+        const kind = source[i + 1] ?? "";
+        const hex = (len: number) => {
+          const digits = source.slice(i + 2, i + 2 + len);
+          return /^[0-9a-fA-F]+$/.test(digits) ? String.fromCodePoint(parseInt(digits, 16)) : null;
+        };
+        const decoded =
+          kind === "x" ? hex(2) : kind === "u" ? hex(4) : kind === "U" ? hex(6) :
+          kind === "n" ? "\n" : kind === "t" ? "\t" : kind === "r" ? "\r" : kind;
+        if (decoded !== null && (kind === "x" || kind === "u" || kind === "U")) {
+          text += decoded;
+          i += 2 + (kind === "x" ? 2 : kind === "u" ? 4 : 6);
+        } else {
+          text += decoded ?? kind;
+          i += 2;
+        }
+      }
+      i += 1;
+      strings.push(text);
+    } else {
+      i += 1;
+    }
+  }
+  return strings;
+};
+
+/** Extensions of the files OpenSCAD 2021.01 reads (import, surface, include/use) and a few more. */
+const SCAD_FILE_EXTENSION = /\.(dxf|svg|stl|off|amf|3mf|csv|png|dat|scad|obj)$/i;
+
+/**
+ * A string literal that names a path or a file OpenSCAD reads: it contains "/"
+ * or "\", starts with a Windows drive ("C:name" is relative to that drive's
+ * current folder), or ends in a readable extension. Every file read needs its
+ * name in a string, so this backs up every form-specific check: a relative
+ * name with none of these resolves against the .scad file's own folder,
+ * `exports/`, where the renderer cannot choose a file name (see SR-10).
+ */
+const pathLikeString = (source: string) =>
+  scadStrings(source).find((text) => /[\\/]/.test(text) || /^[A-Za-z]:/.test(text) || SCAD_FILE_EXTENSION.test(text.trim()));
+
+// OpenSCAD names may start with a digit (`2f`); a token that is a number
+// (`1`, `1.5`, `1e+3`) is not a name. Numbers are blanked before names are read.
+const NUMBER = /(?<![\w.$])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?(?![\w.])/g;
+const namesIn = (expr: string) =>
+  [...expr.replace(NUMBER, " ").matchAll(/(?<![\w.$])\$?\w+/g)].map((m) => m[0]).filter((name) => !/^\d+$/.test(name));
+const isNamedArgument = (arg: string) => /^\$?\w+\s*=(?!=)/.test(arg);
+// Keywords are matched even right after a digit: the lexer reads `1.5include<`
+// as the number 1.5 and then an include.
+const KW = "(?<![$A-Za-z_])";
 
 /**
  * The unnamed arguments of `linear_extrude(…)` and `rotate_extrude(…)` that
@@ -118,49 +189,67 @@ const isNamedArgument = (arg: string) => /^[$A-Za-z_]\w*\s*=(?!=)/.test(arg);
  * OpenSCAD 2021.01 reads a DXF from a string there (`linear_extrude("/x.dxf")`,
  * or through a variable). A number there is the height, so `linear_extrude(1)`
  * stays. An unnamed argument is accepted only when it is made of numbers,
- * operators, OpenSCAD's numeric built-ins, and names that are assigned in this
- * source, never to anything holding a string, and are not module or function
- * parameters (whose callers could pass a string). Anything else is refused,
- * which can refuse an unusual but harmless model; the caller then renders its
- * built-in shape.
+ * operators, OpenSCAD's numeric built-ins, and names (including ones that
+ * start with a digit) that are assigned in this source or are module or
+ * function parameters, and that never hold a string. A parameter holds a
+ * string when its default does or when any call passes one. Anything else is
+ * refused, which can refuse an unusual but harmless model; the caller then
+ * renders its built-in shape. The string-literal rule (`pathLikeString`) backs
+ * this up: a path has to appear in some string literal.
  */
 const extrudeFileArguments = (code: string) => {
   const params = new Set<string>();
-  for (const m of code.matchAll(/\b(?:module|function)\s+[$\w]+\s*\(([^)]*)\)/g)) {
-    for (const param of m[1].split(",")) {
-      const name = param.split("=")[0].trim();
-      if (name) params.add(name);
-    }
+  const paramsOf = new Map<string, string[]>();
+  for (const m of code.matchAll(new RegExp(`${KW}(?:module|function)\\s+(\\$?\\w+)\\s*\\(([^)]*)\\)`, "g"))) {
+    const names = m[2].split(",").map((param) => param.split("=")[0].trim()).filter(Boolean);
+    names.forEach((name) => params.add(name));
+    paramsOf.set(m[1], [...(paramsOf.get(m[1]) ?? []), ...names]);
   }
   // Every name = value in the source (assignments, let/for bindings, named
   // arguments and parameter defaults alike), and every function body.
   const values = new Map<string, string[]>();
   const record = (name: string, value: string) => values.set(name, [...(values.get(name) ?? []), value]);
-  for (const m of code.matchAll(/([$A-Za-z_]\w*)\s*=(?!=)([^;]*)/g)) record(m[1], m[2]);
-  for (const m of code.matchAll(/\bfunction\s+([$\w]+)\s*\([^)]*\)\s*=([^;]*)/g)) record(m[1], m[2]);
+  for (const m of code.matchAll(/(?<![\w.$])(\$?\w+)\s*=(?!=)([^;]*)/g)) if (!/^\d+$/.test(m[1])) record(m[1], m[2]);
+  for (const m of code.matchAll(new RegExp(`${KW}function\\s+(\\$?\\w+)\\s*\\([^)]*\\)\\s*=([^;]*)`, "g"))) record(m[1], m[2]);
   // Names that hold, or may hold, a string: a string literal, str()/chr(), or
   // another such name in any of their values, followed to a fixed point.
   const stringy = new Set<string>();
   const holdsString = (expr: string) =>
-    /""/.test(expr) || /\b(str|chr)\s*\(/.test(expr) || [...expr.matchAll(NAME)].some((m) => stringy.has(m[0]));
+    /""/.test(expr) || new RegExp(`${KW}(str|chr)\\s*\\(`).test(expr) || namesIn(expr).some((name) => stringy.has(name));
+  const mark = (name: string) => {
+    if (stringy.has(name)) return false;
+    stringy.add(name);
+    return true;
+  };
   for (let changed = true; changed; ) {
     changed = false;
     for (const [name, list] of values) {
-      if (!stringy.has(name) && list.some(holdsString)) {
-        stringy.add(name);
-        changed = true;
+      if (list.some(holdsString) && mark(name)) changed = true;
+    }
+    // A call that passes anything holding a string marks all its parameters.
+    for (const [callee, names] of paramsOf) {
+      const escaped = callee.replace(/\$/g, "\\$");
+      for (const call of code.matchAll(new RegExp(`(?<![\\w.$])${escaped}\\s*\\(`, "g"))) {
+        const start = call.index ?? 0;
+        if (/(module|function)\s+$/.test(code.slice(Math.max(0, start - 12), start))) continue;
+        const args = callArguments(code, start + call[0].length - 1);
+        const value = (arg: string) => (isNamedArgument(arg) ? arg.slice(arg.indexOf("=") + 1) : arg);
+        if (args.some((arg) => holdsString(value(arg)))) {
+          for (const name of names) if (mark(name)) changed = true;
+        }
       }
     }
   }
   const refused: string[] = [];
-  for (const m of code.matchAll(/\b(linear_extrude|rotate_extrude)\s*\(/g)) {
+  for (const m of code.matchAll(new RegExp(`${KW}(linear_extrude|rotate_extrude)\\s*\\(`, "g"))) {
     const open = (m.index ?? 0) + m[0].length - 1;
     for (const arg of callArguments(code, open)) {
       if (isNamedArgument(arg)) continue;
-      const names = [...arg.matchAll(NAME)].map((n) => n[0]);
       const numeric =
         !holdsString(arg) &&
-        names.every((name) => SCAD_NUMERIC_NAMES.has(name) || (values.has(name) && !stringy.has(name) && !params.has(name)));
+        namesIn(arg).every(
+          (name) => SCAD_NUMERIC_NAMES.has(name) || (!stringy.has(name) && (values.has(name) || params.has(name)))
+        );
       if (!numeric) refused.push(`${m[1]}(${arg}…)`);
     }
   }
@@ -177,6 +266,10 @@ export const checkScadSource = (source: string) => {
   const code = scadCode(source);
   const match = FILE_READING.exec(code);
   if (match) throw new ExecInputError(`OpenSCAD source refused: it reads another file (${match[0].trim()}).`);
+  const pathLike = pathLikeString(source);
+  if (pathLike !== undefined) {
+    throw new ExecInputError(`OpenSCAD source refused: a string names a path or a file OpenSCAD reads (${JSON.stringify(pathLike.slice(0, 80))}).`);
+  }
   const extrudeFile = extrudeFileArguments(code);
   if (extrudeFile.length) {
     throw new ExecInputError(`OpenSCAD source refused: it may pass a file to ${extrudeFile[0]} (SR-10).`);
