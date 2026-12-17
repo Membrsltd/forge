@@ -852,10 +852,8 @@ export type StoredHardeningSubsystem = {
 /**
  * The hardening report, mirroring `ForgeHardeningReport` field for field.
  *
- * The renderer declares and displays these; the engine (`labs/harden.ts`) is
- * not in this branch yet, so nothing writes one. The types are carried so the
- * contract guard compares a real pair rather than reporting drift, and so the
- * field cannot be renamed on one side only.
+ * Holds per-subsystem hardening attempts and any kept change from the
+ * hardening pass; absent when the pass did not run.
  */
 export type StoredHardeningReport = {
   candidateId: string;
@@ -999,9 +997,27 @@ export type LabResults = {
         successCriterion: string;
         grounding: { key: string; label: string; value: string }[];
         assumptions: string[];
+        costEstimate?: { usd: number | null; note?: string };
+        timeEstimate?: { days: number | null; note?: string };
       }[];
       measured: { key: string; label: string; value: string }[];
       unmeasured: string[];
+      designChanges?: {
+        stage: "repair" | "hardening";
+        subsystem?: string;
+        label: string;
+        variable: string;
+        from: number | string;
+        to: number | string;
+        why: string;
+      }[];
+      designNote?: string;
+      knownBreaks?: string[];
+      verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+      blockingConstraint?: string;
+      constraintGaps?: string[];
+      totalEstimatedCostUsd?: number | null;
+      totalEstimatedTimeDays?: number | null;
       error?: string;
     };
     /**
@@ -1027,9 +1043,7 @@ export type LabResults = {
     stressMix?: StoredStressMixReport;
     /**
      * What one lever at a time did to a worst-case corner that broke.
-     *
-     * The renderer declares and shows this; `labs/harden.ts` is not in this
-     * branch, so nothing writes one yet.
+     * Absent when the hardening pass did not run.
      */
     hardening?: StoredHardeningReport;
     /**

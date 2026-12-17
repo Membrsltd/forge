@@ -21,6 +21,7 @@ import {
 import { buildMarginPdfBlocks, buildPdfFromBlocks, type PdfBlock } from "./renderTextPdf";
 import { formatMarginTextLines } from "./marginFormat";
 import { formatHardeningTextLines } from "./hardeningFormat";
+import { formatBuildRouteTextLines } from "./buildRouteFormat";
 
 export type PdfJobRecord = {
   id: string;
@@ -41,6 +42,7 @@ export type PdfJobRecord = {
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
   hardening?: ForgeHardeningReport;
+  buildRoute?: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
 };
 
@@ -53,6 +55,7 @@ type JobExportPdfProps = {
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
   hardening?: ForgeHardeningReport;
+  buildRoute?: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
 };
 
@@ -303,6 +306,13 @@ export const formatHardeningPdfSection = (
   return lines.length > 0 ? lines.join("\n") : null;
 };
 
+export const formatBuildRoutePdfSection = (
+  route?: ForgeBuildRoute
+): string | null => {
+  const lines = formatBuildRouteTextLines(route);
+  return lines.length > 0 ? lines.join("\n") : null;
+};
+
 export const formatSecondarySurvivalPdfSection = (
   explorer?: ForgeExplorerReport
 ): string | null => {
@@ -377,6 +387,7 @@ export const buildJobPdfBytes = ({
   margin,
   stressMix,
   hardening,
+  buildRoute,
   explorer,
 }: {
   jobId: string;
@@ -387,6 +398,7 @@ export const buildJobPdfBytes = ({
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
   hardening?: ForgeHardeningReport;
+  buildRoute?: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
 }): Uint8Array => {
   const resolvedExplorer = explorer ?? job?.explorer;
@@ -396,6 +408,7 @@ export const buildJobPdfBytes = ({
   const resolvedMargin = margin ?? job?.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job?.stressMix ?? resolvedExplorer?.stressMix;
   const resolvedHardening = hardening ?? job?.hardening ?? resolvedExplorer?.hardening;
+  const resolvedBuildRoute = buildRoute ?? job?.buildRoute ?? resolvedExplorer?.buildRoute;
 
   const blocks: PdfBlock[] = [
     { kind: "title", text: `Forge Run ${jobId.slice(0, 8)}` },
@@ -444,6 +457,7 @@ export const buildJobPdfBytes = ({
   );
   blocks.push(...buildMarginPdfBlocks(resolvedMargin, resolvedStressMix));
   pushSectionBlocks(blocks, formatHardeningPdfSection(resolvedHardening));
+  pushSectionBlocks(blocks, formatBuildRoutePdfSection(resolvedBuildRoute));
   pushSectionBlocks(blocks, formatSecondarySurvivalPdfSection(resolvedExplorer));
 
   return buildPdfFromBlocks(blocks);
@@ -458,6 +472,7 @@ export const JobExportPdf = ({
   margin,
   stressMix,
   hardening,
+  buildRoute,
   explorer,
 }: JobExportPdfProps) => {
   const [isExporting, setIsExporting] = useState(false);
@@ -481,6 +496,7 @@ export const JobExportPdf = ({
       let resolvedMargin = margin ?? resolvedJob?.margin ?? resolvedExplorer?.margin;
       let resolvedStressMix = stressMix ?? resolvedJob?.stressMix ?? resolvedExplorer?.stressMix;
       let resolvedHardening = hardening ?? resolvedJob?.hardening ?? resolvedExplorer?.hardening;
+      let resolvedBuildRoute = buildRoute ?? resolvedJob?.buildRoute ?? resolvedExplorer?.buildRoute;
 
       if (
         (!resolvedExplorer ||
@@ -489,7 +505,8 @@ export const JobExportPdf = ({
           !resolvedRedesignPath ||
           !resolvedMargin ||
           !resolvedStressMix ||
-          !resolvedHardening) &&
+          !resolvedHardening ||
+          !resolvedBuildRoute) &&
         window.forge?.getReportByJob
       ) {
         const report = await window.forge.getReportByJob(jobId).catch(() => null);
@@ -502,6 +519,7 @@ export const JobExportPdf = ({
           resolvedMargin = resolvedMargin ?? fetchedExplorer.margin;
           resolvedStressMix = resolvedStressMix ?? fetchedExplorer.stressMix;
           resolvedHardening = resolvedHardening ?? fetchedExplorer.hardening;
+          resolvedBuildRoute = resolvedBuildRoute ?? fetchedExplorer.buildRoute;
         }
       }
 
@@ -514,6 +532,7 @@ export const JobExportPdf = ({
         margin: resolvedMargin,
         stressMix: resolvedStressMix,
         hardening: resolvedHardening,
+        buildRoute: resolvedBuildRoute,
         explorer: resolvedExplorer,
       });
       const filename = `run-${jobId}.pdf`;

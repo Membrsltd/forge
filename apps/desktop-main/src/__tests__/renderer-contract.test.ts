@@ -1629,4 +1629,123 @@ export type SecondarySurvivalEntry = {`
       expect(details).toMatch(/stressMix=\{selectedJobExplorer\?\.stressMix\}/);
     });
   });
+
+  describe("buildRoute types (Milestone 11)", () => {
+    const dbExplorerObj = stripNullish(dbExplorerType);
+    const dbBuildRouteProp = dbExplorerObj.getProperty("buildRoute");
+
+    it("strictly matches ForgeBuildRoute and ForgeExplorerReport.buildRoute against db.ts", () => {
+      expect(dbBuildRouteProp).toBeDefined();
+      expect((dbBuildRouteProp!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      const rendererBuildRoute = findDeclaredType(ctx, GLOBAL_DTS, "ForgeBuildRoute");
+      expect(
+        checkStrictContract(
+          checker,
+          rendererBuildRoute,
+          checker.getTypeOfSymbol(dbBuildRouteProp!),
+          "ForgeBuildRoute",
+          "global.d.ts:ForgeBuildRoute",
+          'db.ts:LabResults["explorer"]["buildRoute"]'
+        )
+      ).toEqual([]);
+
+      const explorerType = findDeclaredType(ctx, GLOBAL_DTS, "ForgeExplorerReport");
+      const rExplorerBuildRoute = explorerType.getProperty("buildRoute");
+      expect(rExplorerBuildRoute).toBeDefined();
+      expect((rExplorerBuildRoute!.flags & ts.SymbolFlags.Optional) !== 0).toBe(true);
+
+      expect(
+        checkStrictContract(
+          checker,
+          checker.getTypeOfSymbol(rExplorerBuildRoute!),
+          checker.getTypeOfSymbol(dbBuildRouteProp!),
+          "ForgeExplorerReport.buildRoute",
+          "global.d.ts:ForgeExplorerReport.buildRoute",
+          'db.ts:LabResults["explorer"]["buildRoute"]'
+        )
+      ).toEqual([]);
+    });
+
+    it("fails when a synthetic drifted ForgeBuildRoute mismatches stage union, verdict union, or optionality", () => {
+      const syntheticGlobal = `
+        export {};
+        declare global {
+          interface ForgeMeasurement {
+            key: string;
+            label: string;
+            value: string;
+          }
+          interface ForgeBuildRouteStep {
+            order: number;
+            action: string;
+            successCriterion: string;
+            grounding: ForgeMeasurement[];
+            assumptions: string[];
+            costEstimate: { usd: number | null; note?: string };
+            timeEstimate?: { days: number | null; note?: string };
+          }
+          interface ForgeBuildRoute {
+            candidateId: string;
+            candidateTitle: string;
+            prediction: boolean;
+            steps: ForgeBuildRouteStep[];
+            measured: ForgeMeasurement[];
+            unmeasured: string[];
+            designChanges?: {
+              stage: "repair" | "other";
+              subsystem?: string;
+              label: string;
+              variable: string;
+              from: number | string;
+              to: number | string;
+              why: string;
+            }[];
+            designNote?: string;
+            knownBreaks?: string[];
+            verdict?: "walkable" | "blocked";
+            blockingConstraint?: string;
+            constraintGaps?: string[];
+            totalEstimatedCostUsd?: number | null;
+            totalEstimatedTimeDays?: number | null;
+            error?: string;
+          }
+        }
+      `;
+      const syntheticCtx = createContractProgram({ [GLOBAL_DTS]: syntheticGlobal });
+      const rendererType = findDeclaredType(syntheticCtx, GLOBAL_DTS, "ForgeBuildRoute");
+      const dbLabResults = findDeclaredType(syntheticCtx, DB_TS, "LabResults");
+      const dbRouteType = getPropType(
+        syntheticCtx.checker,
+        getPropType(syntheticCtx.checker, dbLabResults, "explorer"),
+        "buildRoute"
+      );
+
+      const errors = checkStrictContract(
+        syntheticCtx.checker,
+        rendererType,
+        dbRouteType,
+        "ForgeBuildRoute",
+        "synthetic:ForgeBuildRoute",
+        'db.ts:LabResults["explorer"]["buildRoute"]'
+      );
+      expect(errors).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("ForgeBuildRoute.steps[].costEstimate: optionality mismatch"),
+          expect.stringContaining("ForgeBuildRoute.designChanges[].stage: union mismatch"),
+          expect.stringContaining("ForgeBuildRoute.verdict: union mismatch"),
+        ])
+      );
+    });
+
+    it("wires explorer and buildRoute explicitly into JobExport and JobExportPdf in ProjectDetails", () => {
+      const details = readFileSync(
+        resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", "ProjectDetails.tsx"),
+        "utf8"
+      );
+
+      expect((details.match(/buildRoute=\{selectedJobExplorer\?\.buildRoute\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect((details.match(/explorer=\{selectedJobExplorer \?\? undefined\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    });
+  });
 });

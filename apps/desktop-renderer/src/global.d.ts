@@ -1191,6 +1191,26 @@ declare global {
     tested?: ForgeCandidateCoverage;
   }
 
+  interface ForgeBuildRouteDesignChange {
+    stage: "repair" | "hardening";
+    subsystem?: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    why: string;
+  }
+
+  interface ForgeBuildRouteCostEstimate {
+    usd: number | null;
+    note?: string;
+  }
+
+  interface ForgeBuildRouteTimeEstimate {
+    days: number | null;
+    note?: string;
+  }
+
   interface ForgeBuildRouteStep {
     order: number;
     action: string;
@@ -1199,6 +1219,8 @@ declare global {
     grounding: ForgeMeasurement[];
     /** What the step takes on trust because nothing in the run measured it. */
     assumptions: string[];
+    costEstimate?: ForgeBuildRouteCostEstimate;
+    timeEstimate?: ForgeBuildRouteTimeEstimate;
   }
 
   interface ForgeBuildRoute {
@@ -1209,6 +1231,14 @@ declare global {
     steps: ForgeBuildRouteStep[];
     measured: ForgeMeasurement[];
     unmeasured: string[];
+    designChanges?: ForgeBuildRouteDesignChange[];
+    designNote?: string;
+    knownBreaks?: string[];
+    verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+    blockingConstraint?: string;
+    constraintGaps?: string[];
+    totalEstimatedCostUsd?: number | null;
+    totalEstimatedTimeDays?: number | null;
     error?: string;
   }
 

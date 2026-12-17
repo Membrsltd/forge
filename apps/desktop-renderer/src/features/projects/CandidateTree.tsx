@@ -27,6 +27,16 @@ import {
   formatSubsystemLabel,
   type SecondaryDisciplineStatus,
 } from "./redesignFormat.js";
+import {
+  UNGROUNDED_STEP_TEXT,
+  formatCostUsd,
+  formatDesignChangeStage,
+  formatDesignChangeValue,
+  formatRouteVerdict,
+  formatStepEstimates,
+  formatStepGrounding,
+  formatTimeDays,
+} from "./buildRouteFormat";
 
 export { SurvivalPanel, RedesignPanel, MarginPanel };
 
@@ -345,6 +355,77 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
  * returned, so a step showing no grounding genuinely has none, rather than
  * having had its citation quietly dropped.
  */
+const BuildRouteDesignSummary = ({ route }: { route: ForgeBuildRoute }) => {
+  const hasDesignChangesField = Array.isArray(route.designChanges);
+  const designChanges = route.designChanges ?? [];
+  const designNote = route.designNote?.trim();
+  const knownBreaks = Array.isArray(route.knownBreaks) ? route.knownBreaks : [];
+
+  if (!hasDesignChangesField && !designNote && knownBreaks.length === 0) {
+    return null;
+  }
+
+  return (
+    <div style={{ margin: "6px 0 12px" }}>
+      {hasDesignChangesField && (
+        <div>
+          <p style={{ margin: "0 0 4px" }}>
+            <strong>Design to build</strong>
+          </p>
+          {designChanges.length === 0 ? (
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+              Original winning candidate (no repair or hardening design changes applied).
+            </p>
+          ) : (
+            <ul className="overlap-list" style={{ marginTop: 4 }}>
+              {designChanges.map((change, index) => (
+                <li key={`${change.stage}-${change.variable}-${index}`}>
+                  <span className={change.stage === "hardening" ? "badge badge--go" : "badge"}>
+                    {formatDesignChangeStage(change.stage)}
+                  </span>
+                  {change.subsystem && (
+                    <>
+                      {" "}
+                      <span className="badge">{formatSubsystemLabel(change.subsystem)}</span>
+                    </>
+                  )}{" "}
+                  <strong>{change.label}</strong>{" "}
+                  <span style={{ color: "var(--color-ink-muted)" }}>
+                    ({change.variable}: {formatDesignChangeValue(change.from)} → {formatDesignChangeValue(change.to)})
+                  </span>
+                  {change.why && (
+                    <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>{change.why}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {designNote && (
+        <p style={{ margin: "6px 0 0", color: "var(--color-ink-muted)" }}>
+          <strong>Design note:</strong> {designNote}
+        </p>
+      )}
+
+      {knownBreaks.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <p style={{ margin: "0 0 4px" }}>
+            <span className="badge badge--nogo">still breaks</span>{" "}
+            <strong>What still breaks</strong>
+          </p>
+          <ul className="overlap-list" style={{ marginTop: 4 }}>
+            {knownBreaks.map((item, index) => (
+              <li key={`known-break-${index}`}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const BuildRouteView = ({
   route,
   explorer,
@@ -372,6 +453,7 @@ export const BuildRouteView = ({
   if (route.error) {
     return (
       <>
+        <BuildRouteDesignSummary route={route} />
         <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
           No build route was produced for this run. {route.error}
         </p>
@@ -392,6 +474,17 @@ export const BuildRouteView = ({
     );
   }
 
+  const verdictText = formatRouteVerdict(route.verdict, route.blockingConstraint);
+  const verdictBadgeClass =
+    route.verdict === "walkable"
+      ? "badge badge--go"
+      : route.verdict === "blocked"
+        ? "badge badge--nogo"
+        : "badge";
+  const constraintGaps = Array.isArray(route.constraintGaps) ? route.constraintGaps : [];
+  const steps = Array.isArray(route.steps) ? route.steps : [];
+  const unmeasured = Array.isArray(route.unmeasured) ? route.unmeasured : [];
+
   return (
     <>
       <p style={{ margin: "4px 0 10px", color: "var(--color-ink-muted)" }}>
@@ -404,8 +497,29 @@ export const BuildRouteView = ({
         )}
       </p>
 
+      <BuildRouteDesignSummary route={route} />
+
+      <div style={{ margin: "6px 0 10px" }}>
+        <p style={{ margin: "2px 0" }}>
+          {verdictText && (
+            <>
+              <span className={verdictBadgeClass}>{verdictText}</span>{" "}
+            </>
+          )}
+          <span style={{ color: "var(--color-ink-muted)" }}>
+            Estimated total cost: {formatCostUsd(route.totalEstimatedCostUsd)} · Estimated total time:{" "}
+            {formatTimeDays(route.totalEstimatedTimeDays)}
+          </span>
+        </p>
+        {constraintGaps.length > 0 && (
+          <p style={{ margin: "4px 0 0", color: "var(--color-ink-muted)" }}>
+            <span className="badge badge--nogo">constraint gap</span> {constraintGaps.join("; ")}
+          </p>
+        )}
+      </div>
+
       <ol className="overlap-list">
-        {route.steps.map((step) => (
+        {steps.map((step) => (
           <li key={step.order}>
             <strong>{step.action}</strong>
             <p style={{ margin: "2px 0 0" }}>
@@ -413,7 +527,7 @@ export const BuildRouteView = ({
             </p>
             {step.grounding.length > 0 ? (
               <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-                Grounded in: {step.grounding.map((item) => `${item.label} = ${item.value}`).join("; ")}.
+                Grounded in: {formatStepGrounding(step)}.
               </p>
             ) : (
               /*
@@ -422,8 +536,8 @@ export const BuildRouteView = ({
                * much of the route to believe.
                */
               <p style={{ margin: "2px 0 0" }}>
-                <span className="badge badge--nogo">not measured</span> Nothing in this run measured anything behind
-                this step — it rests on judgement alone.
+                <span className="badge badge--nogo">not measured</span>{" "}
+                {UNGROUNDED_STEP_TEXT.charAt(0).toUpperCase() + UNGROUNDED_STEP_TEXT.slice(1)}
               </p>
             )}
             {step.assumptions.length > 0 && (
@@ -431,14 +545,17 @@ export const BuildRouteView = ({
                 <span className="badge">assumes</span> {step.assumptions.join("; ")}
               </p>
             )}
+            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+              <span className="badge">estimated</span> {formatStepEstimates(step)}
+            </p>
           </li>
         ))}
       </ol>
 
-      {route.unmeasured.length > 0 && (
+      {unmeasured.length > 0 && (
         <p style={{ margin: "10px 0 0" }}>
           <span className="badge badge--nogo">unmeasured</span> <strong>Where the risk sits:</strong>{" "}
-          {route.unmeasured.join("; ")}. Treat each as work still to do, not as a detail.
+          {unmeasured.join("; ")}. Treat each as work still to do, not as a detail.
         </p>
       )}
 

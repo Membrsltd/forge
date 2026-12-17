@@ -1,4 +1,5 @@
 import React from "react";
+import { formatBuildRouteTextLines } from "./buildRouteFormat";
 import { formatHardeningTextLines } from "./hardeningFormat";
 import {
   SAMPLE_SHARE_EXACT_LABEL,
@@ -47,6 +48,7 @@ type JobRecord = {
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
   hardening?: ForgeHardeningReport;
+  buildRoute?: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
 };
 
@@ -58,6 +60,7 @@ type JobExportProps = {
   margin?: ForgeMarginReport;
   stressMix?: ForgeStressMixReport;
   hardening?: ForgeHardeningReport;
+  buildRoute?: ForgeBuildRoute;
   explorer?: ForgeExplorerReport;
 };
 
@@ -474,6 +477,29 @@ export const formatMarginMarkdown = (
   return lines.join("\n");
 };
 
+export const formatBuildRouteMarkdown = (route?: ForgeBuildRoute): string => {
+  const textLines = formatBuildRouteTextLines(route);
+  if (textLines.length === 0) return "";
+  const lines: string[] = ["", `## ${textLines[0]}`, ""];
+  let inStep = false;
+  for (const line of textLines.slice(1)) {
+    if (line.startsWith("  - ")) {
+      lines.push(inStep ? `   - ${line.slice(4)}` : `- ${line.slice(4)}`);
+    } else if (/^  \d+\. /.test(line)) {
+      inStep = true;
+      lines.push(line.slice(2));
+    } else if (/^[A-Za-z][^:]*:$/.test(line.trim())) {
+      inStep = false;
+      lines.push("", `### ${line.trim().slice(0, -1)}`);
+    } else {
+      inStep = false;
+      lines.push(line);
+    }
+  }
+  lines.push("");
+  return lines.join("\n");
+};
+
 export const formatHardeningMarkdown = (hardening?: ForgeHardeningReport): string => {
   const textLines = formatHardeningTextLines(hardening);
   if (textLines.length === 0) return "";
@@ -541,7 +567,8 @@ export const formatJobMarkdown = (
   explorer?: ForgeExplorerReport,
   margin?: ForgeMarginReport,
   stressMix?: ForgeStressMixReport,
-  hardening?: ForgeHardeningReport
+  hardening?: ForgeHardeningReport,
+  buildRoute?: ForgeBuildRoute
 ): string => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
@@ -550,6 +577,7 @@ export const formatJobMarkdown = (
   const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
   const resolvedHardening = hardening ?? job.hardening ?? resolvedExplorer?.hardening;
+  const resolvedBuildRoute = buildRoute ?? job.buildRoute ?? resolvedExplorer?.buildRoute;
   const lines: string[] = [
     `# Run ${job.id}`,
     "",
@@ -611,6 +639,11 @@ export const formatJobMarkdown = (
     lines.push(hardeningSection);
   }
 
+  const buildRouteSection = formatBuildRouteMarkdown(resolvedBuildRoute);
+  if (buildRouteSection) {
+    lines.push(buildRouteSection);
+  }
+
   const secondarySection = formatSecondarySurvivalMarkdown(resolvedExplorer);
   if (secondarySection) {
     lines.push(secondarySection);
@@ -619,7 +652,7 @@ export const formatJobMarkdown = (
   return lines.join("\n");
 };
 
-export const JobExport = ({ job, variation, redesign, redesignPath, margin, stressMix, hardening, explorer }: JobExportProps) => {
+export const JobExport = ({ job, variation, redesign, redesignPath, margin, stressMix, hardening, buildRoute, explorer }: JobExportProps) => {
   const resolvedExplorer = explorer ?? job.explorer;
   const resolvedVariation = variation ?? job.variation ?? resolvedExplorer?.variation;
   const resolvedRedesign = redesign ?? job.redesign ?? resolvedExplorer?.redesign;
@@ -627,6 +660,7 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
   const resolvedMargin = margin ?? job.margin ?? resolvedExplorer?.margin;
   const resolvedStressMix = stressMix ?? job.stressMix ?? resolvedExplorer?.stressMix;
   const resolvedHardening = hardening ?? job.hardening ?? resolvedExplorer?.hardening;
+  const resolvedBuildRoute = buildRoute ?? job.buildRoute ?? resolvedExplorer?.buildRoute;
 
   const handleExportJson = () => {
     const filename = `run-${job.id}.json`;
@@ -638,6 +672,7 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
       ...(resolvedMargin ? { margin: resolvedMargin } : {}),
       ...(resolvedStressMix ? { stressMix: resolvedStressMix } : {}),
       ...(resolvedHardening ? { hardening: resolvedHardening } : {}),
+      ...(resolvedBuildRoute ? { buildRoute: resolvedBuildRoute } : {}),
       ...(resolvedExplorer?.secondarySurvival
         ? { secondarySurvival: resolvedExplorer.secondarySurvival }
         : {}),
@@ -657,7 +692,8 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
         resolvedExplorer,
         resolvedMargin,
         resolvedStressMix,
-        resolvedHardening
+        resolvedHardening,
+        resolvedBuildRoute
       ),
       "text/markdown;charset=utf-8"
     );

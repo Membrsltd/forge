@@ -454,6 +454,95 @@ export const demoHardeningReport: ForgeHardeningReport = {
   stoppedBecause: "complete",
 };
 
+export const demoBuildRoute: ForgeBuildRoute = {
+  candidateId: "demo-biz-1",
+  candidateTitle: "Clinic subscription tier — £45/mo cold-chain monitoring",
+  prediction: false,
+  designChanges: [
+    {
+      stage: "repair",
+      subsystem: "unitEconomics",
+      label: "20% lower acquisition cost",
+      variable: "unitEconomics.cac",
+      from: 450,
+      to: 360,
+      why: "Fixed payback period under acquisition cost +50%.",
+    },
+    {
+      stage: "repair",
+      subsystem: "unitEconomics",
+      label: "20% lower monthly churn",
+      variable: "unitEconomics.churnPerMonth",
+      from: 0.02,
+      to: 0.016,
+      why: "Fixed lifetime value over acquisition cost under monthly churn doubled.",
+    },
+    {
+      stage: "hardening",
+      subsystem: "unitEconomics",
+      label: "Raise clinic subscription price from £45/mo to £55/mo",
+      variable: "unitEconomics.pricePerMonth",
+      from: 45,
+      to: 55,
+      why: "Worst-case corner flipped from risky to healthy and 95% Wilson intervals separated.",
+    },
+  ],
+  designNote:
+    "Plan the pilot around the repaired and hardened tier (£55/mo subscription, £360 target CAC, 1.6% monthly churn ceiling) rather than the original £45/mo baseline.",
+  knownBreaks: [
+    "Clinic retention shifts under pricing or service changes were not modelled by the unit-economics lab.",
+  ],
+  verdict: "walkable-with-gaps",
+  constraintGaps: ["Pilot sales budget and field staffing constraints were not stated."],
+  totalEstimatedCostUsd: 2400,
+  totalEstimatedTimeDays: 35,
+  measured: [
+    { key: "ltvToCac", label: "lifetime value over customer acquisition cost", value: "4" },
+    { key: "paybackMonths", label: "payback period", value: "12.5 months" },
+  ],
+  steps: [
+    {
+      order: 1,
+      action:
+        "Assemble 10 pilot sensor pucks with certified LoRa/cellular modules and validate 7-day dark autonomy in a thermal chamber (-10 C to 55 C).",
+      successCriterion: "All 10 units log temperature excursions for 168 hours without solar input across -10 C to 55 C.",
+      grounding: [],
+      assumptions: ["Off-the-shelf certified radio modules keep per-unit BOM under GBP 45 at pilot volume."],
+      costEstimate: { usd: 1100, note: "10 pilot enclosures, sensors, and chamber time" },
+      timeEstimate: { days: 14 },
+    },
+    {
+      order: 2,
+      action:
+        "Onboard 5 rural clinics onto the £55/mo subscription tier using a self-guided setup kit to hold acquisition cost at or below £360 per clinic.",
+      successCriterion: "At least 4 of 5 clinics go live within £360 acquisition cost each.",
+      grounding: [
+        { key: "ltvToCac", label: "lifetime value over customer acquisition cost", value: "4" },
+        { key: "paybackMonths", label: "payback period", value: "12.5 months" },
+      ],
+      assumptions: ["Clinics accept £55/mo pricing without lengthening the sales cycle."],
+      costEstimate: { usd: 850, note: "onboarding kits and clinic support" },
+      timeEstimate: { days: 14 },
+    },
+    {
+      order: 3,
+      action:
+        "Track alert delivery reliability and clinic retention over the first billing cycle to verify churn stays inside the 1.6%/mo target.",
+      successCriterion: "Zero missed excursion alerts and 100% renewal into month 2 across pilot clinics.",
+      grounding: [
+        { key: "ltvToCac", label: "lifetime value over customer acquisition cost", value: "4" },
+      ],
+      assumptions: ["Intermittent mobile coverage does not trigger false-alarm fatigue."],
+      costEstimate: { usd: 450, note: "cellular/LoRa backhaul and telemetry hosting" },
+      timeEstimate: { days: 7 },
+    },
+  ],
+  unmeasured: [
+    "Clinic price elasticity between £45/mo and £55/mo",
+    "Long-term IP65 gasket durability over five years in humid tropical climates",
+  ],
+};
+
 export const demoExplorerReport: ForgeExplorerReport = {
   rounds: 1,
   attempted: 1,
@@ -471,6 +560,7 @@ export const demoExplorerReport: ForgeExplorerReport = {
       outcomes: ["LTV £1,800", "CAC £450", "LTV/CAC 4.0x", "payback 12.5 months"],
     },
   ],
+  buildRoute: demoBuildRoute,
   variation: demoVariationReport,
   redesign: demoRedesignReport,
   redesignPath: demoRedesignPath,
