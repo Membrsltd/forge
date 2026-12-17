@@ -38,7 +38,7 @@ const emptyDraft: DraftState = {
 
 const MIN_IDEA_LENGTH = 30;
 
-const OPTIONAL_FIELDS: {
+export const OPTIONAL_FIELDS: {
   field: keyof DraftState;
   label: string;
   hint: string;
@@ -48,25 +48,25 @@ const OPTIONAL_FIELDS: {
     field: "targetUsers",
     label: "Who is it for?",
     hint: "The people who would use or buy it.",
-    placeholder: "e.g. Commuter cyclists in cities who ride in the dark",
+    placeholder: "e.g. Who would use it, and who would pay for it",
   },
   {
     field: "environment",
     label: "Where will it be used?",
     hint: "Conditions it has to cope with.",
-    placeholder: "e.g. Outdoors, rain, -5°C to 35°C, vibration",
+    placeholder: "e.g. Indoors or outdoors, heat and cold, damp, knocks",
   },
   {
     field: "constraints",
     label: "Limits it must meet",
     hint: "Cost, size, weight, battery life, materials, regulations, deadline.",
-    placeholder: "e.g. Under £20 to make. One year on a coin cell. One per line.",
+    placeholder: "e.g. A cost to make, a size or weight, how long it must last. One per line.",
   },
   {
     field: "assumptions",
     label: "What are you unsure about?",
     hint: "Anything you are assuming that could turn out to be wrong.",
-    placeholder: "e.g. That a pressure sensor this small is accurate enough",
+    placeholder: "e.g. That a part is good enough, or that people will pay the price",
   },
 ];
 
