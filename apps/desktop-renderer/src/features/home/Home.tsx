@@ -252,7 +252,7 @@ export const Home = ({
           </div>
         </div>
 
-        {isFirstRun && (
+        {isFirstRun && !error && (
           <div className="create__sample">
             <p>
               <strong>New here?</strong> Open a ready-made idea and watch it analysed with built-in sample results. It
@@ -260,7 +260,7 @@ export const Home = ({
               {connection.kind === "ready" && " It turns on demo mode; switch back in Settings."}
               {connection.kind === "none" && " Forge stays in demo mode until you connect an AI."}
             </p>
-            <button type="button" className="btn btn--secondary" onClick={() => void runDemo()} disabled={demoBusy}>
+            <button type="button" className="btn btn--ghost" onClick={() => void runDemo()} disabled={demoBusy}>
               <Icon name="play" size={15} />
               {demoBusy ? "Starting…" : "Try the sample project"}
             </button>
@@ -306,7 +306,7 @@ export const Home = ({
         </section>
       )}
 
-      {isFirstRun && (
+      {isFirstRun && !error && (
         <section className="home__how" aria-labelledby="how-title">
           <h2 id="how-title">How it works</h2>
           <ol>

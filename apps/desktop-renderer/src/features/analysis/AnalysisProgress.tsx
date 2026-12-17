@@ -8,7 +8,7 @@ import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
 import { Details } from "../common/Details";
-import { countDone, summariseRun } from "./runSummary";
+import { countDone, stepsHint, stepsValueText, summariseRun } from "./runSummary";
 import { explainFailure } from "./failureAdvice";
 import { stopRun } from "./runActions";
 import "./run-summary.css";
@@ -1149,6 +1149,7 @@ export const AnalysisProgress = ({
     completedCount,
     elapsedMs: now - startedAt,
     demo: mockMode,
+    scenario: mode === "simulation",
   });
   const rawFailure = failedLog?.message ?? error;
   const advice = explainFailure(rawFailure);
@@ -1196,7 +1197,7 @@ export const AnalysisProgress = ({
           aria-valuemin={0}
           aria-valuemax={activeStages.length}
           aria-valuenow={completedCount}
-          aria-valuetext={`${completedCount} of ${activeStages.length} steps finished`}
+          aria-valuetext={stepsValueText(completedCount, activeStages.length)}
         >
           <span style={{ width: `${runSummary.percent}%` }} />
         </div>
@@ -1312,11 +1313,7 @@ export const AnalysisProgress = ({
             <Details
               className="run__fold card card--flush"
               label="All steps"
-              hint={
-                done
-                  ? `All ${activeStages.length} steps finished`
-                  : `${completedCount} of ${activeStages.length} finished`
-              }
+              hint={stepsHint(done, completedCount, activeStages.length)}
             >
             <ol className="run__list">
               {activeStages.map((stage) => {

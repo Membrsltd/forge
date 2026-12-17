@@ -185,7 +185,7 @@ export const IdeaBrief = ({
     }
     const api = window.forge;
     if (!api?.saveDraft || !api.saveParsedIdea) {
-      setError("Analysis is unavailable in this build.");
+      setError("Analysis isn't available in this version.");
       return;
     }
     setStarting(true);

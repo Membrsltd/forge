@@ -13,6 +13,8 @@ export type RunSnapshot = {
   elapsedMs: number;
   /** Demo mode: built-in sample results, done in seconds. */
   demo: boolean;
+  /** A scenario run: one step whose length depends on how many scenarios it tries. */
+  scenario?: boolean;
 };
 
 export type RunSummary = {
@@ -24,15 +26,22 @@ export type RunSummary = {
 
 const TYPICAL = "Usually 3–8 minutes in all";
 
-export const timeLeft = ({ jobStatus, stages, completedCount, elapsedMs, demo }: RunSnapshot): string => {
+export const timeLeft = ({ jobStatus, stages, completedCount, elapsedMs, demo, scenario }: RunSnapshot): string => {
   if (jobStatus === "completed") return "Done";
   if (jobStatus === "failed" || jobStatus === "cancelled") return "";
   if (demo) return "A few seconds left";
+  if (scenario) return "Time left depends on how many scenarios it tries";
   if (completedCount === 0 || elapsedMs <= 0) return TYPICAL;
   const leftMs = (elapsedMs / completedCount) * Math.max(0, stages.length - completedCount);
   if (leftMs < 60_000) return "Less than a minute left";
   return `About ${Math.round(leftMs / 60_000)} min left`;
 };
+
+/** How many steps are done, for the step list and the progress bar. */
+export const stepsHint = (done: boolean, completed: number, total: number) =>
+  done ? (total === 1 ? "Finished" : `All ${total} steps finished`) : `${completed} of ${total} finished`;
+export const stepsValueText = (completed: number, total: number) =>
+  `${completed} of ${total} ${total === 1 ? "step" : "steps"} finished`;
 
 /** Steps that count as done: completed or skipped, never failed. */
 export const countDone = (stages: RunStage[], stageStates: Record<string, string>) =>
