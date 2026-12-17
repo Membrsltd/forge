@@ -183,9 +183,17 @@ Checked and found correct, no bug:
 - migrations from every older `user_version` (0 to 12) to 13 keep every row,
   and re-running them changes nothing;
 - with the OS keychain available, simulation provider keys and all nine
-  configuration secrets never reach the database, its journal or
-  `config.json` in plain text. A key saved earlier without a keychain is
-  encrypted at the next start (since QA-008).
+  configuration secrets are never written to the database, its journal or
+  `config.json` in plain text;
+- exactly what is guaranteed for a provider key saved earlier, while no
+  keychain was available: once `createDatabase` returns at the first start
+  with a keychain, neither `forge.db` nor `forge.db-wal` holds it in plain
+  text, with the database still open (since QA-008, corrected by the review
+  of eb919d2). The same holds right after a provider is saved or deleted.
+  The keychain is what is checked; a start without one still stores keys as
+  given, by design;
+- a provider key deleted while it was stored in plain text is overwritten,
+  not left in free space (since QA-010).
 
 ### QA-002: legacy drafts and parsed ideas read back with fields missing
 
@@ -320,12 +328,48 @@ Checked and found correct, no bug:
   the keychain on and restart: the key is still in the raw bytes of
   `forge.db`.
 - **Fix:** at startup, `createDatabase` encrypts any provider key still
-  stored in plain text when the keychain is available, in one transaction.
-  It also turns on `secure_delete` for that update. The test passes without
-  `secure_delete`, which is kept as extra protection for the freed bytes.
+  stored in plain text when the keychain is available, in one transaction,
+  then runs `wal_checkpoint(TRUNCATE)`. `saveSimulationProvider` and
+  `deleteSimulationProvider` checkpoint the same way.
+- **Correction (review of eb919d2):** the first fix, in eb919d2, did not
+  deliver what this entry claimed, "no plain text in the file". The database
+  runs in WAL mode, so the encrypted value went to `forge.db-wal` while
+  `forge.db` kept the old page with the plain-text key until a checkpoint.
+  The app never closes the database and never checkpointed, so the key
+  stayed in `forge.db` for the whole session, and after a crash. The test
+  missed it because it closed the database, which checkpoints, before
+  reading the bytes. It also said `secure_delete` was turned on only for the
+  update; that is now set on every open (QA-010).
+- **Guaranteed now:** once `createDatabase` returns, with the database still
+  open, neither `forge.db` nor `forge.db-wal` holds the old plain-text key.
+  Nothing is claimed for a start without a keychain, which stores keys as
+  given by design.
 - **Regression test:** "encrypts a key stored in plain text once the keychain
-  is available, leaving no plain text in the file". It reads the raw bytes
-  of `forge.db`, its WAL and its SHM file.
+  is available, leaving no plain text in the file". It now reads the raw
+  bytes of `forge.db` and `forge.db-wal` while the database is still open,
+  and looks for the provider key and all nine configuration secrets. It
+  still checks all three files after closing. With the checkpoint removed it
+  fails: `Received: "sk-live-plaintext-era-0123456789 in forge.db or WAL: true"`.
+
+### QA-010: a provider key deleted while in plain text stayed in the file
+
+- **Severity:** low. It needs a key saved while no keychain was available,
+  then deleted; anyone who can read the user's files could then find it.
+- **Status:** fixed.
+- **Description:** SQLite leaves deleted rows in free pages until they are
+  reused. `secure_delete` was off (the default), so a provider key stored in
+  plain text and then deleted stayed in `forge.db`. Turning the keychain on
+  later did not remove it, because QA-008 only touches rows that still exist.
+- **Repro:** with the keychain off, `saveSimulationProvider` with a key, then
+  `deleteSimulationProvider`. Restart: the key is still in the raw bytes of
+  `forge.db`.
+- **Fix:** `createDatabase` sets `PRAGMA secure_delete = ON` on every open,
+  so deleted or replaced content is overwritten with zeros. The delete is
+  followed by a checkpoint, so the WAL does not keep the key either.
+- **Regression test:** "overwrites a provider key deleted while no keychain
+  was available, so forge.db no longer holds it". It checks `forge.db` and
+  its WAL with the database open, then `forge.db` after reopening. With
+  `secure_delete` removed (checkpoints kept) it fails.
 
 ### QA-009: jobs started in the same millisecond had no defined order
 
@@ -348,6 +392,38 @@ to config.json encrypted, and reads every one back" covers each of them. It
 passes now, and fails if any one field is dropped from `SECRET_FIELDS`
 (checked with `trellisHfToken` removed, then restored).
 
+### Open, not fixed
+
+Logged from the review of eb919d2. None of them is fixed.
+
+- **An undecryptable configuration secret is dropped on read, then erased on
+  save.** Status: open. Severity: low; a key is lost, not leaked. If the
+  keychain can no longer decrypt a value in `config.json` (for example after
+  an OS profile reset), `revealSecrets` drops that field. The next
+  `saveConfig` writes the config without it, erasing the stored value. Test:
+  for simulation provider keys, "does not hand back a key it can no longer
+  decrypt as if it were the key" checks that the undecryptable key comes
+  back undefined. No test covers the `config.json` drop or the erase on
+  save.
+- **Migrations are not run in a transaction.** Status: open. Severity: low.
+  `runMigrations` runs each step's DDL and the `user_version` update as
+  separate statements. A crash part-way through one step could leave its
+  tables created but the version not bumped. Each step uses
+  `CREATE TABLE IF NOT EXISTS`, so the next start re-runs it safely. No test
+  simulates a crash mid-migration.
+- **A throw after completion still leaves a failure trail on a completed
+  job.** Status: open. Severity: low. QA-007 keeps the job's status
+  `completed`, so no `completeJob` caller hits the new throw (every caller
+  passes a literal `completed`, `cancelled` or `failed`). But if `recordRun`
+  or `emit` throws after `completeJob("completed")`, the pipeline's `catch`
+  still records a second `failed` run in `analysis_runs` and appends an
+  "Analysis failed" log line. In the simulation runner (ipc.ts:4842-4876)
+  the `catch` also sets the `simulation` stage to `failed` or `cancelled`,
+  because `updateJobStage` is not guarded. In practice this needs the status
+  update to throw. Test: the QA-007 tests cover the stored status ("keeps a
+  completed job completed when something later tries to fail it"). No test
+  covers the extra run row, log line or stage.
+
 ### Observations, not fixed (no reachable bug)
 
 - **A provider edit without a key would drop the stored key:**
@@ -356,7 +432,12 @@ passes now, and fails if any one field is dropped from `SECRET_FIELDS`
   never sends an existing `id`, so this cannot happen from the UI today.
 - **Keys are plain text without a keychain:** when the OS keychain is
   unavailable, `protectLocalSecret` stores keys as given, by design. Since
-  QA-008 they are encrypted at the first start with a keychain.
+  QA-008 they are encrypted at the first start with a keychain, and since
+  QA-010 deleted ones are overwritten.
+- **No tie-break in other lists:** `listProjects`, media, export bundles,
+  experiments, decisions, attempts and evidence snapshots order by time
+  alone, so rows saved in the same millisecond list oldest first. Not
+  reachable at that speed from the UI.
 - **A damaged newest report hides older ones:** if the newest report row for
   a job or project cannot be read, `getReportByJob` and `getLatestReport`
   return nothing, even when an older readable report exists. Not fixed: it

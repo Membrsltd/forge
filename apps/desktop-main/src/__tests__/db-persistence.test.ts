@@ -1080,6 +1080,26 @@ describe("database persistence on disk", () => {
         .map((file) => fs.readFileSync(file).toString("latin1"))
         .join("");
 
+    /** The nine configuration secrets, saved alongside, which must never reach the database either. */
+    const CONFIG_SECRETS = {
+      anthropicApiKey: "cfg-anthropic-secret-1",
+      openaiApiKey: "cfg-openai-secret-2",
+      omnirouteApiKey: "cfg-omniroute-secret-3",
+      searchApiKey: "cfg-search-secret-4",
+      geminiApiKey: "cfg-gemini-secret-5",
+      patentApiKey: "cfg-patent-secret-6",
+      simulationApiKey: "cfg-simulation-secret-7",
+      trellisApiKey: "cfg-trellis-secret-8",
+      trellisHfToken: "cfg-hf-token-9",
+    };
+    /** forge.db and its WAL, read while the app still has the database open. */
+    const liveDatabaseBytes = () =>
+      ["", "-wal"]
+        .map((suffix) => path.join(mockUserDataDir, `${DATABASE_FILE}${suffix}`))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => fs.readFileSync(file).toString("latin1"))
+        .join("");
+
     it("encrypts a key stored in plain text once the keychain is available, leaving no plain text in the file", () => {
       mockEncryptionAvailable = false;
       let db = startApp();
@@ -1088,7 +1108,14 @@ describe("database persistence on disk", () => {
       expect(rawBytes()).toContain(KEY); // what an older start without a keychain left behind
 
       mockEncryptionAvailable = true;
+      saveConfig({ ...CONFIG_SECRETS } as Parameters<typeof saveConfig>[0]);
       db = startApp();
+      // The app never closes the database, so check while it is still open:
+      // neither forge.db nor its WAL may hold the key or any config secret.
+      const live = liveDatabaseBytes();
+      for (const secret of [KEY, ...Object.values(CONFIG_SECRETS)]) {
+        expect(`${secret} in forge.db or WAL: ${live.includes(secret)}`).toBe(`${secret} in forge.db or WAL: false`);
+      }
       quit(db);
       expect(rawBytes()).not.toContain(KEY);
 
@@ -1096,6 +1123,30 @@ describe("database persistence on disk", () => {
       const raw = db.prepare("SELECT api_key FROM simulation_providers WHERE id = ?").get(saved.id) as { api_key: string };
       expect(raw.api_key.startsWith("safe:v1:")).toBe(true);
       expect(getSimulationProvider(db, saved.id)?.apiKey).toBe(KEY);
+    });
+  });
+
+  describe("review gaps: a deleted key leaves no plain text behind (QA-010)", () => {
+    const KEY = "sk-live-deleted-before-keychain-42";
+    const bytesOf = (suffixes: string[]) =>
+      suffixes
+        .map((suffix) => path.join(mockUserDataDir, `${DATABASE_FILE}${suffix}`))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => fs.readFileSync(file).toString("latin1"))
+        .join("");
+
+    it("overwrites a provider key deleted while no keychain was available, so forge.db no longer holds it", () => {
+      mockEncryptionAvailable = false;
+      let db = startApp();
+      const saved = saveSimulationProvider(db, { name: "Sim", baseUrl: "https://sim.example.com", apiKey: KEY });
+      deleteSimulationProvider(db, saved.id);
+      // Still open: the delete must already be out of forge.db and its WAL.
+      expect(bytesOf(["", "-wal"])).not.toContain(KEY);
+      quit(db);
+
+      db = startApp();
+      expect(getSimulationProvider(db, saved.id)).toBeNull();
+      expect(bytesOf([""])).not.toContain(KEY);
     });
   });
 

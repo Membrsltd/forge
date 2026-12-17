@@ -1248,6 +1248,9 @@ export const createDatabase = () => {
 
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Deleted or replaced rows are overwritten with zeros instead of left in free
+  // space, so a key removed while it was stored in plain text does not linger.
+  db.pragma("secure_delete = ON");
 
   runMigrations(db);
   verifySchema(db);
@@ -1484,10 +1487,21 @@ const runMigrations = (db: Database.Database) => {
 };
 
 /**
+ * Writes the WAL back into forge.db and empties it. The app keeps the database
+ * open for its whole life and never closes it, so without this a page holding
+ * a secret's old value would stay in forge.db, and the new one in the WAL,
+ * until SQLite happened to checkpoint. Run after every change to a secret.
+ */
+const checkpointSecrets = (db: Database.Database) => {
+  db.pragma("wal_checkpoint(TRUNCATE)");
+};
+
+/**
  * Encrypts simulation provider keys that were saved in plain text, because the
  * OS keychain was unavailable at the time, now that it is. config.json gets
- * the same treatment in loadConfig. secure_delete overwrites the freed bytes,
- * so the old plain text does not linger in the file.
+ * the same treatment in loadConfig. With secure_delete on (set on every open)
+ * and the checkpoint after, neither forge.db nor its WAL holds the old plain
+ * text once this returns.
  */
 const protectStoredProviderKeys = (db: Database.Database) => {
   const rows = db
@@ -1497,11 +1511,11 @@ const protectStoredProviderKeys = (db: Database.Database) => {
     .map((row) => ({ id: row.id, stored: row.api_key, protectedKey: protectLocalSecret(row.api_key) }))
     .filter((row) => row.protectedKey && row.protectedKey !== row.stored);
   if (pending.length === 0) return;
-  db.pragma("secure_delete = ON");
   const update = db.prepare("UPDATE simulation_providers SET api_key = ? WHERE id = ?");
   db.transaction(() => {
     for (const row of pending) update.run(row.protectedKey, row.id);
   })();
+  checkpointSecrets(db);
 };
 
 export const applyMigrationsForTest = (db: Database.Database) => {
@@ -2503,6 +2517,7 @@ export const saveSimulationProvider = (
       (id, name, base_url, api_key, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(id, input.name, input.baseUrl, protectLocalSecret(input.apiKey) ?? null, createdAt, now);
+  checkpointSecrets(db);
   return {
     id,
     name: input.name,
@@ -2518,6 +2533,7 @@ export const deleteSimulationProvider = (db: Database.Database, id: string) => {
     return;
   }
   db.prepare(`DELETE FROM simulation_providers WHERE id = ?`).run(id);
+  checkpointSecrets(db);
 };
 
 export const listExperiments = (
