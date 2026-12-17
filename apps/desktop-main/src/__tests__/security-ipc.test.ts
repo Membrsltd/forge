@@ -13,8 +13,10 @@
  * token must never follow an address the renderer changed (SR-15). Settings
  * that name a program are not the renderer's to choose (SR-01).
  */
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -45,7 +47,10 @@ jest.mock("electron", () => {
         throw new Error("no windows in this test");
       }
     },
-    dialog: {},
+    dialog: {
+      showSaveDialog: async () => ({ canceled: true }),
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    },
     shell: { openExternal: async () => undefined, showItemInFolder: () => undefined },
     safeStorage: {
       isEncryptionAvailable: () => false,
@@ -55,7 +60,19 @@ jest.mock("electron", () => {
   };
 });
 
+// gpu:install with a null argument must reach the installer, which would
+// otherwise download uv and about 3 GB. Here it only records that it was asked.
+jest.mock("../labs/gpu-runtime.js", () => ({
+  ...jest.requireActual("../labs/gpu-runtime.js"),
+  provisionGpuRuntime: jest.fn(async (options: { packs?: string[] }) => {
+    (globalThis as any).__forgeSecIpcvInstalls.push(options.packs ?? null);
+    throw new Error("install stubbed in this test");
+  }),
+}));
+
 (globalThis as any).__forgeSecIpcvRoot = tmp;
+const gpuInstalls: unknown[] = [];
+(globalThis as any).__forgeSecIpcvInstalls = gpuInstalls;
 
 // The default nano-banana program (used when nanoBananaBin is unset) is a stub,
 // so no test here can start the real program, which would spend the person's
@@ -315,6 +332,197 @@ describe("real prompts fit the prompt limit", () => {
     const media = await call("media:generate-image", { projectId, jobId, prompt });
     expect(media).toBeTruthy();
     await expectInputRefusal(call("media:generate-image", { projectId, jobId, prompt: "x".repeat(1_000_001) }), /too long/);
+  });
+});
+
+describe("a null optional argument is treated like a missing one (the web adapter sends [null])", () => {
+  afterEach(() => {
+    envModule.saveConfig({ useMockAgents: true, imageProvider: "openai" });
+  });
+
+  it("JSON turns a missing argument into null, which is what the web adapter passes on", () => {
+    expect(JSON.parse(JSON.stringify({ args: [undefined] })).args).toEqual([null]);
+  });
+
+  it("simulation:check-external(null) checks the saved simulation server", async () => {
+    envModule.saveConfig({ ...envModule.loadConfig(), simulationBaseUrl: serverUrl });
+    await call("simulation:check-external", null).catch((error: Error) => {
+      expect(error.name).not.toBe("IpcInputError");
+    });
+    expect(seen.some((entry) => entry.url.includes("/health"))).toBe(true);
+  });
+
+  it("local:list-models(null) asks the saved local server", async () => {
+    envModule.saveConfig({ ...envModule.loadConfig(), omnirouteBaseUrl: `${serverUrl}/v1` });
+    await call("local:list-models", null).catch((error: Error) => {
+      expect(error.name).not.toBe("IpcInputError");
+    });
+    expect(seen.some((entry) => entry.url === "/v1/models")).toBe(true);
+  });
+
+  it("dialog:pick-export-destination(null) opens the zip dialog", async () => {
+    expect(await call("dialog:pick-export-destination", null)).toBeNull();
+  });
+
+  it("gpu:install(null) starts the install with the default packs", async () => {
+    gpuInstalls.length = 0;
+    const result = await call("gpu:install", null);
+    expect(result).toMatchObject({ ok: false, message: "install stubbed in this test" });
+    expect(gpuInstalls).toEqual([null]);
+  });
+
+  it("still refuses wrong types and prototype keys in those arguments", async () => {
+    await expectInputRefusal(call("simulation:check-external", 42));
+    await expectInputRefusal(call("simulation:check-external", protoPayload()), /forbidden key/);
+    await expectInputRefusal(call("simulation:check-external", { providerId: "../x" }), /not a valid id/);
+    await expectInputRefusal(call("local:list-models", 42), /must be text/);
+    await expectInputRefusal(call("local:list-models", { url: serverUrl }), /must be text/);
+    await expectInputRefusal(call("dialog:pick-export-destination", "zip"));
+    await expectInputRefusal(call("dialog:pick-export-destination", { format: "exe" }), /one of/);
+    await expectInputRefusal(call("gpu:install", []));
+    await expectInputRefusal(call("gpu:install", { packs: ["rootkit"] }), /one of/);
+    await expectInputRefusal(call("gpu:install", JSON.parse('{"constructor":{"prototype":{"polluted":"yes"}}}')), /forbidden key/);
+    expect(gpuInstalls.length).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("the same calls through the web adapter (POST /api/ipc/<channel>)", () => {
+  // The real apps/web server, in its own process with its own home folder.
+  // Its PATH starts with a python3 that only records it ran and fails, so
+  // gpu:install stops at GPU detection and never downloads anything.
+  const webHome = path.join(tmp, "web-home");
+  const fakeBin = path.join(tmp, "web-fake-bin");
+  // Safety net: if gpu:install ever reaches GPU detection here, this python3
+  // fails it before any download.
+  const pythonRan = path.join(tmp, "web-fake-python-ran");
+  const launchKey = "security-ipc-launch-key";
+  let web: ChildProcess | null = null;
+  let base = "";
+  let cookie = "";
+  let csrf = "";
+  let webLog = "";
+
+  const freePort = () =>
+    new Promise<number>((resolve) => {
+      const probe = net.createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const { port } = probe.address() as net.AddressInfo;
+        probe.close(() => resolve(port));
+      });
+    });
+
+  const post = async (channel: string, body: string) => {
+    const response = await fetch(`${base}/api/ipc/${encodeURIComponent(channel)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: base, cookie, "x-forge-csrf": csrf },
+      body,
+    });
+    return { status: response.status, body: (await response.json()) as { ok: boolean; result?: any; error?: string } };
+  };
+
+  const filesNamedUv = (dir: string): string[] =>
+    !fs.existsSync(dir)
+      ? []
+      : fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) return filesNamedUv(full);
+          return /^uv(\.exe)?$/.test(entry.name) ? [full] : [];
+        });
+
+  beforeAll(async () => {
+    fs.mkdirSync(webHome, { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+    for (const name of ["python3", "python"]) {
+      fs.writeFileSync(path.join(fakeBin, name), `#!/bin/sh\necho ran >> "${pythonRan}"\nexit 1\n`, { mode: 0o755 });
+    }
+    const repoRoot = path.resolve(__dirname, "..", "..", "..", "..");
+    const port = await freePort();
+    base = `http://127.0.0.1:${port}`;
+    web = spawn(
+      process.execPath,
+      [path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"), "--tsconfig", "apps/web/tsconfig.json", "apps/web/src/server.ts"],
+      {
+        cwd: repoRoot,
+        env: {
+          PATH: `${fakeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+          HOME: webHome,
+          PORT: String(port),
+          HOST: "127.0.0.1",
+          FORGE_WEB_LAUNCH_KEY: launchKey,
+          NANO_BANANA_BIN: defaultNanoStub,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      }
+    );
+    web.stdout?.on("data", (chunk) => (webLog += chunk));
+    web.stderr?.on("data", (chunk) => (webLog += chunk));
+    const deadline = Date.now() + 45_000;
+    for (;;) {
+      try {
+        const session = await fetch(`${base}/api/session`, { headers: { "x-forge-launch": launchKey } });
+        if (session.ok) {
+          cookie = (session.headers.get("set-cookie") ?? "").split(";")[0];
+          csrf = ((await session.json()) as { csrfToken: string }).csrfToken;
+          break;
+        }
+      } catch {
+        // not listening yet
+      }
+      if (Date.now() > deadline) throw new Error(`web adapter did not start:\n${webLog.slice(-2000)}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }, 60_000);
+
+  afterAll(async () => {
+    if (web && web.exitCode === null) {
+      const exited = new Promise((resolve) => web!.once("exit", resolve));
+      web.kill("SIGTERM");
+      await exited;
+    }
+  });
+
+  it("each of the four channels accepts {\"args\":[null]}", async () => {
+    const check = await post("simulation:check-external", '{"args":[null]}');
+    expect(check.body).toMatchObject({ ok: false });
+    expect(check.body.error).toMatch(/base URL missing/i);
+
+    // A fresh web profile has no local server saved, so null (no address given)
+    // falls through to the handler's own "no address" answer, past the input rule.
+    const models = await post("local:list-models", '{"args":[null]}');
+    expect(models.body).toMatchObject({ ok: false, error: "Enter the server address first." });
+
+    const dialog = await post("dialog:pick-export-destination", '{"args":[null]}');
+    expect(dialog.body.ok).toBe(true);
+
+    // null gets past the input rule into the handler. On the web adapter the
+    // handler then fails on its first progress message, because the web's
+    // stand-in IPC event has no sender.isDestroyed (SR-55, Open, not caused by
+    // validation). The in-process test above shows null reaches the installer.
+    // Either way nothing may be downloaded.
+    const install = await post("gpu:install", '{"args":[null]}');
+    expect(install.body.ok).toBe(false);
+    expect(install.body.error).not.toMatch(/must be an object|not null/);
+    expect(install.body.error).toMatch(/isDestroyed is not a function/);
+    expect(filesNamedUv(webHome)).toEqual([]);
+  }, 30_000);
+
+  it("still refuses wrong types and malformed ids over the web", async () => {
+    const refusals: Array<[string, string, RegExp]> = [
+      ["simulation:check-external", '{"args":[42]}', /must be an object/],
+      ["simulation:check-external", '{"args":[{"providerId":"../x"}]}', /not a valid id/],
+      ["local:list-models", '{"args":[{"url":"http://127.0.0.1"}]}', /must be text/],
+      ["dialog:pick-export-destination", '{"args":[{"format":"exe"}]}', /one of/],
+      ["gpu:install", '{"args":[{"packs":["rootkit"]}]}', /one of/],
+    ];
+    for (const [channel, body, message] of refusals) {
+      const outcome = await post(channel, body);
+      expect({ channel, ok: outcome.body.ok }).toEqual({ channel, ok: false });
+      expect(outcome.body.error).toMatch(message);
+    }
+    // A __proto__ key never reaches a handler: the server's JSON parser refuses the body.
+    const poisoned = await post("gpu:install", '{"args":[{"__proto__":{"polluted":"yes"}}]}');
+    expect(poisoned.status).toBe(400);
+    expect(filesNamedUv(webHome)).toEqual([]);
   });
 });
 

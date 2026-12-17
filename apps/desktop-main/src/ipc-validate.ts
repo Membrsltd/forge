@@ -206,6 +206,14 @@ const positional =
     rules.forEach(([label, rule], index) => rule(args[index], label));
   };
 
+/**
+ * An optional argument the renderer may leave out. The web adapter carries
+ * arguments as JSON, where a missing one (`undefined` in an args array)
+ * arrives as `null`, so `null` means "left out" here too. Anything else must
+ * still pass `rule`.
+ */
+const omittable = (rule: FieldRule): FieldRule => optional(rule, true);
+
 const projectId: [string, FieldRule] = ["projectId", id];
 const jobId: [string, FieldRule] = ["jobId", id];
 const payload = (fields: Record<string, FieldRule>): ArgsRule => positional(["payload", shape(fields)]);
@@ -261,7 +269,7 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
   "gpu:detect": none,
   "gpu:install": positional([
     "options",
-    optional(shape({ packs: optional(listOf(oneOf("boltz2", "rfdiffusion"), 2)) })),
+    omittable(shape({ packs: optional(listOf(oneOf("boltz2", "rfdiffusion"), 2)) })),
   ]),
   "gpu:cancel": none,
   "gpu:weights-status": none,
@@ -297,14 +305,14 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
     apiKey: optional(text(IPC_LIMITS.secret)),
   }),
   "simulation-providers:delete": payload({ id }),
-  "simulation:check-external": positional(["payload", optional(shape({ providerId: optional(id) }))]),
+  "simulation:check-external": positional(["payload", omittable(shape({ providerId: optional(id) }))]),
   "dialog:pick-export-destination": positional([
     "payload",
-    optional(shape({ format: optional(oneOf("zip", "folder")) })),
+    omittable(shape({ format: optional(oneOf("zip", "folder")) })),
   ]),
   "report:list-bundles": positional(projectId),
   "openai:list-models": none,
-  "local:list-models": positional(["baseUrl", optional(text(IPC_LIMITS.url))]),
+  "local:list-models": positional(["baseUrl", omittable(text(IPC_LIMITS.url))]),
   "system:get-openscad": none,
   "system:get-gpu-info": none,
   "analysis:latest": positional(projectId),
