@@ -142,3 +142,48 @@ describe("semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)", ()
     expect(sr77).toContain("semver ReDoS GHSA-rfgr-cjwv-66j6 is fixed in the lockfile (SR-77)");
   });
 });
+
+/** Each Status cell names the finding that decides it, and says nothing the other cells contradict. */
+describe("SECURITY.md's Status cells cite the right finding (SR-76, SR-80)", () => {
+  const review = fs.readFileSync(path.join(repoRoot, "SECURITY_REVIEW.md"), "utf8");
+  const findingStatus = (id: string) => {
+    const line = review.split("\n").find((l) => l.startsWith(`| ${id} |`)) ?? "";
+    return line.replace(/\s*\|\s*$/, "").split(" | ").pop() ?? "";
+  };
+  const statusOf = (name: string) => cellsOf(rows.get(name)?.rest ?? "")[3] ?? "";
+  const shipsOf = (name: string) => cellsOf(rows.get(name)?.rest ?? "")[2] ?? "";
+  const fixOf = (name: string) => cellsOf(rows.get(name)?.rest ?? "")[1] ?? "";
+
+  it("build-only rows cite SR-80 and no other finding; none cites SR-77", () => {
+    for (const name of rows.keys()) {
+      const ids: string[] = statusOf(name).match(/SR-\d+/g) ?? [];
+      if (shipsOf(name).startsWith("build-only")) expect({ name, ids }).toEqual({ name, ids: ["SR-80"] });
+      expect({ name, citesSR77: ids.includes("SR-77") }).toEqual({ name, citesSR77: false });
+    }
+  });
+
+  it("the Electron row cites SR-76", () => {
+    expect(statusOf("electron").match(/SR-\d+/g)).toEqual(["SR-76"]);
+  });
+
+  it("a cited finding exists in SECURITY_REVIEW.md with the same outcome", () => {
+    for (const name of rows.keys()) {
+      const ids: string[] = statusOf(name).match(/SR-\d+/g) ?? [];
+      for (const id of ids) {
+        const outcome = /\bOpen\b/.test(statusOf(name)) ? "Open" : "Accepted";
+        expect({ name, id, finding: findingStatus(id).startsWith(outcome) }).toEqual({ name, id, finding: true });
+      }
+    }
+  });
+
+  it("no Status cell names semver, which npm no longer reports", () => {
+    for (const name of rows.keys()) expect({ name, semver: statusOf(name).includes("semver") }).toEqual({ name, semver: false });
+  });
+
+  it("a row whose only proposed fix is `npm audit fix` does not call it a downgrade", () => {
+    for (const name of rows.keys()) {
+      if (fixOf(name).includes("(breaking)")) continue;
+      expect({ name, downgrade: /downgrade/i.test(statusOf(name)) }).toEqual({ name, downgrade: false });
+    }
+  });
+});
