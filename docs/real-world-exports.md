@@ -69,7 +69,8 @@ imported from `db.ts`.
   - **Pages:** fixed A3 landscape. A long BOM continues on further pages under
     a repeated header row.
   - **Text:** the standard Helvetica fonts with WinAnsi encoding. Latin-1
-    characters, plus a few others such as Ø, × and —, print as-is; characters
+    characters (including Ø and ×), plus the WinAnsi extras such as — and
+    curly quotes, print as-is; characters
     outside WinAnsi print as "?". The SVG keeps all characters.
 - **`animation.ts`** makes two explainer animations:
   - **Turntable:** the glTF model plus one animation that spins it a full
@@ -116,9 +117,13 @@ using the job id as given (not cleaned). It does **not** use the export
 source or `report.payload.cad`. It takes the shape and size from the parsed
 idea's text (`inferPrimitive`, `parseDimensions`; sizes found there are
 clamped to 20–500 mm, default 100 × 60 × 40 mm). So its STL can differ in
-shape and size from the glTF, GLB and blueprint of the same job. It renders
-with OpenSCAD when that is installed, and writes the ASCII STL from `stl.ts`
-otherwise. It is not recorded as report media.
+shape and size from the glTF, GLB and blueprint of the same job. The `.scad`
+file is AI-generated OpenSCAD (`generateScadWithAI`) when a language model is
+configured, with the primitive passed only as a hint; otherwise it is a
+single primitive. When OpenSCAD is installed, the `.stl` is OpenSCAD's render
+of that `.scad`, so it can be the AI-generated design rather than a
+primitive. Without OpenSCAD, or when its render fails, it writes the
+primitive ASCII STL from `stl.ts`. It is not recorded as report media.
 
 A fifth channel, `cad:export-source`, returns the export source described
 above. The web build uses it.
@@ -148,7 +153,11 @@ for (`saveReportMedia`), so it shows up on the report's Media tab:
 
 - **The `document` kind** was added for the PDF. `report_media.kind` is a plain
   text column with no constraint, so it needed no migration. The kinds are
-  defined once, as `ReportMediaKind` in `db.ts`.
+  not defined in one place: the union `"image" | "video" | "model" |
+  "document"` is `ReportMediaKind` in `db.ts` and is written out again in
+  `global.d.ts`, `ReportViewer.tsx` and `ProjectDetails.tsx`, while
+  `exports/bundle.ts` has its own `ExportMediaKind` (`"model" | "image" |
+  "document"`) for the kinds the exports save.
 - **Re-exporting:** before saving, `deleteReportMediaForFile` removes the job's
   earlier entry for the same file, so a re-export replaces its entry instead
   of adding a duplicate.
@@ -233,9 +242,14 @@ These are the checks the export code itself applies.
   "Mesh depth must be a positive number of mm, got 0." Cylinders and spheres
   get a radius of at least 10 mm, and cylinders a height of at least 10 mm.
   A plate is 15% of the height thick, and at least 6 mm.
-- **Blueprint (SVG, PDF) and the build-sequence SVG:** each size is rounded
-  to a whole millimetre and clamped to 20–800 mm, so a zero or negative size
-  is drawn at 20 mm instead of failing.
+- **Blueprint (SVG, PDF) and the build-sequence drawing:** each size is
+  rounded to a whole millimetre and clamped to 20–800 mm. So the blueprint
+  SVG and PDF exports draw a zero or negative size at 20 mm instead of
+  failing.
+- **The animation export still fails on a zero or negative size.** It builds
+  the turntable GLB first, from the unclamped size, so the mesh check throws
+  ("Mesh depth must be a positive number of mm, got 0.") and neither the GLB
+  nor the build-sequence SVG is written.
 
 **Bill of materials** (`exports/blueprint.ts`)
 - Materials whose item is blank are dropped.
@@ -266,13 +280,14 @@ fails the test:
 
 ## Current limits
 
-- **Primitive stand-in geometry only.** Every export is one of four
+- **Primitive stand-in geometry only, except the STL.** The glTF, GLB,
+  blueprint (SVG, PDF) and animation exports are always one of four
   primitives — box, cylinder, sphere or plate — sized from the report's
-  `CadSummary` (or the idea text). The exports never contain the real design
-  geometry, such as the AI-generated OpenSCAD model or a Trellis mesh. The STL
-  export can use OpenSCAD's render of the generated SCAD when OpenSCAD is
-  installed, but the glTF, GLB, blueprint and animations are always
-  primitive.
+  `CadSummary` (or the idea text). They never contain the real design
+  geometry, such as the AI-generated OpenSCAD model or a Trellis mesh. The
+  STL export is the exception: its `.scad` can be the AI-generated OpenSCAD
+  model, and when OpenSCAD is installed its `.stl` is that model's render.
+  Only its fallback (no OpenSCAD, or a failed render) is a primitive.
 - **The STL can disagree with the other exports**, because it takes its shape
   and size from the idea text instead of `report.payload.cad`.
 - **Blueprint sizes are clamped** to 20–800 mm and rounded to whole
