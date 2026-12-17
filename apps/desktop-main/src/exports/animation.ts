@@ -13,16 +13,24 @@
  *     the mesh buffer: times (FLOAT SCALAR, min/max set) and quaternions
  *     (FLOAT VEC4, x, y, z, w).
  *
- * (b) Build-sequence SVG. One step per BOM material (single primitive-part
- *     step when there are none, as in the blueprint BOM). Each step reveals a
- *     band of the part's front view, bottom up, together with its label
- *     ("Step n of N"), item and quantity. Dimensions are in mm from the
- *     same mesh extents as the blueprint. Animation is SMIL: a clock
- *     <animate id="cycle" begin="0s;cycle.end"> restarts itself; step i
- *     shows at cycle.begin + i * 1.5 s and stays until the cycle ends
- *     (2.5 s after the last step), so every loop starts again from an
- *     empty outline. All text is escaped once, with XML-invalid characters
- *     removed.
+ * (b) Build-sequence SVG. Steps, in order:
+ *     - one per BOM material (a single primitive-part step when there are
+ *       none, as in the blueprint BOM). Each reveals a band of the part's
+ *       front view, bottom up, with its label ("Step n of N"), item and
+ *       quantity;
+ *     - then one per entry of the optional plan (prototypePlan, or actionPlan
+ *       when that is empty), each with its label and the wrapped plan text;
+ *     - then the dimension lines and labels (mm, from the same mesh extents
+ *       as the blueprint), revealed last, so every loop ends on the
+ *       dimensioned view.
+ *     Animation is SMIL. A clock <animate id="cycle" begin="0s;cycle.end">
+ *     restarts itself. After an empty lead-in of 0.5 s (only the title, the
+ *     overall size and the empty outline), step k (0-based) shows at
+ *     cycle.begin + 0.5 + 1.5 k s, the dimensions 1.5 s after the last step,
+ *     and everything stays until the cycle ends 2.5 s later. Every reveal ends
+ *     exactly at the cycle's end, so each loop starts from the empty outline
+ *     again. All text is escaped once, with XML-invalid characters removed;
+ *     long text wraps inside the 820 px sheet.
  */
 import type { CadSummary } from "../db.js";
 import {
@@ -124,6 +132,7 @@ export const buildTurntableGlb = (cad: CadSummary, title?: string): Uint8Array =
 /* (b) Build-sequence SVG                                                   */
 /* ---------------------------------------------------------------------- */
 
+export const LEAD_IN_SECONDS = 0.5;
 export const STEP_SECONDS = 1.5;
 export const HOLD_SECONDS = 2.5;
 
@@ -144,6 +153,7 @@ const FONTS = {
   "step-label": { size: 13, line: 16, bold: true },
   "step-item": { size: 13, line: 16, bold: false },
   "step-qty": { size: 11, line: 14, bold: false },
+  "step-plan": { size: 13, line: 16, bold: false },
 } as const;
 type TextClass = keyof typeof FONTS;
 /** Gaps between a step's label, item and quantity, and between steps (px). */
@@ -181,15 +191,32 @@ const STYLE = [
   ".step-label{font-size:13px;font-weight:600}",
   ".step-item{font-size:13px}",
   ".step-qty{font-size:11px;fill:#9fb5c1}",
+  ".step-plan{font-size:13px}",
   "#arrow path{fill:#9fb5c1}",
 ].join("");
 
-/** Animated SVG revealing the part one BOM material at a time; one step per material. */
-export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
+/** Plan entries as display text: strings only, control characters dropped, whitespace collapsed, blanks skipped. */
+const cleanPlan = (plan: readonly unknown[]) =>
+  plan
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+/**
+ * Animated SVG building the part up step by step: one step per BOM material,
+ * then one per plan entry, then the dimensioned view. `plan` is the report's
+ * prototypePlan (or actionPlan when that is empty); without one, or with an
+ * empty one, the sequence has the part steps only.
+ */
+export const buildBuildSequenceSvg = (spec: BlueprintSpec, plan: readonly string[] = []): string => {
   const ext = meshExtents(spec);
   const rows = bomRows(spec, ext);
   const n = rows.length;
-  const cycle = n * STEP_SECONDS + HOLD_SECONDS;
+  const planSteps = cleanPlan(plan);
+  const total = n + planSteps.length;
+  const beginOf = (k: number) => LEAD_IN_SECONDS + k * STEP_SECONDS;
+  const dimsBegin = beginOf(total);
+  const cycle = dimsBegin + HOLD_SECONDS;
   // a title that wraps pushes everything below it down
   const title = spec.title || DEFAULT_TITLE;
   const overall = `${mmText(ext.x)} × ${mmText(ext.y)} × ${mmText(ext.z)} mm (W × D × H)`;
@@ -238,8 +265,11 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
   const edges = Array.from({ length: n + 1 }, (_, k) => (k === n ? top : r3(bottom - (k * h) / n)));
   // step rows grow with their wrapped lines
   let cursor = LIST_TOP + shift;
-  const steps = rows.map((row, i) => {
-    const begin = i * STEP_SECONDS;
+  const reveal = (begin: number) =>
+    `<set attributeName="opacity" to="1" begin="cycle.begin+${sec(begin)}" dur="${sec(cycle - begin)}"/>`;
+  const label = (k: number, y: number) => textEl("step-label", LIST_X, y, wrapFor("step-label", `Step ${k + 1} of ${total}`, LIST_X));
+  const partSteps = rows.map((row, i) => {
+    const begin = beginOf(i);
     const y = cursor;
     const itemLines = wrapFor("step-item", row.item, LIST_X);
     const qtyLines = wrapFor("step-qty", `Qty ${row.qty}`, LIST_X);
@@ -248,11 +278,25 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
     cursor = qtyY + (qtyLines.length - 1) * FONTS["step-qty"].line + STEP_GAP;
     return (
       `<g class="step" id="step-${i + 1}" data-step="${i + 1}" opacity="0">` +
-      `<set attributeName="opacity" to="1" begin="cycle.begin+${sec(begin)}" dur="${sec(cycle - begin)}"/>` +
+      reveal(begin) +
       `<rect class="band" x="${c(left)}" y="${c(edges[i + 1])}" width="${c(w)}" height="${c(r3(edges[i] - edges[i + 1]))}" fill="${BAND_COLOURS[i % BAND_COLOURS.length]}" clip-path="url(#part-clip)"/>` +
-      textEl("step-label", LIST_X, y, wrapFor("step-label", `Step ${i + 1} of ${n}`, LIST_X)) +
+      label(i, y) +
       textEl("step-item", LIST_X, itemY, itemLines) +
       textEl("step-qty", LIST_X, qtyY, qtyLines) +
+      `</g>`
+    );
+  });
+  const plannedSteps = planSteps.map((entry, j) => {
+    const k = n + j;
+    const y = cursor;
+    const planLines = wrapFor("step-plan", entry, LIST_X);
+    const planY = y + LABEL_TO_ITEM;
+    cursor = planY + (planLines.length - 1) * FONTS["step-plan"].line + STEP_GAP;
+    return (
+      `<g class="step" id="step-${k + 1}" data-step="${k + 1}" opacity="0">` +
+      reveal(beginOf(k)) +
+      label(k, y) +
+      textEl("step-plan", LIST_X, planY, planLines) +
       `</g>`
     );
   });
@@ -271,9 +315,11 @@ export const buildBuildSequenceSvg = (spec: BlueprintSpec): string => {
     `<rect width="0" height="0"><animate id="cycle" attributeName="x" from="0" to="0" begin="0s;cycle.end" dur="${sec(cycle)}"/></rect>` +
     textEl("title", TITLE_X, 44, titleLines) +
     textEl("overall-dims", TITLE_X, 68 + (titleLines.length - 1) * FONTS.title.line, overallLines) +
-    steps.join("") +
+    partSteps.join("") +
+    plannedSteps.join("") +
     outline +
-    dims.join("") +
+    // the dimensioned view: hidden until after the last step
+    `<g class="dimensions" id="dimensions" opacity="0">${reveal(dimsBegin)}${dims.join("")}</g>` +
     `</svg>\n`
   );
 };

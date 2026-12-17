@@ -367,16 +367,17 @@ describe("strict XML reader (self-test)", () => {
 
 type Material = { item: string; quantity: string; notes?: string; criticality?: "low" | "medium" | "high" };
 
-const sequenceFor = (input: { title?: string; primitive: string; width: number; height: number; depth: number; materials?: Material[] }) =>
-  buildBuildSequenceSvg(
-    buildBlueprintSpec({
-      title: input.title ?? "Bike Rack Bracket",
-      dimensions: { width: input.width, height: input.height, depth: input.depth, unit: "mm" },
-      primitive: input.primitive,
-      materials: input.materials,
-      date: "2026-12-17",
-    })
-  );
+const specOf = (input: { title?: string; primitive: string; width: number; height: number; depth: number; materials?: Material[] }) =>
+  buildBlueprintSpec({
+    title: input.title ?? "Bike Rack Bracket",
+    dimensions: { width: input.width, height: input.height, depth: input.depth, unit: "mm" },
+    primitive: input.primitive,
+    materials: input.materials,
+    date: "2026-12-17",
+  });
+
+const sequenceFor = (input: Parameters<typeof specOf>[0] & { plan?: string[] }) =>
+  input.plan === undefined ? buildBuildSequenceSvg(specOf(input)) : buildBuildSequenceSvg(specOf(input), input.plan);
 
 type StepTiming = { begin: number; end: number };
 
@@ -454,8 +455,9 @@ describe("build-sequence SVG", () => {
 
   it("box 120 x 80 x 40: absolute timing, title, mm dimensions and outline", () => {
     const { svg, timings, cycle } = readSequence(sequenceFor({ primitive: "box", width: 120, height: 40, depth: 80, materials }));
-    expect(timings.map((t) => t.begin)).toEqual([0, 1.5, 3]);
-    expect(cycle).toBe(7);
+    // 0.5 s empty lead-in, a step every 1.5 s, dimensions revealed at 5 s, held 2.5 s
+    expect(timings.map((t) => t.begin)).toEqual([0.5, 2, 3.5]);
+    expect(cycle).toBe(7.5);
     expect(textOf(one(svg, "title"))).toBe("Bike Rack Bracket");
     expect(textOf(one(svg, "overall-dims"))).toBe("120 × 80 × 40 mm (W × D × H)");
     const labels = byClass(svg, "dim-label").map(textOf);
@@ -496,7 +498,7 @@ describe("build-sequence SVG", () => {
   ])("falls back to a single step for the primitive part with %s", (_label, list) => {
     const { steps, stepText, timings } = readSequence(sequenceFor({ primitive: "box", width: 120, height: 40, depth: 80, materials: list }));
     expect(steps).toHaveLength(1);
-    expect(timings[0].begin).toBe(0);
+    expect(timings[0].begin).toBe(0.5);
     expect(stepText("step-label")).toEqual(["Step 1 of 1"]);
     expect(stepText("step-item")).toEqual(["Box body"]);
     expect(stepText("step-qty")).toEqual(["Qty 1"]);
@@ -524,6 +526,125 @@ describe("build-sequence SVG", () => {
     }
   });
 
+  describe("plan steps and the final dimensioned view", () => {
+    const parts: Material[] = [
+      { item: "6061-T6 aluminium plate", quantity: "1 sheet" },
+      { item: "M5 x 12 socket screw", quantity: "8" },
+      { item: "EPDM gasket", quantity: "2 m" },
+    ];
+    const plan = ["Cut the plate to 120 x 80 mm", "Drill four 5.5 mm holes", "Fit the gasket and torque the screws to 4 N m"];
+
+    /** The one opacity <set> directly inside a hidden (opacity="0") element. */
+    const revealOf = (el: El) => {
+      expect(el.attrs.opacity).toBe("0");
+      const sets = el.children.filter((c) => c.name === "set" && c.attrs.attributeName === "opacity");
+      expect(sets).toHaveLength(1);
+      const begin = /^cycle\.begin\s*\+\s*(.+)$/.exec(sets[0].attrs.begin);
+      expect(begin).not.toBeNull();
+      const at = seconds(begin![1]);
+      return { begin: at, end: at + seconds(sets[0].attrs.dur) };
+    };
+    /** Whether `el` is visible at time t of the cycle: every hidden ancestor must be revealed by then. */
+    const visibleAt = (el: El, t: number) => {
+      for (let node: El | undefined = el; node; node = node.parent) {
+        if (node.attrs.opacity === "0") {
+          const { begin, end } = revealOf(node);
+          if (!(t >= begin && t < end)) return false;
+        }
+      }
+      return true;
+    };
+    /** Text of each step's plan entry, or undefined for a part step. */
+    const planTexts = (steps: El[]) =>
+      steps.map((step) => {
+        const found = all(step).filter((e) => classes(e).includes("step-plan"));
+        expect(found.length).toBeLessThanOrEqual(1);
+        return found.length ? textOf(found[0]) : undefined;
+      });
+
+    it("one step per part, then one per plan entry, in order, each numbered and animated", () => {
+      const { steps, timings, stepText } = readSequence(sequenceFor({ primitive: "box", width: 120, height: 40, depth: 80, materials: parts, plan }));
+      expect(steps).toHaveLength(parts.length + plan.length);
+      expect(stepText("step-label")).toEqual([1, 2, 3, 4, 5, 6].map((k) => `Step ${k} of 6`));
+      expect(planTexts(steps)).toEqual([undefined, undefined, undefined, ...plan]);
+      // part steps keep their item and quantity; plan steps have neither
+      steps.slice(0, 3).forEach((step, i) => {
+        expect(textOf(all(step).find((e) => classes(e).includes("step-item"))!)).toBe(parts[i].item);
+        expect(textOf(all(step).find((e) => classes(e).includes("step-qty"))!)).toBe(`Qty ${parts[i].quantity}`);
+      });
+      steps.slice(3).forEach((step) => {
+        expect(all(step).some((e) => classes(e).includes("step-item") || classes(e).includes("step-qty"))).toBe(false);
+      });
+      expect(timings.map((t) => t.begin)).toEqual([0.5, 2, 3.5, 5, 6.5, 8]);
+    });
+
+    it("with no materials, the single fallback part comes first, then the plan", () => {
+      const { steps, stepText } = readSequence(sequenceFor({ primitive: "cylinder", width: 120, height: 50, depth: 80, plan }));
+      expect(steps).toHaveLength(1 + plan.length);
+      expect(textOf(all(steps[0]).find((e) => classes(e).includes("step-item"))!)).toBe("Cylinder body");
+      expect(planTexts(steps)).toEqual([undefined, ...plan]);
+      expect(stepText("step-label")[0]).toBe("Step 1 of 4");
+    });
+
+    it.each([
+      ["without a plan", undefined],
+      ["with a plan", plan],
+    ])("%s: the loop starts empty and ends on the dimensioned view", (_label, list) => {
+      const { svg, steps, timings, cycle } = readSequence(sequenceFor({ primitive: "box", width: 120, height: 40, depth: 80, materials: parts, plan: list }));
+      const dimEls = [...byClass(svg, "dim-line"), ...byClass(svg, "dim-label")];
+      expect(dimEls).toHaveLength(4);
+      // the dimensions sit in one hidden group revealed after every step
+      const groups = new Set(dimEls.map((el) => {
+        let node: El | undefined = el;
+        while (node && node.attrs.opacity !== "0") node = node.parent;
+        expect(node).toBeDefined();
+        return node!;
+      }));
+      expect(groups.size).toBe(1);
+      const dims = [...groups][0];
+      expect(classes(dims)).not.toContain("step");
+      const reveal = revealOf(dims);
+      for (const t of timings) expect(reveal.begin).toBeGreaterThan(t.begin);
+      expect(reveal.end).toBeCloseTo(cycle, 6);
+      // t = 0: empty outline, nothing revealed yet
+      for (const el of dimEls) expect(visibleAt(el, 0)).toBe(false);
+      for (const step of steps) expect(visibleAt(step, 0)).toBe(false);
+      expect(visibleAt(one(svg, "outline"), 0)).toBe(true);
+      // just before the loop restarts: every step and the dimensions are showing
+      const end = cycle - 0.01;
+      for (const el of dimEls) expect(visibleAt(el, end)).toBe(true);
+      for (const step of steps) expect(visibleAt(step, end)).toBe(true);
+      // and between the last step and the reveal, the dimensions are still hidden
+      const between = (timings[timings.length - 1].begin + reveal.begin) / 2;
+      for (const el of dimEls) expect(visibleAt(el, between)).toBe(false);
+    });
+
+    it("no plan and an empty plan give identical output; parts are drawn the same with or without a plan", () => {
+      const input = { primitive: "box", width: 120, height: 40, depth: 80, materials: parts };
+      expect(buildBuildSequenceSvg(specOf(input), [])).toBe(buildBuildSequenceSvg(specOf(input)));
+      const without = readSequence(sequenceFor(input));
+      const withPlan = readSequence(sequenceFor({ ...input, plan }));
+      const partView = (seq: ReturnType<typeof readSequence>) =>
+        seq.steps.slice(0, parts.length).map((step) => ({
+          item: textOf(all(step).find((e) => classes(e).includes("step-item"))!),
+          qty: textOf(all(step).find((e) => classes(e).includes("step-qty"))!),
+          band: rectBox(all(step).find((e) => classes(e).includes("band"))!),
+        }));
+      expect(partView(withPlan)).toEqual(partView(without));
+      expect(without.timings.map((t) => t.begin)).toEqual(withPlan.timings.slice(0, parts.length).map((t) => t.begin));
+    });
+
+    it("hostile plan entries and part names stay escaped and well-formed, and round-trip exactly", () => {
+      const hostilePlan = [`Tighten <M5> bolts (x4) & check "torque"`, `]]> <!-- --> &amp; &#60; \\ )(`];
+      const hostileParts: Material[] = [{ item: `Bolt <M5> (x) & nut`, quantity: `(1) & <2>` }];
+      const text = sequenceFor({ primitive: "box", width: 120, height: 40, depth: 80, materials: hostileParts, plan: hostilePlan });
+      expect(text).not.toContain("<M5>");
+      const { steps } = readSequence(text);
+      expect(planTexts(steps)).toEqual([undefined, ...hostilePlan]);
+      expect(textOf(all(steps[0]).find((e) => classes(e).includes("step-item"))!)).toBe(hostileParts[0].item);
+    });
+  });
+
   describe("long text stays inside the 820 px drawing", () => {
     // Helvetica / Arial advance widths (1/1000 em), ASCII 32..126, from the Adobe AFM.
     const HELV = [
@@ -548,6 +669,7 @@ describe("build-sequence SVG", () => {
       "step-label": [13, true],
       "step-item": [13, false],
       "step-qty": [11, false],
+      "step-plan": [13, false],
     };
     /** Each rendered line of a text element: its text, x and baseline y (tspans with x / dy). */
     const lines = (el: El) => {
@@ -594,8 +716,28 @@ describe("build-sequence SVG", () => {
       }
     });
 
+    it("wraps long plan entries within the right edge, losing nothing", () => {
+      const longPlan = [
+        "Machine the bracket from 6061-T6 plate, deburr every edge, then anodise clear to 15 microns before fitting the gasket",
+        "Y".repeat(40) + "-" + "WWMM".repeat(20),
+      ];
+      const { svg, steps } = readSequence(sequenceFor({ title, primitive: "box", width: 120, height: 40, depth: 80, materials, plan: longPlan }));
+      const [, , width, height] = svg.attrs.viewBox.split(" ").map(Number);
+      const planEls = steps.flatMap((step) => all(step).filter((e) => classes(e).includes("step-plan")));
+      expect(planEls.map(textOf)).toEqual(longPlan);
+      for (const el of planEls) {
+        expect(lines(el).length).toBeGreaterThan(1);
+        for (const line of lines(el)) {
+          expect(line.x + widthPx(line.text, 13, false)).toBeLessThanOrEqual(width - 10);
+          expect(line.y).toBeLessThan(height);
+        }
+      }
+    });
+
     it("rows grow with their wrapped lines and never overlap", () => {
-      const { svg, steps } = readSequence(sequenceFor({ title, primitive: "box", width: 120, height: 40, depth: 80, materials }));
+      const { svg, steps } = readSequence(
+        sequenceFor({ title, primitive: "box", width: 120, height: 40, depth: 80, materials, plan: ["Cut, drill and deburr the bracket, then anodise it clear before fitting the gasket and screws"] })
+      );
       let previousBottom = -Infinity;
       for (const step of steps) {
         const ys = all(step)
