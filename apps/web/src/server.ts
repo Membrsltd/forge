@@ -4,6 +4,7 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { createDownloadGrants } from "./download-grants.js";
 import {
   app as electronApp,
   setIpcRouteRegistrar,
@@ -280,52 +281,8 @@ const fakeIpcEvent = () => ({
   },
 });
 
-/**
- * SR-04: what /api/download may serve. The web build cannot encrypt keys, so
- * config.json holds them as typed, and the database, the temp folder and
- * Downloads hold other private files. A script running in the page (renderer
- * XSS) has a session, so a root check alone handed it all of those. Now only a
- * file one of these channels has just returned may be downloaded: the renderer
- * downloads exactly those, straight after the export (web-shim.ts).
- */
-const EXPORT_CHANNELS = new Set([
-  "analysis:export-pdf",
-  "report:export-pitch-pack",
-  "report:export-exec-pdf",
-  "report:export-exec-reel",
-  "simulation:export-bom",
-  "report:export-bundle",
-  "report:export-compliance-pack",
-  "report:export-rfq-pack",
-  "cad:export-stl",
-]);
-const MAX_DOWNLOADABLE = 200;
-/** Real paths of exported files, oldest first. */
-const downloadable = new Set<string>();
-
-const allowDownloadsFrom = (result: unknown) => {
-  const candidates =
-    typeof result === "string"
-      ? [result]
-      : result && typeof result === "object"
-        ? Object.entries(result as Record<string, unknown>)
-            .filter(([key, value]) => /Path$/.test(key) && typeof value === "string")
-            .map(([, value]) => value as string)
-        : [];
-  for (const candidate of candidates) {
-    try {
-      const real = fs.realpathSync(candidate);
-      if (!fs.statSync(real).isFile()) continue;
-      downloadable.delete(real);
-      downloadable.add(real);
-    } catch {
-      // Not a file (a folder bundle, or nothing written): nothing to download.
-    }
-  }
-  while (downloadable.size > MAX_DOWNLOADABLE) {
-    downloadable.delete(downloadable.values().next().value as string);
-  }
-};
+/** SR-04: only files an export channel has just returned may be downloaded. */
+const downloadGrants = createDownloadGrants();
 
 const callIpcHandler = async (name: string, args: unknown[]) => {
   const handler = ipcHandlers.get(name);
@@ -348,7 +305,7 @@ fastify.post<{ Params: { name: string }; Body: { args?: unknown[] } }>(
     const args = Array.isArray(request.body?.args) ? request.body!.args! : [];
     try {
       const result = await callIpcHandler(name, args);
-      if (EXPORT_CHANNELS.has(name)) allowDownloadsFrom(result);
+      downloadGrants.recordExport(name, result);
       return { ok: true, result };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -487,7 +444,7 @@ fastify.get<{ Querystring: { path?: string; name?: string } }>(
     }
     // SR-04: only a file the app has just exported, compared by real path, so a
     // link in exports/ to config.json is the link's target and is refused.
-    if (!downloadable.has(resolved.path)) {
+    if (!downloadGrants.isGranted(resolved.path)) {
       reply.code(403);
       return { error: "forbidden — only files this session exported can be downloaded" };
     }
