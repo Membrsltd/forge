@@ -8,10 +8,11 @@ the app records and shows them.
 
 ## What the exports are built from
 
-Every export starts from one *export source*, gathered in
-`apps/desktop-main/src/ipc.ts` (`buildExportSource`) from the job's report.
-If that job has no report, the project's latest report is used, and the
-parsed idea fills in anything still missing.
+The glTF, blueprint and animation exports start from one *export source*,
+gathered in `apps/desktop-main/src/ipc.ts` (`buildExportSource`) from the
+job's report. If that job has no report, the project's latest report is used,
+and the parsed idea fills in anything still missing. The STL export works
+differently (see [IPC channels](#ipc-channels)).
 
 | Field | Source |
 |---|---|
@@ -49,8 +50,11 @@ imported from `db.ts`.
   - **Views:** top, front and right side views in third-angle projection,
     drawn to scale. One standard scale (5:1 … 1:50) is chosen to fit an A3
     landscape sheet.
-  - **Dimensions:** mm dimension lines with arrowheads and labels. Every size
-    comes from the same mesh as the 3D exports.
+  - **Dimensions:** mm dimension lines with arrowheads and labels. The sizes
+    are not always the glTF/GLB sizes: the blueprint rounds each size to a
+    whole millimetre and clamps it to 20–800 mm (see
+    [What is validated](#what-is-validated)). The drawing is the same
+    primitive as the 3D exports, at those clamped sizes.
   - **Title block:** title, scale, units, date, engine and projection. PDF
     sheets also show "Sheet n of N".
   - **Bill of materials:** a numbered table (No., Item, Qty, Notes,
@@ -100,14 +104,21 @@ export. The handler returns the saved paths:
 | `cad:export-animation` | `exportAnimation` | `turntable-<job>.glb`, `build-sequence-<job>.svg` | `{ glbPath, svgPath }` |
 
 Other failures reject with the export named, for example
-"glTF export failed: <reason>". In file names, `<job>` is the job id with each run
-of characters other than letters, digits, `_` and `-` replaced by one `_`
-(leading and trailing `_` dropped), so a job id can't point outside the folder. Exporting
-the same job again overwrites its files.
+"glTF export failed: <reason>". In these four exports' file names, `<job>`
+is the job id with each run of characters other than letters, digits, `_` and
+`-` replaced by one `_`, and leading and trailing `_` dropped. An id that
+cleans to nothing becomes `export`. So a job id can't point outside the
+folder. Exporting the same job again overwrites its files.
 
 The existing STL export, `cad:export-stl` (`exportPrototypeStl`), writes
-`prototype-<job>.stl` to the same folder. It uses OpenSCAD when that is
-installed, and the ASCII STL from `stl.ts` otherwise.
+`prototype-<jobId>.stl` and `prototype-<jobId>.scad` to the same folder,
+using the job id as given (not cleaned). It does **not** use the export
+source or `report.payload.cad`. It takes the shape and size from the parsed
+idea's text (`inferPrimitive`, `parseDimensions`; sizes found there are
+clamped to 20–500 mm, default 100 × 60 × 40 mm). So its STL can differ in
+shape and size from the glTF, GLB and blueprint of the same job. It renders
+with OpenSCAD when that is installed, and writes the ASCII STL from `stl.ts`
+otherwise. It is not recorded as report media.
 
 A fifth channel, `cad:export-source`, returns the export source described
 above. The web build uses it.
@@ -200,6 +211,83 @@ one handler, `handleCadExport`:
   list reloads.
 - On failure, the note shows "Unable to export <export>: <reason>".
 
+## What is validated
+
+These are the checks the export code itself applies.
+
+**Ids and file names**
+- Every `cad:export-*` handler rejects a missing `projectId` or `jobId` with
+  "Project and job id are required." before writing anything.
+- In the four exports' file names, the job id is cleaned as described under
+  [IPC channels](#ipc-channels), so it can't climb out of
+  `<userData>/exports`. The STL export uses the raw id.
+
+**Sizes and units** (`exports/mesh.ts`, `exports/blueprint.ts`)
+- **Units:** only mm, cm, m and in are accepted, case-insensitive, along with
+  spelled-out forms such as "millimetres" or "inches". Any other unit, such
+  as `ft`, makes the glTF, GLB, blueprint and animation exports fail with
+  `Unsupported dimension unit "ft".` Missing dimensions use the default
+  100 × 60 × 40 mm.
+- **glTF, GLB and STL meshes:** width, height and depth must be positive
+  finite numbers of mm. Otherwise the mesh builder throws, e.g.
+  "Mesh depth must be a positive number of mm, got 0." Cylinders and spheres
+  get a radius of at least 10 mm, and cylinders a height of at least 10 mm.
+  A plate is 15% of the height thick, and at least 6 mm.
+- **Blueprint (SVG, PDF) and the build-sequence SVG:** each size is rounded
+  to a whole millimetre and clamped to 20–800 mm, so a zero or negative size
+  is drawn at 20 mm instead of failing.
+
+**Bill of materials** (`exports/blueprint.ts`)
+- Materials whose item is blank are dropped.
+- Only `low`, `medium` and `high` count as a criticality. Anything else is
+  shown as "—".
+- Text has XML-invalid control characters removed and whitespace runs
+  collapsed. SVG text is escaped exactly once. In the PDF, characters outside
+  WinAnsi print as "?".
+
+**Serving** (`media-roots.ts`)
+- `forge-media://` and `/media-abs` serve only existing regular files inside
+  `<userData>/media` or `<userData>/exports`. They refuse traversal, sibling
+  folders, symlinks pointing out, directories and missing files (see
+  [Serving exported files](#serving-exported-files)).
+
+**Formats read back by tests** (`apps/desktop-main/src/__tests__/`)
+
+Each format test parses the output with its own reader, so a broken file
+fails the test:
+
+| Format | Test file | What it reads back |
+|---|---|---|
+| ASCII STL | `export-stl.test.ts` | Facets, unit normals and winding, extents |
+| `.gltf` and `.glb` | `export-gltf.test.ts` | GLB header and chunks, embedded buffer, accessors with min/max, extents in metres |
+| Blueprint SVG | `export-blueprint-svg.test.ts` | Well-formed XML, views, dimension labels, title block, BOM rows, escaping |
+| Blueprint PDF | `export-blueprint-pdf.test.ts` | Its own PDF parser: xref offsets, page tree and A3 MediaBox, every BOM row once and in order |
+| Turntable and build-sequence SVG | `export-animation.test.ts` | Increasing keyframe times, unit quaternions, a channel on a real node, one animation per step, the dimensions revealed last |
+
+## Current limits
+
+- **Primitive stand-in geometry only.** Every export is one of four
+  primitives — box, cylinder, sphere or plate — sized from the report's
+  `CadSummary` (or the idea text). The exports never contain the real design
+  geometry, such as the AI-generated OpenSCAD model or a Trellis mesh. The STL
+  export can use OpenSCAD's render of the generated SCAD when OpenSCAD is
+  installed, but the glTF, GLB, blueprint and animations are always
+  primitive.
+- **The STL can disagree with the other exports**, because it takes its shape
+  and size from the idea text instead of `report.payload.cad`.
+- **Blueprint sizes are clamped** to 20–800 mm and rounded to whole
+  millimetres. A part outside that range is drawn and labelled at the limit,
+  while its glTF/GLB keeps the real size.
+- **The PDF uses WinAnsi-only text** (standard Helvetica). Characters outside
+  WinAnsi, such as CJK text or most symbols, print as "?". The SVG keeps them.
+- **No viewer for glTF/GLB in the app.** The 3D viewer opens only OBJ and
+  ASCII STL, so glTF and GLB entries on the Media tab show their path instead
+  of "Open 3D".
+- **The web build is download-only.** It doesn't save exports on the server
+  or record them as report media (see
+  [Web build: download only](#web-build-download-only)).
+- **No video.** See the plan below.
+
 ## Tests
 
 In `apps/desktop-main/src/__tests__/`:
@@ -216,19 +304,35 @@ In `apps/desktop-main/src/__tests__/`:
 
 ## Planned: MP4/WebM video (not implemented)
 
-**Nothing in this section exists yet.** No export produces a video file, and
-no code looks for or calls ffmpeg.
+**Nothing in this section is implemented yet.** No export produces a video
+file. No code looks for or calls ffmpeg, and nothing renders in an offscreen
+window.
 
-The plan is an optional real video of the design, made with ffmpeg if it is
-installed:
+The plan is an optional real video of the design, made in the desktop app's
+main process:
 
-1. **Detect ffmpeg** on the user's machine (e.g. `ffmpeg -version` on the
-   `PATH`), the way the STL export checks for OpenSCAD.
-2. **Render frames** from the turntable animation: the same model and the
-   same 8 s, 360° rotation as `turntable-<job>.glb`, captured at a fixed
-   frame rate.
-3. **Encode** the frames with ffmpeg to MP4 (H.264) or WebM (VP9), and save
-   the result to `<userData>/exports` as `video` report media.
-4. **Fall back** when ffmpeg is missing or encoding fails: offer the existing
-   glTF turntable animation and the animated build-sequence SVG instead, and
-   say why no video was made.
+1. **Detect ffmpeg.** Run `ffmpeg -version` on the `PATH`, the way the STL
+   export checks for OpenSCAD, and note whether the `libx264` (MP4) and
+   `libvpx-vp9` (WebM) encoders are available.
+2. **Render the turntable frames offscreen.** Open a hidden `BrowserWindow`
+   with `show: false` and `webPreferences.offscreen: true` at a fixed size
+   (e.g. 1280 × 720). Load a small local viewer page that displays
+   `turntable-<job>.glb`. Step its animation clock to fixed times at
+   **30 fps**: 240 frames for the 8 s, 360° clip, with frame n at
+   t = n / 30 s. Capture each frame from the window, either from the
+   offscreen `paint` event or with `webContents.capturePage()`. Stepping the
+   clock rather than recording in real time keeps the frame rate exact
+   however slow rendering is. The turntable loops seamlessly, so the video
+   can loop too.
+3. **Encode with ffmpeg.** Pipe the frames, as raw RGBA or PNG, into an
+   ffmpeg process reading from stdin at 30 fps, and encode MP4 (H.264,
+   `yuv420p`) or WebM (VP9). Write `turntable-<job>.mp4` or `.webm` to
+   `<userData>/exports` and record it as `video` report media; the app
+   already has that media kind.
+4. **Fall back.** If ffmpeg is missing, lacks the encoder, or fails, close
+   the offscreen window, write no video, and offer the existing exports
+   instead: the glTF turntable animation (`turntable-<job>.glb`) and the
+   animated build-sequence SVG. Say why no video was made.
+
+The web build has no `BrowserWindow`, so it would keep offering the GLB and
+SVG animations only.
