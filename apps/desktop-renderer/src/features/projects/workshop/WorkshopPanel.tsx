@@ -1,4 +1,6 @@
 import React from "react";
+import { isWebMode } from "../../../web-helpers";
+import { PRINT_LABEL, printPage } from "../../common/print";
 import { ModelReadyNote } from "./ModelReadyNote";
 import { ModelMessage } from "./modelConversion";
 import { AiStatusTile } from "./AiStatusTile";
@@ -252,14 +254,27 @@ export const WorkshopPanel = ({ verdict, sources, glance, exports, concept, navi
                 Reports
               </h3>
               <div className="details__action-row">
-              <button
-                type="button"
-                className="ghost"
-                disabled={!canViewReport}
-                onClick={handleQuickExport}
-              >
-                Export PDF
-              </button>
+              {isWebMode() ? (
+                // The browser build has no PDF engine; its print window saves a PDF (UX-25).
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!canViewReport}
+                  onClick={() => printPage()}
+                  title="Opens the print window for this page; choose Save as PDF there"
+                >
+                  {PRINT_LABEL}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!canViewReport}
+                  onClick={handleQuickExport}
+                >
+                  Export PDF
+                </button>
+              )}
               <button
                 type="button"
                 className="ghost"

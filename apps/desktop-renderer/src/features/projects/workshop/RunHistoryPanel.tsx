@@ -1,5 +1,7 @@
 import React from "react";
+import { isWebMode } from "../../../web-helpers";
 import { Details } from "../../common/Details";
+import { PRINT_LABEL } from "../../common/print";
 import { InfinityLoader } from "../../common/InfinityLoader";
 import { JobExport } from "../JobExport";
 import { JobExportPdf } from "../JobExportPdf";
@@ -113,7 +115,8 @@ export const RunHistoryPanel = ({
             <div className="details__run-export" role="group" aria-label="Export this run">
                 <p className="details__run-export-hint">
                   These files hold this run&apos;s steps and technical messages, not the report. For the verdict
-                  and findings, use Export PDF or Data (JSON) on the result page or the full report.
+                  and findings, use {isWebMode() ? PRINT_LABEL : "Export PDF"} or Data (JSON) on the result page or the
+                  full report.
                 </p>
                 <div className="details__run-export-buttons">
                 <JobExportPdf

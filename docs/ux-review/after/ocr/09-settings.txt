@@ -1,0 +1,60 @@
+sha256 80837464b472485a2398beb108a2a2f8b5c827860ea08dbbd79b0ee9290a61ea
+Forge
+
+YOUR IDEAS
+
+@ Self-watering planter for... Hold
+
+© Solar cold-chain monitor... Draft
+
+Demo mode
+Al connection
+
+Settings
+
+€ Back to result
+
+Settings
+
+Choose which AI does the analysis, see where your data goes, and pick a colour
+theme.
+
+~ Al connection & Privacy & data 3¢ Appearance
+
+@ Demo mode
+
+Analyses use built-in sample results, so nothing is sent anywhere. Connect an Al for real answers.
+
+Not sure which to pick?
+Guided setup finds AI already on this computer and tests it before saving.
+
+CHOOSE ONE
+
+ChatGPT account Easiest
+Sign in with the ChatGPT plan you already pay for. No API key and no extra bill.
+Uses OpenAl’s Codex helper app.
+
+Installed. Not signed in yet.
+
+OpenAI API key
+Pay OpenAI per use. Also enables AI concept images.
+
+No key saved.
+
+Claude (Anthropic) API key
+Pay Anthropic per use for Claude models.
+
+No key saved.
+
+Claude account
+Sisn in with the Claude nlan vou already nav for No APT kev Works throuch Claude
+
+Run guided setup
+
+TMU cla
+
+Add key
+Add key
+
+Set up
+

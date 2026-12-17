@@ -216,7 +216,7 @@ describe("UX-21: the report's PDF error says what to do", () => {
     const handler = source.match(/const handleExportPdf = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? "";
     expect(handler).not.toContain('notify("Unable to export PDF.")');
     expect(handler).toContain(
-      "Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON) under Export.",
+      "Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON), next to Export PDF at the top of the report.",
     );
   });
 });

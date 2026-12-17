@@ -1,0 +1,61 @@
+sha256 7726408e97b860f72cb215a2d146422949938f4182d0782e1cd455a14427b23e
+Your result is ready below.
+Forge
+
+Promising, but resolve the open risks first
+
+Hold
+YOUR IDEAS ® Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as
+
+TTR RTL] aed
+
+ 
+
+Self-watering planter for ... sos 715 100 the open questions. The scenario check raised the buildability score by 3 points.
+
+Check finished 3 sources found - Medium confidence - Sample result from demo mode
+
+© Solar cold-chain monitor... Draft
+
+> Allsteps
+All 11 steps finished
+
+v Activity log
+
+24 entries, for troubleshooting
+
+1:06:36 PM - Analysis started
+
+1:06:36 PM - Started Parsing
+
+1:06:36 PM - Parsed idea loaded from storage.
+
+1:06:36 PM - Started Evidence retrieval
+
+1:06:36 PM - Mock evidence generated (3 hits).
+
+1:06:36 PM - Started Technical reasoning
+
+1:06:36 PM - Technical feasibility analysis complete (mock mode)
+1:06:36 PM - Started Novelty check
+
+1:06:36 PM - Novelty and FTO assessment complete (mock mode).
+:06:36 PM - Started Numerical tests
+
+1:06:36 PM - Sample numerical tests run (20000 trials).
+:06:36 PM - Started Real-world simulations
+
+NN NN NNN NN NNN
+
+s
+
+:06:36 PM - Real-world simulations are not run in demo or offline mode
+(they need an AI connection).
+7:06:36 PM - Started Scoring
+
+> Prototype files and exports
+Demo mode Parts list, blueprint, 3D preview and 3D print file; also on the result page
+Al connection
+
+& Settings
+

@@ -1,0 +1,80 @@
+sha256 db9f6b28daef117b3b86f835639a81c755ce09a7dce87e0b16b22a3d102b33a0
+Forge
+
+€ Allideas
+
+| . .
+Review your idea
+
+YOUR IDEAS
+
+Self-watering planter for ...
+Idea brief
+
+o Solar cold-chain monitor ...
+
+Demo mode
+Al connection
+
+& Settings
+
+Check the details, then start. You can change anything and run it again later.
+
+Draft
+Name
+
+ 
+
+Draft (
+Self-watering planter for apartment herbs
+
+ 
+
+The idea Required
+
+What it is, how it works, and what it should achieve. More detail gives a sharper answer.
+
+ 
+
+A self-watering planter for apartment herbs that uses a wicking reservoir and a
+small moisture sensor to tell you when to refill. It should cost under £25 to
+make, run for a year on one coin cell, and be made from recycled plastic.
+
+Add detail for a sharper result
+Optional - takes two minutes
+
+What you will get
+
+© Canitbe built?
+Physics, components and manufacturing
+reality
+
+© Does it already exist?
+Similar existing work, and what sets yours
+apart
+
+© What could go wrong?
+The risks ranked by how much they matter
+
+© What should you do first?
+A prototype plan, parts list and first tests
+
+Demo mode finishes in a few seconds and shows
+sample results.
+
+Next: Forge checks it step by step while you watch,
+then shows the verdict.
+
+CL I understand this is decision support.
+Forge gives decision support based on AI
+analysis and the sources it can find. It is
+not legal, patent, safety, medical or
+engineering certification advice. Check
+important findings with a qualified
+professional before you spend money or
+file anything.
+
+Start analysis >
+
+Using demo mode - Connect an AI
+

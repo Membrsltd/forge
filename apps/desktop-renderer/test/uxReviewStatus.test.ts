@@ -20,8 +20,9 @@ const rows = review
   });
 
 describe("UX_REVIEW.md rows", () => {
-  it("lists all 24 problems", () => {
-    expect(rows.map((r) => r.id)).toEqual(Array.from({ length: 24 }, (_, i) => `UX-${String(i + 1).padStart(2, "0")}`));
+  it("lists all 25 problems", () => {
+    // UX-25 (the workshop's Export PDF in the browser) was found in the review of 9835623.
+    expect(rows.map((r) => r.id)).toEqual(Array.from({ length: 25 }, (_, i) => `UX-${String(i + 1).padStart(2, "0")}`));
   });
 
   it.each(rows.map((r) => [r.id, r.status]))("%s says Fixed or Deferred: <reason>", (_id, status) => {

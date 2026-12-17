@@ -1,0 +1,38 @@
+sha256 6e3a1611ace8f85b682c18f51b2bd7d01a316a06f12553c25d030aab38859e49
+> Risks, hard problems and assumptions
+
+Forge 4risks - 3 hard problems
+YOUR IDEAS Can it be built?
+¢ self-watering planter for... |, Technology readiness
+
+Result Level 3 of 9 — proof of concept
+
+The scale runs from 1 (an idea on paper) to 9 (proven in real use).
+© Solar cold-chain monitor... Draft
+
+> The engineering assessment
+About 34 words
+
+Does it already exist?
+
+2 close matches named; the closest has medium overlap.
+
+> What sets it apart, and what is close
+
+3 differences - 2 close matches - 3 sources
+
+This is not a patentability or freedom-to-operate opinion. Ask a patent attorney before you file or launch.
+
+Go deeper
+Full report > rs Prototype workshop
+Every section, with evidence, scenarios and export options Build plan, parts list, concept images, 3D model and advanced settings
+si Explore scenarios > Run the analysis again
+“"  Al-assisted what-if checks on the design - last run with Mock (offline) Same idea, fresh run — useful after changing your AI connection
+
+Demo mode
+Al connection
+
+O Decision support, not legal, patent, safety or engineering certification advice. Verify important findings before you spend money or file anything.
+
+& Settings
+

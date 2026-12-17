@@ -10,6 +10,7 @@ import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
 import { isWebMode, mediaUrl } from "../../web-helpers";
 import { PRINT_LABEL, printPage } from "../common/print";
+import { BROWSER_BUNDLE_MESSAGE, bundleFailureMessage } from "./exportMessages";
 import { notify } from "../../lib/toast";
 import { exportReportData } from "./reportData";
 
@@ -901,8 +902,7 @@ export const ReportViewer = ({
         setBundleEntries(bundles);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to export bundle.";
-      setBundleMessage(message);
+      setBundleMessage(bundleFailureMessage(error, isWebMode()));
     } finally {
       setExportingBundle(false);
     }
@@ -1207,7 +1207,9 @@ export const ReportViewer = ({
       const filePath = await window.forge.exportJobPdf(report.jobId);
       notify(`PDF saved to ${filePath}`);
     } catch {
-      notify("Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON) under Export.");
+      notify(
+        "Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON), next to Export PDF at the top of the report.",
+      );
     } finally {
       setExporting(false);
     }
@@ -2942,8 +2944,7 @@ export const ReportViewer = ({
                   isWebMode() ? (
                     // A bundle holds PDFs from the desktop app's PDF engine.
                     <p className="report__muted">
-                      No bundles exported yet. Bundles hold PDFs, which only the desktop app can make. In the browser,
-                      use Print / Save as PDF or Data (JSON) at the top of the report.
+                      No bundles exported yet. {BROWSER_BUNDLE_MESSAGE}
                     </p>
                   ) : (
                     <div className="report__tool-row">

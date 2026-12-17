@@ -1,0 +1,119 @@
+sha256 700ca568897227eaa32f899fa385a7aafe574907d9840ba245b97b51e6c16149
+1 snapshot
+
+Forge
+
+Run history
+YOUR IDEAS
+Self-watering planter for ... Hold ¥ Allruns
+Workshop
+1run
+© Solar cold-chain monitor... Draft
+Completed
+
+Started 12/17/2026, 6:22:34 PM
+Ended 12/17/2026, 6:22:34 PM
+
+Run logs
+
+Refresh
+
+View logs
+
+View report
+
+These files hold this run's steps and technical messages, not the report. For the verdict and findings, use Export PDF or Data (JSON) on the result page or the full
+
+report.
+
+nnnnnvnnvnvnnvnnvnnan
+
+Demo mode
+Al connection
+
+& Settings
+
+222:
+
+222:
+
+222:
+
+222:
+
+222:
+
+222:
+
+222:
+
+222:
+
+222:
+
+34
+34
+34
+34
+34
+34
+34
+34
+34
+
+Run log (PDF)
+
+ 
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+PM
+
+ass s from this run, read
+
+Run log (Markdown)
+Steps and messages from this run, as text you
+can edit
+
+Analysis started
+
+Started Parsing
+
+Parsed idea loaded from storage.
+
+Started Evidence retrieval
+
+Mock evidence generated (3 hits).
+
+Started Technical reasoning
+
+Technical feasibility analysis complete (mock mode)
+Started Novelty check
+
+Novelty and FTO assessment complete (mock mode).
+Started Numerical tests
+
+Sample numerical tests run (20000 trials).
+
+Run data (JSON)
+Steps and messages from this run, as raw data
+for other tools
+
