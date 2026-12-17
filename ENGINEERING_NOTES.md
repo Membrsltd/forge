@@ -390,7 +390,11 @@ movement is run-to-run noise.
   against a Python start-up, and caching it would stop a newly installed
   Python or runner from being picked up.
 
-### Still open
+### Known follow-up (not done)
+
+Deliberately left alone: `quant-sim.ts` is outside the five files in scope,
+and the path below only runs with an LLM configured, so it cannot be
+benchmarked offline with the harness used here.
 
 The largest remaining analysis cost is in `quant-sim.ts`, outside this item's
 files. With an LLM configured, `modelling` runs the model, then `diagnose`,
