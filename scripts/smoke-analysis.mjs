@@ -49,9 +49,8 @@ import {
   networkReachable,
   offlineReexec,
   parseAnalysisArgs,
-  pollJob,
-  reportProblem,
 } from "./lib/smoke-analysis-core.mjs";
+import { runAnalysisFlow } from "./lib/smoke-analysis-flow.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
@@ -197,85 +196,29 @@ const inWindow = async (cdp, sessionId, body) => {
   return result.value;
 };
 
-const runAnalysis = async (cdp, sessionId) => {
-  const step = (text) => console.log(`smoke-analysis: ${text}`);
-  try {
-    const hasApi = await inWindow(cdp, sessionId, "return typeof window.forge?.startAnalysis === 'function';");
-    if (!hasApi) throw new Error("window.forge is not exposed in the window");
-
-    await inWindow(cdp, sessionId, "await window.forge.saveConfig({ useMockAgents: true });");
-    const config = await inWindow(cdp, sessionId, "return await window.forge.getConfig();");
-    if (!config?.useMockAgents) throw new Error("demo mode (useMockAgents) did not stick after saveConfig");
-    step("demo mode on (useMockAgents: true): no API keys, no network");
-
-    const project = await inWindow(cdp, sessionId, "return await window.forge.createProject('Smoke analysis');");
-    if (!project?.id) throw new Error(`createProject returned ${JSON.stringify(project)}`);
-    step(`project created: ${project.id}`);
-
-    const draft = {
-      title: "Solar-powered bike lock",
-      summary: "A bike lock that charges from a small solar panel and alerts the owner's phone if it is tampered with.",
-      description:
-        "A hardened steel U-lock with an embedded accelerometer, a Bluetooth Low Energy radio and a small solar cell that keeps the battery topped up.",
-      constraints: "Retail price under £80; must survive rain and freezing temperatures.",
-      assumptions: "Riders keep their phone within Bluetooth range when parking at home.",
-      targetUsers: "Urban commuters who park outside.",
-      environment: "Outdoors, all weather.",
-    };
-    await inWindow(cdp, sessionId, `await window.forge.saveDraft(${JSON.stringify(project.id)}, ${JSON.stringify(draft)});`);
-    await inWindow(cdp, sessionId, `await window.forge.acceptDisclaimer(${JSON.stringify(project.id)});`);
-    step("draft saved, disclaimer accepted");
-
-    const job = await inWindow(cdp, sessionId, `return await window.forge.startAnalysis({ projectId: ${JSON.stringify(project.id)} });`);
-    if (!job?.id) throw new Error(`startAnalysis returned ${JSON.stringify(job)}`);
-    analysis.jobId = job.id;
-    step(`analysis started: job ${job.id}`);
-
-    const started = Date.now();
-    let lastStages = "";
-    const polled = await pollJob({
-      getJob: () => inWindow(cdp, sessionId, `return await window.forge.getJob(${JSON.stringify(job.id)});`),
-      timeoutMs: options.timeoutMs,
-      intervalMs: POLL_INTERVAL_MS,
-      onUpdate: (current) => {
-        const stages = Object.entries(current.stages ?? {}).map(([id, status]) => `${id}=${status}`).join(" ");
-        if (stages !== lastStages) {
-          step(`  ${current.status}: ${stages}`);
-          lastStages = stages;
-        }
-      },
-    });
-    const current = polled.job;
-    analysis.status = current?.status ?? null;
-    analysis.timedOut = polled.timedOut;
-    const seconds = ((Date.now() - started) / 1000).toFixed(1);
-    if (polled.timedOut) {
-      step(`job did not finish within ${options.timeoutMs / 1000}s (last status ${analysis.status ?? "unknown"}); ${seconds}s`);
-    } else {
-      step(`job finished: ${current.status} in ${seconds}s`);
-    }
-    if (current && !polled.timedOut && current.status !== "completed") {
-      const lastLogs = (current.logs ?? []).slice(-5).map((entry) => `${entry.level ?? ""} ${entry.message ?? JSON.stringify(entry)}`);
-      step(`last log entries:\n    ${lastLogs.join("\n    ")}`);
-    }
-
-    const report = await inWindow(
+// Calls window.forge[method](...args) in the window.
+const forgeIn = (cdp, sessionId) => ({
+  call: (method, ...args) =>
+    inWindow(
       cdp,
       sessionId,
-      `const r = await window.forge.getReportByJob(${JSON.stringify(job.id)});
-       return r && { id: r.id, jobId: r.jobId, projectId: r.projectId, createdAt: r.createdAt,
-                     analysisMode: r.payload?.analysisMode, payloadKeys: Object.keys(r.payload ?? {}).length };`,
-    );
-    const problem = reportProblem(report, { jobId: job.id, projectId: project.id });
-    if (problem) {
-      analysis.problems.push(problem);
-    } else {
-      analysis.report = report;
-      step(`report read back: ${report.id} (analysisMode ${report.analysisMode}, ${report.payloadKeys} payload fields)`);
-    }
-  } catch (error) {
-    analysis.problems.push(error instanceof Error ? error.message : String(error));
-  }
+      `if (typeof window.forge?.[${JSON.stringify(method)}] !== "function") throw new Error("window.forge.${method} is not exposed");
+       return await window.forge[${JSON.stringify(method)}](...${JSON.stringify(args)});`,
+    ),
+});
+
+const runAnalysis = async (cdp, sessionId) => {
+  const result = await runAnalysisFlow({
+    forge: forgeIn(cdp, sessionId),
+    timeoutMs: options.timeoutMs,
+    intervalMs: POLL_INTERVAL_MS,
+    step: (text) => console.log(`smoke-analysis: ${text}`),
+  });
+  analysis.jobId = result.jobId;
+  analysis.status = result.status;
+  analysis.timedOut = result.timedOut;
+  analysis.report = result.report;
+  analysis.problems.push(...result.problems);
 };
 
 // --- Run ----------------------------------------------------------------------
