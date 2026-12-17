@@ -1,7 +1,8 @@
 /**
  * The analysis path. Two halves:
  *
- *  - runAnalysisPipeline.execute: all 11 stages in demo mode (useMockAgents),
+ *  - runAnalysisPipeline.execute in demo mode (useMockAgents): 10 of the 11
+ *    stages complete and `realworld` is skipped, because it needs an AI connection;
  *    with an in-memory job store, exactly as pipeline-e2e.test.ts drives it.
  *  - exploreCandidates (analysis-agents.ts): the realworld stage's heavy part,
  *    explorer + variation + margin + stress mix + redesign on the winner and
@@ -75,11 +76,12 @@ const freshOutcome = (): { message: string; labResults: LabResults } => ({
 });
 
 describe("runAnalysisPipeline", () => {
-  it("all 11 stages, demo agents", async () => {
-    await suite.bench("runAnalysisPipeline/11-stages-mock-agents", runPipelineOnce, {
-      meta: { stages: runAnalysisPipeline.stages.length, agents: "useMockAgents" },
+  it("demo mode, realworld skipped", async () => {
+    await suite.bench("runAnalysisPipeline/demo-mode-realworld-skipped", runPipelineOnce, {
+      meta: { stagesCompleted: 10, stagesSkipped: ["realworld"], agents: "useMockAgents" },
       check: ({ job, saved }) => {
         expect(job.status).toBe("completed");
+        expect(job.stages.realworld).toBe("skipped");
         expect(saved).toBe(1);
       },
     });

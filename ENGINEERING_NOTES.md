@@ -37,9 +37,10 @@ benchmark harness had just been added and nothing had been refactored yet.
   arithmetic as the fakes in `src/__tests__`: beam bending, Euler buckling,
   Fourier conduction and unit economics. The language model is a stub that
   reads the requested count and domain from the prompt. All values come from a
-  seeded PRNG (mulberry32). Every bench file installs a guard that makes
-  `fetch` and every `child_process` spawn/exec throw. If any of them is called,
-  the suite fails.
+  seeded PRNG (mulberry32). The explorer, pipeline and labs bench files
+  install a guard that makes `fetch` and every `child_process` spawn/exec
+  throw. If any of them is called, the suite fails. `ranking.bench.ts` has no
+  guard because it only runs pure functions on in-memory candidates.
 - Output: one JSON summary on stdout, with one line per benchmark, and the full
   JSON in `apps/desktop-main/.bench/results.json` (gitignored; override the
   path with `FORGE_BENCH_OUT`).
@@ -75,7 +76,7 @@ adds a secondary domain to reach 200 candidates.
 
 | Workload | N | median | p90 |
 |---|---|---|---|
-| `runAnalysisPipeline.execute`, all 11 stages, `useMockAgents` | 15 | 32.80 | 35.59 |
+| `runAnalysisPipeline.execute`, demo mode (`useMockAgents`): 10 stages complete, `realworld` is skipped | 15 | 32.80 | 35.59 |
 | `exploreCandidates` fast (2 × 6, crossover 2, business secondary) | 15 | 1.377 | 1.664 |
 | `exploreCandidates` deep (4 × 25, crossover 3, business secondary) | 7 | 9.50 | 10.27 |
 
