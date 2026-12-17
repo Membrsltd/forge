@@ -287,13 +287,8 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
   const EXTRUDES_THAT_STAY: Array<[string, string]> = [
     ["linear_extrude(1)", "linear_extrude(1) square(10);"],
     ["linear_extrude(height=5)", "linear_extrude(height=5) square(10);"],
-    ["a numeric variable", "h = 5;\nlinear_extrude(h) square(10);"],
-    ["a numeric expression", "w = 40; h = 10;\nlinear_extrude(h * 2 + 1, center = true) square([w, 20]);"],
-    ["a math function", "linear_extrude(max(2, sqrt(16)), twist = 90, slices = 20) circle(r = 5);"],
     ["rotate_extrude with named arguments", "rotate_extrude(angle = 270, convexity = 4, $fn = 48) translate([10, 0]) circle(r = 2);"],
     ["rotate_extrude with no arguments", "rotate_extrude() translate([10, 0]) square(2);"],
-    ["a parametric module", "module boss(h=5) { linear_extrude(h) circle(r = 3); }\nboss();"],
-    ["a parametric module called with a value", "module plate(t=3, w=40) { linear_extrude(t) square([w, 20]); }\nplate(t = 4);\nplate(6, 30);"],
     ["text(\"Hello\")", 'linear_extrude(2) text("Hello", size = 10);'],
     ["a text label built with str()", 'w = 40;\nlinear_extrude(1) text(str("W = ", w, " mm"), size = 4);'],
     ["a number in exponent form", "linear_extrude(1e+1) square(5);"],
@@ -305,6 +300,28 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
       const runs = openscadRuns();
       expect(runs.length).toBe(1);
       expect(runs[0].scad).toBe(source);
+    });
+  }
+
+  // SR-10 allowlist: the unnamed arguments of linear_extrude/rotate_extrude
+  // may only be number literals and arithmetic on them. A name, a call or a
+  // string there could be the `file` parameter. These five ran unchanged under
+  // the earlier name-tracking rule; with the allowlist they are refused and fall
+  // back to the built-in shape. Their named forms keep running (below).
+  const POSITIONAL_NAMES_NOW_FALL_BACK: Array<[string, string]> = [
+    ["a numeric variable", "h = 5;\nlinear_extrude(h) square(10);"],
+    ["a numeric expression with names", "w = 40; h = 10;\nlinear_extrude(h * 2 + 1, center = true) square([w, 20]);"],
+    ["a math function", "linear_extrude(max(2, sqrt(16)), twist = 90, slices = 20) circle(r = 5);"],
+    ["a parametric module", "module boss(h=5) { linear_extrude(h) circle(r = 3); }\nboss();"],
+    ["a parametric module called with a value", "module plate(t=3, w=40) { linear_extrude(t) square([w, 20]); }\nplate(t = 4);\nplate(6, 30);"],
+  ];
+  for (const [name, source] of POSITIONAL_NAMES_NOW_FALL_BACK) {
+    it(`falls back to the built-in shape for an unnamed extrusion argument with ${name}`, async () => {
+      setScad(source);
+      await call("cad:export-stl", { projectId, jobId });
+      const runs = openscadRuns();
+      expect(runs.length).toBe(1);
+      expect(runs[0].scad).toMatch(/^(cube|cylinder|sphere)\(/);
     });
   }
 
@@ -372,6 +389,81 @@ describe("OpenSCAD runs only source that reads no files, with a time limit (SR-5
     expect(source).not.toMatch(/spawnSync\(\s*["']openscad["']/);
     expect((source.match(/runOpenScad\(/g) ?? []).length).toBeGreaterThanOrEqual(3);
   });
+});
+
+describe("linear_extrude and rotate_extrude take only literal numbers as unnamed arguments (SR-10 allowlist)", () => {
+  // Payloads with no path in any string literal and no "/" or extension in a
+  // string, so only the extrusion rule can refuse them. The review of 4a51a94
+  // ran the noext/a_mod and str(function) forms on the real OpenSCAD 2021.01:
+  // each read the file, whatever its name or extension.
+  const EXTRUSION_ONLY: Array<[string, string]> = [
+    ["a module parameter default after another parameter", 'module m(a=1, p="noext") linear_extrude(p, height=3) square(1);\nm();'],
+    ["a let() binding after another binding", 'p=1; let(a=1, p="noext") linear_extrude(p, height=3) square(1);'],
+    ["a for() binding after another binding", 'p=1; for (a=[1], p=["noext"]) linear_extrude(p, height=3) square(1);'],
+    [
+      "a path built from str(function(x) x/2)",
+      'f = function(x) x/2;\nmodule m(a=1, p=str(str(f)[15], "tmp", str(f)[15], "a.dx", "f")) linear_extrude(p, height=3) square(1);\nm();',
+    ],
+    ["a name built with chr()", "module m(a=1, p=chr([110, 111, 101, 120, 116])) linear_extrude(p, height=3) square(1);\nm();"],
+    ["a path built with chr(47)", 'p = str(chr(47), "tmp", chr(47), "a.dx", "f");\nlinear_extrude(p, height=3) square(1);'],
+    ["a file named noext", 'linear_extrude("noext", height=3) square(1);'],
+    ["a file named a_mod in rotate_extrude", 'rotate_extrude("a_mod");'],
+    ["a file named a_mod through a module parameter", 'module m(a=1, p="a_mod") rotate_extrude(p);\nm();'],
+    ["parent_module() as the name", "module noext() { n = parent_module(0); linear_extrude(n, height=3) square(1); }\nnoext();"],
+    ["a function call", 'function name() = "noext";\nlinear_extrude(name(), height=3) square(1);'],
+    ["a later unnamed argument", 'linear_extrude(3, "noext") square(1);'],
+    ["a file= named argument", 'linear_extrude(height=3, file="noext") square(1);'],
+  ];
+  const CANNOT_PARSE: Array<[string, string]> = [
+    ["an unterminated call", "linear_extrude(1 square(1);"],
+    ["mismatched brackets", "linear_extrude((1], height=3) square(1);"],
+    ["the name without a call", "linear_extrude square(1);"],
+    ["an empty argument", "linear_extrude(1, , height=3) square(1);"],
+    ["a number glued to a name", "linear_extrude(2f, height=3) square(1);"],
+  ];
+
+  for (const [name, source] of [...EXTRUSION_ONLY, ...CANNOT_PARSE]) {
+    it(`checkExtrudeArguments refuses ${name}`, () => {
+      const { checkExtrudeArguments } = guards();
+      expect(() => checkExtrudeArguments(source)).toThrow(/linear_extrude|rotate_extrude/);
+    });
+    it(`cad:export-stl falls back to the built-in shape for ${name}`, async () => {
+      setScad(source);
+      await call("cad:export-stl", { projectId, jobId });
+      const runs = openscadRuns();
+      expect(runs.length).toBe(1);
+      expect(runs[0].scad).toMatch(/^(cube|cylinder|sphere)\(/);
+    });
+  }
+
+  const STILL_RUNS: Array<[string, string]> = [
+    ["linear_extrude(1)", "linear_extrude(1) square(10);"],
+    ["linear_extrude(height=5)", "linear_extrude(height=5) square(10);"],
+    ["text(\"Hello\")", 'linear_extrude(height = 2) text("Hello", size = 10);'],
+    ["arithmetic on number literals", "linear_extrude(2 * (3 + 1.5e1) / 4 - .5) square(5);"],
+    ["a negative literal", "linear_extrude(-3, center = true) square(5);"],
+    ["a parametric module with named height", "module boss(h=5, r=3) { linear_extrude(height = h) circle(r); }\nboss();\nboss(h = 8, r = 4);"],
+    [
+      "named height, twist and scale from variables",
+      "w = 40; h = 10; t = 30;\nlinear_extrude(height = h * 2 + 1, twist = t, scale = 0.5, center = true, slices = 20) square([w, 20]);",
+    ],
+    ["named arguments with math functions", "linear_extrude(height = max(2, sqrt(16)), $fn = 32) circle(r = 5);"],
+    ["a parametric rotate_extrude", "module ring(a=270, n=48) { rotate_extrude(angle = a, $fn = n) translate([10, 0]) circle(r = 2); }\nring();"],
+    ["a variable whose name contains the word", "linear_extrude_height = 3;\nlinear_extrude(height = linear_extrude_height) square(4);"],
+  ];
+  for (const [name, source] of STILL_RUNS) {
+    it(`checkExtrudeArguments accepts ${name}`, () => {
+      const { checkExtrudeArguments } = guards();
+      expect(() => checkExtrudeArguments(source)).not.toThrow();
+    });
+    it(`cad:export-stl still runs ${name} unchanged`, async () => {
+      setScad(source);
+      await call("cad:export-stl", { projectId, jobId });
+      const runs = openscadRuns();
+      expect(runs.length).toBe(1);
+      expect(runs[0].scad).toBe(source);
+    });
+  }
 });
 
 describe("nano-banana arguments (SR-09, SR-59, SR-50)", () => {
