@@ -11,6 +11,7 @@ import { registerIpcHandlers } from "./ipc.js";
 import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
+import { installWebContentsGuards } from "./web-guards.js";
 import {
   MIN_SIZE,
   contextMenuTemplate,
@@ -116,6 +117,12 @@ const openExternalUrl = async (target: string) => {
     return;
   }
 };
+
+// SR-31: every renderer sandboxed, and every web contents (including any no
+// window code set up) refuses window.open, <webview> and non-web navigation.
+// Before the app is ready, as enableSandbox requires.
+app.enableSandbox();
+app.on("web-contents-created", (_event, contents) => installWebContentsGuards(contents));
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");

@@ -161,6 +161,9 @@ const protocols = new Map<string, Listener>();
 const openExternal = jest.fn(async () => undefined);
 /** What app.isPackaged answers: false for the main load, as in development and tests. */
 let packaged = false;
+/** Handlers main.ts adds with app.on, by event name, and the order of the startup calls that matter. */
+const appEvents: Record<string, Listener[]> = {};
+const startupOrder: string[] = [];
 
 jest.mock("electron", () => {
   const app = {
@@ -169,9 +172,17 @@ jest.mock("electron", () => {
     getAppPath: () => appRoot,
     getVersion: () => "1.0.0",
     requestSingleInstanceLock: () => true,
-    on: () => undefined,
+    on: (name: string, fn: Listener) => {
+      (appEvents[name] ||= []).push(fn);
+    },
     quit: () => undefined,
-    whenReady: () => Promise.resolve(),
+    enableSandbox: () => {
+      startupOrder.push("enableSandbox");
+    },
+    whenReady: () => {
+      startupOrder.push("whenReady");
+      return Promise.resolve();
+    },
     setAboutPanelOptions: () => undefined,
     showAboutPanel: () => undefined,
     setAppUserModelId: () => undefined,
@@ -490,6 +501,75 @@ describe("research browser (SR-16)", () => {
   it("still follows ordinary public redirects and frames", () => {
     expect(page.fire("will-redirect", { url: "https://www.example.com/", isMainFrame: true }, "https://www.example.com/")).toBe(false);
     expect(page.fire("will-frame-navigate", { url: "https://cdn.example.com/x", isMainFrame: false }, "https://cdn.example.com/x")).toBe(false);
+  });
+});
+
+describe("app-level guard for every web contents (SR-31)", () => {
+  const NON_WEB = [
+    "file:///etc/passwd",
+    "FILE:///C:/Windows/win.ini",
+    "javascript:alert(1)",
+    " JaVaScRiPt:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "ms-msdt:/id PCWDiagnostic",
+    "smb://attacker/share",
+    "vscode://extension/x",
+    "forge-media:///etc/passwd",
+    "\\\\server\\share\\x",
+    "",
+  ];
+  /** A web contents created after startup, as Electron reports it to the app. */
+  const created = () => {
+    const contents = new FakeWebContents();
+    for (const fn of appEvents["web-contents-created"] ?? []) fn({}, contents);
+    return contents;
+  };
+
+  it("turns on the sandbox for every renderer before the app is ready", () => {
+    expect(startupOrder).toContain("enableSandbox");
+    expect(startupOrder.indexOf("enableSandbox")).toBeLessThan(startupOrder.indexOf("whenReady"));
+  });
+
+  it("denies window.open and <webview> in any web contents, including ones no window code set up", () => {
+    expect(appEvents["web-contents-created"]?.length ?? 0).toBeGreaterThan(0);
+    const contents = created();
+    expect(contents.windowOpen?.({ url: "https://example.com/" })).toEqual({ action: "deny" });
+    expect(contents.windowOpen?.({ url: "file:///etc/passwd" })).toEqual({ action: "deny" });
+    expect(contents.fire("will-attach-webview", {})).toBe(true);
+  });
+
+  it("refuses navigations and redirects to file:, javascript:, data: and custom schemes, and allows the web", () => {
+    const contents = created();
+    for (const url of NON_WEB) {
+      expect([url, contents.fire("will-navigate", {}, url)]).toEqual([url, true]);
+      expect([url, contents.fire("will-redirect", { url }, url)]).toEqual([url, true]);
+      expect([url, contents.fire("will-frame-navigate", { url, isMainFrame: true })]).toEqual([url, true]);
+    }
+    for (const url of ["https://example.com/", "http://127.0.0.1:5173/", "HTTPS://EXAMPLE.COM/x"]) {
+      expect([url, contents.fire("will-navigate", {}, url)]).toEqual([url, false]);
+      expect([url, contents.fire("will-redirect", { url }, url)]).toEqual([url, false]);
+    }
+  });
+
+  it("refuses non-web schemes in sub-frames but leaves about:, blob: and data: frames alone", () => {
+    const contents = created();
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "ms-msdt:/id", "smb://attacker/share", "forge-app://renderer/index.html"]) {
+      expect([url, contents.fire("will-frame-navigate", { url, isMainFrame: false })]).toEqual([url, true]);
+    }
+    for (const url of ["about:blank", "about:srcdoc", "blob:https://example.com/1", "data:text/html,<p>ad</p>", "https://example.com/frame"]) {
+      expect([url, contents.fire("will-frame-navigate", { url, isMainFrame: false })]).toEqual([url, false]);
+    }
+  });
+
+  it("navigationAllowed, the pure rule behind it, answers the same for each payload", () => {
+    const { navigationAllowed } = require("../web-guards.js") as typeof import("../web-guards.js");
+    for (const url of NON_WEB) {
+      expect([url, navigationAllowed(url, { mainFrame: true })]).toEqual([url, false]);
+    }
+    expect(navigationAllowed("https://example.com/", { mainFrame: true })).toBe(true);
+    expect(navigationAllowed("data:text/html,x", { mainFrame: false })).toBe(true);
+    expect(navigationAllowed("javascript:alert(1)", { mainFrame: false })).toBe(false);
+    expect(navigationAllowed(undefined as unknown as string, { mainFrame: true })).toBe(false);
   });
 });
 
