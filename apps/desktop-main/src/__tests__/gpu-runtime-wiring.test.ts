@@ -153,3 +153,34 @@ describe("startup", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+describe("startup with the default warn", () => {
+  /*
+   * Every test above passes its own warn, so none of them would notice the
+   * default going quiet. These leave warn out and watch console.warn, which
+   * is where the message has to land in the running app. Only
+   * registerManagedPython is substituted: it sets process-wide state.
+   */
+  let warnSpy: jest.SpyInstance;
+  beforeEach(() => {
+    warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => warnSpy.mockRestore());
+
+  it("writes the problem to console.warn for a corrupt state", async () => {
+    writeState("{ not json");
+    const registerManagedPython = jest.fn();
+    await loadStartupRuntime(userData, { registerManagedPython });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]![0]).toMatch(/^GPU runtime state ignored \(corrupt\): The state file is not valid JSON: /);
+    expect(registerManagedPython).toHaveBeenCalledWith(null);
+  });
+
+  it("writes nothing to console.warn for a good state", async () => {
+    writeState(JSON.stringify(goodState()));
+    const registerManagedPython = jest.fn();
+    await loadStartupRuntime(userData, { registerManagedPython });
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(registerManagedPython).toHaveBeenCalledWith(process.execPath);
+  });
+});

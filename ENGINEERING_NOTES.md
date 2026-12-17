@@ -440,7 +440,7 @@ before calling it.
 | Where | What | Why not changed |
 |---|---|---|
 | `lab-runner.ts:267`–`268` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
-| `stress-mix.ts:533` | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
+| `stress-mix.ts:539` (was 533 before fix 10) | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so, and since fix 10 it also gives the lab's reason. |
 | `lab-runner.ts:478` (464 before fix 13) | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
 | `lab-runner.ts:407` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
 | `explorer.ts:371` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
@@ -530,7 +530,7 @@ inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
 | # | Gap | Where | Fix | Tests |
 |---|---|---|---|---|
 | 14a | The `gpu:detect` reply's `stateProblem` field was untested. | `labs/gpu-runtime-status.ts` `gpuDetectReply`; `ipc.ts` `gpu:detect` now only returns `gpuDetectReply(app.getPath("userData"), config.pythonPath)` | Moved unchanged into a function whose dependencies can be passed in. The key is present only when the state file is there but unusable. A good state, no runtime, and a detection failure give exactly the reply they gave before. | `gpu-runtime-wiring.test.ts`: "carries stateProblem when the state file is corrupt"; "carries stateProblem when the runtime's interpreter was deleted"; "passes the configured Python to detection"; guards: "is exactly report, state and diskBytes for a good state: no stateProblem key", "is exactly report, null state and 0 bytes when nothing was ever installed", "keeps the old error reply when detection fails" |
-| 14b | The startup warning was untested. | `labs/gpu-runtime-status.ts` `loadStartupRuntime`; `main.ts` now only calls `loadStartupRuntime(app.getPath("userData"))` | Moved unchanged. An unusable state file gives one `console.warn`, "GPU runtime state ignored (<kind>): <message>", and registers no managed Python. A good state registers its interpreter and logs nothing. A rejected read registers none. | "warns once, naming the problem, and registers no managed Python for a corrupt state"; "warns for an interpreter that was deleted"; guards: "registers the interpreter and logs nothing for a good state", "logs nothing when nothing was ever installed", "still registers no managed Python if reading the state rejects outright" |
+| 14b | The startup warning was untested. | `labs/gpu-runtime-status.ts` `loadStartupRuntime`; `main.ts` now only calls `loadStartupRuntime(app.getPath("userData"))` | Moved unchanged. An unusable state file gives one `console.warn`, "GPU runtime state ignored (<kind>): <message>", and registers no managed Python. A good state registers its interpreter and logs nothing. A rejected read registers none. | "warns once, naming the problem, and registers no managed Python for a corrupt state"; "warns for an interpreter that was deleted"; guards: "registers the interpreter and logs nothing for a good state", "logs nothing when nothing was ever installed", "still registers no managed Python if reading the state rejects outright". With the real default `warn` (no `warn` passed, `console.warn` spied): "writes the problem to console.warn for a corrupt state"; guard: "writes nothing to console.warn for a good state" |
 | 14c | Nothing held the app to using the tested functions. | `ipc.ts`, `main.ts` | Source-level checks, the same approach `gpu-runtime.test.ts` uses for install commands. | `gpu-runtime-wiring-source.test.ts`: "answers with gpuDetectReply, passing the user data folder and the configured Python"; "does not build the reply itself"; "loads the runtime through loadStartupRuntime"; "does not read the runtime state itself"; guard: "is registered" |
 
 **Red, green and mutations.**
@@ -548,11 +548,20 @@ inline in `ipc.ts` and `main.ts`, which cannot be loaded under Jest
   - Always adding a `stateProblem` key: 1 failed (the good-state guard).
   - Silencing the startup warning: 2 failed.
 - **Green:** 16 of 16.
+- **The default `warn`:** the third review found that every startup test
+  passed its own `warn`, so a no-op default `warn` would pass all 16. Two
+  tests now leave `warn` out and spy on `console.warn`. Run with the
+  default planted as a no-op: "writes the problem to console.warn for a
+  corrupt state" failed (expected 1 call, received 0), and the good-state
+  guard passed. With the file restored byte for byte: 18 of 18 across the
+  two wiring suites.
 
 #### Found in the second pass and left as they are
 
 | Where (now) | What | Why not changed |
 |---|---|---|
+| `gpu-runtime-status.ts:67` | `loadStartupRuntime`'s `.catch(() => use.registerManagedPython(null))` drops a rejection from reading the state without a word. | This is the old `main.ts` catch, moved unchanged in fix 14. `readRuntimeState` turns every file problem into null plus an `onProblem` report, which `loadStartupRuntime` already warns about. So this catch only fires if `readRuntimeState` itself throws unexpectedly. The outcome is the safe one: no managed Python is registered, the classical labs do not need it, and Settings' `gpu:detect` still reports the state. Pinned by "still registers no managed Python if reading the state rejects outright". |
+| `gpu-runtime-status.ts:38` | `gpuDetectReply` catches a detection failure. | Not swallowed: the message goes into the reply's `error` field, the old `gpu:detect` reply exactly. Pinned by "keeps the old error reply when detection fails". |
 | `lab-runner.ts:27`, `:172` | The `import.meta` fallback for the module directory, and a missing python.org install folder while looking for Python. | Neither hides a failure. `:27` falls back to `process.cwd()` where `import.meta` does not exist (CommonJS, Jest), and the runner search then tries its other candidates. `:172` only means no guesses come from that folder; the other guesses follow, and a Python that is never found is reported by the probe's install hint. |
 | `stress-mix.ts:539` (partial refusals) | When only some trials are refused, the sample still has counts and no reason. | Pinned: `d.stressMix.labThrowsMidway` has `notRun: 3` and no reason field, compared with `toEqual`. Fix 10 covers the all-refused case, which no pin reaches. |
 | `gpu-runtime.ts:284` (was 249) | `runtimeDiskUsage`: an unreadable directory counts as 0 bytes. | The result is a byte count for the Settings pane, with nowhere to put a reason. The root's existence is checked first, so this only undercounts a subfolder. |
