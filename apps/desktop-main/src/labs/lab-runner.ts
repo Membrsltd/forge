@@ -11,7 +11,7 @@
 // access, and is evaluated with no built-ins (math_check.py).
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -248,6 +248,15 @@ const runPython = async (
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<Record<string, unknown>> => {
   return await new Promise((resolve, reject) => {
+    /*
+     * A signal that is already aborted never fires "abort" again, so the
+     * listener below would never run: the lab used to start, run to
+     * completion and hand back a result for a run that had been cancelled.
+     */
+    if (signal?.aborted) {
+      reject(new Error("The lab was stopped."));
+      return;
+    }
     const child = spawn(python, [runner], { cwd: dirname(runner), stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -313,6 +322,16 @@ const runPython = async (
         reject(new Error(`The lab returned something that is not JSON: ${String(error).slice(0, 120)}`));
       }
     });
+    /*
+     * When Python exits before reading its input (a crash on import, a bad
+     * interpreter), writing a payload larger than the pipe buffer fails with
+     * EPIPE on stdin. With no listener that is an uncaught exception, which
+     * takes down the main process. The failure itself is still reported: the
+     * "close" handler above turns the exit into the lab's own error, or keeps
+     * a reply the child wrote before it went. Checked with typeof because a
+     * test stand-in for the child may give stdin no event methods.
+     */
+    if (typeof child.stdin.on === "function") child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
   });
 };
@@ -415,7 +434,20 @@ export const listTargets = (root?: string): TargetSite[] => {
   const runner = findLabRunner(root);
   if (!runner) return [];
   const targets: TargetSite[] = [];
-  for (const entry of readdirSync(runner.receptors, { withFileTypes: true })) {
+  /*
+   * The folder exists (findLabRunner checked), but may still be unreadable: a
+   * file where the folder should be, or no permission. Unguarded, that threw
+   * out of every caller, and the explorer calls this once per run, so a broken
+   * receptors folder ended the whole exploration. No readable folder means no
+   * targets, the same answer as no runner at all.
+   */
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(runner.receptors, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
       const siteFile = join(runner.receptors, entry.name, "site.json");

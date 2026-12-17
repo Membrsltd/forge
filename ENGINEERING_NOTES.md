@@ -409,3 +409,43 @@ n inputs, and half of them are exact repeats:
 For a 4-input model this measured 626 ms against 36 ms for one simulation
 (17.4×). Sharing those results inside `quant-sim.ts` would remove about half
 of it with identical output.
+
+## Error handling
+
+An audit of `labs/lab-runner.ts`, `labs/explorer.ts`, `labs/variation.ts` and
+`labs/stress-mix.ts` for fragile error paths: swallowed errors, unguarded
+`JSON.parse`, a throwing lab aborting a whole run, unchecked inputs and
+missing abort handling. Each fix was test-first: the test was written and run
+red against the unchanged code, then the fix turned it green. Line numbers
+are for the code after the fix; "was" gives the line before it.
+
+### Fixed
+
+| # | Fragility | Where | Fix | Tests |
+|---|---|---|---|---|
+| 1 | Missing abort handling: a signal already aborted before the call never fires `"abort"`, so the lab still started, ran to completion and returned a result for a cancelled run (measured: a real child ran 737 ms and its reply came back). | `lab-runner.ts:256` (`runPython`; was 251) | Reject with the existing `"The lab was stopped."` before spawning. | `labs-error-handling.test.ts`: "rejects with the lab's own stop message and never starts Python"; guard: "still runs normally when the signal is live, and when there is none" |
+| 2 | Unhandled `EPIPE`: when Python exits before reading its input, a payload larger than the pipe buffer fails with `EPIPE` on `child.stdin`, which had no `"error"` listener. That is an uncaught exception in the main process; reproduced with a real child (`UNCAUGHT: EPIPE write EPIPE`). | `lab-runner.ts:334` (was 316) | Attach a no-op `"error"` listener to stdin. The `"close"` handler still reports the real outcome: the exit code, or a reply the child wrote before it went. | "listens for stdin errors, so a failed write cannot become an uncaught exception"; "reports the child's own failure instead of crashing the process"; "still returns a reply the child managed to write before the pipe broke" |
+| 3 | A throwing lab aborts a whole run: `listTargets` read the receptors folder unguarded, so a folder that exists but cannot be read (a file in its place, no permission) threw out of every caller. The explorer calls it once per run (`explorer.ts:1314`), so the whole exploration ended. | `lab-runner.ts:446` (was 418) | Unreadable folder returns `[]`, the same answer as no runner at all. | "returns no targets rather than throwing (receptors is a file, not a folder)"; guard: "still lists the bundled receptors normally" |
+| 4 | A throwing lab aborts a whole run: each subsystem's first lab call (and the circuit's reply parsing) ran unguarded. A lab that *answered* with an error was contained to its subsystem; one that *threw* (timeout, crash, spawn failure) went to the catch at the bottom, and every other subsystem's measurements were discarded with the bare message "Varying the conditions failed". | `variation.ts:472` (`guardSubsystem`), `variation.ts:1017`; catch at 1026 (was 996), first unguarded call was 509 | Each subsystem runs inside `guardSubsystem`: a throw becomes that subsystem's `error` and the others are still measured. Two cases keep the old report exactly: a cancelled run still ends the whole run, and when no subsystem measured anything the report is the one the first throw produced. | `variation-error-handling.test.ts`: "keeps every other subsystem's measurements and names the one that failed"; "gives the same report as a lab that answered with an error, apart from the reason"; "contains a lab that throws synchronously, not only one that rejects"; guards: "is unchanged when nothing else was measured: the old whole-run message, exactly", "is unchanged on cancellation: a lab stopped by the abort still ends the whole run" |
+
+Red before the fixes: 8 of the 12 new tests failed; the four guards passed, as
+they should, since they pin behaviour that must not change. Green after: 12
+of 12. `core-characterization.test.ts` passes unchanged. Its scripted child
+has a `stdin` with only `end()`, which is why fix 2 checks that `on` exists
+before calling it.
+
+### Found and left as they are
+
+| Where | What | Why not changed |
+|---|---|---|
+| `lab-runner.ts:267`–`268` | Abort does not clear the timeout: the timer stays armed and sends a second `SIGKILL` when it fires. | Pinned by `core-characterization.test.ts` (`d.labRunner.abort`: `timersLeftArmed: 1`, two kills). Fixing it means editing a pinned value. |
+| `stress-mix.ts:533` | A refused sample trial is counted in `notRun`, but the lab's reason is dropped. | Recording it would add a field to the sample, and a sample with `notRun: 3` is pinned field by field. The counts are still honest; when every trial is refused the subsystem's `error` says so. |
+| `lab-runner.ts:454` | A receptor whose `site.json` does not parse is skipped silently. | Deliberate and commented: it would fail at docking time anyway. Fix 3 covers the folder itself. |
+| `lab-runner.ts:407` | The managed-runtime probe's failure is swallowed. | Deliberate and commented: a broken GPU runtime must not fail the main probe. |
+| `explorer.ts:371` | `raceAbort` swallows the lab's rejection after an abort has won the race. | Deliberate: it only stops an unhandled rejection for a result nobody is waiting for. |
+| `explorer.ts:201` | `JSON.parse` of the model's reply. | Both callers (`explorer.ts:1442`, `:1596`) are inside `try` and log the failure for that round. |
+
+Unchecked inputs: none found with a realistic failure, but this was not
+tested input by input, so it is not a claim that none exist. Unguarded
+`JSON.parse`: none. `runPython` already guards its own parse, and the
+core-characterization tests pin the broken-JSON and no-JSON replies.
