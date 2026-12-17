@@ -382,11 +382,10 @@ export const ProjectResult = ({
             className="btn btn--ghost"
             title="The brief, verdict, scores, risks, next steps and sources as data, to keep or use in other tools"
             onClick={() => {
-              try {
-                setExportNote({ tone: "good", text: exportReportData(report, project.name) });
-              } catch {
-                setExportNote({ tone: "bad", text: "Couldn't save the data file. Try again." });
-              }
+              void exportReportData(report, project.name).then(
+                (text) => setExportNote({ tone: "good", text }),
+                () => setExportNote({ tone: "bad", text: "Couldn't save the data file. Try again." }),
+              );
             }}
           >
             <Icon name="file" size={16} />

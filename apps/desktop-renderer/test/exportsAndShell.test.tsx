@@ -132,7 +132,10 @@ describe("the result exports as data (UX-22)", () => {
       scorecard: { overall: number };
     };
     expect(Object.keys(built())).toEqual(["idea", "verdict", "scores", "risks", "assumptions", "nextSteps", "sources", "generatedAt", "sample"]);
-    expect(built().idea).toEqual({ name: "Solar vaccine cooler", summary: payload.summary });
+    // The brief itself comes from the saved draft (runsAndBrief tests); the
+    // report's summary is the verdict's reasoning, so it is not the idea.
+    expect(built().idea.name).toBe("Solar vaccine cooler");
+    expect(built().verdict.rationale).toBe((fullReport.payload as never as { decision: { rationale: string } }).decision.rationale);
     expect(built().verdict.label).toMatch(/\S/);
     expect(built().scores.overall).toBe(payload.scorecard.overall);
     expect(built().risks).toEqual(payload.risks);
@@ -181,7 +184,7 @@ describe("the result exports as data (UX-22)", () => {
     });
 
     it("downloads the data file and says where it went", async () => {
-      const message = exportReportData(fullReport as never, "Solar vaccine cooler");
+      const message = await exportReportData(fullReport as never, "Solar vaccine cooler");
       await new Promise((r) => setTimeout(r, 0));
       expect(saved).toHaveLength(1);
       expect(saved[0]!.name).toBe(reportDataFileName("Solar vaccine cooler", fullReport.payload.generatedAt));

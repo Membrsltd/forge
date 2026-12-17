@@ -3,11 +3,14 @@ import { Icon } from "../common/Icon";
 import type { Project, ProjectSummary } from "../../App";
 import type { ConnectionState } from "../../lib/connection";
 import type { SettingsSection } from "../settings/Settings";
+import type { RunEnd } from "./runs";
 
 type SidebarProps = {
   projects: Project[];
   summaries: Record<string, ProjectSummary>;
   runningProjectIds: string[];
+  /** How each idea's last run ended, while its check page is still open. */
+  endedRuns?: Record<string, RunEnd>;
   loading: boolean;
   activeProjectId: string | null;
   view: string;
@@ -33,6 +36,7 @@ export const Sidebar = ({
   projects,
   summaries,
   runningProjectIds,
+  endedRuns = {},
   loading,
   activeProjectId,
   view,
@@ -75,7 +79,15 @@ export const Sidebar = ({
               const tone = summary?.verdict.tone ?? "pending";
               const running = runningProjectIds.includes(project.id);
               const active = activeProjectId === project.id;
-              const where = active ? PAGE_NAME[view] : undefined;
+              // On the check page, say whether the check is still going.
+              const ended = view === "progress" && !running ? endedRuns[project.id] : undefined;
+              const where = active
+                ? ended === "finished"
+                  ? "Check finished"
+                  : ended === "stopped"
+                    ? "Check stopped"
+                    : PAGE_NAME[view]
+                : undefined;
               return (
                 <li key={project.id}>
                   <button

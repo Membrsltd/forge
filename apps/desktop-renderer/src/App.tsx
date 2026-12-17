@@ -26,6 +26,7 @@ import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
 import { ensureProjectDisclaimer, acceptDisclaimerFor } from "./lib/disclaimer";
 import { resolveVerdict, Verdict } from "./lib/verdict";
 import { backLabel, projectBackTarget } from "./features/shell/backPaths";
+import { runEndFromStatus, runModeFromStages, type ActiveRun, type RunEnd } from "./features/shell/runs";
 
 export type Project = {
   id: string;
@@ -136,7 +137,10 @@ export const App = () => {
   // Analyses keep running in the main process when you navigate away, so the
   // shell tracks them: the sidebar shows what is running and re-opening the
   // idea shows the same run instead of starting another.
-  const [activeRuns, setActiveRuns] = useState<Record<string, string>>({});
+  // Each running job with its kind, so reopening it shows the right page.
+  const [activeRuns, setActiveRuns] = useState<Record<string, ActiveRun>>({});
+  // How each idea's last run ended, for the sidebar while its page is still open.
+  const [runEnds, setRunEnds] = useState<Record<string, RunEnd>>({});
   const [attachJobId, setAttachJobId] = useState<string | undefined>(undefined);
   const mainRef = useRef<HTMLElement | null>(null);
   const hasMountedRef = useRef(false);
@@ -177,13 +181,15 @@ export const App = () => {
       projects.slice(0, 40).map(async (project) => {
         try {
           const job = await api.getLatestJob(project.id);
-          return job && (job.status === "running" || job.status === "queued") ? ([project.id, job.id] as const) : null;
+          return job && (job.status === "running" || job.status === "queued")
+            ? ([project.id, { jobId: job.id, mode: runModeFromStages(job.stages) }] as const)
+            : null;
         } catch {
           return null;
         }
       })
     ).then((found) => {
-      const running = found.filter((entry): entry is readonly [string, string] => entry !== null);
+      const running = found.filter((entry): entry is readonly [string, ActiveRun] => entry !== null);
       if (running.length === 0) return;
       setActiveRuns((prev) => ({ ...Object.fromEntries(running), ...prev }));
     });
@@ -222,20 +228,31 @@ export const App = () => {
     const api = window.forge;
     if (!api?.onAnalysisStatus) return undefined;
     return api.onAnalysisStatus((payload) => {
-      const data = payload as { jobId?: string; projectId?: string; jobStatus?: string };
+      const data = payload as { jobId?: string; projectId?: string; jobStatus?: string; stages?: Record<string, string> };
       if (!data?.jobId || !data.projectId || !data.jobStatus) return;
       const projectId = data.projectId;
       const jobId = data.jobId;
-      if (data.jobStatus === "running" || data.jobStatus === "queued") {
-        setActiveRuns((prev) => (prev[projectId] === jobId ? prev : { ...prev, [projectId]: jobId }));
+      const jobStatus = data.jobStatus;
+      if (jobStatus === "running" || jobStatus === "queued") {
+        const mode = runModeFromStages(data.stages);
+        setActiveRuns((prev) =>
+          prev[projectId]?.jobId === jobId ? prev : { ...prev, [projectId]: { jobId, mode } },
+        );
+        setRunEnds((prev) => {
+          if (!(projectId in prev)) return prev;
+          const next = { ...prev };
+          delete next[projectId];
+          return next;
+        });
         return;
       }
       setActiveRuns((prev) => {
-        if (prev[projectId] !== jobId) return prev;
+        if (prev[projectId]?.jobId !== jobId) return prev;
         const next = { ...prev };
         delete next[projectId];
         return next;
       });
+      setRunEnds((prev) => ({ ...prev, [projectId]: runEndFromStatus(jobStatus) }));
       void reloadProjects();
       // The desktop app tells you an analysis has finished through the system
       // itself (main.ts): a notification, and the taskbar or Dock icon.
@@ -293,8 +310,9 @@ export const App = () => {
     navigate(() => {
       setActiveProject(project);
       if (runningJob) {
-        setAttachJobId(runningJob);
-        setAnalysisOptions({ mode: "analysis" });
+        // Reattach as the same kind of run: a scenario run stays a scenario run.
+        setAttachJobId(runningJob.jobId);
+        setAnalysisOptions({ mode: runningJob.mode });
         setRunKey((value) => value + 1);
         setView("progress");
         return;
@@ -334,6 +352,12 @@ export const App = () => {
     });
 
   const beginRun = (projectId: string, options: AnalysisOptions, skipAutoConcept = false) => {
+    setRunEnds((prev) => {
+      if (!(projectId in prev)) return prev;
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
     navigate(() => {
       setAttachJobId(undefined);
       setAnalysisOptions(options);
@@ -347,9 +371,11 @@ export const App = () => {
 
   /** Every route into an analysis goes through here so none can dead-end. */
   const requestRun = async (projectId: string, options: AnalysisOptions, skipAutoConcept = false) => {
-    if (activeRuns[projectId]) {
+    const running = activeRuns[projectId];
+    if (running) {
       navigate(() => {
-        setAttachJobId(activeRuns[projectId]);
+        setAttachJobId(running.jobId);
+        setAnalysisOptions({ mode: running.mode });
         setRunKey((value) => value + 1);
         setView("progress");
       });
@@ -446,6 +472,7 @@ export const App = () => {
         projects={projects}
         summaries={summaries}
         runningProjectIds={Object.keys(activeRuns)}
+        endedRuns={runEnds}
         loading={projectsLoading}
         activeProjectId={view === "home" || view === "settings" || view === "setup" ? null : activeProject?.id ?? null}
         view={view}

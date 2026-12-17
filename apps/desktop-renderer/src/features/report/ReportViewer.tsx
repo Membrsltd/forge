@@ -1374,11 +1374,9 @@ export const ReportViewer = ({
           title="The brief, verdict, scores, risks, next steps and sources as data, to keep or use in other tools"
           onClick={() => {
             if (!report) return;
-            try {
-              notify(exportReportData(report, projectName ?? "Forge result"));
-            } catch {
-              notify("Couldn't save the data file. Try again.");
-            }
+            void exportReportData(report, projectName ?? "Forge result").then(notify, () =>
+              notify("Couldn't save the data file. Try again."),
+            );
           }}
           disabled={!report}
         >
