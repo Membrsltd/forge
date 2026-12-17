@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 
@@ -11,20 +11,34 @@ import ts from "typescript";
  * other: "10%" alongside "3/40", which is 7.5%. The engine's own prose had the
  * same bug and was fixed; the renderer's copy was merged later and kept it.
  *
- * marginFormat.ts imports nothing, so it can be transpiled and run here.
+ * The renderer has no test runner, so each module is transpiled and run here.
+ * Three files print this figure and they are NOT one path -- the markdown
+ * export and the panel each have their own copy of the line -- so all three
+ * are loaded and checked, not just the shared formatter.
  */
 
 const RENDERER = resolve(__dirname, "../../../desktop-renderer/src/features/projects");
 
 /** Transpile one renderer module, resolving its sibling imports the same way. */
 const load = (name: string): Record<string, unknown> => {
-  const js = ts.transpileModule(readFileSync(resolve(RENDERER, `${name}.ts`), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  const file = existsSync(resolve(RENDERER, `${name}.ts`))
+    ? resolve(RENDERER, `${name}.ts`)
+    : resolve(RENDERER, `${name}.tsx`);
+  const js = ts.transpileModule(readFileSync(file, "utf8"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
   }).outputText;
   const module = { exports: {} as Record<string, unknown> };
   const req = (request: string): Record<string, unknown> => {
     if (request.startsWith("./")) return load(request.slice(2));
-    throw new Error(`unexpected import in renderer source: ${request}`);
+    // react and the CSS side-effect import are the only non-sibling imports.
+    if (request.endsWith(".css")) return {};
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require(request) as Record<string, unknown>;
   };
   // eslint-disable-next-line no-new-func
   new Function("exports", "module", "require", js)(module.exports, module, req);
@@ -98,6 +112,67 @@ describe("the share the app prints", () => {
     // And the interval, which is over the same 30, is unchanged.
     expect(line).toContain("3.5%");
     expect(line).toContain("25.6%");
+  });
+
+  it("counts it the same way in the markdown export, which has its own copy of the line", () => {
+    /*
+     * JobExport.tsx does not route through formatMarginTextLines: it builds
+     * the same sentence itself. Fixing only the shared formatter left the
+     * export still contradicting itself.
+     */
+    const markdown = load("JobExport").formatJobMarkdown as (
+      job: unknown,
+      variation?: unknown,
+      redesign?: unknown,
+      redesignPath?: unknown,
+      explorer?: unknown,
+      margin?: unknown,
+      stressMix?: unknown
+    ) => string;
+    const text = markdown(
+      {
+        id: "job-1",
+        projectId: "p1",
+        status: "done",
+        startedAt: "2026-12-17T00:00:00.000Z",
+        endedAt: "2026-12-17T00:01:00.000Z",
+        stages: { explore: "done" },
+        logs: [],
+        artifacts: [],
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reportWithRefusals
+    );
+    const line = text.split("\n").find((row) => row.includes("share of sampled"));
+    expect(line).toBeDefined();
+    expect(line).toContain("3/30");
+    expect(line).not.toContain("3/40");
+  });
+
+  it("counts it the same way in the project panel, including the sentence under it", () => {
+    /*
+     * MarginPanel.tsx has its own JSX, and a second sentence naming the draw
+     * count. Both have to be over the judged trials, or the panel disagrees
+     * with itself three lines apart.
+     */
+    const { MarginPanel } = load("MarginPanel") as {
+      MarginPanel: (props: unknown) => unknown;
+    };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { renderToStaticMarkup } = require("react-dom/server") as {
+      renderToStaticMarkup: (node: unknown) => string;
+    };
+    const html = renderToStaticMarkup(MarginPanel({ stressMix: reportWithRefusals }));
+
+    expect(html).toContain("3 of 30 judged held");
+    expect(html).not.toContain("3 of 40");
+    // And the sentence below it, which named the drawn count.
+    expect(html).toContain("30");
+    expect(html).not.toMatch(/across 40 reproducible draws/);
   });
 
   it("agrees with the engine's own sentence about the same sample", () => {

@@ -404,7 +404,15 @@ const StressMixSection = ({ stressMix }: { stressMix: ForgeStressMixReport }) =>
                             {formatSharePct(sub.sample.wilsonHigh)} · <code>seed {sub.sample.seed}</code>
                           </p>
                           <p className="margin__detail margin__muted">
-                            This reports the {SAMPLE_SHARE_LABEL} across {sub.sample.trials} reproducible draws, not a
+                            {/*
+                              "across N draws" has to be the N the share is
+                              over, for the same reason the fraction above
+                              does: the share is over the judged
+                              combinations, so naming the drawn count here
+                              contradicted the line three rows up.
+                            */}
+                            This reports the {SAMPLE_SHARE_LABEL} across the {sub.sample.held + sub.sample.broke}{" "}
+                            combinations judged out of {sub.sample.trials} reproducible draws, not a
                             real-world probability of field failure.
                           </p>
                         </>
