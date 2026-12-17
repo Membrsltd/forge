@@ -75,6 +75,21 @@ export type BuildStep = {
   violations: ConstraintViolation[];
 };
 
+export type BuildRouteSurvival = Pick<
+  NonNullable<LabResults["explorer"]>,
+  "variation" | "redesign" | "redesignPath" | "margin" | "stressMix" | "hardening"
+>;
+
+export type BuildRouteDesignChange = {
+  stage: "repair" | "hardening";
+  subsystem?: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  why: string;
+};
+
 export type BuildRoute = {
   candidateId: string;
   candidateTitle: string;
@@ -108,6 +123,12 @@ export type BuildRoute = {
   totalEstimatedCostUsd: number | null;
   /** Sum of numeric step time estimates in days, or null when none were given. */
   totalEstimatedTimeDays: number | null;
+  /** Kept design changes derived in code from survival testing. */
+  designChanges?: BuildRouteDesignChange[];
+  /** Plain-words note on which design the route describes and what its figures predate. */
+  designNote?: string;
+  /** Failure modes or corners that still break after any kept changes. */
+  knownBreaks?: string[];
   /** Absent when no route could be produced, with the reason. */
   error?: string;
 };
@@ -493,6 +514,193 @@ export const groundRoute = (args: {
   };
 };
 
+type SurvivalSummary = {
+  designChanges: BuildRouteDesignChange[];
+  designNote?: string;
+  knownBreaks: string[];
+  unmeasured: string[];
+  survivalGaps: string[];
+};
+
+const BASELINE_BEFORE_CHANGES_UNMEASURED =
+  "baseline figures in realNumbers were measured on the design as first proposed, before the kept changes were applied; re-measure the changed design rather than treating old figures as its performance";
+
+const formatRepairWhy = (fixed: string[], breaksBefore: number, breaksAfter: number): string =>
+  fixed.length
+    ? `fixed ${fixed.join(", ")} (breaks ${breaksBefore} -> ${breaksAfter})`
+    : `reduced breaks from ${breaksBefore} to ${breaksAfter}`;
+
+const deriveSurvivalSummary = (survival?: BuildRouteSurvival): SurvivalSummary => {
+  if (!survival) {
+    return { designChanges: [], knownBreaks: [], unmeasured: [], survivalGaps: [] };
+  }
+
+  const designChanges: BuildRouteDesignChange[] = [];
+  if (survival.redesign?.kept) {
+    const kept = survival.redesign.kept;
+    designChanges.push({
+      stage: "repair",
+      label: kept.label,
+      variable: kept.variable,
+      from: kept.from,
+      to: kept.to,
+      why: formatRepairWhy(kept.fixed, kept.breaksBefore, kept.breaksAfter),
+    });
+  } else if (survival.redesignPath?.steps?.length) {
+    const ordered = [...survival.redesignPath.steps].sort((a, b) => a.order - b.order);
+    for (const step of ordered) {
+      designChanges.push({
+        stage: "repair",
+        label: step.label,
+        variable: step.variable,
+        from: step.from,
+        to: step.to,
+        why: formatRepairWhy(step.fixed, step.breaksBefore, step.breaksAfter),
+      });
+    }
+  }
+
+  for (const sub of survival.hardening?.subsystems ?? []) {
+    if (!sub.kept) continue;
+    designChanges.push({
+      stage: "hardening",
+      ...(sub.subsystem ? { subsystem: sub.subsystem } : {}),
+      label: sub.kept.label,
+      variable: sub.kept.variable,
+      from: sub.kept.from,
+      to: sub.kept.to,
+      why: sub.kept.reason || sub.trigger,
+    });
+  }
+
+  const repairKept = Boolean(survival.redesign?.kept) || (survival.redesignPath?.steps?.length ?? 0) > 0;
+  const knownBreaks: string[] = [];
+  const survivalGaps: string[] = [];
+
+  for (const item of survival.redesignPath?.stillBreaking ?? []) {
+    knownBreaks.push(
+      item.underConditions.length ? `${item.label} (under ${item.underConditions.join(", ")})` : item.label
+    );
+  }
+
+  if (!repairKept) {
+    for (const item of survival.variation?.broke ?? []) {
+      const prefix = item.subsystem ? `${item.subsystem}: ` : "";
+      const conds = item.underConditions.length ? ` (under ${item.underConditions.join(", ")})` : "";
+      knownBreaks.push(`${prefix}${item.label}${conds}`);
+    }
+  }
+
+  for (const item of survival.variation?.untested ?? []) {
+    survivalGaps.push(`untested part (${item.subsystem}): ${item.why}`);
+  }
+
+  const stressBySub = new Map((survival.stressMix?.subsystems ?? []).map((s) => [s.subsystem, s]));
+  const hardeningBySub = new Map((survival.hardening?.subsystems ?? []).map((s) => [s.subsystem, s]));
+  const subKeys = [...new Set([...stressBySub.keys(), ...hardeningBySub.keys()])];
+
+  for (const subKey of subKeys) {
+    const sSub = stressBySub.get(subKey);
+    const hSub = hardeningBySub.get(subKey);
+    const label = hSub?.label || sSub?.label || subKey;
+    const corner = hSub?.kept ? (hSub.afterCorner ?? hSub.kept.corner) : (sSub?.corner ?? hSub?.beforeCorner);
+    if (!corner) {
+      const err = hSub?.error || sSub?.error;
+      if (err) survivalGaps.push(`worst-case corner for ${label} could not be evaluated: ${err}`);
+      continue;
+    }
+    if (corner.error || corner.verdict === "not-run") {
+      const detail = corner.error ? `: ${corner.error}` : corner.note ? ` (${corner.note})` : "";
+      survivalGaps.push(`worst-case corner for ${label} was not run${detail}`);
+    } else if (!corner.held) {
+      const detail = corner.note ? `: ${corner.note}` : ` (verdict: ${corner.verdict})`;
+      knownBreaks.push(`worst-case corner for ${label} breaks${detail}`);
+    }
+  }
+
+  if (survival.redesignPath?.stoppedBecause === "budget" || survival.redesignPath?.stoppedBecause === "cancelled") {
+    survivalGaps.push(`redesign path stopped early (${survival.redesignPath.stoppedBecause})`);
+  }
+  if (survival.margin?.stoppedBecause === "budget" || survival.margin?.stoppedBecause === "cancelled") {
+    const suffix = survival.margin.notReached?.length ? `; not reached: ${survival.margin.notReached.join(", ")}` : "";
+    survivalGaps.push(`margin sweep stopped early (${survival.margin.stoppedBecause})${suffix}`);
+  }
+  if (survival.stressMix?.stoppedBecause === "budget" || survival.stressMix?.stoppedBecause === "cancelled") {
+    const suffix = survival.stressMix.notReached?.length ? `; not reached: ${survival.stressMix.notReached.join(", ")}` : "";
+    survivalGaps.push(`stress-mix check stopped early (${survival.stressMix.stoppedBecause})${suffix}`);
+  }
+  if (survival.hardening?.stoppedBecause === "budget" || survival.hardening?.stoppedBecause === "cancelled") {
+    const suffix = survival.hardening.notReached?.length ? `; not reached: ${survival.hardening.notReached.join(", ")}` : "";
+    survivalGaps.push(`hardening stopped early (${survival.hardening.stoppedBecause})${suffix}`);
+  }
+
+  const dedupedBreaks = [...new Set(knownBreaks)];
+  const dedupedGaps = [...new Set(survivalGaps)];
+  const unmeasured = designChanges.length
+    ? [...new Set([BASELINE_BEFORE_CHANGES_UNMEASURED, ...dedupedGaps])]
+    : dedupedGaps;
+
+  let designNote: string | undefined;
+  if (designChanges.length) {
+    designNote = `This route is for the proposal with ${designChanges.length} kept design ${designChanges.length === 1 ? "change" : "changes"} applied, not the original proposal. The figures in realNumbers were measured on the design as first proposed, before these changes were made, so they are not the changed design's figures and the changed part must be re-measured. All of this remains a computational prediction, not a tested build.`;
+  } else if (dedupedBreaks.length || dedupedGaps.length) {
+    designNote =
+      "No design changes were kept from survival testing, so this route is for the design as first proposed, with unresolved breaks or unmeasured survival stages noted alongside it. All of this remains a computational prediction, not a tested build.";
+  }
+
+  return {
+    designChanges,
+    designNote,
+    knownBreaks: dedupedBreaks,
+    unmeasured,
+    survivalGaps: dedupedGaps,
+  };
+};
+
+const REMEASURE_VERB_RE =
+  /\b(?:re-?measur\w*|re-?test\w*|re-?run\w*|re-?evaluat\w*|re-?verif\w*|re-?check\w*|re-?simulat\w*)\b/i;
+const MEASURE_VERB_RE = /\b(?:measur\w*|test\w*|verif\w*|validat\w*|characteris\w*|characteriz\w*|bench\s*test\w*)\b/i;
+const CHANGED_REF_RE = /\b(?:changed|modified|updated|repaired|hardened|revised|redesigned|new)\b/i;
+
+const hasRemeasureStep = (steps: BuildStep[], changes: BuildRouteDesignChange[]): boolean => {
+  const tokens = changes
+    .flatMap((c) => [c.variable, c.subsystem, String(c.to)])
+    .filter((t): t is string => Boolean(t && t.trim().length >= 2))
+    .map((t) => t.toLowerCase());
+  return steps.some((step) => {
+    const text = `${step.action} ${step.successCriterion}`;
+    if (REMEASURE_VERB_RE.test(text)) return true;
+    if (!MEASURE_VERB_RE.test(text)) return false;
+    if (CHANGED_REF_RE.test(text)) return true;
+    const lower = text.toLowerCase();
+    return tokens.some((token) => lower.includes(token));
+  });
+};
+
+const buildSurvivalPromptSection = (summary: SurvivalSummary): string => {
+  const parts: string[] = [];
+  if (summary.designChanges.length) {
+    const list = summary.designChanges
+      .map(
+        (c) =>
+          `- [${c.stage}${c.subsystem ? ` / ${c.subsystem}` : ""}] ${c.label}: ${c.variable} from ${c.from} to ${c.to} (${c.why})`
+      )
+      .join("\n");
+    parts.push(
+      `The design to build is the proposal WITH these kept changes applied (not the original proposal):\n${list}\nEvery step in the route must use these changed ("to") values rather than the original ("from") values.\n${summary.designNote ?? ""}\nDo not invent new figures for the changed design. Include a step to re-measure the changed part.`
+    );
+  }
+  if (summary.knownBreaks.length) {
+    parts.push(
+      `Known breaks that still fail after the changes (do not claim they are fixed): ${summary.knownBreaks.join("; ")}.`
+    );
+  }
+  if (summary.survivalGaps.length) {
+    parts.push(`Unmeasured survival stages or parts: ${summary.survivalGaps.join("; ")}.`);
+  }
+  return parts.length ? `\n\n${parts.join("\n\n")}` : "";
+};
+
 const parseJsonLoose = <T>(reply: string): T => {
   const match = reply.match(/\{[\s\S]*\}/);
   if (!match) throw new Error("No JSON in reply");
@@ -522,10 +730,12 @@ export const planBuildRoute = async (args: {
     tested?: CandidateCoverage;
   };
   constraints?: TypedConstraints | readonly string[];
+  survival?: BuildRouteSurvival;
   client: LLMClient;
   signal?: AbortSignal;
 }): Promise<BuildRoute> => {
   const measurements = availableMeasurements(args.candidate.realNumbers);
+  const survivalSummary = deriveSurvivalSummary(args.survival);
   // An explicit typed constraint set wins when the caller supplies one; the
   // parsed free text of the brief remains the fallback.
   const constraints =
@@ -538,7 +748,12 @@ export const planBuildRoute = async (args: {
     prediction: args.candidate.novel === true,
     steps: [],
     measured: measurements,
-    unmeasured: (args.candidate.tested?.missing ?? []).map((missing) => `never measured for this candidate: ${missing}`),
+    unmeasured: [
+      ...new Set([
+        ...(args.candidate.tested?.missing ?? []).map((missing) => `never measured for this candidate: ${missing}`),
+        ...survivalSummary.unmeasured,
+      ]),
+    ],
     constraints,
     verdict: "blocked",
     blockingConstraint: error,
@@ -547,6 +762,9 @@ export const planBuildRoute = async (args: {
     cheapestStepOrder: [],
     totalEstimatedCostUsd: null,
     totalEstimatedTimeDays: null,
+    ...(survivalSummary.designChanges.length ? { designChanges: survivalSummary.designChanges } : {}),
+    ...(survivalSummary.designNote ? { designNote: survivalSummary.designNote } : {}),
+    ...(survivalSummary.knownBreaks.length ? { knownBreaks: survivalSummary.knownBreaks } : {}),
     error,
   });
 
@@ -559,13 +777,14 @@ export const planBuildRoute = async (args: {
   const predictionNote = args.candidate.novel
     ? `\n\nThis has never been made or tested by anyone. Every figure above is a computational prediction. Step one must therefore be to produce the thing itself and confirm it is what was predicted; do not write a route that assumes it already exists.`
     : "";
+  const survivalNote = buildSurvivalPromptSection(survivalSummary);
 
   const prompt = `Idea: "${args.parsedIdea.title}"\n${args.parsedIdea.summary.slice(0, 400)}\nTyped constraints (do not guess or invent any marked unstated):\n${describeConstraints(constraints)}
 
 The approach to build is "${args.candidate.title}"${args.candidate.smiles ? ` (structure: ${args.candidate.smiles})` : ""}. ${args.candidate.rationale ?? ""}
 
 These are the only measurements from this run. Each is given by key:
-${measurementList}${gaps}${predictionNote}
+${measurementList}${gaps}${predictionNote}${survivalNote}
 
 Write an ordered route to actually building and testing this, 4 to 8 steps. For each step:
 - "action": what someone does, naming real materials, methods, equipment or suppliers. Be specific enough to start.
@@ -602,14 +821,61 @@ Return ONLY JSON: {"steps": [{"action": "...", "success": "...", "grounding": ["
   }
 
   const route = groundRoute({ candidate: args.candidate, measurements, constraints, steps: parsed.steps });
-  return route.steps.length ? route : empty("The build route came back with no usable steps.");
+  if (!route.steps.length) {
+    return empty("The build route came back with no usable steps.");
+  }
+
+  const extraUnmeasured = [...survivalSummary.unmeasured];
+  if (survivalSummary.designChanges.length && !hasRemeasureStep(route.steps, survivalSummary.designChanges)) {
+    extraUnmeasured.push(
+      `route has no step to re-measure the changed design after applying: ${survivalSummary.designChanges
+        .map((c) => `${c.variable} (${c.from} -> ${c.to})`)
+        .join(", ")}`
+    );
+  }
+
+  if (
+    !survivalSummary.designChanges.length &&
+    !survivalSummary.designNote &&
+    !survivalSummary.knownBreaks.length &&
+    !extraUnmeasured.length
+  ) {
+    return route;
+  }
+
+  return {
+    ...route,
+    unmeasured: [...new Set([...route.unmeasured, ...extraUnmeasured])],
+    ...(survivalSummary.designChanges.length ? { designChanges: survivalSummary.designChanges } : {}),
+    ...(survivalSummary.designNote ? { designNote: survivalSummary.designNote } : {}),
+    ...(survivalSummary.knownBreaks.length ? { knownBreaks: survivalSummary.knownBreaks } : {}),
+  };
 };
 
 /** The route as text, for the report and for the stages that read it. */
 export const describeBuildRoute = (route: BuildRoute): string => {
-  if (route.error) return `Build route: ${route.error}`;
+  const survivalLines: string[] = [];
+  if (route.designNote) {
+    survivalLines.push(`  Design note: ${route.designNote}`);
+  }
+  if (Array.isArray(route.designChanges) && route.designChanges.length) {
+    survivalLines.push(`  Design changes applied:`);
+    for (const change of route.designChanges) {
+      survivalLines.push(
+        `    - [${change.stage}${change.subsystem ? ` / ${change.subsystem}` : ""}] ${change.label}: ${change.variable} ${change.from} -> ${change.to} (${change.why})`
+      );
+    }
+  }
+  if (Array.isArray(route.knownBreaks) && route.knownBreaks.length) {
+    survivalLines.push(`  Known breaks: ${route.knownBreaks.join("; ")}`);
+  }
+
+  if (route.error) {
+    return survivalLines.length ? [`Build route: ${route.error}`, ...survivalLines].join("\n") : `Build route: ${route.error}`;
+  }
   const lines: string[] = [
     `Build route for "${route.candidateTitle}"${route.prediction ? " — a computational prediction: nobody has made or tested this, so every figure below is predicted, not observed" : ""}:`,
+    ...survivalLines,
   ];
   if (route.verdict) {
     const verdictDetail =
@@ -632,6 +898,7 @@ export const describeBuildRoute = (route: BuildRoute): string => {
   if (Array.isArray(route.cheapestStepOrder) && route.cheapestStepOrder.length) {
     lines.push(`  Cheapest respecting step order: ${route.cheapestStepOrder.join(" -> ")}`);
   }
+  const hasDesignChanges = Boolean(route.designChanges?.length);
   for (const step of route.steps) {
     lines.push(`  ${step.order}. ${step.action}`);
     lines.push(`     Done when: ${step.successCriterion}`);
@@ -643,9 +910,10 @@ export const describeBuildRoute = (route: BuildRoute): string => {
       estimates.push(`~${step.timeEstimate.days} days`);
     }
     if (estimates.length) lines.push(`     Estimated: ${estimates.join(", ")}`);
+    const groundedLabel = hasDesignChanges ? "Grounded in (measured before design changes)" : "Grounded in";
     lines.push(
       step.grounding.length
-        ? `     Grounded in: ${step.grounding.map((item) => `${item.label} = ${item.value}`).join("; ")}`
+        ? `     ${groundedLabel}: ${step.grounding.map((item) => `${item.label} = ${item.value}`).join("; ")}`
         : `     Grounded in: nothing measured in this run — this step rests on judgement alone.`
     );
     if (step.assumptions.length) lines.push(`     Assumes: ${step.assumptions.join("; ")}`);
