@@ -4,6 +4,7 @@ import {
   runVariations,
   realVariationLabs,
   labRulingFor,
+  conditionRulingFor,
   wentUnjudgedAfter,
   type VariationLabs,
   type VariationReport,
@@ -801,6 +802,17 @@ const subsystemNoLeverWhyFor = (part: string): string =>
   SUBSYSTEM_NO_LEVER[part] ?? `Nothing here changes a variable in the ${part}.`;
 
 /**
+ * The one writer of "this part has no lever, and here is why".
+ *
+ * Three sites in this file answer that question and only two of them had been
+ * routed through the kind-specific reason, so a motion candidate with nothing
+ * broken was told "Nothing here changes a variable in the dynamics." while the
+ * same candidate with a break was told what a dropped body actually is.
+ */
+const noLeverWhyForPart = (part: string, inputs?: Record<string, unknown>): string =>
+  (part === "dynamics" ? dynamicsNoLeverWhyFor(inputs) : undefined) ?? subsystemNoLeverWhyFor(part);
+
+/**
  * Reads "group.field" out of a proposal.
  *
  * A netlist is an array of named components rather than an object, so
@@ -823,10 +835,22 @@ const readVariable = (inputs: Record<string, unknown>, path: string): number | u
 const VERDICT_RANK: Record<string, number> = {
   fails: 0,
   underwater: 0,
+  /*
+   * A nominal run nobody could judge ranks with a failure, not above it.
+   * "We do not know" is not evidence that the design is fine, and this rank is
+   * read only to refuse a change, so the conservative end is the honest one.
+   */
+  unjudged: 0,
   marginal: 1,
   risky: 1,
   safe: 2,
   healthy: 2,
+  /*
+   * The dynamics lab's own word for a design that met its stated limit. It was
+   * missing, so `nominalVerdictFell` skipped every dynamics report and the
+   * third of the keep rule's four refusals never applied to one at all.
+   */
+  meets: 2,
 };
 
 /**
@@ -908,10 +932,77 @@ const sharedConditionKeys = (before: RedesignBaseline, after: RedesignBaseline):
   );
 };
 
+/*
+ * Counting breaking conditions, by the labs' own ruling.
+ *
+ * This read `outcome.verdict === "breaks"`, and a condition whose pass/fail
+ * line the lab could not apply fell through to "holds" -- so silencing the lab
+ * lowered the count, and the count was the whole keep decision. It goes through
+ * the shared condition-level helper now, like every other caller.
+ */
+/**
+ * Of those, the conditions the labs actually judged at BOTH ends.
+ *
+ * The counts either side of a change have to be taken over the same
+ * experiment. A condition that broke before and went unjudged after is not a
+ * condition that stopped breaking, so leaving it in the denominator let the
+ * count fall -- "breaking conditions 2 → 1" -- with nothing measured at the
+ * operating point that supposedly improved.
+ */
+const judgedAtBothEnds = (
+  before: RedesignBaseline,
+  after: RedesignBaseline,
+  keys: Set<string>,
+  useSubsystemPrefix: boolean
+): Set<string> => {
+  const settled = (report: RedesignBaseline): Set<string> => {
+    const out = new Set<string>();
+    for (const outcome of report.outcomes) {
+      const ruling = conditionRulingFor(outcome);
+      if (ruling !== "unjudged" && ruling !== "not-run") out.add(outcomeConditionKey(outcome, useSubsystemPrefix));
+    }
+    return out;
+  };
+  const beforeSettled = settled(before);
+  const afterSettled = settled(after);
+  return new Set([...keys].filter((key) => beforeSettled.has(key) && afterSettled.has(key)));
+};
+
 const breaksWithin = (report: RedesignBaseline, keys: Set<string>, useSubsystemPrefix: boolean): number =>
   report.outcomes.filter(
-    (outcome) => keys.has(outcomeConditionKey(outcome, useSubsystemPrefix)) && outcome.verdict === "breaks"
+    (outcome) =>
+      keys.has(outcomeConditionKey(outcome, useSubsystemPrefix)) && conditionRulingFor(outcome) === "broke"
   ).length;
+
+/**
+ * Conditions that broke before the change and that nobody judged after it.
+ *
+ * The label-level gate cannot see these: with PARTIAL silence -- one broken
+ * condition still failing, another gone quiet -- the figure's own ruling is
+ * still "broke", so `wentUnjudgedAfter` is empty while the count falls by one.
+ * That is the shape the real lab produces and the fake could not.
+ */
+const silencedConditions = (
+  before: RedesignBaseline,
+  after: RedesignBaseline,
+  keys: Set<string>,
+  useSubsystemPrefix: boolean
+): string[] => {
+  const brokeBefore = new Map<string, string>();
+  for (const outcome of before.outcomes) {
+    const key = outcomeConditionKey(outcome, useSubsystemPrefix);
+    if (keys.has(key) && conditionRulingFor(outcome) === "broke") brokeBefore.set(key, outcome.condition.label);
+  }
+  const out: string[] = [];
+  for (const outcome of after.outcomes) {
+    const key = outcomeConditionKey(outcome, useSubsystemPrefix);
+    if (!brokeBefore.has(key)) continue;
+    if (conditionRulingFor(outcome) === "unjudged" || conditionRulingFor(outcome) === "not-run") {
+      out.push(brokeBefore.get(key)!);
+    }
+  }
+  return out;
+};
 
 const uniqueSubsystemsFrom = (baseline: RedesignBaseline): string[] => {
   const out: string[] = [];
@@ -941,16 +1032,29 @@ const tagSubsystem = (report: RedesignBaseline, sub: string, tagOutcomes: boolea
   broke: report.broke.map((b) => (b.subsystem ? b : { ...b, subsystem: sub })),
 });
 
+/**
+ * The proposal cut down to the one subsystem being re-measured.
+ *
+ * Every other subsystem's block is removed, because `runVariations` measures
+ * whatever it finds: scoping to `beam` while leaving the `dynamics` block in
+ * place measured the dynamics run a SECOND time, so the merged report carried
+ * the same broken figure twice and `breaksAfter` came out at 6 against a
+ * `breaksBefore` of 3. The branches below used to name siblings one at a time
+ * and had no entry for `beam` at all, which is how the dynamics block survived.
+ */
+const SUBSYSTEM_INPUT_BLOCKS: Record<string, string> = {
+  beam: "beam",
+  column: "column",
+  conduction: "conduction",
+  heat: "conduction",
+  dynamics: "dynamics",
+};
+
 const scopedInputsForSubsystem = (sub: string, inputs: Record<string, unknown>): Record<string, unknown> => {
-  if (sub === "column") {
-    const { beam: _beam, conduction: _conduction, ...rest } = inputs;
-    return rest;
-  }
-  if (sub === "conduction" || sub === "heat") {
-    const { beam: _beam, column: _column, ...rest } = inputs;
-    return rest;
-  }
-  return inputs;
+  const keep = SUBSYSTEM_INPUT_BLOCKS[sub];
+  if (!keep) return inputs;
+  const drop = new Set(Object.values(SUBSYSTEM_INPUT_BLOCKS).filter((block) => block !== keep));
+  return Object.fromEntries(Object.entries(inputs).filter(([key]) => !drop.has(key)));
 };
 
 /**
@@ -1182,7 +1286,7 @@ export const runRedesign = async (args: {
         noLever: {
           domain: joined,
           subsystem: joined,
-          why: attributedOutcomes.map(subsystemNoLeverWhyFor).join(" "),
+          why: attributedOutcomes.map((part) => noLeverWhyForPart(part, args.inputs)).join(" "),
         },
       };
     }
@@ -1233,7 +1337,7 @@ export const runRedesign = async (args: {
     const parts = unrepairableParts.length > 0 ? unrepairableParts : [String(domain ?? "unknown")];
     const joined = parts.join(", ");
     const why = hasAttributedBreak
-      ? parts.map((part) => (part === "dynamics" ? dynamicsNoLeverWhyFor(args.inputs) ?? subsystemNoLeverWhyFor(part) : subsystemNoLeverWhyFor(part))).join(" ")
+      ? parts.map((part) => noLeverWhyForPart(part, args.inputs)).join(" ")
       : NO_LEVER[joined] ?? "No design levers are defined for this domain.";
     return {
       ...base,
@@ -1263,10 +1367,7 @@ export const runRedesign = async (args: {
   const unrepairable: NoLever[] = unrepairableParts.map((part) => ({
     domain: String(domain ?? "unknown"),
     subsystem: part,
-    why:
-      part === "dynamics"
-        ? dynamicsNoLeverWhyFor(args.inputs) ?? subsystemNoLeverWhyFor(part)
-        : subsystemNoLeverWhyFor(part),
+    why: noLeverWhyForPart(part, args.inputs),
   }));
 
   const report: RedesignReport = {
@@ -1386,7 +1487,10 @@ export const runRedesign = async (args: {
     const useSubsystemPrefix =
       args.baseline.outcomes.some((o) => Boolean(o.subsystem)) &&
       after.outcomes.some((o) => Boolean(o.subsystem));
-    const shared = sharedConditionKeys(args.baseline, after);
+    const sharedAll = sharedConditionKeys(args.baseline, after);
+    // Counted over the conditions both runs judged; the ones that went quiet
+    // are held back for the gate below, which is what refuses the change.
+    const shared = judgedAtBothEnds(args.baseline, after, sharedAll, useSubsystemPrefix);
     const breaksBefore = breaksWithin(args.baseline, shared, useSubsystemPrefix);
     const breaksAfter = breaksWithin(after, shared, useSubsystemPrefix);
     const brokeAfter = brokenLabels(after);
@@ -1417,8 +1521,16 @@ export const runRedesign = async (args: {
      * falls either way -- an unjudged condition is not a breaking condition --
      * so the count alone cannot tell a repair from a blind spot.
      */
+    /*
+     * And the same question asked of the conditions, not only of the figures.
+     * A count that fell because one condition went quiet is not a measurement
+     * anybody made, and "breaking conditions 2 → 1" would be written into the
+     * record with nothing behind it.
+     */
+    const silenced = silencedConditions(args.baseline, after, sharedAll, useSubsystemPrefix);
     const better =
       unresolved.length === 0 &&
+      silenced.length === 0 &&
       isImprovement({ breaksBefore, breaksAfter, regressed, nominalFell: nominal.fell });
     const degradationDetail = degradations
       .map((d) => `${d.label} worsened from ${tidy(d.before)} ${d.unit} to ${tidy(d.after)} ${d.unit} (+${d.increasePct}%, over this module's ${MAX_HELD_DEGRADATION_PCT}% degradation line; the beam lab draws no limit of its own)`)
@@ -1439,6 +1551,8 @@ export const runRedesign = async (args: {
         ? undefined
         : unresolved.length > 0
           ? `Rejected: after the change the labs gave no verdict at all on ${unresolved.join(", ")}, which broke before, so there is nothing to show it was repaired. A figure nobody judged is a break still open.`
+          : silenced.length > 0
+          ? `Rejected: after the change the lab drew no verdict at ${silenced.join(", ")}, ${silenced.length === 1 ? "a condition that broke" : "conditions that broke"} before, so the breaking count fell without anything being re-measured there. A condition nobody judged is a break still open.`
           : nominal.fell
           ? `Rejected: the changed design is worse where it started -- the lab's own verdict fell from "${nominal.from}" to "${nominal.to}" at the nominal operating point, so surviving the sweep means nothing.`
           : regressed.length > 0

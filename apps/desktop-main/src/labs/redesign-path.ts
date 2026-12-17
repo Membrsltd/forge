@@ -1,5 +1,5 @@
 import type { LabResults } from "../db.js";
-import { realVariationLabs, stillOpenAfter, type VariationLabs } from "./variation.js";
+import { realVariationLabs, stillOpenAfter, conditionRulingFor, type VariationLabs } from "./variation.js";
 import {
   runRedesign,
   leverKeysFor,
@@ -103,8 +103,29 @@ export type RedesignPathReport = {
   error?: string;
 };
 
+/** Breaking conditions, by the labs' own ruling rather than the narrowed word. */
 const breaksIn = (report: RedesignBaseline): number =>
-  report.outcomes.filter((outcome) => outcome.verdict === "breaks").length;
+  report.outcomes.filter((outcome) => conditionRulingFor(outcome) === "broke").length;
+
+/**
+ * Whether a chain may be called saved.
+ *
+ * Saved means every figure that broke at the start is now HELD by the labs'
+ * own verdict, not merely absent from the broke list: a figure a step pushed
+ * out of the simulated window leaves that list too, and calling that "through
+ * every condition tried" is the same false claim `runRedesign` was making
+ * about a single step.
+ *
+ * Exported and tested directly because it had exactly one call site and no
+ * test: both mutations that gutted it -- dropping the open-figure check, and
+ * reading it as "still breaking" instead of "not held" -- survived the whole
+ * suite. The per-step keep rule does not cover it, because `originallyBroken`
+ * is captured once while each step is judged only against the state before it:
+ * a figure repaired by step one is not in step two's broken set, so step two
+ * can silence it and still be kept.
+ */
+export const chainSaved = (after: RedesignBaseline, originallyBroken: Iterable<string>): boolean =>
+  after.broke.length === 0 && stillOpenAfter(after, originallyBroken).length === 0;
 
 const availableLeverKeysFor = (
   domain: LabResults["domain"],
@@ -294,7 +315,7 @@ export const runRedesignPath = async (args: {
      * runRedesign was making about a single step.
      */
     const openAfter = stillOpenAfter(after, originallyBroken);
-    if (after.broke.length === 0 && openAfter.length === 0) {
+    if (chainSaved(after, originallyBroken)) {
       report.saved = true;
       report.stoppedBecause = "saved";
       break;
@@ -353,7 +374,16 @@ export const describeRedesignPath = (report: RedesignPathReport): string => {
           : report.stoppedBecause === "cancelled"
             ? "the run was cancelled"
             : report.noLever
-              ? `no further controllable lever exists (${report.noLever.why})`
+              ? /*
+                 * Two different reasons used to print as one. A chain that ran
+                 * out of levers has none left to try; a chain that ended with a
+                 * figure unjudged had levers and used them, and nothing is
+                 * breaking at the end -- so "no further controllable lever
+                 * exists" would be false, said beside a break count of zero.
+                 */
+                report.breaksAtEnd === 0 && report.stillBreaking.length === 0
+                ? report.noLever.why
+                : `no further controllable lever exists (${report.noLever.why})`
               : "no further single change improved on the state it reached";
     lines.push(
       `It was not saved: ${why}. Breaking conditions went from ${report.breaksAtStart} to ${report.breaksAtEnd}${

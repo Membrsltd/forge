@@ -195,7 +195,14 @@ const OutcomesTable = ({ outcomes }: { outcomes: ForgeVariationOutcome[] }) => {
         </thead>
         <tbody>
           {outcomes.flatMap((outcome) => {
-            if (outcome.verdict === "not-run" || outcome.deltas.length === 0) {
+            /*
+             * A condition the lab could not judge is stored as "not-run" --
+             * the record's type has no word for "unjudged" -- but it did run,
+             * and the figures it did measure are in its deltas. Collapsing it
+             * to the note alone would throw those away, so only an outcome with
+             * nothing to show takes the one-line form.
+             */
+            if (outcome.deltas.length === 0) {
               return [
                 <tr key={outcome.condition.key}>
                   <td style={cellStyle}>

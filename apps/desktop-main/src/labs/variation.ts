@@ -104,6 +104,24 @@ export type Delta = {
   standard: string;
 };
 
+/**
+ * What the labs ruled about one CONDITION, as opposed to one figure.
+ *
+ * `labRulingFor` answers the question about a label, and five review rounds
+ * found the same defect in five places because the keep decision rests on a
+ * count of conditions, which that helper cannot see. A condition whose
+ * pass/fail line could not be applied is not a condition that held, and
+ * counting it as one let a change that silenced the lab be KEPT as a repair.
+ *
+ *   broke     - the lab called this operating point a failure.
+ *   unjudged  - the lab ran, and drew no verdict on the figure under test.
+ *               Not settled, and never a pass.
+ *   not-run   - the tool refused or failed; no figures at all.
+ *   degraded  - judged, held, and something moved materially.
+ *   held      - judged, and it held.
+ */
+export type ConditionRuling = "broke" | "unjudged" | "not-run" | "degraded" | "held";
+
 export type VariationOutcome = {
   condition: Condition;
   /** Which subsystem this was measured on, when more than one was. */
@@ -112,10 +130,32 @@ export type VariationOutcome = {
   measured: Record<string, number | string>;
   deltas: Delta[];
   /**
+   * What the labs ruled about this one condition.
+   *
+   * First-class, and set by `measureAt` from the lab's own answer, because the
+   * narrowed `verdict` below has no word for "nobody judged this" and a
+   * condition that fell through to "holds" was counted as a condition that
+   * stopped breaking. Read it through `conditionRulingFor`, never directly.
+   *
+   * Optional only so that reports built by hand -- fixtures, and the stored
+   * records that come back without it -- still satisfy the type; the helper
+   * falls back to reading the fields below for those.
+   */
+  ruling?: ConditionRuling;
+  /**
+   * The narrowed word for the stored record, projected from `ruling`.
+   *
    * holds    — nothing the lab calls a failure, and nothing moved much.
    * degrades — moved materially but did not cross a line the lab draws.
    * breaks   — crossed a line the lab draws.
-   * not-run  — the tool refused or failed; no figure either way.
+   * not-run  — no verdict either way: the tool refused or failed, or it ran and
+   *            the lab drew no verdict on the figure under test. An unjudged
+   *            condition projects here rather than onto "holds", because
+   *            "holds" is a claim the lab did not make.
+   *
+   * The database's own type (`StoredVariationReport`) admits these four words
+   * and no more, so the fifth state lives in `ruling` and reaches a reader of
+   * the record through this projection and the outcome's note.
    */
   verdict: "holds" | "degrades" | "breaks" | "not-run";
   note?: string;
@@ -737,11 +777,38 @@ const measureAt = async (args: {
   const note = [args.note, brokeWithoutFigureNote, unjudgedNote || undefined, heldWithoutFigureNote]
     .filter(Boolean)
     .join(" ") || undefined;
+  /*
+   * The condition's own ruling, from the lab's own answer.
+   *
+   * A condition is unjudged when the proposal states a pass/fail line and the
+   * lab drew no verdict against it -- an event the run never reached, which is
+   * exactly what a bigger cell does to a runtime. It is NOT unjudged merely
+   * because some figure with no line of its own went unmeasured: those figures
+   * never made the condition judgeable either way, and reading them as a
+   * silence would turn every beam condition unjudged.
+   *
+   * Only this line decides; the narrowed `verdict` below is its projection.
+   */
+  const conditionRuling: ConditionRuling = broke
+    ? "broke"
+    : args.limit && ruling === null
+      ? "unjudged"
+      : degrades
+        ? "degraded"
+        : "held";
   return {
     condition: args.condition,
     measured,
     deltas,
-    verdict: broke ? "breaks" : degrades ? "degrades" : "holds",
+    ruling: conditionRuling,
+    verdict:
+      conditionRuling === "broke"
+        ? "breaks"
+        : conditionRuling === "unjudged"
+          ? "not-run"
+          : conditionRuling === "degraded"
+            ? "degrades"
+            : "holds",
     ...(note ? { note } : {}),
     ...(unjudged.length ? { unjudged } : {}),
     ...(brokeWithoutFigure.length ? { brokeWithoutFigure } : {}),
@@ -794,6 +861,30 @@ export const labRulingFor = (report: VariationReport, label: string): LabRuling 
   if (sawNoLine) return "no-line";
   if (sawHeld) return "held";
   return "not-measured";
+};
+
+/**
+ * The one answer to "what did the labs rule about this condition?".
+ *
+ * Every caller that counts breaking conditions, decides whether a change is a
+ * repair, or prints a condition's status asks this rather than comparing the
+ * narrowed `verdict` itself.
+ *
+ * `measureAt` records `ruling` directly from the lab's own answer, so for any
+ * report this module produced that field is the answer. The fallback is for
+ * outcomes assembled by hand and for records read back without it: there the
+ * only evidence of a silence is a non-empty `unjudged` list, so a condition
+ * carrying one is read as unjudged rather than as settled. That is the
+ * conservative reading, and it is the reading the fifth review asked for.
+ */
+export const conditionRulingFor = (outcome: VariationOutcome): ConditionRuling => {
+  if (outcome.ruling) return outcome.ruling;
+  if ((outcome.brokeWithoutFigure ?? []).length > 0) return "broke";
+  if (outcome.deltas.some((delta) => delta.broke === true)) return "broke";
+  if (outcome.verdict === "breaks") return "broke";
+  if (outcome.verdict === "not-run") return "not-run";
+  if ((outcome.unjudged ?? []).length > 0) return "unjudged";
+  return outcome.verdict === "degrades" ? "degraded" : "held";
 };
 
 /**
@@ -1589,14 +1680,21 @@ export const describeVariation = (report: VariationReport): string => {
     `Varied conditions for "${report.candidateTitle}" — the same tools run again at ${report.outcomes.length} other operating point${report.outcomes.length === 1 ? "" : "s"}:`,
   ];
   for (const outcome of report.outcomes) {
+    /*
+     * The same helper the counting does, so a line can never say "holds" above
+     * its own note saying nothing was judged there.
+     */
+    const ruling = conditionRulingFor(outcome);
     const mark =
-      outcome.verdict === "breaks"
+      ruling === "broke"
         ? "BREAKS"
-        : outcome.verdict === "degrades"
+        : ruling === "degraded"
           ? "degrades"
-          : outcome.verdict === "not-run"
-            ? "not run"
-            : "holds";
+          : ruling === "unjudged"
+            ? "unjudged"
+            : ruling === "not-run"
+              ? "not run"
+              : "holds";
     lines.push(`  ${outcome.condition.label} — ${mark}.`);
     for (const delta of outcome.deltas) {
       lines.push(

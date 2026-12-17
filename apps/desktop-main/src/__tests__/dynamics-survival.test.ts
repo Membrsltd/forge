@@ -3,6 +3,9 @@ import {
   realVariationLabs,
   describeVariation,
   labRulingFor,
+  conditionRulingFor,
+  stillOpenAfter,
+  wentUnjudgedAfter,
   type VariationLabs,
   type VariationOutcome,
   type VariationReport,
@@ -12,7 +15,7 @@ import { runMargin, axesFor, verdictReaderFor, dynamicsNoLine, type MarginAxis }
 import { runStressMix } from "../labs/stress-mix.js";
 import { runHarden, describeHarden } from "../labs/harden.js";
 import { leversFor, runRedesign, describeRedesign, dynamicsNoLeverWhyFor } from "../labs/redesign.js";
-import { runRedesignPath, describeRedesignPath } from "../labs/redesign-path.js";
+import { runRedesignPath, describeRedesignPath, chainSaved } from "../labs/redesign-path.js";
 import { describeMargin } from "../labs/margin.js";
 import type { DynamicsArgs, DynamicsResult } from "../labs/lab-runner.js";
 
@@ -1825,5 +1828,328 @@ describe("the gaps the fourth review found", () => {
     });
     expect(why).toBeDefined();
     expect(why!).toMatch(/dropped|release|demand/i);
+  });
+});
+
+describe("the gaps the fifth review found", () => {
+  /*
+   * Round five found the same defect a fifth time, in the one place the
+   * label-level helper cannot see: a CONDITION nobody judged.
+   *
+   * `labRulingFor` answers a question about a label. The keep decision rests on
+   * a count of conditions, and `measureAt` had no word for "this condition was
+   * not judged" -- the outcome verdict fell through to "holds" -- so a bigger
+   * cell that pushed one condition's runtime past the simulated window was
+   * counted as a condition that stopped breaking, and the change was KEPT.
+   *
+   * The round-four test passed for the wrong reason: its fake manufactures
+   * TOTAL silence, where the label's own ruling becomes `unjudged` and the gate
+   * fires. The real lab with realistic numbers produces PARTIAL silence -- the
+   * load condition stays judged, because a lever's x1.2 cannot outrun the load
+   * condition's x1.25 -- so the label still reads `broke` and only the count
+   * decides. These tests use the real lab's own numbers.
+   */
+
+  /*
+   * A pack whose window is tighter than its own runtime, measured on the real
+   * Python lab (verified by hand before this test was written):
+   *
+   *   capacity 9 Ah  (the "10% less capacity" condition)  -> 13725.5 s, fails
+   *   capacity 10 Ah (nominal)                            -> no value, no verdict
+   *   capacity 12 Ah (after the bigger-cell lever)         -> no value, no verdict
+   *   capacity 10.8 Ah (10% less, after the lever)         -> no value, NO VERDICT
+   *   load 30 W at 12 Ah (25% heavier, after the lever)    -> 14610.7 s, fails
+   *
+   * So after the lever one broken condition is still judged and still fails,
+   * and the other has gone silent. That is the shape the fake cannot make.
+   */
+  const PACK = {
+    kind: "battery_discharge",
+    capacity_Ah: 10,
+    nominal_voltage_V: 12,
+    internal_resistance_ohm: 0.01,
+    load_W: 24,
+    cutoff_voltage_V: 10.8,
+    duration_s: 15000,
+    limit: { figure: "runtime_s", op: ">=", value: 16000 },
+  };
+  const pack = { id: "pack-5", title: "Field pack", domain: "physics" as const };
+
+  it("G-A: a condition whose limit figure got no verdict is not recorded as holding", async () => {
+    const inputs = { dynamics: { ...PACK, capacity_Ah: 12 } };
+    const report = await runVariations({ candidate: pack, inputs, labs: realVariationLabs });
+    const silent = report.outcomes.filter((outcome) => (outcome.unjudged ?? []).includes("runtime"));
+    expect(silent.length).toBeGreaterThan(0);
+    for (const outcome of silent) {
+      expect(conditionRulingFor(outcome)).toBe("unjudged");
+      expect(outcome.verdict).not.toBe("holds");
+    }
+    const text = describeVariation(report);
+    for (const outcome of silent) {
+      expect(text).not.toContain(`${outcome.condition.label} — holds.`);
+    }
+  }, 300_000);
+
+  it("G-A: a bigger cell that silences one breaking condition is not KEPT, on the real lab", async () => {
+    const inputs = { dynamics: PACK };
+    const baseline = await runVariations({ candidate: pack, inputs, labs: realVariationLabs });
+    // Two conditions break before the lever, both by the lab's own verdict.
+    const brokeBefore = baseline.outcomes.filter((outcome) => conditionRulingFor(outcome) === "broke");
+    expect(brokeBefore.length).toBe(2);
+
+    const redesign = await runRedesign({ candidate: pack, inputs, baseline, labs: realVariationLabs });
+    const attempt = redesign.attempts.find((entry) => entry.lever === "bigger-cell");
+    expect(attempt).toBeDefined();
+    // The count must not improve by silencing a condition.
+    expect(attempt!.breaksAfter).toBeGreaterThanOrEqual(attempt!.breaksBefore);
+    expect(attempt!.fixed).toEqual([]);
+    expect(attempt!.verdict).toBe("rejected");
+    expect(redesign.kept).toBeUndefined();
+    const text = describeRedesign(redesign);
+    expect(text).not.toContain("breaking conditions 2 → 1");
+    expect(text).not.toMatch(/KEPT/);
+  }, 300_000);
+
+  it("G-A: a genuine repair at one condition does not excuse a silence at another", async () => {
+    /*
+     * The case that isolates the condition-level gate from the count itself.
+     * Real lab, 17000 s window, runtime >= 16000 s, nominal 15250.6 s (fails):
+     *
+     *   before, 10 Ah:  10% less capacity 13725.5 fails | 25% heavier load 12175.6 fails
+     *                   colder cell       15188.4 fails
+     *   after,  12 Ah:  10% less capacity 16470.6 MEETS | 25% heavier load 14610.7 fails
+     *                   colder cell       no value at all -- the window ran out
+     *
+     * So of the conditions judged at both ends the count really does fall, 2 to
+     * 1, and one of them really was repaired. The third went quiet, and the
+     * figure's own ruling is still "broke" because the load condition still
+     * fails it, so the label-level gate says nothing. Only the condition-level
+     * gate refuses this, and nothing else in the suite reaches it.
+     */
+    const inputs = {
+      dynamics: { ...PACK, duration_s: 17000, limit: { figure: "runtime_s", op: ">=", value: 16000 } },
+    };
+    const baseline = await runVariations({ candidate: pack, inputs, labs: realVariationLabs });
+    expect(baseline.outcomes.filter((outcome) => conditionRulingFor(outcome) === "broke").length).toBe(3);
+
+    const redesign = await runRedesign({ candidate: pack, inputs, baseline, labs: realVariationLabs });
+    const attempt = redesign.attempts.find((entry) => entry.lever === "bigger-cell");
+    expect(attempt).toBeDefined();
+    const after = attempt!.report!;
+    // The shape the gate exists for: one repaired, one still breaking, one silent.
+    const ruling = (key: string) =>
+      conditionRulingFor(after.outcomes.find((outcome) => outcome.condition.key === key)!);
+    expect(ruling("dynamics-capacity-90")).toBe("held");
+    expect(ruling("dynamics-load-125")).toBe("broke");
+    expect(ruling("dynamics-resistance-cold")).toBe("unjudged");
+    // The count over conditions judged at both ends really does fall.
+    expect(attempt!.breaksAfter).toBeLessThan(attempt!.breaksBefore);
+    // And it is refused anyway, naming the condition nobody judged.
+    expect(attempt!.verdict).toBe("rejected");
+    expect(attempt!.note).toMatch(/no verdict at/);
+    expect(redesign.kept).toBeUndefined();
+  }, 300_000);
+
+  it("G-A: the condition-level ruling answers every combination the same way", () => {
+    const outcome = (over: Partial<VariationOutcome>): VariationOutcome =>
+      ({ condition: { key: "k", label: "l", kind: "load", basis: "b" }, measured: {}, deltas: [], verdict: "holds", ...over }) as VariationOutcome;
+    const delta = (broke: boolean | null): Delta =>
+      ({ key: "f", label: "figure", baseline: 1, varied: 1, changePct: 0, broke, standard: "s" }) as Delta;
+
+    // A break outranks everything, whichever way it was recorded.
+    expect(conditionRulingFor(outcome({ ruling: "broke" }))).toBe("broke");
+    expect(conditionRulingFor(outcome({ deltas: [delta(true)], unjudged: ["figure"] }))).toBe("broke");
+    expect(conditionRulingFor(outcome({ brokeWithoutFigure: ["figure"], unjudged: ["other"] }))).toBe("broke");
+    // Silence outranks anything that would read as settled.
+    expect(conditionRulingFor(outcome({ ruling: "unjudged" }))).toBe("unjudged");
+    expect(conditionRulingFor(outcome({ unjudged: ["figure"], verdict: "holds" }))).toBe("unjudged");
+    // A tool that never ran is its own answer, not a silence about a figure.
+    expect(conditionRulingFor(outcome({ verdict: "not-run", deltas: [] }))).toBe("not-run");
+    // Settled answers.
+    expect(conditionRulingFor(outcome({ deltas: [delta(false)], verdict: "degrades" }))).toBe("degraded");
+    expect(conditionRulingFor(outcome({ deltas: [delta(false)], verdict: "holds" }))).toBe("held");
+    expect(conditionRulingFor(outcome({ deltas: [delta(null)], verdict: "holds" }))).toBe("held");
+  });
+
+  it("G-C/M4: a figure is only closed by the labs holding it", () => {
+    const reportWith = (over: Partial<VariationOutcome>): VariationReport =>
+      ({
+        candidateId: "c", candidateTitle: "t", domain: "physics" as const, baseline: {}, notModelled: [], survived: [], broke: [],
+        outcomes: [{ condition: { key: "k", label: "l", kind: "load", basis: "b" }, measured: {}, deltas: [], verdict: "holds", ...over }],
+      }) as VariationReport;
+    const d = (broke: boolean | null) => ({ key: "f", label: "figure", baseline: 1, varied: 1, changePct: 0, broke, standard: "s" });
+
+    // held closes it; nothing else does.
+    expect(stillOpenAfter(reportWith({ deltas: [d(false)] }), ["figure"])).toEqual([]);
+    expect(stillOpenAfter(reportWith({ deltas: [d(true)] }), ["figure"])).toEqual(["figure"]);
+    expect(stillOpenAfter(reportWith({ unjudged: ["figure"] }), ["figure"])).toEqual(["figure"]);
+    expect(stillOpenAfter(reportWith({ deltas: [d(null)] }), ["figure"])).toEqual(["figure"]);
+    // Never mentioned at all is open, not closed.
+    expect(stillOpenAfter(reportWith({}), ["figure"])).toEqual(["figure"]);
+  });
+
+  it("G-C/M9: a figure the run never mentions counts as unresolved, not as judged", () => {
+    const silent: VariationReport = {
+      candidateId: "c", candidateTitle: "t", domain: "physics" as const, baseline: {}, notModelled: [], survived: [], broke: [],
+      outcomes: [
+        { condition: { key: "k", label: "l", kind: "load", basis: "b" }, measured: {}, deltas: [], verdict: "holds" } as VariationOutcome,
+      ],
+    } as VariationReport;
+    expect(labRulingFor(silent, "figure")).toBe("not-measured");
+    expect(wentUnjudgedAfter(silent, ["figure"])).toEqual(["figure"]);
+  });
+});
+
+describe("the fifth review's remaining gaps", () => {
+  it("G-B: a motion candidate with nothing broken still gets its own no-lever reason", async () => {
+    const inputs = { dynamics: MOTION };
+    const labs = dynLabs();
+    const baseline = await runVariations({ candidate, inputs, labs });
+    expect(baseline.broke).toEqual([]);
+
+    const own = dynamicsNoLeverWhyFor(inputs);
+    expect(own).toBeDefined();
+
+    const redesign = await runRedesign({ candidate, inputs, baseline, labs });
+    expect(redesign.noLever).toBeDefined();
+    expect(redesign.noLever!.why).toBe(own);
+    expect(redesign.noLever!.why).not.toBe("Nothing here changes a variable in the dynamics.");
+    expect(describeRedesign(redesign)).toContain(own!);
+
+    const path = await runRedesignPath({ candidate, inputs, baseline, labs });
+    expect(path.noLever?.why).toBe(own);
+  });
+
+  it("G-C/M10: a chain is saved only when every figure that broke is held by the labs", () => {
+    const held: VariationReport = {
+      candidateId: "c", candidateTitle: "t", domain: "physics" as const, baseline: {}, notModelled: [], survived: [], broke: [],
+      outcomes: [
+        { condition: { key: "k", label: "l", kind: "load", basis: "b" }, measured: {}, deltas: [{ key: "f", label: "figure", baseline: 1, varied: 1, changePct: 0, broke: false, standard: "s" }], verdict: "holds" } as VariationOutcome,
+      ],
+    } as VariationReport;
+    const silenced: VariationReport = { ...held, outcomes: [{ ...held.outcomes[0], deltas: [], unjudged: ["figure"] } as VariationOutcome] };
+
+    expect(chainSaved(held, ["figure"])).toBe(true);
+    // The break list is empty in both, so the list alone cannot tell them apart.
+    expect(silenced.broke).toEqual([]);
+    expect(chainSaved(silenced, ["figure"])).toBe(false);
+  });
+
+  it("G-C: a chain that ends with a figure unjudged does not claim no lever exists", () => {
+    const stalled = {
+      candidateId: "c",
+      candidateTitle: "Field pack",
+      attempted: true,
+      steps: [{ order: 1, lever: "bigger-cell", label: "20% more cell capacity", variable: "dynamics.capacity_Ah", from: 10, to: 12, breaksBefore: 2, breaksAfter: 1, fixed: [] }],
+      breaksAtStart: 2,
+      breaksAtEnd: 0,
+      stillBreaking: [],
+      saved: false,
+      stoppedBecause: "stalled",
+      noLever: {
+        domain: "physics",
+        why: "The chain stopped with no verdict at all on runtime, which broke at the start, so nothing here shows it was repaired.",
+      },
+    } as unknown as Parameters<typeof describeRedesignPath>[0];
+    const text = describeRedesignPath(stalled);
+    expect(text).not.toContain("no further controllable lever exists");
+    expect(text).toContain("no verdict at all on runtime");
+  });
+
+  it("G-D: a change that is worse where it started is refused even when the lab says 'meets'", async () => {
+    /*
+     * The keep rule's third refusal reads the lab's own nominal verdict through
+     * VERDICT_RANK, which had no entry for "meets" -- the only word a dynamics
+     * baseline can carry when it passes -- so the refusal never applied to a
+     * dynamics candidate at all.
+     *
+     * This lab is deliberately contrived: it is the keep RULE under test, not
+     * the physics. It answers "fails" at the proposal's own power and "meets"
+     * at every other, so the condition count improves while the design is worse
+     * exactly where it started. Nothing in the real thermal model behaves this
+     * way, which is why the hole could not be shown with a real run.
+     */
+    const inputs = { dynamics: THERMAL };
+    const flipped = (async (args: Record<string, unknown>) => {
+      const reply = (await fakeDynamics(args as unknown as DynamicsArgs)) as unknown as Record<string, unknown>;
+      const cooled = Number(args.conductance_W_per_K) > 0.4;
+      const atNominalPower = Number(args.power_W) === 20;
+      if (!cooled) return reply;
+      return { ...reply, verdict: atNominalPower ? "fails" : "meets", verdict_reason: "contrived for the keep rule" };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+    const baseline = await runVariations({ candidate, inputs, labs: dynLabs() });
+    expect(baseline.baseline.verdict).toBe("meets");
+    const redesign = await runRedesign({ candidate, inputs, baseline, labs: dynLabs({ runDynamics: flipped }) });
+    const attempt = redesign.attempts.find((entry) => entry.variable === "dynamics.conductance_W_per_K");
+    expect(attempt).toBeDefined();
+    expect(attempt!.report?.baseline.verdict).toBe("fails");
+    expect(attempt!.verdict).toBe("rejected");
+    expect(attempt!.note).toMatch(/worse where it started/);
+  });
+
+  it("the double measurement: a beam that refuses the new section does not measure the dynamics twice", async () => {
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.1, load_N_per_m: 60000, yield_strength_Pa: 250e6 },
+      dynamics: THERMAL,
+    };
+    // A beam lab that answers for the original section and refuses a deeper one.
+    const picky = (async (values: Record<string, number>) => {
+      if (values.height_m > 0.1001) return { error: "The beam lab rejected this section." };
+      const I = (values.width_m * values.height_m ** 3) / 12;
+      const sigma = (((values.load_N_per_m * values.span_m ** 2) / 8) * (values.height_m / 2)) / I;
+      const sf = values.yield_strength_Pa / sigma;
+      return { safety_factor: sf, safety_verdict: sf >= 2 ? "safe" : sf >= 1.3 ? "marginal" : "fails" };
+    }) as unknown as VariationLabs["runBeamBending"];
+    const labs = dynLabs({ runBeamBending: picky });
+
+    const baseline = await runVariations({ candidate: ENG_MOTION, inputs, labs });
+    expect(baseline.broke.length).toBeGreaterThan(0);
+
+    const redesign = await runRedesign({ candidate: ENG_MOTION, inputs, baseline, labs });
+    for (const attempt of redesign.attempts) {
+      const after = attempt.report;
+      if (!after) continue;
+      const labels = after.broke.map((entry) => entry.label);
+      expect(labels.length).toBe(new Set(labels).size);
+      const dynamicsConditionKeys = after.outcomes
+        .filter((outcome) => outcome.subsystem === "dynamics")
+        .map((outcome) => outcome.condition.key);
+      expect(dynamicsConditionKeys.length).toBe(new Set(dynamicsConditionKeys).size);
+    }
+  });
+
+  it("M11: a figure the lab met without a comparison is named for its subsystem", async () => {
+    /*
+     * V_oc = 12(0.85 + 0.30 SoC) reaches the 10.8 V cutoff at SoC 1/6, leaving
+     * 369 kJ, so 24 W runs for 15375 s -- past a 15000 s window, which leaves
+     * the NOMINAL runtime with no value at all. The "10% less capacity"
+     * condition has a tenth less charge and reaches the cutoff at 13837 s; the
+     * "25% heavier load" condition reaches it at 12300 s. Both meet a 12000 s
+     * floor, so the lab judged that figure and it held, with no nominal value
+     * to compare it against.
+     */
+    const windowed = {
+      ...BATTERY,
+      duration_s: 15000,
+      limit: { figure: "runtime_s", op: ">=", value: 12000 },
+    };
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.13, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: windowed,
+    };
+    const report = await runVariations({
+      candidate: ENG_MOTION,
+      inputs,
+      labs: dynLabs({ runBeamBending: beamLab() }),
+    });
+    const held = report.outcomes.flatMap((outcome) => outcome.heldWithoutFigure ?? []);
+    expect(held.length).toBeGreaterThan(0);
+    for (const label of held) {
+      expect(label).toContain("(dynamics (battery_discharge))");
+    }
+    // And the qualified name is the one the shared helper answers for.
+    expect(labRulingFor(report, held[0])).toBe("held");
+    expect(labRulingFor(report, "runtime")).toBe("not-measured");
   });
 });
