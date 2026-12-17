@@ -9,6 +9,7 @@ import { byClass, findAll, hasClass, render, text, visibleText, type El } from "
 import { explorer, project, report as result } from "./fixtures/result";
 import { demoCircuitVariationReport } from "../src/features/projects/demoProject";
 import { firstSentence } from "../src/lib/text";
+import { formatSubsystemLabel } from "../src/features/projects/redesignFormat";
 import { report as fullReport } from "./fixtures/report";
 
 const noop = () => undefined;
@@ -187,5 +188,81 @@ describe("gap 6: the takeaway ends at a lowercase unit, and protects the rest", 
       payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: unit } },
     };
     expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe("It holds for 50 h.");
+  });
+});
+
+describe("gap 7: the takeaway does not cut at citation abbreviations", () => {
+  it.each<[string, string]>([
+    ["Chen et al. (2020) reported a 48 h hold. Ours is smaller.", "Chen et al. (2020) reported a 48 h hold."],
+    ["Smith et al. 2021 measured the same loss. It matches ours.", "Smith et al. 2021 measured the same loss."],
+    ["The loss follows eq. 3 in the datasheet. It is small.", "The loss follows eq. 3 in the datasheet."],
+    ["See ref. 12 for the method. It is standard.", "See ref. 12 for the method."],
+    ["The rule is in sec. 4 of the standard. We meet it.", "The rule is in sec. 4 of the standard."],
+    ["It is printed in vol. 2 of the handbook. Nothing else covers it.", "It is printed in vol. 2 of the handbook."],
+    ["The derivation is on pp. 40–45 of the report. It holds.", "The derivation is on pp. 40–45 of the report."],
+    ["The Mk. II housing fits the cells. The lid does not.", "The Mk. II housing fits the cells."],
+    ["See p. 45 of the datasheet for the curve. It is flat.", "See p. 45 of the datasheet for the curve."],
+    // Still protected, and still ending at a unit:
+    ["Standard parts (e.g. NEMA 17 steppers) cover it. Cost is open.", "Standard parts (e.g. NEMA 17 steppers) cover it."],
+    ["It costs approx. £40 per unit. That is under target.", "It costs approx. £40 per unit."],
+    ["Part No. 5 is the limit. Everything else fits.", "Part No. 5 is the limit."],
+    ["Similar products sell in the U.S. market for $120. Margins look healthy.", "Similar products sell in the U.S. market for $120."],
+    ["The pack weighs 2.5 kg in total. That is fine.", "The pack weighs 2.5 kg in total."],
+    ["It holds for 50 h. The target is 72 h.", "It holds for 50 h."],
+    ["It draws 2 A. The fuse is rated 3 A.", "It draws 2 A."],
+  ])("%s", (input, expected) => {
+    expect(firstSentence(input)).toBe(expected);
+  });
+});
+
+describe("gap 8: a closing quote or bracket after the full stop still ends the sentence", () => {
+  it.each<[string, string]>([
+    ['He said "ship it." Next step is a pilot run.', 'He said "ship it."'],
+    ["It is “good enough.” The margin is thin.", "It is “good enough.”"],
+    ["The housing is already sold (see above.) Then the cost drops.", "The housing is already sold (see above.)"],
+    ["Will it hold 72 h?” The data says no.", "Will it hold 72 h?”"],
+    ['The reviewer wrote "it cannot hold 72 h." The pack is too small.', 'The reviewer wrote "it cannot hold 72 h."'],
+    // A quote that does not close a sentence is left alone.
+    ['The "U.S." version costs more. Shipping is slower.', 'The "U.S." version costs more.'],
+  ])("%s", (input, expected) => {
+    expect(firstSentence(input)).toBe(expected);
+  });
+
+  const quoted = 'He said "ship it." Next step is a pilot run.';
+  it("on the result page", () => {
+    const page = resultPage(
+      withPayload({ scorecard: { ...result.payload.scorecard, rationale: { ...result.payload.scorecard.rationale, overall: quoted } } }),
+    );
+    expect(lede(page)).toBe('He said "ship it."');
+  });
+
+  it("in the full report", () => {
+    const r: ReportViewerReport = {
+      ...fullReport,
+      payload: { ...fullReport.payload, decision: { ...fullReport.payload.decision!, rationale: quoted } },
+    };
+    expect(lede(render(<ReportViewer projectId={r.projectId} initialReport={r} onBack={noop} />))).toBe('He said "ship it."');
+  });
+});
+
+describe("gap 9: a lone second-discipline not-modelled note names its discipline", () => {
+  const circuit = demoCircuitVariationReport;
+  const tree = render(
+    <CandidateTree
+      explorer={{
+        ...explorer,
+        variation: { ...explorer.variation!, notModelled: [] },
+        secondarySurvival: [
+          { domain: "circuit", candidateId: circuit.candidateId, candidateTitle: circuit.candidateTitle, variation: circuit },
+        ],
+      }}
+    />,
+  );
+
+  it("labels the note with the discipline, outside the fold", () => {
+    const visible = visibleText(tree);
+    const at = visible.indexOf("Not modelled by anything here:");
+    expect(at).toBeGreaterThan(-1);
+    expect(visible.slice(Math.max(0, at - 60), at)).toContain(`${formatSubsystemLabel("circuit")}:`);
   });
 });

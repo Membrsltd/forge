@@ -276,7 +276,8 @@ const SecondarySurvivalSection = ({ statuses }: { statuses: SecondaryDisciplineS
       </Details>
       {notModelled.map((item) => (
         <div key={item.domain}>
-          {notModelled.length > 1 && <strong>{formatSubsystemLabel(item.domain)}</strong>}
+          {/* Named even when alone, so it does not read as a repeat of the main stress test's note. */}
+          <strong>{formatSubsystemLabel(item.domain)}:</strong>
           <NotModelledNote variation={item.variation} />
         </div>
       ))}
