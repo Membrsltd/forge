@@ -800,3 +800,73 @@
   .details__trellis-modal { padding: 12px; }
   :is(.details__lightbox-content, .details__mission-modal-content, .details__roadmap-modal-content, .details__exec-modal-content, .details__trellis-modal-content) { padding: 18px; max-height: calc(100vh - 24px); }
 }
+
+/* ---- Item 6: summary first, then where everything is ------------------ */
+
+.details__intro {
+  display: grid;
+  gap: var(--space-2xs);
+}
+.details__intro p {
+  margin: 0;
+  max-width: 64ch;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  color: var(--color-ink-dim);
+}
+
+.details__verdict-chip {
+  display: inline-block;
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  color: var(--color-ink-hi);
+}
+.details__verdict-chip--yes { background: color-mix(in srgb, var(--color-good) 22%, transparent); }
+.details__verdict-chip--maybe { background: var(--color-warn-soft); }
+.details__verdict-chip--no { background: color-mix(in srgb, var(--color-bad) 22%, transparent); }
+.details__verdict-chip--pending { background: var(--color-surface-inset); }
+.details__verdict-meaning {
+  color: var(--color-ink-dim);
+}
+
+/* Where each part of the work lives: one row per place, read top to bottom. */
+.details__sections {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: var(--radius-lg);
+}
+.details__sections-title {
+  margin: 0;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-leading);
+}
+.details__sections-list {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.details__sections-item {
+  display: grid;
+  grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-sm);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+}
+.details__sections-where {
+  color: var(--color-ink-dim);
+}
+@media (max-width: 700px) {
+  .details__sections-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .details__sections-where { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Long text inside a section, one click away. */
+.details__fold {
+  margin-top: var(--space-sm);
+}

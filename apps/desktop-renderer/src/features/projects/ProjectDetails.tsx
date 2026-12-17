@@ -7,6 +7,10 @@ import { InfinityLoader } from "../common/InfinityLoader";
 import { MeshViewer } from "../common/MeshViewer";
 import { FuiOverlay } from "../common/FuiOverlay";
 import { notify } from "../../lib/toast";
+import { confidenceBand, resolveVerdict } from "../../lib/verdict";
+import { firstSentence } from "../../lib/text";
+import { Details } from "../common/Details";
+import { SummaryCard } from "../common/SummaryCard";
 
 type Project = {
   id: string;
@@ -441,7 +445,19 @@ type ProjectDetailsProps = {
   onDeleted?: () => void;
   skipAutoConcept?: boolean;
   onConsumeSkipAutoConcept?: () => void;
+  /** Data to show instead of loading it: for previews and tests. */
+  initialData?: {
+    report?: ReportSnapshot | null;
+    parsedIdea?: ParsedIdea | null;
+    jobs?: JobSummary[];
+    evidence?: EvidenceSnapshot[];
+  };
 };
+
+export type WorkshopProject = Project;
+export type WorkshopReport = ReportSnapshot;
+export type WorkshopParsedIdea = ParsedIdea;
+export type WorkshopJob = JobSummary;
 
 import { mediaUrl as _mediaUrl } from "../../web-helpers";
 
@@ -492,20 +508,21 @@ export const ProjectDetails = ({
   onDeleted,
   skipAutoConcept,
   onConsumeSkipAutoConcept,
+  initialData,
 }: ProjectDetailsProps) => {
   const [name, setName] = useState(project.name);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [parsedIdea, setParsedIdea] = useState<ParsedIdea | null>(null);
+  const [parsedIdea, setParsedIdea] = useState<ParsedIdea | null>(initialData?.parsedIdea ?? null);
   const [parsedError, setParsedError] = useState<string | null>(null);
-  const [parsedLoading, setParsedLoading] = useState(true);
-  const [jobs, setJobs] = useState<JobSummary[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(true);
+  const [parsedLoading, setParsedLoading] = useState(!initialData);
+  const [jobs, setJobs] = useState<JobSummary[]>(initialData?.jobs ?? []);
+  const [jobsLoading, setJobsLoading] = useState(!initialData);
   const [jobsError, setJobsError] = useState<string | null>(null);
   const [selectedJob, setSelectedJob] = useState<JobRecord | null>(null);
   const [selectedJobExplorer, setSelectedJobExplorer] = useState<ForgeExplorerReport | null>(null);
-  const [evidence, setEvidence] = useState<EvidenceSnapshot[]>([]);
-  const [evidenceLoading, setEvidenceLoading] = useState(true);
+  const [evidence, setEvidence] = useState<EvidenceSnapshot[]>(initialData?.evidence ?? []);
+  const [evidenceLoading, setEvidenceLoading] = useState(!initialData);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [evidenceQuery, setEvidenceQuery] = useState("");
   const [evidenceMinScore, setEvidenceMinScore] = useState(0);
@@ -584,8 +601,8 @@ export const ProjectDetails = ({
     baseUrl: "",
     apiKey: "",
   });
-  const [report, setReport] = useState<ReportSnapshot | null>(null);
-  const [reportLoading, setReportLoading] = useState(true);
+  const [report, setReport] = useState<ReportSnapshot | null>(initialData?.report ?? null);
+  const [reportLoading, setReportLoading] = useState(!initialData);
   const [reportError, setReportError] = useState<string | null>(null);
   const [conceptImages, setConceptImages] = useState<ConceptImage[]>([]);
   const [activeConceptId, setActiveConceptId] = useState<string | null>(null);
@@ -694,22 +711,16 @@ export const ProjectDetails = ({
   const gaugeStyle = {
     background: `conic-gradient(var(--color-accent) ${gaugeValue}%, var(--color-track) 0)`,
   } as React.CSSProperties;
+  // The same rule as the result page and the report: Go from 78, Hold from 55.
+  const verdict = resolveVerdict(report ? decision?.verdict : undefined, report ? verdictScore : undefined);
   const verdictTone = report
-    ? decision?.verdict === "Go"
+    ? verdict.tone === "go"
       ? "yes"
-      : decision?.verdict === "No-go"
-        ? "no"
-        : decision?.verdict === "Hold"
-          ? "maybe"
-          : (verdictScore ?? 0) >= 75
-            ? "yes"
-            : (verdictScore ?? 0) >= 55
-              ? "maybe"
-              : "no"
+      : verdict.tone === "hold"
+        ? "maybe"
+        : "no"
     : "pending";
-  const verdictLabel = report
-    ? decision?.verdict ?? ((verdictScore ?? 0) >= 75 ? "Yes" : (verdictScore ?? 0) >= 55 ? "Maybe" : "No")
-    : "Pending";
+  const verdictLabel = report ? verdict.label : "Pending";
   const verdictSummary = report
     ? decision?.rationale ?? report.payload.summary.split(". ")[0]
     : "Run analysis to generate a feasibility verdict.";
@@ -1003,6 +1014,64 @@ export const ProjectDetails = ({
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
   };
+  const wordCount = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
+  const ideaText = parsedIdea?.summary?.trim() || report?.payload.summary?.trim() || "";
+  const ideaLine = ideaText ? firstSentence(ideaText) : "No idea brief yet. Use Edit idea to describe it.";
+  const confidenceLabel = confidenceBand(decision?.confidence);
+  const summaryFacts = [
+    { label: "Overall score", value: verdictScore !== null ? `${verdictScore}/100` : "--", note: "Go from 78 · Hold from 55" },
+    ...(confidenceLabel ? [{ label: "Confidence", value: confidenceLabel }] : []),
+    { label: "Runs", value: String(jobs.length) },
+    {
+      label: "Build plan",
+      value: buildPlanComplete ? "Ready" : reportBuildPlan?.length ? "Started" : "Not made yet",
+    },
+  ];
+  const summaryAction = report
+    ? {
+        label: "Do this next",
+        text: decision?.nextSteps?.[0] ?? "Turn the verdict into a build plan.",
+        controls: (
+          <button type="button" className="primary" onClick={() => scrollToSection("section-build-mode")}>
+            Go to the build plan
+          </button>
+        ),
+      }
+    : {
+        label: "Do this next",
+        text: "Run the feasibility check to get a verdict and a build plan.",
+        controls: (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => onRunAnalysis({ forceReparse: false })}
+            disabled={!canRunAnalysis}
+          >
+            Check feasibility
+          </button>
+        ),
+      };
+  const openReport = () => {
+    if (report) onViewReport({ projectId: report.projectId, jobId: report.jobId });
+  };
+  // Where each part of the work lives, for someone opening this page first.
+  const workshopSections: { label: string; where: string; action: string; go: () => void; disabled?: boolean }[] = [
+    { label: "Idea brief", where: "How the idea was understood, on this page", action: "Show", go: () => scrollToSection("section-parsed") },
+    { label: "Analysis", where: "The verdict, scores and tests, on the result page", action: "Open the result", go: onBack },
+    { label: "Report", where: "Every section, with PDF and data exports", action: "Open full report", go: openReport, disabled: !report },
+    { label: "Workshop", where: "Build plan, parts, concept images and 3D model, on this page", action: "Show", go: () => scrollToSection("section-build-mode") },
+    { label: "Redesign", where: "Repairs tried for what broke, on the result page under Results from each tool", action: "Open the result", go: onBack },
+    { label: "Survival", where: "Stress test of the leading candidate, on the result page under Results from each tool", action: "Open the result", go: onBack },
+    { label: "Evidence", where: "Sources found for this idea, on this page", action: "Show", go: () => scrollToSection("section-evidence") },
+    { label: "Run history", where: "Every analysis run and its exports, on this page", action: "Show", go: () => scrollToSection("section-runs") },
+    { label: "Advanced settings", where: "AI providers and models, on this page", action: "Show", go: () => scrollToSection("section-config") },
+  ];
+  const briefHint = parsedIdea
+    ? `Summary, ${parsedIdea.constraints.length} constraint${parsedIdea.constraints.length === 1 ? "" : "s"}, ${parsedIdea.risks.length} risk signal${parsedIdea.risks.length === 1 ? "" : "s"}`
+    : "Not parsed yet";
+  const buildPlanHint = reportBuildPlan?.length
+    ? `${reportBuildPlan.length} step${reportBuildPlan.length === 1 ? "" : "s"}${buildPlanComplete ? ", ready" : ""}`
+    : "Not made yet";
   const verdictLine = report
     ? summarizeText(verdictSummary, executiveMode ? 1 : 2)
     : verdictSummary;
@@ -2925,12 +2994,47 @@ export const ProjectDetails = ({
         </div>
       </div>
 
+      <div className="details__intro">
+        <h1 className="details__title">Prototype workshop</h1>
+        <p>Everything behind the verdict for {project.name}: build plan, parts, concept images, 3D model, exports and advanced settings.</p>
+      </div>
+
+      {/* The answer first: the idea, its verdict, the numbers and one next step. */}
+      <SummaryCard
+        titleId="workshop-summary-title"
+        tone={report ? verdict.tone : "pending"}
+        eyebrow={
+          <>
+            <span className={`details__verdict-chip details__verdict-chip--${verdictTone}`}>{verdict.label}</span>{" "}
+            <span className="details__verdict-meaning">{verdict.meaning}</span>
+          </>
+        }
+        title={project.name}
+        lede={ideaLine}
+        facts={summaryFacts}
+        action={summaryAction}
+      />
+
+      <nav className="details__sections" aria-labelledby="workshop-sections-title">
+        <h2 className="details__sections-title" id="workshop-sections-title">
+          Where everything is
+        </h2>
+        <ul className="details__sections-list">
+          {workshopSections.map((item) => (
+            <li key={item.label} className="details__sections-item">
+              <strong>{item.label}</strong>
+              <span className="details__sections-where">{item.where}</span>
+              <button type="button" className="link" onClick={item.go} disabled={item.disabled}>
+                {item.action}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
       <div className="details__panel details__panel--workspace" id="section-workspace">
         <div className="details__workspace-header">
-          <div>
-            <h1 className="details__title">Prototype workshop</h1>
-            <p>Everything behind the verdict for {project.name}: build plan, parts, concept images, 3D model, exports and advanced settings.</p>
-          </div>
+          <h2>Workshop</h2>
         </div>
         <div className="details__workspace-hero">
           <div className={`details__verdict details__verdict--${verdictTone}`}>
@@ -2940,7 +3044,12 @@ export const ProjectDetails = ({
               <span>Score</span>
               <strong>{verdictScore !== null ? `${verdictScore}/100` : "--"}</strong>
             </div>
-            <p>{verdictLine}</p>
+            {report && (
+              <Details className="details__fold" label="Why this verdict" hint={`About ${wordCount(verdictLine)} words`}>
+                <p>{verdictLine}</p>
+              </Details>
+            )}
+            {!report && <p>{verdictLine}</p>}
             <div className="details__verdict-visuals">
               <div className={`details__gauge ${report ? "" : "is-empty"}`} style={gaugeStyle}>
                 <div className="details__gauge-inner">
@@ -2975,9 +3084,9 @@ export const ProjectDetails = ({
           <div className="details__workspace-side">
             <div className="details__quick-actions">
               <div className="details__action-group" role="group" aria-labelledby="workshop-actions-analyse">
-                <h2 className="details__action-heading" id="workshop-actions-analyse">
+                <h3 className="details__action-heading" id="workshop-actions-analyse">
                   Analyse
-                </h2>
+                </h3>
                 <div className="details__action-row">
                   <button
                     type="button"
@@ -3006,9 +3115,9 @@ export const ProjectDetails = ({
                 </div>
               </div>
               <div className="details__action-group" role="group" aria-labelledby="workshop-actions-plan">
-                <h2 className="details__action-heading" id="workshop-actions-plan">
+                <h3 className="details__action-heading" id="workshop-actions-plan">
                   Plan and report
-                </h2>
+                </h3>
                 <div className="details__action-row">
                   <button
                     type="button"
@@ -3033,9 +3142,9 @@ export const ProjectDetails = ({
                 </div>
               </div>
               <div className="details__action-group" role="group" aria-labelledby="workshop-actions-export">
-                <h2 className="details__action-heading" id="workshop-actions-export">
+                <h3 className="details__action-heading" id="workshop-actions-export">
                   Export
-                </h2>
+                </h3>
                 <div className="details__action-row">
                   <button
                     type="button"
@@ -3063,28 +3172,6 @@ export const ProjectDetails = ({
                   </button>
                 </div>
               </div>
-              <nav className="details__action-group details__jump" aria-labelledby="workshop-actions-jump">
-                <h2 className="details__action-heading" id="workshop-actions-jump">
-                  On this page
-                </h2>
-                <div className="details__action-row">
-                  <button type="button" className="link" onClick={() => scrollToSection("section-build-mode")}>
-                    Build plan
-                  </button>
-                  <button type="button" className="link" onClick={() => scrollToSection("section-config")}>
-                    Advanced settings
-                  </button>
-                  <button type="button" className="link" onClick={() => scrollToSection("section-report")}>
-                    Latest report
-                  </button>
-                  <button type="button" className="link" onClick={() => scrollToSection("section-evidence")}>
-                    Evidence
-                  </button>
-                  <button type="button" className="link" onClick={() => scrollToSection("section-runs")}>
-                    Run history
-                  </button>
-                </div>
-              </nav>
             </div>
             <div className="details__build-pack" id="section-build-pack">
               <div className="details__build-header">
@@ -3389,6 +3476,11 @@ export const ProjectDetails = ({
               </button>
             </div>
           </div>
+          <Details
+            className="details__fold"
+            label="Decision, risk, evidence and readiness"
+            hint={`${verdictLabel} · ${riskCount ? `${riskCount} risks` : "no risks flagged"}`}
+          >
           <div className="details__snapshot-bar">
             <div className={`details__snapshot-card details__snapshot-card--${verdictTone}`}>
               <span>Decision</span>
@@ -3420,6 +3512,7 @@ export const ProjectDetails = ({
               <p>{summarizeText(nextStep, 1)}</p>
             </div>
           </div>
+          </Details>
         </div>
         <div className="details__workspace-grid">
           <div className={`details__snapshot ${draftReady ? "is-ready" : "is-alert"}`}>
@@ -3947,7 +4040,7 @@ export const ProjectDetails = ({
         id="section-build-mode"
       >
         <div className="details__section-header">
-          <h3>Build plan</h3>
+          <h2>Build plan</h2>
           <div className="details__panel-actions">
             <button
               type="button"
@@ -3986,1016 +4079,1018 @@ export const ProjectDetails = ({
             </button>
           </div>
         </div>
-        <div className="details__build-mode-grid">
-          <div className="details__build-card">
-            <span className="details__label">Workshop progress</span>
-            <div className="details__readiness">
-              <div className={`details__readiness-score is-${readinessTone}`}>
-                {readinessScore}
-                <span>/100</span>
-              </div>
-              <div className="details__readiness-meter">
-                <div className={`details__readiness-bar is-${readinessTone}`} style={readinessStyle} />
-              </div>
-              <div className="details__readiness-note">
-                {verdictLabel === "Hold"
-                  ? "Prototype only: validate the risks before building."
-                  : readinessTone === "ready"
-                  ? "Build pack ready for a controlled prototype."
-                  : readinessTone === "steady"
-                    ? "Critical items remain before build."
-                    : "Complete missing assets to unlock build."}
-              </div>
-              {evidenceCredibility && (
-                <div className="details__credibility">
-                  Evidence credibility: {evidenceCredibility.tier} (
-                  {evidenceCredibility.score}/100)
+        <Details className="details__fold" label="The build plan" hint={buildPlanHint}>
+          <div className="details__build-mode-grid">
+            <div className="details__build-card">
+              <span className="details__label">Workshop progress</span>
+              <div className="details__readiness">
+                <div className={`details__readiness-score is-${readinessTone}`}>
+                  {readinessScore}
+                  <span>/100</span>
                 </div>
-              )}
-            </div>
-            <div className="details__checklist">
-              {readinessItems.map((item) => (
-                <div key={item.label} className="details__check-item">
-                  <span className={`details__check-dot ${item.ready ? "is-ready" : "is-pending"}`} />
-                  <span>{item.label}</span>
+                <div className="details__readiness-meter">
+                  <div className={`details__readiness-bar is-${readinessTone}`} style={readinessStyle} />
                 </div>
-              ))}
-            </div>
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Next actions</span>
-            {buildNextSteps.length ? (
-              <ol className="details__build-steps">
-                {buildNextSteps.map((item, index) => {
-                  const meta = roadmapMeta[item];
-                  const status = meta?.status ?? "planned";
-                  return (
-                    <li key={`${item}-${index}`}>
-                      <span>{item}</span>
-                      <span className={`details__status-chip details__status-chip--${status}`}>
-                        {status.replace("_", " ")}
-                      </span>
-                      <button
-                        type="button"
-                        className="ghost details__mini-action"
-                        onClick={() => setRoadmapDetail(buildDetailFromStep(item))}
-                      >
-                        Details
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            ) : (
-              <p className="details__muted">Run simulation or generate a build roadmap.</p>
-            )}
-            <div className="details__build-gates">
-              <div className={`details__gate is-${riskTone}`}>
-                <span>Risk signals</span>
-                <strong>{riskCount}</strong>
-                <em>{riskCount ? "Review mitigation" : "No major risks yet"}</em>
+                <div className="details__readiness-note">
+                  {verdictLabel === "Hold"
+                    ? "Prototype only: validate the risks before building."
+                    : readinessTone === "ready"
+                    ? "Build pack ready for a controlled prototype."
+                    : readinessTone === "steady"
+                      ? "Critical items remain before build."
+                      : "Complete missing assets to unlock build."}
+                </div>
+                {evidenceCredibility && (
+                  <div className="details__credibility">
+                    Evidence credibility: {evidenceCredibility.tier} (
+                    {evidenceCredibility.score}/100)
+                  </div>
+                )}
               </div>
-              <div className={`details__gate is-${evidenceTone}`}>
-                <span>Evidence coverage</span>
-                <strong>{evidenceCount}</strong>
-                <em>{evidenceCount ? "Prior art captured" : "Add evidence"}</em>
+              <div className="details__checklist">
+                {readinessItems.map((item) => (
+                  <div key={item.label} className="details__check-item">
+                    <span className={`details__check-dot ${item.ready ? "is-ready" : "is-pending"}`} />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Assumption lab</span>
-            <div className="details__build-actions">
-              <button
-                type="button"
-                className="ghost"
-                onClick={handleGenerateAssumptionMap}
-                disabled={!reportReady || assumptionMapGenerating}
-              >
-                {assumptionMapGenerating ? "Refreshing..." : "Refresh mapping"}
-              </button>
-              {assumptionMapMessage && (
-                <span className="details__muted">{assumptionMapMessage}</span>
-              )}
-            </div>
-            {assumptionMap.length ? (
-              <ul className="details__assumptions">
-                {assumptionMap
-                  .slice(0, executiveMode ? 3 : 6)
-                  .map((entry, index) => (
-                    <li key={`${entry.assumption}-${index}`}>
-                      <div>
-                        <strong>{entry.assumption}</strong>
-                        {entry.mitigation && (
-                          <span className="details__muted">{entry.mitigation}</span>
-                        )}
-                        {entry.evidenceIds.length ? (
-                          <span className="details__muted">
-                            Evidence: {entry.evidenceIds
-                              .map((id) => evidenceTitleMap.get(id) ?? id)
-                              .slice(0, 2)
-                              .join(" • ")}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="details__assumption-meta">
-                        <span className={`details__tag details__tag--${entry.impact}`}>
-                          {entry.impact}
-                        </span>
-                        <span className="details__assumption-score">
-                          {Math.round(entry.confidence)}%
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-              </ul>
-            ) : (
-              <p className="details__muted">Generate the assumption lab to map evidence links.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Milestone timeline</span>
-            {buildTimeline.length ? (
-              <>
-                <div className="details__timeline-progress">
-                  <span>{completedCount} of {buildTimeline.length} milestones complete</span>
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => setCompletedMilestones([])}
-                    disabled={completedCount === 0}
-                  >
-                    Reset
-                  </button>
-                </div>
-                <div className="details__timeline">
-                  {buildTimeline
-                    .slice(0, executiveMode ? 3 : 6)
-                    .map((item, index) => {
-                    const isComplete = completedSet.has(index);
-                    const meta = roadmapMeta[item.label];
-                    const status = meta?.status ?? (isComplete ? "done" : "planned");
+            <div className="details__build-card">
+              <span className="details__label">Next actions</span>
+              {buildNextSteps.length ? (
+                <ol className="details__build-steps">
+                  {buildNextSteps.map((item, index) => {
+                    const meta = roadmapMeta[item];
+                    const status = meta?.status ?? "planned";
                     return (
-                      <div key={`${item.label}-${index}`} className="details__timeline-item">
-                        <div className="details__timeline-meta">
-                          <div className="details__timeline-title">
+                      <li key={`${item}-${index}`}>
+                        <span>{item}</span>
+                        <span className={`details__status-chip details__status-chip--${status}`}>
+                          {status.replace("_", " ")}
+                        </span>
+                        <button
+                          type="button"
+                          className="ghost details__mini-action"
+                          onClick={() => setRoadmapDetail(buildDetailFromStep(item))}
+                        >
+                          Details
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : (
+                <p className="details__muted">Run simulation or generate a build roadmap.</p>
+              )}
+              <div className="details__build-gates">
+                <div className={`details__gate is-${riskTone}`}>
+                  <span>Risk signals</span>
+                  <strong>{riskCount}</strong>
+                  <em>{riskCount ? "Review mitigation" : "No major risks yet"}</em>
+                </div>
+                <div className={`details__gate is-${evidenceTone}`}>
+                  <span>Evidence coverage</span>
+                  <strong>{evidenceCount}</strong>
+                  <em>{evidenceCount ? "Prior art captured" : "Add evidence"}</em>
+                </div>
+              </div>
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Assumption lab</span>
+              <div className="details__build-actions">
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={handleGenerateAssumptionMap}
+                  disabled={!reportReady || assumptionMapGenerating}
+                >
+                  {assumptionMapGenerating ? "Refreshing..." : "Refresh mapping"}
+                </button>
+                {assumptionMapMessage && (
+                  <span className="details__muted">{assumptionMapMessage}</span>
+                )}
+              </div>
+              {assumptionMap.length ? (
+                <ul className="details__assumptions">
+                  {assumptionMap
+                    .slice(0, executiveMode ? 3 : 6)
+                    .map((entry, index) => (
+                      <li key={`${entry.assumption}-${index}`}>
+                        <div>
+                          <strong>{entry.assumption}</strong>
+                          {entry.mitigation && (
+                            <span className="details__muted">{entry.mitigation}</span>
+                          )}
+                          {entry.evidenceIds.length ? (
+                            <span className="details__muted">
+                              Evidence: {entry.evidenceIds
+                                .map((id) => evidenceTitleMap.get(id) ?? id)
+                                .slice(0, 2)
+                                .join(" • ")}
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="details__assumption-meta">
+                          <span className={`details__tag details__tag--${entry.impact}`}>
+                            {entry.impact}
+                          </span>
+                          <span className="details__assumption-score">
+                            {Math.round(entry.confidence)}%
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              ) : (
+                <p className="details__muted">Generate the assumption lab to map evidence links.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Milestone timeline</span>
+              {buildTimeline.length ? (
+                <>
+                  <div className="details__timeline-progress">
+                    <span>{completedCount} of {buildTimeline.length} milestones complete</span>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => setCompletedMilestones([])}
+                      disabled={completedCount === 0}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="details__timeline">
+                    {buildTimeline
+                      .slice(0, executiveMode ? 3 : 6)
+                      .map((item, index) => {
+                      const isComplete = completedSet.has(index);
+                      const meta = roadmapMeta[item.label];
+                      const status = meta?.status ?? (isComplete ? "done" : "planned");
+                      return (
+                        <div key={`${item.label}-${index}`} className="details__timeline-item">
+                          <div className="details__timeline-meta">
+                            <div className="details__timeline-title">
+                              <button
+                                type="button"
+                                className={`details__timeline-toggle ${
+                                  isComplete ? "is-complete" : ""
+                                }`}
+                                onClick={() => toggleMilestone(index)}
+                                title={isComplete ? "Mark incomplete" : "Mark complete"}
+                              >
+                                {isComplete ? "Done" : "To do"}
+                              </button>
+                              <strong>{item.label}</strong>
+                            </div>
+                            {item.critical && <span className="details__tag">Critical</span>}
+                            <span className={`details__status-chip details__status-chip--${status}`}>
+                              {status.replace("_", " ")}
+                            </span>
+                          </div>
+                          <div className="details__timeline-info">
+                            <span>
+                              {item.durationWeeks ? `${item.durationWeeks} wk` : "TBD"}
+                            </span>
+                            <em>{item.deliverable ?? "Deliverable defined in build pack."}</em>
                             <button
                               type="button"
-                              className={`details__timeline-toggle ${
-                                isComplete ? "is-complete" : ""
-                              }`}
-                              onClick={() => toggleMilestone(index)}
-                              title={isComplete ? "Mark incomplete" : "Mark complete"}
+                              className="ghost details__mini-action"
+                              onClick={() => setRoadmapDetail(buildDetailFromTimeline(item))}
                             >
-                              {isComplete ? "Done" : "To do"}
+                              Details
                             </button>
-                            <strong>{item.label}</strong>
                           </div>
-                          {item.critical && <span className="details__tag">Critical</span>}
-                          <span className={`details__status-chip details__status-chip--${status}`}>
-                            {status.replace("_", " ")}
-                          </span>
                         </div>
-                        <div className="details__timeline-info">
-                          <span>
-                            {item.durationWeeks ? `${item.durationWeeks} wk` : "TBD"}
-                          </span>
-                          <em>{item.deliverable ?? "Deliverable defined in build pack."}</em>
-                          <button
-                            type="button"
-                            className="ghost details__mini-action"
-                            onClick={() => setRoadmapDetail(buildDetailFromTimeline(item))}
-                          >
-                            Details
-                          </button>
+                      );
+                    })}
+                  </div>
+                  {ganttItems.length ? (
+                    <div className="details__gantt">
+                      <div className="details__gantt-legend">
+                        <span>Gantt view</span>
+                        <div>
+                          <span className="details__gantt-chip">Critical</span>
+                          <span className="details__gantt-chip is-complete">Completed</span>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-                {ganttItems.length ? (
-                  <div className="details__gantt">
-                    <div className="details__gantt-legend">
-                      <span>Gantt view</span>
-                      <div>
-                        <span className="details__gantt-chip">Critical</span>
-                        <span className="details__gantt-chip is-complete">Completed</span>
-                      </div>
+                      {ganttItems.slice(0, executiveMode ? 3 : 6).map((item) => (
+                        <div key={`${item.label}-${item.index}`} className="details__gantt-row">
+                          <span>{item.label}</span>
+                          <div className="details__gantt-track">
+                            <div
+                              className={`details__gantt-bar ${
+                                item.critical ? "is-critical" : ""
+                              } ${completedSet.has(item.index) ? "is-complete" : ""}`}
+                              style={{
+                                left: `${item.leftPercent}%`,
+                                width: `${Math.max(4, item.widthPercent)}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                    {ganttItems.slice(0, executiveMode ? 3 : 6).map((item) => (
-                      <div key={`${item.label}-${item.index}`} className="details__gantt-row">
-                        <span>{item.label}</span>
-                        <div className="details__gantt-track">
-                          <div
-                            className={`details__gantt-bar ${
-                              item.critical ? "is-critical" : ""
-                            } ${completedSet.has(item.index) ? "is-complete" : ""}`}
-                            style={{
-                              left: `${item.leftPercent}%`,
-                              width: `${Math.max(4, item.widthPercent)}%`,
-                            }}
-                          />
+                  ) : null}
+                </>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to see milestones.</p>
+              )}
+            </div>
+            <div className="details__build-card details__build-card--mission">
+              <span className="details__label">Mission timeline</span>
+              {ganttItems.length ? (
+                <>
+                  <div className="details__mission-header">
+                    <div>
+                      <strong>Critical path</strong>
+                      <span>
+                        {criticalPathIndices.size
+                          ? `${criticalPathIndices.size} lanes highlighted`
+                          : "Auto-selected lanes"}
+                      </span>
+                    </div>
+                    <div>
+                      <strong>Window</strong>
+                      <span>{missionTotalWeeks ? `${missionTotalWeeks} wks` : "TBD"}</span>
+                    </div>
+                  </div>
+                  <div className="details__mission">
+                    {ganttItems.slice(0, executiveMode ? 4 : 8).map((item) => {
+                      const isCritical = criticalPathIndices.has(item.index);
+                      const isComplete = completedSet.has(item.index);
+                      return (
+                        <div
+                          key={`${item.label}-${item.index}`}
+                          className={`details__mission-row ${
+                            isCritical ? "is-critical" : ""
+                          } ${isComplete ? "is-complete" : ""}`}
+                        >
+                          <span>{item.label}</span>
+                          <div className="details__mission-track">
+                            <div
+                              className="details__mission-bar"
+                              style={{
+                                left: `${item.leftPercent}%`,
+                                width: `${Math.max(4, item.widthPercent)}%`,
+                              }}
+                            />
+                            <div
+                              className="details__mission-glow"
+                              style={{
+                                left: `${item.leftPercent}%`,
+                                width: `${Math.max(6, item.widthPercent)}%`,
+                              }}
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                ) : null}
-              </>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to see milestones.</p>
-            )}
-          </div>
-          <div className="details__build-card details__build-card--mission">
-            <span className="details__label">Mission timeline</span>
-            {ganttItems.length ? (
-              <>
-                <div className="details__mission-header">
-                  <div>
-                    <strong>Critical path</strong>
-                    <span>
-                      {criticalPathIndices.size
-                        ? `${criticalPathIndices.size} lanes highlighted`
-                        : "Auto-selected lanes"}
-                    </span>
+                  <p className="details__muted">
+                    Amber bars are on the critical path. Green bars are complete.
+                  </p>
+                </>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to visualize the mission path.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Budget envelope</span>
+              {buildBudget ? (
+                <>
+                  <div className="details__budget-grid">
+                    <div>
+                      <span className="details__budget-label">Low</span>
+                      <strong>{formatBudget(buildBudget.low)}</strong>
+                    </div>
+                    <div>
+                      <span className="details__budget-label">Medium</span>
+                      <strong>{formatBudget(buildBudget.medium)}</strong>
+                    </div>
+                    <div>
+                      <span className="details__budget-label">High</span>
+                      <strong>{formatBudget(buildBudget.high)}</strong>
+                    </div>
                   </div>
-                  <div>
-                    <strong>Window</strong>
-                    <span>{missionTotalWeeks ? `${missionTotalWeeks} wks` : "TBD"}</span>
-                  </div>
-                </div>
-                <div className="details__mission">
-                  {ganttItems.slice(0, executiveMode ? 4 : 8).map((item) => {
-                    const isCritical = criticalPathIndices.has(item.index);
-                    const isComplete = completedSet.has(item.index);
-                    return (
-                      <div
-                        key={`${item.label}-${item.index}`}
-                        className={`details__mission-row ${
-                          isCritical ? "is-critical" : ""
-                        } ${isComplete ? "is-complete" : ""}`}
-                      >
-                        <span>{item.label}</span>
-                        <div className="details__mission-track">
-                          <div
-                            className="details__mission-bar"
-                            style={{
-                              left: `${item.leftPercent}%`,
-                              width: `${Math.max(4, item.widthPercent)}%`,
-                            }}
-                          />
-                          <div
-                            className="details__mission-glow"
-                            style={{
-                              left: `${item.leftPercent}%`,
-                              width: `${Math.max(6, item.widthPercent)}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-                <p className="details__muted">
-                  Amber bars are on the critical path. Green bars are complete.
-                </p>
-              </>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to visualize the mission path.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Budget envelope</span>
-            {buildBudget ? (
-              <>
-                <div className="details__budget-grid">
-                  <div>
-                    <span className="details__budget-label">Low</span>
-                    <strong>{formatBudget(buildBudget.low)}</strong>
-                  </div>
-                  <div>
-                    <span className="details__budget-label">Medium</span>
-                    <strong>{formatBudget(buildBudget.medium)}</strong>
-                  </div>
-                  <div>
-                    <span className="details__budget-label">High</span>
-                    <strong>{formatBudget(buildBudget.high)}</strong>
-                  </div>
-                </div>
-                {buildBudget.notes?.length ? (
-                  <ul className="details__budget-notes">
-                    {buildBudget.notes
-                      .slice(0, executiveMode ? 2 : 6)
-                      .map((note, index) => (
-                      <li key={`${note}-${index}`}>{note}</li>
+                  {buildBudget.notes?.length ? (
+                    <ul className="details__budget-notes">
+                      {buildBudget.notes
+                        .slice(0, executiveMode ? 2 : 6)
+                        .map((note, index) => (
+                        <li key={`${note}-${index}`}>{note}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to estimate budget.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Compliance checklist</span>
+                {complianceChecklist.length ? (
+                  <ul className="details__compliance">
+                    {complianceChecklist
+                      .slice(0, executiveMode ? 4 : 8)
+                      .map((item, index) => (
+                      <li key={`${item}-${index}`}>{item}</li>
                     ))}
                   </ul>
-                ) : null}
-              </>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to estimate budget.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Compliance checklist</span>
-              {complianceChecklist.length ? (
-                <ul className="details__compliance">
-                  {complianceChecklist
-                    .slice(0, executiveMode ? 4 : 8)
+                ) : (
+                  <p className="details__muted">Generate a build roadmap to see compliance gates.</p>
+                )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Supplier scout</span>
+              {supplierScout.length ? (
+                <div className="details__supplier">
+                  {supplierScout
+                    .slice(0, executiveMode ? 3 : 6)
                     .map((item, index) => (
-                    <li key={`${item}-${index}`}>{item}</li>
+                    <div key={`${item.category}-${index}`} className="details__supplier-item">
+                      <div>
+                        <strong>{item.category}</strong>
+                        {item.vendors?.length ? (
+                          <div className="details__muted">
+                            {item.vendors
+                              .slice(0, executiveMode ? 2 : 4)
+                              .join(" • ")}
+                          </div>
+                        ) : null}
+                        {item.notes && <div className="details__muted">{item.notes}</div>}
+                      </div>
+                      <div className="details__supplier-meta">
+                        <span>
+                          {item.leadTimeWeeks ? `${item.leadTimeWeeks} wk` : "TBD"}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to scout suppliers.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Risk burn-down</span>
+              {adjustedRiskBurndown.length ? (
+                <div className="details__burndown">
+                  {adjustedRiskBurndown
+                    .slice(0, executiveMode ? 4 : 6)
+                    .map((item, index) => (
+                    <div key={`${item.stage}-${index}`} className="details__burndown-item">
+                      <div className="details__burndown-meta">
+                        <span>{item.stage}</span>
+                        <strong>{item.riskRemaining}%</strong>
+                      </div>
+                      <div className="details__burndown-track">
+                        <div
+                          className="details__burndown-fill"
+                          style={{ width: `${Math.min(100, item.riskRemaining)}%` }}
+                        />
+                      </div>
+                      {item.note && <em>{item.note}</em>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to see risk burn-down.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <div className="details__build-header">
+                <span className="details__label">Experiment ledger</span>
+                <button type="button" className="ghost" onClick={refreshExperiments}>
+                  Refresh
+                </button>
+              </div>
+              {experimentsLoading ? (
+                <p className="details__muted">Loading experiments...</p>
+              ) : experimentsError ? (
+                <p className="details__error">{experimentsError}</p>
+              ) : experiments.length ? (
+                <div className="details__experiments">
+                  {experiments.slice(0, executiveMode ? 3 : 8).map((entry) => (
+                    <div key={entry.id} className="details__experiment">
+                      <div>
+                        <strong>{entry.title}</strong>
+                        {entry.hypothesis && (
+                          <p className="details__muted">Hypothesis: {entry.hypothesis}</p>
+                        )}
+                        <label className="details__experiment-field">
+                          <span>Outcome</span>
+                          <input
+                            type="text"
+                            value={entry.outcome ?? ""}
+                            onChange={(event) =>
+                              updateExperimentLocal(entry.id, { outcome: event.target.value })
+                            }
+                            onBlur={(event) =>
+                              handleExperimentBlur(entry, "outcome", event.target.value)
+                            }
+                          />
+                        </label>
+                      </div>
+                      <div className="details__experiment-meta">
+                        <select
+                          value={entry.status}
+                          onChange={(event) =>
+                            handleExperimentStatus(
+                              entry,
+                              event.target.value as ExperimentEntry["status"]
+                            )
+                          }
+                        >
+                          <option value="planned">Planned</option>
+                          <option value="running">Running</option>
+                          <option value="passed">Passed</option>
+                          <option value="failed">Failed</option>
+                        </select>
+                        <span className="details__muted">
+                          Updated {new Date(entry.updatedAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">No experiments logged yet.</p>
+              )}
+              <div className="details__experiment-form">
+                <input
+                  type="text"
+                  placeholder="Experiment title"
+                  value={experimentForm.title}
+                  onChange={(event) =>
+                    setExperimentForm((prev) => ({ ...prev, title: event.target.value }))
+                  }
+                />
+                <input
+                  type="text"
+                  placeholder="Hypothesis"
+                  value={experimentForm.hypothesis}
+                  onChange={(event) =>
+                    setExperimentForm((prev) => ({ ...prev, hypothesis: event.target.value }))
+                  }
+                />
+                <button type="button" className="ghost" onClick={handleAddExperiment}>
+                  Add experiment
+                </button>
+              </div>
+            </div>
+            <div className="details__build-card">
+              <div className="details__build-header">
+                <span className="details__label">Decision log</span>
+                <button type="button" className="ghost" onClick={refreshDecisions}>
+                  Refresh
+                </button>
+              </div>
+              {decisionsLoading ? (
+                <p className="details__muted">Loading decisions...</p>
+              ) : decisionsError ? (
+                <p className="details__error">{decisionsError}</p>
+              ) : decisions.length ? (
+                <ul className="details__decisions">
+                  {decisions.slice(0, executiveMode ? 3 : 8).map((entry) => (
+                    <li key={entry.id}>
+                      <strong>{entry.decision}</strong>
+                      <span className="details__muted">
+                        {entry.owner ? `${entry.owner} • ` : ""}
+                        {entry.status ?? "needs-review"}
+                      </span>
+                      {entry.rationale && (
+                        <span className="details__muted">{entry.rationale}</span>
+                      )}
+                    </li>
                   ))}
                 </ul>
               ) : (
-                <p className="details__muted">Generate a build roadmap to see compliance gates.</p>
+                <p className="details__muted">No decisions logged yet.</p>
               )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Supplier scout</span>
-            {supplierScout.length ? (
-              <div className="details__supplier">
-                {supplierScout
-                  .slice(0, executiveMode ? 3 : 6)
-                  .map((item, index) => (
-                  <div key={`${item.category}-${index}`} className="details__supplier-item">
-                    <div>
-                      <strong>{item.category}</strong>
-                      {item.vendors?.length ? (
-                        <div className="details__muted">
-                          {item.vendors
-                            .slice(0, executiveMode ? 2 : 4)
-                            .join(" • ")}
-                        </div>
-                      ) : null}
-                      {item.notes && <div className="details__muted">{item.notes}</div>}
-                    </div>
-                    <div className="details__supplier-meta">
-                      <span>
-                        {item.leadTimeWeeks ? `${item.leadTimeWeeks} wk` : "TBD"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to scout suppliers.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Risk burn-down</span>
-            {adjustedRiskBurndown.length ? (
-              <div className="details__burndown">
-                {adjustedRiskBurndown
-                  .slice(0, executiveMode ? 4 : 6)
-                  .map((item, index) => (
-                  <div key={`${item.stage}-${index}`} className="details__burndown-item">
-                    <div className="details__burndown-meta">
-                      <span>{item.stage}</span>
-                      <strong>{item.riskRemaining}%</strong>
-                    </div>
-                    <div className="details__burndown-track">
-                      <div
-                        className="details__burndown-fill"
-                        style={{ width: `${Math.min(100, item.riskRemaining)}%` }}
-                      />
-                    </div>
-                    {item.note && <em>{item.note}</em>}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to see risk burn-down.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <div className="details__build-header">
-              <span className="details__label">Experiment ledger</span>
-              <button type="button" className="ghost" onClick={refreshExperiments}>
-                Refresh
-              </button>
-            </div>
-            {experimentsLoading ? (
-              <p className="details__muted">Loading experiments...</p>
-            ) : experimentsError ? (
-              <p className="details__error">{experimentsError}</p>
-            ) : experiments.length ? (
-              <div className="details__experiments">
-                {experiments.slice(0, executiveMode ? 3 : 8).map((entry) => (
-                  <div key={entry.id} className="details__experiment">
-                    <div>
-                      <strong>{entry.title}</strong>
-                      {entry.hypothesis && (
-                        <p className="details__muted">Hypothesis: {entry.hypothesis}</p>
-                      )}
-                      <label className="details__experiment-field">
-                        <span>Outcome</span>
-                        <input
-                          type="text"
-                          value={entry.outcome ?? ""}
-                          onChange={(event) =>
-                            updateExperimentLocal(entry.id, { outcome: event.target.value })
-                          }
-                          onBlur={(event) =>
-                            handleExperimentBlur(entry, "outcome", event.target.value)
-                          }
-                        />
-                      </label>
-                    </div>
-                    <div className="details__experiment-meta">
-                      <select
-                        value={entry.status}
-                        onChange={(event) =>
-                          handleExperimentStatus(
-                            entry,
-                            event.target.value as ExperimentEntry["status"]
-                          )
-                        }
-                      >
-                        <option value="planned">Planned</option>
-                        <option value="running">Running</option>
-                        <option value="passed">Passed</option>
-                        <option value="failed">Failed</option>
-                      </select>
-                      <span className="details__muted">
-                        Updated {new Date(entry.updatedAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">No experiments logged yet.</p>
-            )}
-            <div className="details__experiment-form">
-              <input
-                type="text"
-                placeholder="Experiment title"
-                value={experimentForm.title}
-                onChange={(event) =>
-                  setExperimentForm((prev) => ({ ...prev, title: event.target.value }))
-                }
-              />
-              <input
-                type="text"
-                placeholder="Hypothesis"
-                value={experimentForm.hypothesis}
-                onChange={(event) =>
-                  setExperimentForm((prev) => ({ ...prev, hypothesis: event.target.value }))
-                }
-              />
-              <button type="button" className="ghost" onClick={handleAddExperiment}>
-                Add experiment
-              </button>
-            </div>
-          </div>
-          <div className="details__build-card">
-            <div className="details__build-header">
-              <span className="details__label">Decision log</span>
-              <button type="button" className="ghost" onClick={refreshDecisions}>
-                Refresh
-              </button>
-            </div>
-            {decisionsLoading ? (
-              <p className="details__muted">Loading decisions...</p>
-            ) : decisionsError ? (
-              <p className="details__error">{decisionsError}</p>
-            ) : decisions.length ? (
-              <ul className="details__decisions">
-                {decisions.slice(0, executiveMode ? 3 : 8).map((entry) => (
-                  <li key={entry.id}>
-                    <strong>{entry.decision}</strong>
-                    <span className="details__muted">
-                      {entry.owner ? `${entry.owner} • ` : ""}
-                      {entry.status ?? "needs-review"}
-                    </span>
-                    {entry.rationale && (
-                      <span className="details__muted">{entry.rationale}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="details__muted">No decisions logged yet.</p>
-            )}
-            <div className="details__decision-form">
-              <input
-                type="text"
-                placeholder="Decision summary"
-                value={decisionForm.decision}
-                onChange={(event) =>
-                  setDecisionForm((prev) => ({ ...prev, decision: event.target.value }))
-                }
-              />
-              <div className="details__decision-row">
+              <div className="details__decision-form">
                 <input
                   type="text"
-                  placeholder="Owner"
-                  value={decisionForm.owner}
+                  placeholder="Decision summary"
+                  value={decisionForm.decision}
                   onChange={(event) =>
-                    setDecisionForm((prev) => ({ ...prev, owner: event.target.value }))
+                    setDecisionForm((prev) => ({ ...prev, decision: event.target.value }))
                   }
                 />
-                <select
-                  value={decisionForm.status ?? "needs-review"}
+                <div className="details__decision-row">
+                  <input
+                    type="text"
+                    placeholder="Owner"
+                    value={decisionForm.owner}
+                    onChange={(event) =>
+                      setDecisionForm((prev) => ({ ...prev, owner: event.target.value }))
+                    }
+                  />
+                  <select
+                    value={decisionForm.status ?? "needs-review"}
+                    onChange={(event) =>
+                      setDecisionForm((prev) => ({
+                        ...prev,
+                        status: event.target.value as DecisionLogEntry["status"],
+                      }))
+                    }
+                  >
+                    <option value="needs-review">Needs review</option>
+                    <option value="approved">Approved</option>
+                    <option value="hold">Hold</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </div>
+                <textarea
+                  rows={2}
+                  placeholder="Rationale / notes"
+                  value={decisionForm.rationale}
                   onChange={(event) =>
-                    setDecisionForm((prev) => ({
-                      ...prev,
-                      status: event.target.value as DecisionLogEntry["status"],
-                    }))
+                    setDecisionForm((prev) => ({ ...prev, rationale: event.target.value }))
                   }
-                >
-                  <option value="needs-review">Needs review</option>
-                  <option value="approved">Approved</option>
-                  <option value="hold">Hold</option>
-                  <option value="rejected">Rejected</option>
-                </select>
+                />
+                <button type="button" className="ghost" onClick={handleAddDecision}>
+                  Add decision
+                </button>
               </div>
-              <textarea
-                rows={2}
-                placeholder="Rationale / notes"
-                value={decisionForm.rationale}
-                onChange={(event) =>
-                  setDecisionForm((prev) => ({ ...prev, rationale: event.target.value }))
-                }
-              />
-              <button type="button" className="ghost" onClick={handleAddDecision}>
-                Add decision
-              </button>
             </div>
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Costed BOM</span>
-            {bomItems.length ? (
-              <div className="details__bom">
-                {bomItems.slice(0, executiveMode ? 3 : bomItems.length).map((item) => (
-                  <div key={item.item} className="details__bom-row">
-                    <div>
-                      <strong>{item.item}</strong>
-                      <span className="details__muted">{item.quantity}</span>
-                    </div>
-                    <div className="details__bom-input">
-                      <span className="details__muted">Unit cost</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.01"
-                        value={bomCosts[item.item] ?? ""}
-                        onChange={(event) => handleBomCostChange(item.item, event.target.value)}
-                      />
-                    </div>
-                  </div>
-                ))}
-                <div className="details__bom-total">
-                  <span>Total estimated cost</span>
-                  <strong>
-                    {bomTotals.count
-                      ? `${budgetCurrency} ${Math.round(bomTotals.total).toLocaleString()}`
-                      : "Add unit costs"}
-                  </strong>
-                </div>
-              </div>
-            ) : (
-              <p className="details__muted">No BOM items yet.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">IP strategy</span>
-            {ipStrategy ? (
-              <div className="details__ip">
-                <p className="details__muted">{ipStrategy.summary}</p>
-                {ipStrategy.claimThemes.length ? (
-                  <>
-                    <span className="details__muted">Claim themes</span>
-                    <ul>
-                      {ipStrategy.claimThemes
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-                {ipStrategy.filingPlan.length ? (
-                  <>
-                    <span className="details__muted">Filing plan</span>
-                    <ul>
-                      {ipStrategy.filingPlan
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-                {ipStrategy.risks.length ? (
-                  <>
-                    <span className="details__muted">Risks</span>
-                    <ul>
-                      {ipStrategy.risks
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to map IP strategy.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Executive brief</span>
-            {executiveBrief ? (
-              <div className="details__executive">
-                <p>{summarizeText(executiveBrief.verdictSummary, 2)}</p>
-                <div className="details__executive-funding">
-                  <span>Funding ask</span>
-                  <strong>
-                    {executiveBrief.fundingAsk?.currency ?? "USD"}{" "}
-                    {Math.round(executiveBrief.fundingAsk?.low ?? 0).toLocaleString()}{" "}
-                    –{" "}
-                    {Math.round(executiveBrief.fundingAsk?.high ?? 0).toLocaleString()}
-                  </strong>
-                </div>
-                {executiveBrief.slideDeck?.length ? (
-                  <div className="details__executive-deck">
-                    {executiveBrief.slideDeck.slice(0, 3).map((slide, index) => (
-                      <div key={`${slide.title}-${index}`}>
-                        <strong>{slide.title}</strong>
-                        <ul>
-                          {slide.bullets
-                            .slice(0, executiveMode ? 2 : 4)
-                            .map((bullet, bulletIndex) => (
-                            <li key={`${bullet}-${bulletIndex}`}>{bullet}</li>
-                          ))}
-                        </ul>
+            <div className="details__build-card">
+              <span className="details__label">Costed BOM</span>
+              {bomItems.length ? (
+                <div className="details__bom">
+                  {bomItems.slice(0, executiveMode ? 3 : bomItems.length).map((item) => (
+                    <div key={item.item} className="details__bom-row">
+                      <div>
+                        <strong>{item.item}</strong>
+                        <span className="details__muted">{item.quantity}</span>
                       </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to create the executive brief.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Constraint gates</span>
-            {constraintGates.length ? (
-              <div className="details__gates">
-                {constraintGates
-                  .slice(0, executiveMode ? 4 : 8)
-                  .map((gate, index) => (
-                  <div key={`${gate.gate}-${index}`} className={`details__gate-row is-${gate.status}`}>
-                    <span>{gate.gate}</span>
-                    <strong>{gate.status}</strong>
-                    {gate.note && <em>{gate.note}</em>}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">No constraint gates yet.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Hiring plan</span>
-            {hiringPlan.length ? (
-              <div className="details__hiring">
-                {hiringPlan
-                  .slice(0, executiveMode ? 2 : hiringPlan.length)
-                  .map((item, index) => (
-                  <div key={`${item.phase}-${index}`} className="details__hiring-item">
-                    <div>
-                      <strong>{item.phase}</strong>
-                      <div className="details__muted">
-                        {item.roles.slice(0, 3).join(" • ")}
+                      <div className="details__bom-input">
+                        <span className="details__muted">Unit cost</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={bomCosts[item.item] ?? ""}
+                          onChange={(event) => handleBomCostChange(item.item, event.target.value)}
+                        />
                       </div>
                     </div>
-                    <div className="details__hiring-meta">
-                      <span>{item.headcount} FTE</span>
-                    </div>
+                  ))}
+                  <div className="details__bom-total">
+                    <span>Total estimated cost</span>
+                    <strong>
+                      {bomTotals.count
+                        ? `${budgetCurrency} ${Math.round(bomTotals.total).toLocaleString()}`
+                        : "Add unit costs"}
+                    </strong>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to see staffing needs.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Budget burn</span>
-            {budgetBurn.length ? (
-              <div className="details__burn">
-                {budgetBurn
-                  .slice(0, executiveMode ? 2 : budgetBurn.length)
-                  .map((item, index) => (
-                  <div key={`${item.phase}-${index}`} className="details__burn-item">
-                    <div>
-                      <strong>{item.phase}</strong>
-                      {item.notes && <div className="details__muted">{item.notes}</div>}
-                    </div>
-                    <div className="details__burn-meta">
-                      <span>
-                        {item.monthlyBurn ? formatBudget(item.monthlyBurn) : "TBD"} / month
-                      </span>
-                    </div>
+                </div>
+              ) : (
+                <p className="details__muted">No BOM items yet.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">IP strategy</span>
+              {ipStrategy ? (
+                <div className="details__ip">
+                  <p className="details__muted">{ipStrategy.summary}</p>
+                  {ipStrategy.claimThemes.length ? (
+                    <>
+                      <span className="details__muted">Claim themes</span>
+                      <ul>
+                        {ipStrategy.claimThemes
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                  {ipStrategy.filingPlan.length ? (
+                    <>
+                      <span className="details__muted">Filing plan</span>
+                      <ul>
+                        {ipStrategy.filingPlan
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                  {ipStrategy.risks.length ? (
+                    <>
+                      <span className="details__muted">Risks</span>
+                      <ul>
+                        {ipStrategy.risks
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to map IP strategy.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Executive brief</span>
+              {executiveBrief ? (
+                <div className="details__executive">
+                  <p>{summarizeText(executiveBrief.verdictSummary, 2)}</p>
+                  <div className="details__executive-funding">
+                    <span>Funding ask</span>
+                    <strong>
+                      {executiveBrief.fundingAsk?.currency ?? "USD"}{" "}
+                      {Math.round(executiveBrief.fundingAsk?.low ?? 0).toLocaleString()}{" "}
+                      –{" "}
+                      {Math.round(executiveBrief.fundingAsk?.high ?? 0).toLocaleString()}
+                    </strong>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to estimate burn.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Scenario analysis</span>
-            {scenarioAnalysis ? (
-              <div className="details__scenario">
-                <p>
-                  <strong>Best case:</strong> {scenarioAnalysis.bestCase}
-                </p>
-                <p>
-                  <strong>Expected case:</strong> {scenarioAnalysis.expectedCase}
-                </p>
-                <p>
-                  <strong>Worst case:</strong> {scenarioAnalysis.worstCase}
-                </p>
-                {scenarioAnalysis.sensitivities.length ? (
-                  <div className="details__scenario-list">
-                    <span>Sensitivities</span>
+                  {executiveBrief.slideDeck?.length ? (
+                    <div className="details__executive-deck">
+                      {executiveBrief.slideDeck.slice(0, 3).map((slide, index) => (
+                        <div key={`${slide.title}-${index}`}>
+                          <strong>{slide.title}</strong>
+                          <ul>
+                            {slide.bullets
+                              .slice(0, executiveMode ? 2 : 4)
+                              .map((bullet, bulletIndex) => (
+                              <li key={`${bullet}-${bulletIndex}`}>{bullet}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to create the executive brief.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Constraint gates</span>
+              {constraintGates.length ? (
+                <div className="details__gates">
+                  {constraintGates
+                    .slice(0, executiveMode ? 4 : 8)
+                    .map((gate, index) => (
+                    <div key={`${gate.gate}-${index}`} className={`details__gate-row is-${gate.status}`}>
+                      <span>{gate.gate}</span>
+                      <strong>{gate.status}</strong>
+                      {gate.note && <em>{gate.note}</em>}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">No constraint gates yet.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Hiring plan</span>
+              {hiringPlan.length ? (
+                <div className="details__hiring">
+                  {hiringPlan
+                    .slice(0, executiveMode ? 2 : hiringPlan.length)
+                    .map((item, index) => (
+                    <div key={`${item.phase}-${index}`} className="details__hiring-item">
+                      <div>
+                        <strong>{item.phase}</strong>
+                        <div className="details__muted">
+                          {item.roles.slice(0, 3).join(" • ")}
+                        </div>
+                      </div>
+                      <div className="details__hiring-meta">
+                        <span>{item.headcount} FTE</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to see staffing needs.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Budget burn</span>
+              {budgetBurn.length ? (
+                <div className="details__burn">
+                  {budgetBurn
+                    .slice(0, executiveMode ? 2 : budgetBurn.length)
+                    .map((item, index) => (
+                    <div key={`${item.phase}-${index}`} className="details__burn-item">
+                      <div>
+                        <strong>{item.phase}</strong>
+                        {item.notes && <div className="details__muted">{item.notes}</div>}
+                      </div>
+                      <div className="details__burn-meta">
+                        <span>
+                          {item.monthlyBurn ? formatBudget(item.monthlyBurn) : "TBD"} / month
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to estimate burn.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Scenario analysis</span>
+              {scenarioAnalysis ? (
+                <div className="details__scenario">
+                  <p>
+                    <strong>Best case:</strong> {scenarioAnalysis.bestCase}
+                  </p>
+                  <p>
+                    <strong>Expected case:</strong> {scenarioAnalysis.expectedCase}
+                  </p>
+                  <p>
+                    <strong>Worst case:</strong> {scenarioAnalysis.worstCase}
+                  </p>
+                  {scenarioAnalysis.sensitivities.length ? (
+                    <div className="details__scenario-list">
+                      <span>Sensitivities</span>
+                      <ul>
+                        {scenarioAnalysis.sensitivities
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item, index) => (
+                          <li key={`${item}-${index}`}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to see scenarios.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Competitive intelligence</span>
+              {competitiveIntel ? (
+                <div className="details__intel">
+                  <div>
+                    <span className="details__muted">Closest players</span>
                     <ul>
-                      {scenarioAnalysis.sensitivities
-                        .slice(0, executiveMode ? 3 : 6)
+                      {competitiveIntel.players
+                        .slice(0, executiveMode ? 3 : 5)
                         .map((item, index) => (
                         <li key={`${item}-${index}`}>{item}</li>
                       ))}
                     </ul>
                   </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to see scenarios.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Competitive intelligence</span>
-            {competitiveIntel ? (
-              <div className="details__intel">
-                <div>
-                  <span className="details__muted">Closest players</span>
-                  <ul>
-                    {competitiveIntel.players
-                      .slice(0, executiveMode ? 3 : 5)
-                      .map((item, index) => (
-                      <li key={`${item}-${index}`}>{item}</li>
-                    ))}
-                  </ul>
+                  <div>
+                    <span className="details__muted">Differentiators</span>
+                    <ul>
+                      {competitiveIntel.differentiators
+                        .slice(0, executiveMode ? 3 : 5)
+                        .map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <span className="details__muted">Price bands</span>
+                    <ul>
+                      {competitiveIntel.priceBands
+                        .slice(0, executiveMode ? 2 : 3)
+                        .map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
                 </div>
-                <div>
-                  <span className="details__muted">Differentiators</span>
-                  <ul>
-                    {competitiveIntel.differentiators
-                      .slice(0, executiveMode ? 3 : 5)
-                      .map((item, index) => (
-                      <li key={`${item}-${index}`}>{item}</li>
-                    ))}
-                  </ul>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to map competitors.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Go-to-market</span>
+              {goToMarket ? (
+                <div className="details__market">
+                  {goToMarket.positioning && (
+                    <p>
+                      <strong>Positioning:</strong> {goToMarket.positioning}
+                    </p>
+                  )}
+                  {goToMarket.targetSegments?.length ? (
+                    <div>
+                      <span className="details__muted">Target segments</span>
+                      <ul>
+                        {goToMarket.targetSegments
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.channels?.length ? (
+                    <div>
+                      <span className="details__muted">Channels</span>
+                      <ul>
+                        {goToMarket.channels
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.launchPlan?.length ? (
+                    <div>
+                      <span className="details__muted">Launch plan</span>
+                      <ul>
+                        {goToMarket.launchPlan
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.marketingAssets?.length ? (
+                    <div>
+                      <span className="details__muted">Marketing assets</span>
+                      <ul>
+                        {goToMarket.marketingAssets
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.salesMotion?.length ? (
+                    <div>
+                      <span className="details__muted">Sales motion</span>
+                      <ul>
+                        {goToMarket.salesMotion
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.partnerships?.length ? (
+                    <div>
+                      <span className="details__muted">Partnerships</span>
+                      <ul>
+                        {goToMarket.partnerships
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {goToMarket.successMetrics?.length ? (
+                    <div>
+                      <span className="details__muted">Success metrics</span>
+                      <ul>
+                        {goToMarket.successMetrics
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                 </div>
-                <div>
-                  <span className="details__muted">Price bands</span>
-                  <ul>
-                    {competitiveIntel.priceBands
-                      .slice(0, executiveMode ? 2 : 3)
-                      .map((item, index) => (
-                      <li key={`${item}-${index}`}>{item}</li>
-                    ))}
-                  </ul>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to map go-to-market.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Pricing & revenue</span>
+              {pricingStrategy || revenueModel ? (
+                <div className="details__pricing">
+                  {pricingStrategy?.model && (
+                    <p>
+                      <strong>Model:</strong> {pricingStrategy.model}
+                    </p>
+                  )}
+                  {pricingStrategy?.tiers?.length ? (
+                    <div>
+                      <span className="details__muted">Tiers</span>
+                      <ul>
+                        {pricingStrategy.tiers
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {pricingStrategy?.rationale && (
+                    <p className="details__muted">{pricingStrategy.rationale}</p>
+                  )}
+                  {pricingStrategy?.targetMargins?.length ? (
+                    <div>
+                      <span className="details__muted">Target margins</span>
+                      <ul>
+                        {pricingStrategy.targetMargins
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {revenueModel?.streams?.length ? (
+                    <div>
+                      <span className="details__muted">Revenue streams</span>
+                      <ul>
+                        {revenueModel.streams
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {revenueModel?.unitEconomics?.length ? (
+                    <div>
+                      <span className="details__muted">Unit economics</span>
+                      <ul>
+                        {revenueModel.unitEconomics
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {revenueModel?.breakEven && (
+                    <p className="details__muted">Break-even: {revenueModel.breakEven}</p>
+                  )}
                 </div>
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to map competitors.</p>
-            )}
+              ) : (
+                <p className="details__muted">Generate a build roadmap to model pricing.</p>
+              )}
+            </div>
+            <div className="details__build-card">
+              <span className="details__label">Operations & fulfillment</span>
+              {operationsPlan ? (
+                <div className="details__ops">
+                  {operationsPlan.manufacturing?.length ? (
+                    <div>
+                      <span className="details__muted">Manufacturing</span>
+                      <ul>
+                        {operationsPlan.manufacturing
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {operationsPlan.qa?.length ? (
+                    <div>
+                      <span className="details__muted">QA</span>
+                      <ul>
+                        {operationsPlan.qa
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {operationsPlan.logistics?.length ? (
+                    <div>
+                      <span className="details__muted">Logistics</span>
+                      <ul>
+                        {operationsPlan.logistics
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {operationsPlan.support?.length ? (
+                    <div>
+                      <span className="details__muted">Support</span>
+                      <ul>
+                        {operationsPlan.support
+                          .slice(0, executiveMode ? 3 : 6)
+                          .map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="details__muted">Generate a build roadmap to plan operations.</p>
+              )}
+            </div>
           </div>
-          <div className="details__build-card">
-            <span className="details__label">Go-to-market</span>
-            {goToMarket ? (
-              <div className="details__market">
-                {goToMarket.positioning && (
-                  <p>
-                    <strong>Positioning:</strong> {goToMarket.positioning}
-                  </p>
-                )}
-                {goToMarket.targetSegments?.length ? (
-                  <div>
-                    <span className="details__muted">Target segments</span>
-                    <ul>
-                      {goToMarket.targetSegments
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.channels?.length ? (
-                  <div>
-                    <span className="details__muted">Channels</span>
-                    <ul>
-                      {goToMarket.channels
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.launchPlan?.length ? (
-                  <div>
-                    <span className="details__muted">Launch plan</span>
-                    <ul>
-                      {goToMarket.launchPlan
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.marketingAssets?.length ? (
-                  <div>
-                    <span className="details__muted">Marketing assets</span>
-                    <ul>
-                      {goToMarket.marketingAssets
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.salesMotion?.length ? (
-                  <div>
-                    <span className="details__muted">Sales motion</span>
-                    <ul>
-                      {goToMarket.salesMotion
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.partnerships?.length ? (
-                  <div>
-                    <span className="details__muted">Partnerships</span>
-                    <ul>
-                      {goToMarket.partnerships
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {goToMarket.successMetrics?.length ? (
-                  <div>
-                    <span className="details__muted">Success metrics</span>
-                    <ul>
-                      {goToMarket.successMetrics
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to map go-to-market.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Pricing & revenue</span>
-            {pricingStrategy || revenueModel ? (
-              <div className="details__pricing">
-                {pricingStrategy?.model && (
-                  <p>
-                    <strong>Model:</strong> {pricingStrategy.model}
-                  </p>
-                )}
-                {pricingStrategy?.tiers?.length ? (
-                  <div>
-                    <span className="details__muted">Tiers</span>
-                    <ul>
-                      {pricingStrategy.tiers
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {pricingStrategy?.rationale && (
-                  <p className="details__muted">{pricingStrategy.rationale}</p>
-                )}
-                {pricingStrategy?.targetMargins?.length ? (
-                  <div>
-                    <span className="details__muted">Target margins</span>
-                    <ul>
-                      {pricingStrategy.targetMargins
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {revenueModel?.streams?.length ? (
-                  <div>
-                    <span className="details__muted">Revenue streams</span>
-                    <ul>
-                      {revenueModel.streams
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {revenueModel?.unitEconomics?.length ? (
-                  <div>
-                    <span className="details__muted">Unit economics</span>
-                    <ul>
-                      {revenueModel.unitEconomics
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {revenueModel?.breakEven && (
-                  <p className="details__muted">Break-even: {revenueModel.breakEven}</p>
-                )}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to model pricing.</p>
-            )}
-          </div>
-          <div className="details__build-card">
-            <span className="details__label">Operations & fulfillment</span>
-            {operationsPlan ? (
-              <div className="details__ops">
-                {operationsPlan.manufacturing?.length ? (
-                  <div>
-                    <span className="details__muted">Manufacturing</span>
-                    <ul>
-                      {operationsPlan.manufacturing
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {operationsPlan.qa?.length ? (
-                  <div>
-                    <span className="details__muted">QA</span>
-                    <ul>
-                      {operationsPlan.qa
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {operationsPlan.logistics?.length ? (
-                  <div>
-                    <span className="details__muted">Logistics</span>
-                    <ul>
-                      {operationsPlan.logistics
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {operationsPlan.support?.length ? (
-                  <div>
-                    <span className="details__muted">Support</span>
-                    <ul>
-                      {operationsPlan.support
-                        .slice(0, executiveMode ? 3 : 6)
-                        .map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="details__muted">Generate a build roadmap to plan operations.</p>
-            )}
-          </div>
-        </div>
+        </Details>
       </div>
 
       <div className="details__panel details__panel--secondary" id="section-overview">
@@ -5024,7 +5119,7 @@ export const ProjectDetails = ({
       </div>
 
       <div className="details__panel details__panel--secondary" id="section-rename">
-        <h3>Rename project</h3>
+        <h2>Rename project</h2>
         <div className="details__rename">
           <input
             type="text"
@@ -5045,812 +5140,816 @@ export const ProjectDetails = ({
 
       <div className="details__panel details__panel--secondary" id="section-config">
         <div>
-          <h3>Advanced provider settings</h3>
+          <h2>Advanced provider settings</h2>
           <p>
             Most people only need <strong>Settings</strong> in the sidebar to connect an AI.
             Use these controls only when you need a direct API, local proxy, image model or simulator.
           </p>
         </div>
-        {configLoading ? (
-          <p className="details__muted">Loading settings...</p>
-        ) : (
-          <div className="details__config">
-            <label>
-              <span className="details__label">LLM provider</span>
-              <select
-                value={config.llmProvider}
-                onChange={(event) =>
-                  updateConfigField(
-                    "llmProvider",
-                    event.target.value as ApiConfig["llmProvider"]
-                  )
-                }
-              >
-                <option value="codex">Codex OAuth (recommended for analysis)</option>
-                <option value="meridian">Meridian local proxy</option>
-                <option value="anthropic">Anthropic API key</option>
-                <option value="openai">OpenAI API key</option>
-              </select>
-            </label>
-            <label>
-              <span className="details__label">Meridian base URL</span>
-              <input
-                type="text"
-                value={config.meridianBaseUrl}
-                placeholder="http://127.0.0.1:3456"
-                onChange={(event) => updateConfigField("meridianBaseUrl", event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="details__label">Meridian model</span>
-              <select
-                value={config.meridianModel || "claude-opus-4-7"}
-                onChange={(event) => updateConfigField("meridianModel", event.target.value)}
-              >
-                <option value="claude-opus-4-7">claude-opus-4-7 (latest)</option>
-                <option value="claude-opus-4-6">claude-opus-4-6</option>
-                <option value="claude-sonnet-4-6">claude-sonnet-4-6 (balanced)</option>
-                <option value="claude-haiku-4-5">claude-haiku-4-5 (fast)</option>
-              </select>
-            </label>
-            <label>
-              <span className="details__label">Anthropic API key</span>
-              <input
-                type="password"
-                value={config.anthropicApiKey}
-                placeholder="sk-ant-..."
-                onChange={(event) => updateConfigField("anthropicApiKey", event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="details__label">Anthropic model</span>
-              <select
-                value={config.anthropicModel || "claude-opus-4-7"}
-                onChange={(event) => updateConfigField("anthropicModel", event.target.value)}
-              >
-                <option value="claude-opus-4-7">claude-opus-4-7 (most capable)</option>
-                <option value="claude-sonnet-4-6">claude-sonnet-4-6 (balanced)</option>
-                <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (fast)</option>
-              </select>
-            </label>
-            <label>
-              <span className="details__label">OpenAI API key (optional / image fallback)</span>
-              <input
-                type="password"
-                value={config.openaiApiKey}
-                onChange={(event) => updateConfigField("openaiApiKey", event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="details__label">OpenAI model</span>
-              <div className="details__model-row">
-                <select
-                  value={modelCatalog.includes(config.openaiModel) ? config.openaiModel : "custom"}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    if (value !== "custom") {
-                      updateConfigField("openaiModel", value);
-                    }
-                  }}
-                >
-                  {(modelCatalog.length ? modelCatalog : [
-                    "gpt-4o-mini",
-                    "gpt-4o",
-                    "gpt-4.1-mini",
-                    "gpt-4.1",
-                  ]).map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                  <option value="custom">Custom…</option>
-                </select>
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={refreshModelCatalog}
-                  disabled={modelsLoading}
-                >
-                  {modelsLoading ? "Loading..." : "Refresh models"}
-                </button>
-              </div>
-              <input
-                type="text"
-                value={config.openaiModel}
-                placeholder="Type a model name"
-                onChange={(event) => updateConfigField("openaiModel", event.target.value)}
-              />
-              {modelsError && <span className="details__error">{modelsError}</span>}
-            </label>
-            <label>
-              <span className="details__label">Image generation provider</span>
-              <select
-                value={config.imageProvider}
-                onChange={(event) =>
-                  updateConfigField(
-                    "imageProvider",
-                    event.target.value as ApiConfig["imageProvider"]
-                  )
-                }
-              >
-                <option value="openai">OpenAI (paid)</option>
-                <option value="local-sd-webui">Local GPU (Stable Diffusion WebUI)</option>
-                <option value="mock">Mock (placeholder)</option>
-              </select>
-              <span className="details__muted">
-                Local GPU uses Automatic1111/Forge with the API enabled.
-              </span>
-            </label>
-            <label className="details__toggle">
-              <span className="details__label">Force IPv4 (network stability)</span>
-              <span className="details__toggle-row">
-                <input
-                  type="checkbox"
-                  checked={config.forceIpv4}
-                  onChange={(event) =>
-                    updateConfigField("forceIpv4", event.target.checked)
-                  }
-                />
-                <span>Use IPv4‑first DNS to reduce OpenAI fetch failures.</span>
-              </span>
-            </label>
-            {config.imageProvider === "local-sd-webui" && (
+        <Details className="details__fold" label="Providers and models" hint={"AI, simulation and model settings"}>
+          {configLoading ? (
+            <p className="details__muted">Loading settings...</p>
+          ) : (
+            <div className="details__config">
               <label>
-                <span className="details__label">Local image base URL</span>
+                <span className="details__label">LLM provider</span>
+                <select
+                  value={config.llmProvider}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "llmProvider",
+                      event.target.value as ApiConfig["llmProvider"]
+                    )
+                  }
+                >
+                  <option value="codex">Codex OAuth (recommended for analysis)</option>
+                  <option value="meridian">Meridian local proxy</option>
+                  <option value="anthropic">Anthropic API key</option>
+                  <option value="openai">OpenAI API key</option>
+                </select>
+              </label>
+              <label>
+                <span className="details__label">Meridian base URL</span>
                 <input
                   type="text"
-                  value={config.imageBaseUrl}
-                  placeholder="http://127.0.0.1:7860"
-                  onChange={(event) =>
-                    updateConfigField("imageBaseUrl", event.target.value)
-                  }
+                  value={config.meridianBaseUrl}
+                  placeholder="http://127.0.0.1:3456"
+                  onChange={(event) => updateConfigField("meridianBaseUrl", event.target.value)}
                 />
               </label>
-            )}
-            <label>
-              <span className="details__label">OpenAI image model</span>
-              <div className="details__model-row">
-                {(() => {
-                  const imageModels = (modelCatalog.length
-                    ? modelCatalog.filter((model) => /image|dall-e/i.test(model))
-                    : ["gpt-image-1"]) as string[];
-                  const selectValue = config.useCheapestImageModel
-                    ? "auto"
-                    : imageModels.includes(config.openaiImageModel)
-                      ? config.openaiImageModel
-                      : "custom";
-                  return (
-                    <select
-                      value={selectValue}
-                      disabled={config.imageProvider !== "openai"}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        if (value === "auto") {
-                          updateConfigField("useCheapestImageModel", true);
-                        } else if (value === "custom") {
-                          updateConfigField("useCheapestImageModel", false);
-                        } else {
-                          updateConfigField("useCheapestImageModel", false);
-                          updateConfigField("openaiImageModel", value);
-                        }
-                      }}
-                    >
-                      <option value="auto">Cheapest (auto)</option>
-                      {imageModels.map((model) => (
-                        <option key={model} value={model}>
-                          {model}
-                        </option>
-                      ))}
-                      <option value="custom">Custom…</option>
-                    </select>
-                  );
-                })()}
-              </div>
-              <input
-                type="text"
-                value={config.openaiImageModel}
-                placeholder="Type an image model name"
-                disabled={config.useCheapestImageModel || config.imageProvider !== "openai"}
-                onChange={(event) =>
-                  updateConfigField("openaiImageModel", event.target.value)
-                }
-              />
-              <label className="details__toggle">
-                <span className="details__label">Use cheapest image model</span>
-                <span className="details__toggle-row">
-                  <input
-                    type="checkbox"
-                    checked={config.useCheapestImageModel}
-                    disabled={config.imageProvider !== "openai"}
-                    onChange={(event) =>
-                      updateConfigField("useCheapestImageModel", event.target.checked)
-                    }
-                  />
-                  <span>Let Forge pick the lowest-cost image model.</span>
-                </span>
+              <label>
+                <span className="details__label">Meridian model</span>
+                <select
+                  value={config.meridianModel || "claude-opus-4-7"}
+                  onChange={(event) => updateConfigField("meridianModel", event.target.value)}
+                >
+                  <option value="claude-opus-4-7">claude-opus-4-7 (latest)</option>
+                  <option value="claude-opus-4-6">claude-opus-4-6</option>
+                  <option value="claude-sonnet-4-6">claude-sonnet-4-6 (balanced)</option>
+                  <option value="claude-haiku-4-5">claude-haiku-4-5 (fast)</option>
+                </select>
               </label>
-            </label>
-            <label>
-              <span className="details__label">Simulation engine</span>
-              <select
-                value={config.simulationEngine}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationEngine",
-                    event.target.value as ApiConfig["simulationEngine"]
-                  )
-                }
-              >
-                <option value="auto">Auto</option>
-                <option value="openai">OpenAI (AI)</option>
-                <option value="external">External engine (HTTP)</option>
-                <option value="mock">Mock (offline)</option>
-                <option value="disabled">Disabled</option>
-              </select>
-            </label>
-            <label>
-              <span className="details__label">Simulation model override</span>
-              <input
-                type="text"
-                value={config.simulationModel}
-                placeholder="Leave blank to use the main model"
-                disabled={
-                  config.simulationEngine === "external" ||
-                  config.simulationEngine === "mock" ||
-                  config.simulationEngine === "disabled"
-                }
-                onChange={(event) =>
-                  updateConfigField("simulationModel", event.target.value)
-                }
-              />
-              <span className="details__muted">
-                Use this to pick a model that works well for simulation output.
-              </span>
-            </label>
-            {config.simulationEngine === "external" && (
-              <>
-                <label>
-                  <span className="details__label">External simulator</span>
+              <label>
+                <span className="details__label">Anthropic API key</span>
+                <input
+                  type="password"
+                  value={config.anthropicApiKey}
+                  placeholder="sk-ant-..."
+                  onChange={(event) => updateConfigField("anthropicApiKey", event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="details__label">Anthropic model</span>
+                <select
+                  value={config.anthropicModel || "claude-opus-4-7"}
+                  onChange={(event) => updateConfigField("anthropicModel", event.target.value)}
+                >
+                  <option value="claude-opus-4-7">claude-opus-4-7 (most capable)</option>
+                  <option value="claude-sonnet-4-6">claude-sonnet-4-6 (balanced)</option>
+                  <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (fast)</option>
+                </select>
+              </label>
+              <label>
+                <span className="details__label">OpenAI API key (optional / image fallback)</span>
+                <input
+                  type="password"
+                  value={config.openaiApiKey}
+                  onChange={(event) => updateConfigField("openaiApiKey", event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="details__label">OpenAI model</span>
+                <div className="details__model-row">
                   <select
-                    value={config.simulationExternalProviderId}
-                    onChange={(event) =>
-                      updateConfigField("simulationExternalProviderId", event.target.value)
-                    }
+                    value={modelCatalog.includes(config.openaiModel) ? config.openaiModel : "custom"}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      if (value !== "custom") {
+                        updateConfigField("openaiModel", value);
+                      }
+                    }}
                   >
-                    <option value="">Manual endpoint</option>
-                    {simulationProviders.map((provider) => (
-                      <option key={provider.id} value={provider.id}>
-                        {provider.name}
+                    {(modelCatalog.length ? modelCatalog : [
+                      "gpt-4o-mini",
+                      "gpt-4o",
+                      "gpt-4.1-mini",
+                      "gpt-4.1",
+                    ]).map((model) => (
+                      <option key={model} value={model}>
+                        {model}
                       </option>
                     ))}
+                    <option value="custom">Custom…</option>
                   </select>
-                  <span className="details__muted">
-                    Choose a registered simulator or leave on manual endpoint.
-                  </span>
-                </label>
-                <label>
-                  <span className="details__label">Simulation engine base URL</span>
-                  <input
-                    type="text"
-                    value={config.simulationBaseUrl}
-                    placeholder="https://sim.example.com"
-                    disabled={Boolean(config.simulationExternalProviderId)}
-                    onChange={(event) =>
-                      updateConfigField("simulationBaseUrl", event.target.value)
-                    }
-                  />
-                  <span className="details__muted">
-                    Expected endpoint: POST /simulate returning summary, findings, confidence.
-                  </span>
-                </label>
-                <label>
-                  <span className="details__label">Simulation engine API key</span>
-                  <input
-                    type="password"
-                    value={config.simulationApiKey}
-                    disabled={Boolean(config.simulationExternalProviderId)}
-                    onChange={(event) =>
-                      updateConfigField("simulationApiKey", event.target.value)
-                    }
-                  />
-                </label>
-                <div className="details__row">
                   <button
                     type="button"
                     className="ghost"
-                    onClick={handleCheckExternalSimulation}
-                    disabled={
-                      externalCheckLoading ||
-                      (!config.simulationExternalProviderId && !config.simulationBaseUrl.trim())
-                    }
+                    onClick={refreshModelCatalog}
+                    disabled={modelsLoading}
                   >
-                    {externalCheckLoading ? "Checking..." : "Check external engine"}
+                    {modelsLoading ? "Loading..." : "Refresh models"}
                   </button>
-                  {externalCheckStatus && (
-                    <span className="details__muted">{externalCheckStatus}</span>
-                  )}
                 </div>
-                <div className="details__provider">
-                  <span className="details__label">Register simulator</span>
-                  <div className="details__row">
-                    <input
-                      type="text"
-                      placeholder="Provider name"
-                      value={providerForm.name}
-                      onChange={(event) =>
-                        setProviderForm((current) => ({
-                          ...current,
-                          name: event.target.value,
-                        }))
-                      }
-                    />
-                    <input
-                      type="text"
-                      placeholder="https://sim.example.com"
-                      value={providerForm.baseUrl}
-                      onChange={(event) =>
-                        setProviderForm((current) => ({
-                          ...current,
-                          baseUrl: event.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="details__row">
-                    <input
-                      type="password"
-                      placeholder="API key (optional)"
-                      value={providerForm.apiKey}
-                      onChange={(event) =>
-                        setProviderForm((current) => ({
-                          ...current,
-                          apiKey: event.target.value,
-                        }))
-                      }
-                    />
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={handleSaveProvider}
-                      disabled={providerSaving}
-                    >
-                      {providerSaving ? "Saving..." : "Save provider"}
-                    </button>
-                  </div>
-                  {providerError ? (
-                    <div className="details__error">{providerError}</div>
-                  ) : null}
-                  {simulationProviders.length > 0 ? (
-                    <div className="details__provider-list">
-                      {simulationProviders.map((provider) => (
-                        <div key={provider.id} className="details__provider-card">
-                          <div>
-                            <strong>{provider.name}</strong>
-                            <div className="details__muted">{provider.baseUrl}</div>
-                          </div>
-                          <button
-                            type="button"
-                            className="ghost"
-                            onClick={() => handleDeleteProvider(provider.id)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="details__muted">No external simulators registered.</p>
-                  )}
-                </div>
-              </>
-            )}
-            <label>
-              <span className="details__label">Simulation search mode</span>
-              <select
-                value={config.simulationSearchMode}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationSearchMode",
-                    event.target.value as ApiConfig["simulationSearchMode"]
-                  )
-                }
-              >
-                <option value="bounded">Standard (3 attempts)</option>
-                <option value="extended">Extended (time-boxed)</option>
-              </select>
-            </label>
-            <label>
-              <span className="details__label">Simulation library</span>
-              <select
-                value={config.simulationProfile}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationProfile",
-                    event.target.value as ApiConfig["simulationProfile"]
-                  )
-                }
-              >
-                <option value="auto">Auto-detect</option>
-                <option value="hardware">Hardware</option>
-                <option value="biotech">Biotech/medical</option>
-                <option value="energy">Energy systems</option>
-                <option value="software">Software/AI</option>
-                <option value="manufacturing">Manufacturing</option>
-                <option value="aerospace">Aerospace</option>
-                <option value="general">General research</option>
-              </select>
-              <span className="details__muted">
-                Select a domain library to bias simulation attempts.
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Parameter sweep focus</span>
-              <input
-                type="text"
-                value={config.simulationParameterFocus}
-                placeholder="e.g., thermal limits, payload mass, duty cycle"
-                onChange={(event) =>
-                  updateConfigField("simulationParameterFocus", event.target.value)
-                }
-              />
-              <span className="details__muted">
-                Provide the main variable theme to prioritize during the sweep.
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Parameter sweep ranges</span>
-              <textarea
-                value={config.simulationParameterRanges}
-                placeholder={"Example:\nThrust-to-weight: 3–6\nPower budget: 20–50 kW\nMass: 200–500 kg"}
-                rows={4}
-                onChange={(event) =>
-                  updateConfigField("simulationParameterRanges", event.target.value)
-                }
-              />
-              <span className="details__muted">
-                One per line. Use "Name: range" to define explicit bounds.
-              </span>
-            </label>
-            <label className="details__toggle">
-              <span className="details__label">Guarantee mode</span>
-              <span className="details__toggle-row">
                 <input
-                  type="checkbox"
-                  checked={config.simulationGuaranteeMode}
+                  type="text"
+                  value={config.openaiModel}
+                  placeholder="Type a model name"
+                  onChange={(event) => updateConfigField("openaiModel", event.target.value)}
+                />
+                {modelsError && <span className="details__error">{modelsError}</span>}
+              </label>
+              <label>
+                <span className="details__label">Image generation provider</span>
+                <select
+                  value={config.imageProvider}
                   onChange={(event) =>
-                    updateConfigField("simulationGuaranteeMode", event.target.checked)
+                    updateConfigField(
+                      "imageProvider",
+                      event.target.value as ApiConfig["imageProvider"]
+                    )
+                  }
+                >
+                  <option value="openai">OpenAI (paid)</option>
+                  <option value="local-sd-webui">Local GPU (Stable Diffusion WebUI)</option>
+                  <option value="mock">Mock (placeholder)</option>
+                </select>
+                <span className="details__muted">
+                  Local GPU uses Automatic1111/Forge with the API enabled.
+                </span>
+              </label>
+              <label className="details__toggle">
+                <span className="details__label">Force IPv4 (network stability)</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.forceIpv4}
+                    onChange={(event) =>
+                      updateConfigField("forceIpv4", event.target.checked)
+                    }
+                  />
+                  <span>Use IPv4‑first DNS to reduce OpenAI fetch failures.</span>
+                </span>
+              </label>
+              {config.imageProvider === "local-sd-webui" && (
+                <label>
+                  <span className="details__label">Local image base URL</span>
+                  <input
+                    type="text"
+                    value={config.imageBaseUrl}
+                    placeholder="http://127.0.0.1:7860"
+                    onChange={(event) =>
+                      updateConfigField("imageBaseUrl", event.target.value)
+                    }
+                  />
+                </label>
+              )}
+              <label>
+                <span className="details__label">OpenAI image model</span>
+                <div className="details__model-row">
+                  {(() => {
+                    const imageModels = (modelCatalog.length
+                      ? modelCatalog.filter((model) => /image|dall-e/i.test(model))
+                      : ["gpt-image-1"]) as string[];
+                    const selectValue = config.useCheapestImageModel
+                      ? "auto"
+                      : imageModels.includes(config.openaiImageModel)
+                        ? config.openaiImageModel
+                        : "custom";
+                    return (
+                      <select
+                        value={selectValue}
+                        disabled={config.imageProvider !== "openai"}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          if (value === "auto") {
+                            updateConfigField("useCheapestImageModel", true);
+                          } else if (value === "custom") {
+                            updateConfigField("useCheapestImageModel", false);
+                          } else {
+                            updateConfigField("useCheapestImageModel", false);
+                            updateConfigField("openaiImageModel", value);
+                          }
+                        }}
+                      >
+                        <option value="auto">Cheapest (auto)</option>
+                        {imageModels.map((model) => (
+                          <option key={model} value={model}>
+                            {model}
+                          </option>
+                        ))}
+                        <option value="custom">Custom…</option>
+                      </select>
+                    );
+                  })()}
+                </div>
+                <input
+                  type="text"
+                  value={config.openaiImageModel}
+                  placeholder="Type an image model name"
+                  disabled={config.useCheapestImageModel || config.imageProvider !== "openai"}
+                  onChange={(event) =>
+                    updateConfigField("openaiImageModel", event.target.value)
                   }
                 />
-                <span>
-                  Keep searching until target confidence is reached or time runs out.
-                </span>
-              </span>
-            </label>
-            <label className="details__toggle">
-              <span className="details__label">Allow fallback model on refusal</span>
-              <span className="details__toggle-row">
+                <label className="details__toggle">
+                  <span className="details__label">Use cheapest image model</span>
+                  <span className="details__toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={config.useCheapestImageModel}
+                      disabled={config.imageProvider !== "openai"}
+                      onChange={(event) =>
+                        updateConfigField("useCheapestImageModel", event.target.checked)
+                      }
+                    />
+                    <span>Let Forge pick the lowest-cost image model.</span>
+                  </span>
+                </label>
+              </label>
+              <label>
+                <span className="details__label">Simulation engine</span>
+                <select
+                  value={config.simulationEngine}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "simulationEngine",
+                      event.target.value as ApiConfig["simulationEngine"]
+                    )
+                  }
+                >
+                  <option value="auto">Auto</option>
+                  <option value="openai">OpenAI (AI)</option>
+                  <option value="external">External engine (HTTP)</option>
+                  <option value="mock">Mock (offline)</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </label>
+              <label>
+                <span className="details__label">Simulation model override</span>
                 <input
-                  type="checkbox"
-                  checked={config.simulationAllowFallbackModel}
+                  type="text"
+                  value={config.simulationModel}
+                  placeholder="Leave blank to use the main model"
                   disabled={
                     config.simulationEngine === "external" ||
                     config.simulationEngine === "mock" ||
                     config.simulationEngine === "disabled"
                   }
                   onChange={(event) =>
-                    updateConfigField("simulationAllowFallbackModel", event.target.checked)
+                    updateConfigField("simulationModel", event.target.value)
                   }
                 />
-                <span>
-                  If the primary model refuses, try a safer fallback model once.
+                <span className="details__muted">
+                  Use this to pick a model that works well for simulation output.
                 </span>
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Target confidence</span>
-              <select
-                value={config.simulationViabilityThreshold}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationViabilityThreshold",
-                    Number(event.target.value)
-                  )
-                }
-              >
-                <option value={80}>80%</option>
-                <option value={85}>85%</option>
-                <option value={90}>90%</option>
-                <option value={95}>95%</option>
-                <option value={97}>97%</option>
-              </select>
-              <span className="details__muted">
-                Guarantees are capped by real-world uncertainty and time budget.
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Simulation time budget</span>
-              <select
-                value={config.simulationTimeBudgetMinutes}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationTimeBudgetMinutes",
-                    Number(event.target.value)
-                  )
-                }
-              >
-                <option value={5}>5 minutes</option>
-                <option value={10}>10 minutes</option>
-                <option value={20}>20 minutes</option>
-                <option value={30}>30 minutes</option>
-                <option value={45}>45 minutes</option>
-                <option value={60}>60 minutes</option>
-              </select>
-              <span className="details__muted">
-                Extended mode keeps testing new approaches until viable or time runs out.
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Simulation request timeout</span>
-              <select
-                value={config.simulationTimeoutMs}
-                onChange={(event) =>
-                  updateConfigField(
-                    "simulationTimeoutMs",
-                    Number(event.target.value)
-                  )
-                }
-              >
-                <option value={30000}>30 seconds</option>
-                <option value={45000}>45 seconds</option>
-                <option value={60000}>60 seconds</option>
-                <option value={90000}>90 seconds</option>
-                <option value={120000}>120 seconds</option>
-                <option value={180000}>180 seconds</option>
-              </select>
-              <span className="details__muted">
-                Increase if the simulation stage reports timeouts.
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Patent API key</span>
-              <input
-                type="password"
-                value={config.patentApiKey}
-                onChange={(event) => updateConfigField("patentApiKey", event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="details__label">Patent API base URL</span>
-              <input
-                type="text"
-                value={config.patentBaseUrl}
-                placeholder="https://api.example.com"
-                onChange={(event) => updateConfigField("patentBaseUrl", event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="details__label">CAD engine</span>
-              <select
-                value={config.cadProvider}
-                onChange={(event) =>
-                  updateConfigField("cadProvider", event.target.value as ApiConfig["cadProvider"])
-                }
-              >
-                <option value="primitive">Primitive (offline)</option>
-                <option value="text-to-cad">Text-to-CAD (AI)</option>
-                <option value="trellis-2">Trellis 2 (Image-to-3D)</option>
-                <option value="disabled">Disabled</option>
-              </select>
-            </label>
-            {config.cadProvider === "trellis-2" && (
-              <>
-                <label>
-                  <span className="details__label">Trellis base URL</span>
-                  <input
-                    type="text"
-                    value={config.trellisBaseUrl}
-                    placeholder="http://127.0.0.1:7861"
-                    onChange={(event) =>
-                      updateConfigField("trellisBaseUrl", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  <span className="details__label">Trellis API key (optional)</span>
-                  <input
-                    type="password"
-                    value={config.trellisApiKey}
-                    onChange={(event) =>
-                      updateConfigField("trellisApiKey", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  <span className="details__label">Hugging Face token (for gated weights)</span>
-                  <input
-                    type="password"
-                    value={config.trellisHfToken}
-                    placeholder="hf_..."
-                    onChange={(event) =>
-                      updateConfigField("trellisHfToken", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  <span className="details__label">Trellis model</span>
-                  <input
-                    type="text"
-                    value={config.trellisModel}
-                    placeholder="microsoft/TRELLIS.2-4B"
-                    onChange={(event) =>
-                      updateConfigField("trellisModel", event.target.value)
-                    }
-                  />
-                </label>
-                <label>
-                  <span className="details__label">Trellis mode</span>
-                  <select
-                    value={config.trellisMode}
-                    onChange={(event) =>
-                      updateConfigField("trellisMode", event.target.value as ApiConfig["trellisMode"])
-                    }
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="gpu">GPU</option>
-                    <option value="cpu">CPU</option>
-                  </select>
-                </label>
-                <div className="details__row">
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={handleCheckTrellis}
-                    disabled={trellisCheckLoading || !config.trellisBaseUrl.trim()}
-                  >
-                    {trellisCheckLoading ? "Checking..." : "Check Trellis"}
-                  </button>
-                  {trellisCheckStatus && (
-                    <span className="details__muted">{trellisCheckStatus}</span>
-                  )}
-                </div>
-                <div className="details__row">
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={handleCheckTrellisAuth}
-                    disabled={trellisAuthLoading || !config.trellisHfToken.trim()}
-                  >
-                    {trellisAuthLoading ? "Validating..." : "Test HF token"}
-                  </button>
-                  {trellisAuthStatus && (
-                    <span className="details__muted">{trellisAuthStatus}</span>
-                  )}
-                </div>
-              </>
-            )}
-            <label className="details__toggle">
-              <span className="details__label">Offline mock mode</span>
-              <span className="details__toggle-row">
-                <input
-                  type="checkbox"
-                  checked={config.useMockAgents}
+              </label>
+              {config.simulationEngine === "external" && (
+                <>
+                  <label>
+                    <span className="details__label">External simulator</span>
+                    <select
+                      value={config.simulationExternalProviderId}
+                      onChange={(event) =>
+                        updateConfigField("simulationExternalProviderId", event.target.value)
+                      }
+                    >
+                      <option value="">Manual endpoint</option>
+                      {simulationProviders.map((provider) => (
+                        <option key={provider.id} value={provider.id}>
+                          {provider.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="details__muted">
+                      Choose a registered simulator or leave on manual endpoint.
+                    </span>
+                  </label>
+                  <label>
+                    <span className="details__label">Simulation engine base URL</span>
+                    <input
+                      type="text"
+                      value={config.simulationBaseUrl}
+                      placeholder="https://sim.example.com"
+                      disabled={Boolean(config.simulationExternalProviderId)}
+                      onChange={(event) =>
+                        updateConfigField("simulationBaseUrl", event.target.value)
+                      }
+                    />
+                    <span className="details__muted">
+                      Expected endpoint: POST /simulate returning summary, findings, confidence.
+                    </span>
+                  </label>
+                  <label>
+                    <span className="details__label">Simulation engine API key</span>
+                    <input
+                      type="password"
+                      value={config.simulationApiKey}
+                      disabled={Boolean(config.simulationExternalProviderId)}
+                      onChange={(event) =>
+                        updateConfigField("simulationApiKey", event.target.value)
+                      }
+                    />
+                  </label>
+                  <div className="details__row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleCheckExternalSimulation}
+                      disabled={
+                        externalCheckLoading ||
+                        (!config.simulationExternalProviderId && !config.simulationBaseUrl.trim())
+                      }
+                    >
+                      {externalCheckLoading ? "Checking..." : "Check external engine"}
+                    </button>
+                    {externalCheckStatus && (
+                      <span className="details__muted">{externalCheckStatus}</span>
+                    )}
+                  </div>
+                  <div className="details__provider">
+                    <span className="details__label">Register simulator</span>
+                    <div className="details__row">
+                      <input
+                        type="text"
+                        placeholder="Provider name"
+                        value={providerForm.name}
+                        onChange={(event) =>
+                          setProviderForm((current) => ({
+                            ...current,
+                            name: event.target.value,
+                          }))
+                        }
+                      />
+                      <input
+                        type="text"
+                        placeholder="https://sim.example.com"
+                        value={providerForm.baseUrl}
+                        onChange={(event) =>
+                          setProviderForm((current) => ({
+                            ...current,
+                            baseUrl: event.target.value,
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="details__row">
+                      <input
+                        type="password"
+                        placeholder="API key (optional)"
+                        value={providerForm.apiKey}
+                        onChange={(event) =>
+                          setProviderForm((current) => ({
+                            ...current,
+                            apiKey: event.target.value,
+                          }))
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={handleSaveProvider}
+                        disabled={providerSaving}
+                      >
+                        {providerSaving ? "Saving..." : "Save provider"}
+                      </button>
+                    </div>
+                    {providerError ? (
+                      <div className="details__error">{providerError}</div>
+                    ) : null}
+                    {simulationProviders.length > 0 ? (
+                      <div className="details__provider-list">
+                        {simulationProviders.map((provider) => (
+                          <div key={provider.id} className="details__provider-card">
+                            <div>
+                              <strong>{provider.name}</strong>
+                              <div className="details__muted">{provider.baseUrl}</div>
+                            </div>
+                            <button
+                              type="button"
+                              className="ghost"
+                              onClick={() => handleDeleteProvider(provider.id)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="details__muted">No external simulators registered.</p>
+                    )}
+                  </div>
+                </>
+              )}
+              <label>
+                <span className="details__label">Simulation search mode</span>
+                <select
+                  value={config.simulationSearchMode}
                   onChange={(event) =>
-                    updateConfigField("useMockAgents", event.target.checked)
+                    updateConfigField(
+                      "simulationSearchMode",
+                      event.target.value as ApiConfig["simulationSearchMode"]
+                    )
+                  }
+                >
+                  <option value="bounded">Standard (3 attempts)</option>
+                  <option value="extended">Extended (time-boxed)</option>
+                </select>
+              </label>
+              <label>
+                <span className="details__label">Simulation library</span>
+                <select
+                  value={config.simulationProfile}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "simulationProfile",
+                      event.target.value as ApiConfig["simulationProfile"]
+                    )
+                  }
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="hardware">Hardware</option>
+                  <option value="biotech">Biotech/medical</option>
+                  <option value="energy">Energy systems</option>
+                  <option value="software">Software/AI</option>
+                  <option value="manufacturing">Manufacturing</option>
+                  <option value="aerospace">Aerospace</option>
+                  <option value="general">General research</option>
+                </select>
+                <span className="details__muted">
+                  Select a domain library to bias simulation attempts.
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Parameter sweep focus</span>
+                <input
+                  type="text"
+                  value={config.simulationParameterFocus}
+                  placeholder="e.g., thermal limits, payload mass, duty cycle"
+                  onChange={(event) =>
+                    updateConfigField("simulationParameterFocus", event.target.value)
                   }
                 />
-                <span>Use mock agents to run analysis without API keys.</span>
-              </span>
-            </label>
-            <label className="details__toggle">
-              <span className="details__label">Auto-export report bundle</span>
-              <span className="details__toggle-row">
-                <input
-                  type="checkbox"
-                  checked={config.autoExportOnComplete}
+                <span className="details__muted">
+                  Provide the main variable theme to prioritize during the sweep.
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Parameter sweep ranges</span>
+                <textarea
+                  value={config.simulationParameterRanges}
+                  placeholder={"Example:\nThrust-to-weight: 3–6\nPower budget: 20–50 kW\nMass: 200–500 kg"}
+                  rows={4}
                   onChange={(event) =>
-                    updateConfigField("autoExportOnComplete", event.target.checked)
+                    updateConfigField("simulationParameterRanges", event.target.value)
                   }
                 />
-                <span>Export PDF + JSON + media when analysis completes.</span>
-              </span>
-            </label>
-            <label>
-              <span className="details__label">Auto-export format</span>
-              <select
-                value={config.autoExportFormat}
-                onChange={(event) =>
-                  updateConfigField(
-                    "autoExportFormat",
-                    event.target.value as ApiConfig["autoExportFormat"]
-                  )
-                }
-                disabled={!config.autoExportOnComplete}
-              >
-                <option value="zip">Zip archive</option>
-                <option value="folder">Folder</option>
-              </select>
-            </label>
-            <label className="details__toggle">
-              <span className="details__label">Skip PDF when headless</span>
-              <span className="details__toggle-row">
+                <span className="details__muted">
+                  One per line. Use "Name: range" to define explicit bounds.
+                </span>
+              </label>
+              <label className="details__toggle">
+                <span className="details__label">Guarantee mode</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.simulationGuaranteeMode}
+                    onChange={(event) =>
+                      updateConfigField("simulationGuaranteeMode", event.target.checked)
+                    }
+                  />
+                  <span>
+                    Keep searching until target confidence is reached or time runs out.
+                  </span>
+                </span>
+              </label>
+              <label className="details__toggle">
+                <span className="details__label">Allow fallback model on refusal</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.simulationAllowFallbackModel}
+                    disabled={
+                      config.simulationEngine === "external" ||
+                      config.simulationEngine === "mock" ||
+                      config.simulationEngine === "disabled"
+                    }
+                    onChange={(event) =>
+                      updateConfigField("simulationAllowFallbackModel", event.target.checked)
+                    }
+                  />
+                  <span>
+                    If the primary model refuses, try a safer fallback model once.
+                  </span>
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Target confidence</span>
+                <select
+                  value={config.simulationViabilityThreshold}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "simulationViabilityThreshold",
+                      Number(event.target.value)
+                    )
+                  }
+                >
+                  <option value={80}>80%</option>
+                  <option value={85}>85%</option>
+                  <option value={90}>90%</option>
+                  <option value={95}>95%</option>
+                  <option value={97}>97%</option>
+                </select>
+                <span className="details__muted">
+                  Guarantees are capped by real-world uncertainty and time budget.
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Simulation time budget</span>
+                <select
+                  value={config.simulationTimeBudgetMinutes}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "simulationTimeBudgetMinutes",
+                      Number(event.target.value)
+                    )
+                  }
+                >
+                  <option value={5}>5 minutes</option>
+                  <option value={10}>10 minutes</option>
+                  <option value={20}>20 minutes</option>
+                  <option value={30}>30 minutes</option>
+                  <option value={45}>45 minutes</option>
+                  <option value={60}>60 minutes</option>
+                </select>
+                <span className="details__muted">
+                  Extended mode keeps testing new approaches until viable or time runs out.
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Simulation request timeout</span>
+                <select
+                  value={config.simulationTimeoutMs}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "simulationTimeoutMs",
+                      Number(event.target.value)
+                    )
+                  }
+                >
+                  <option value={30000}>30 seconds</option>
+                  <option value={45000}>45 seconds</option>
+                  <option value={60000}>60 seconds</option>
+                  <option value={90000}>90 seconds</option>
+                  <option value={120000}>120 seconds</option>
+                  <option value={180000}>180 seconds</option>
+                </select>
+                <span className="details__muted">
+                  Increase if the simulation stage reports timeouts.
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Patent API key</span>
                 <input
-                  type="checkbox"
-                  checked={config.autoExportSkipPdfWhenHeadless}
+                  type="password"
+                  value={config.patentApiKey}
+                  onChange={(event) => updateConfigField("patentApiKey", event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="details__label">Patent API base URL</span>
+                <input
+                  type="text"
+                  value={config.patentBaseUrl}
+                  placeholder="https://api.example.com"
+                  onChange={(event) => updateConfigField("patentBaseUrl", event.target.value)}
+                />
+              </label>
+              <label>
+                <span className="details__label">CAD engine</span>
+                <select
+                  value={config.cadProvider}
+                  onChange={(event) =>
+                    updateConfigField("cadProvider", event.target.value as ApiConfig["cadProvider"])
+                  }
+                >
+                  <option value="primitive">Primitive (offline)</option>
+                  <option value="text-to-cad">Text-to-CAD (AI)</option>
+                  <option value="trellis-2">Trellis 2 (Image-to-3D)</option>
+                  <option value="disabled">Disabled</option>
+                </select>
+              </label>
+              {config.cadProvider === "trellis-2" && (
+                <>
+                  <label>
+                    <span className="details__label">Trellis base URL</span>
+                    <input
+                      type="text"
+                      value={config.trellisBaseUrl}
+                      placeholder="http://127.0.0.1:7861"
+                      onChange={(event) =>
+                        updateConfigField("trellisBaseUrl", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span className="details__label">Trellis API key (optional)</span>
+                    <input
+                      type="password"
+                      value={config.trellisApiKey}
+                      onChange={(event) =>
+                        updateConfigField("trellisApiKey", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span className="details__label">Hugging Face token (for gated weights)</span>
+                    <input
+                      type="password"
+                      value={config.trellisHfToken}
+                      placeholder="hf_..."
+                      onChange={(event) =>
+                        updateConfigField("trellisHfToken", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span className="details__label">Trellis model</span>
+                    <input
+                      type="text"
+                      value={config.trellisModel}
+                      placeholder="microsoft/TRELLIS.2-4B"
+                      onChange={(event) =>
+                        updateConfigField("trellisModel", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    <span className="details__label">Trellis mode</span>
+                    <select
+                      value={config.trellisMode}
+                      onChange={(event) =>
+                        updateConfigField("trellisMode", event.target.value as ApiConfig["trellisMode"])
+                      }
+                    >
+                      <option value="auto">Auto</option>
+                      <option value="gpu">GPU</option>
+                      <option value="cpu">CPU</option>
+                    </select>
+                  </label>
+                  <div className="details__row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleCheckTrellis}
+                      disabled={trellisCheckLoading || !config.trellisBaseUrl.trim()}
+                    >
+                      {trellisCheckLoading ? "Checking..." : "Check Trellis"}
+                    </button>
+                    {trellisCheckStatus && (
+                      <span className="details__muted">{trellisCheckStatus}</span>
+                    )}
+                  </div>
+                  <div className="details__row">
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={handleCheckTrellisAuth}
+                      disabled={trellisAuthLoading || !config.trellisHfToken.trim()}
+                    >
+                      {trellisAuthLoading ? "Validating..." : "Test HF token"}
+                    </button>
+                    {trellisAuthStatus && (
+                      <span className="details__muted">{trellisAuthStatus}</span>
+                    )}
+                  </div>
+                </>
+              )}
+              <label className="details__toggle">
+                <span className="details__label">Offline mock mode</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.useMockAgents}
+                    onChange={(event) =>
+                      updateConfigField("useMockAgents", event.target.checked)
+                    }
+                  />
+                  <span>Use mock agents to run analysis without API keys.</span>
+                </span>
+              </label>
+              <label className="details__toggle">
+                <span className="details__label">Auto-export report bundle</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.autoExportOnComplete}
+                    onChange={(event) =>
+                      updateConfigField("autoExportOnComplete", event.target.checked)
+                    }
+                  />
+                  <span>Export PDF + JSON + media when analysis completes.</span>
+                </span>
+              </label>
+              <label>
+                <span className="details__label">Auto-export format</span>
+                <select
+                  value={config.autoExportFormat}
+                  onChange={(event) =>
+                    updateConfigField(
+                      "autoExportFormat",
+                      event.target.value as ApiConfig["autoExportFormat"]
+                    )
+                  }
                   disabled={!config.autoExportOnComplete}
-                  onChange={(event) =>
-                    updateConfigField("autoExportSkipPdfWhenHeadless", event.target.checked)
-                  }
-                />
-                <span>Silent mode: export JSON + media only in headless runs.</span>
-              </span>
-            </label>
-            <div className="details__config-actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={handleSaveConfig}
-                disabled={configSaving}
-              >
-                {configSaving ? "Saving..." : "Save settings"}
-              </button>
-              {configSaved && <span className="details__success">{configSaved}</span>}
+                >
+                  <option value="zip">Zip archive</option>
+                  <option value="folder">Folder</option>
+                </select>
+              </label>
+              <label className="details__toggle">
+                <span className="details__label">Skip PDF when headless</span>
+                <span className="details__toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={config.autoExportSkipPdfWhenHeadless}
+                    disabled={!config.autoExportOnComplete}
+                    onChange={(event) =>
+                      updateConfigField("autoExportSkipPdfWhenHeadless", event.target.checked)
+                    }
+                  />
+                  <span>Silent mode: export JSON + media only in headless runs.</span>
+                </span>
+              </label>
+              <div className="details__config-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={handleSaveConfig}
+                  disabled={configSaving}
+                >
+                  {configSaving ? "Saving..." : "Save settings"}
+                </button>
+                {configSaved && <span className="details__success">{configSaved}</span>}
+              </div>
+              {configError && <div className="details__error">{configError}</div>}
             </div>
-            {configError && <div className="details__error">{configError}</div>}
-          </div>
-        )}
+          )}
+        </Details>
       </div>
 
       <div
         className="details__panel details__panel--secondary details__panel--wide"
         id="section-parsed"
       >
-        <h3>How the idea was understood</h3>
-        {parsedLoading ? (
-          <div className="details__loader">
-            <InfinityLoader label="Loading parsed idea" />
-          </div>
-        ) : parsedError ? (
-          <div className="details__error">{parsedError}</div>
-        ) : parsedIdea ? (
-          <div className="details__parsed">
-            <div>
-              <span className="details__label">Title</span>
-              <p>{parsedIdea.title}</p>
+        <h2>How the idea was understood</h2>
+        <Details className="details__fold" label="The idea brief" hint={briefHint}>
+          {parsedLoading ? (
+            <div className="details__loader">
+              <InfinityLoader label="Loading parsed idea" />
             </div>
-            <div>
-              <span className="details__label">Summary</span>
-              <p>{parsedIdea.summary}</p>
+          ) : parsedError ? (
+            <div className="details__error">{parsedError}</div>
+          ) : parsedIdea ? (
+            <div className="details__parsed">
+              <div>
+                <span className="details__label">Title</span>
+                <p>{parsedIdea.title}</p>
+              </div>
+              <div>
+                <span className="details__label">Summary</span>
+                <p>{parsedIdea.summary}</p>
+              </div>
+              <div>
+                <span className="details__label">Constraints</span>
+                {renderList(parsedIdea.constraints, listLimit)}
+              </div>
+              <div>
+                <span className="details__label">Assumptions</span>
+                {renderList(parsedIdea.assumptions, listLimit)}
+              </div>
+              <div>
+                <span className="details__label">Target users</span>
+                {renderList(parsedIdea.targetUsers, listLimit)}
+              </div>
+              <div>
+                <span className="details__label">Environment</span>
+                {renderList(parsedIdea.environment, listLimit)}
+              </div>
+              <div>
+                <span className="details__label">Risk signals</span>
+                {renderList(parsedIdea.risks, listLimit)}
+              </div>
+              <div>
+                <span className="details__label">Parsed on</span>
+                <p>{formatDate(parsedIdea.updatedAt)}</p>
+              </div>
             </div>
-            <div>
-              <span className="details__label">Constraints</span>
-              {renderList(parsedIdea.constraints, listLimit)}
-            </div>
-            <div>
-              <span className="details__label">Assumptions</span>
-              {renderList(parsedIdea.assumptions, listLimit)}
-            </div>
-            <div>
-              <span className="details__label">Target users</span>
-              {renderList(parsedIdea.targetUsers, listLimit)}
-            </div>
-            <div>
-              <span className="details__label">Environment</span>
-              {renderList(parsedIdea.environment, listLimit)}
-            </div>
-            <div>
-              <span className="details__label">Risk signals</span>
-              {renderList(parsedIdea.risks, listLimit)}
-            </div>
-            <div>
-              <span className="details__label">Parsed on</span>
-              <p>{formatDate(parsedIdea.updatedAt)}</p>
-            </div>
-          </div>
-        ) : (
-          <p className="details__muted">
-            No parsed idea stored yet. Run the wizard to generate one.
-          </p>
-        )}
+          ) : (
+            <p className="details__muted">
+              No parsed idea stored yet. Run the wizard to generate one.
+            </p>
+          )}
+        </Details>
       </div>
 
       <div
@@ -5858,7 +5957,7 @@ export const ProjectDetails = ({
         id="section-report"
       >
         <div className="details__section-header">
-          <h3>Latest report</h3>
+          <h2>Latest report</h2>
           <div className="details__panel-actions">
             <button
               type="button"
@@ -5899,181 +5998,183 @@ export const ProjectDetails = ({
             </button>
           </div>
         </div>
-        {reportLoading ? (
-          <div className="details__loader">
-            <InfinityLoader label="Loading report" />
-          </div>
-        ) : reportError ? (
-          <div className="details__error">{reportError}</div>
-        ) : !report ? (
-          <p className="details__muted">No report generated yet.</p>
-        ) : (
-          <div className="details__report">
-            <p className="details__report-summary">
-              {summarizeText(report.payload.summary, executiveMode ? 1 : 3)}
-            </p>
-            {renderScorecard(report.payload.scorecard)}
-            <div className="details__report-grid">
-              <div>
-                <span className="details__label">Assumptions</span>
-                {renderList(report.payload.assumptions, listLimit)}
-              </div>
-              <div>
-                <span className="details__label">Risk signals</span>
-                {renderList(report.payload.risks, listLimit)}
-              </div>
-              <div>
-                <span className="details__label">Prototype plan</span>
-                {renderList(report.payload.prototypePlan, listLimit)}
-              </div>
-              {reportBuildPlan?.length ? (
+        <Details className="details__fold" label="What the latest report says" hint={report ? `${verdictLabel}, ${verdictScore ?? "--"}/100` : "No report yet"}>
+          {reportLoading ? (
+            <div className="details__loader">
+              <InfinityLoader label="Loading report" />
+            </div>
+          ) : reportError ? (
+            <div className="details__error">{reportError}</div>
+          ) : !report ? (
+            <p className="details__muted">No report generated yet.</p>
+          ) : (
+            <div className="details__report">
+              <p className="details__report-summary">
+                {summarizeText(report.payload.summary, executiveMode ? 1 : 3)}
+              </p>
+              {renderScorecard(report.payload.scorecard)}
+              <div className="details__report-grid">
                 <div>
-                  <span className="details__label">Build roadmap</span>
-                  <ol>
-                    {reportBuildPlan.map((item, index) => (
-                      <li key={`${item}-${index}`}>{item}</li>
-                    ))}
-                  </ol>
+                  <span className="details__label">Assumptions</span>
+                  {renderList(report.payload.assumptions, listLimit)}
                 </div>
-              ) : null}
-              <div>
-                <span className="details__label">3D generation</span>
-                {report.payload.cad ? (
-                  <div className="details__simulation">
-                    {report.payload.cad.engineLabel && (
-                      <p className="details__muted">
-                        Engine: {report.payload.cad.engineLabel}
-                      </p>
-                    )}
-                    <p>{report.payload.cad.summary}</p>
-                    {report.payload.cad.primitive && (
-                      <p className="details__muted">
-                        Primitive: {report.payload.cad.primitive}
-                      </p>
-                    )}
-                    {report.payload.cad.dimensions && (
-                      <p className="details__muted">
-                        Dimensions: {report.payload.cad.dimensions.width} x{" "}
-                        {report.payload.cad.dimensions.height} x{" "}
-                        {report.payload.cad.dimensions.depth}{" "}
-                        {report.payload.cad.dimensions.unit}
-                      </p>
-                    )}
-                    {report.payload.cad.outputs.length === 0 ? (
-                      <span className="details__empty">No CAD outputs yet</span>
-                    ) : (
-                      <ul>
-                        {report.payload.cad.outputs.map((item, index) => (
-                          <li key={`${item}-${index}`}>{item}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {report.payload.cad.notes?.length ? (
-                      <div className="details__muted">
-                        {renderList(report.payload.cad.notes, listLimit)}
-                      </div>
-                    ) : null}
+                <div>
+                  <span className="details__label">Risk signals</span>
+                  {renderList(report.payload.risks, listLimit)}
+                </div>
+                <div>
+                  <span className="details__label">Prototype plan</span>
+                  {renderList(report.payload.prototypePlan, listLimit)}
+                </div>
+                {reportBuildPlan?.length ? (
+                  <div>
+                    <span className="details__label">Build roadmap</span>
+                    <ol>
+                      {reportBuildPlan.map((item, index) => (
+                        <li key={`${item}-${index}`}>{item}</li>
+                      ))}
+                    </ol>
                   </div>
-                ) : (
-                  <span className="details__empty">No CAD summary yet</span>
-                )}
-              </div>
-              <div>
-                <span className="details__label">Evidence highlights</span>
-                {report.payload.evidence.highlights.length === 0 ? (
-                  <span className="details__empty">No highlights yet</span>
-                ) : (
-                  <ul>
-                    {report.payload.evidence.highlights
-                      .slice(
-                        0,
-                        executiveMode ? 3 : report.payload.evidence.highlights.length
-                      )
-                      .map((hit) => (
-                      <li key={hit.id}>{hit.title}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <div>
-                <span className="details__label">AI simulation</span>
-                {report.payload.simulation ? (
-                  <div className="details__simulation">
-                    {report.payload.simulation.engineLabel && (
+                ) : null}
+                <div>
+                  <span className="details__label">3D generation</span>
+                  {report.payload.cad ? (
+                    <div className="details__simulation">
+                      {report.payload.cad.engineLabel && (
+                        <p className="details__muted">
+                          Engine: {report.payload.cad.engineLabel}
+                        </p>
+                      )}
+                      <p>{report.payload.cad.summary}</p>
+                      {report.payload.cad.primitive && (
+                        <p className="details__muted">
+                          Primitive: {report.payload.cad.primitive}
+                        </p>
+                      )}
+                      {report.payload.cad.dimensions && (
+                        <p className="details__muted">
+                          Dimensions: {report.payload.cad.dimensions.width} x{" "}
+                          {report.payload.cad.dimensions.height} x{" "}
+                          {report.payload.cad.dimensions.depth}{" "}
+                          {report.payload.cad.dimensions.unit}
+                        </p>
+                      )}
+                      {report.payload.cad.outputs.length === 0 ? (
+                        <span className="details__empty">No CAD outputs yet</span>
+                      ) : (
+                        <ul>
+                          {report.payload.cad.outputs.map((item, index) => (
+                            <li key={`${item}-${index}`}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {report.payload.cad.notes?.length ? (
+                        <div className="details__muted">
+                          {renderList(report.payload.cad.notes, listLimit)}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span className="details__empty">No CAD summary yet</span>
+                  )}
+                </div>
+                <div>
+                  <span className="details__label">Evidence highlights</span>
+                  {report.payload.evidence.highlights.length === 0 ? (
+                    <span className="details__empty">No highlights yet</span>
+                  ) : (
+                    <ul>
+                      {report.payload.evidence.highlights
+                        .slice(
+                          0,
+                          executiveMode ? 3 : report.payload.evidence.highlights.length
+                        )
+                        .map((hit) => (
+                        <li key={hit.id}>{hit.title}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <span className="details__label">AI simulation</span>
+                  {report.payload.simulation ? (
+                    <div className="details__simulation">
+                      {report.payload.simulation.engineLabel && (
+                        <p className="details__muted">
+                          Engine: {report.payload.simulation.engineLabel}
+                        </p>
+                      )}
+                      <p>{summarizeText(report.payload.simulation.summary, 2)}</p>
                       <p className="details__muted">
-                        Engine: {report.payload.simulation.engineLabel}
+                        Confidence: {report.payload.simulation.confidence}/100
                       </p>
-                    )}
-                    <p>{summarizeText(report.payload.simulation.summary, 2)}</p>
-                    <p className="details__muted">
-                      Confidence: {report.payload.simulation.confidence}/100
-                    </p>
-                    {report.payload.simulation.recommendedPath && (
-                      <p className="details__muted">
-                        Recommended path: {report.payload.simulation.recommendedPath}
-                      </p>
-                    )}
-                    {report.payload.simulation.findings.length === 0 ? (
-                      <span className="details__empty">No simulation findings yet</span>
-                    ) : (
-                      <ul>
-                        {report.payload.simulation.findings
-                          .slice(
-                            0,
-                            executiveMode
-                              ? 3
-                              : report.payload.simulation.findings.length
-                          )
-                          .map((item, index) => (
-                          <li key={`${item}-${index}`}>{item}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {report.payload.simulation.actionPlan?.length ? (
-                      <>
-                        <p className="details__label">Next steps</p>
-                        <ol>
-                          {report.payload.simulation.actionPlan
-                            .slice(0, executiveMode ? 3 : 6)
+                      {report.payload.simulation.recommendedPath && (
+                        <p className="details__muted">
+                          Recommended path: {report.payload.simulation.recommendedPath}
+                        </p>
+                      )}
+                      {report.payload.simulation.findings.length === 0 ? (
+                        <span className="details__empty">No simulation findings yet</span>
+                      ) : (
+                        <ul>
+                          {report.payload.simulation.findings
+                            .slice(
+                              0,
+                              executiveMode
+                                ? 3
+                                : report.payload.simulation.findings.length
+                            )
                             .map((item, index) => (
                             <li key={`${item}-${index}`}>{item}</li>
                           ))}
-                        </ol>
-                      </>
-                    ) : null}
-                    {report.payload.simulation.realityGap ? (
-                      <p className="details__muted">
-                        Reality gap: {report.payload.simulation.realityGap.label} ·{" "}
-                        {report.payload.simulation.realityGap.score}/100
-                      </p>
-                    ) : null}
-                    {report.payload.simulation.testMatrix?.length ? (
-                      <>
-                        <p className="details__label">Test matrix</p>
-                        <ul>
-                          {report.payload.simulation.testMatrix
-                            .slice(0, executiveMode ? 3 : 5)
-                            .map((entry, index) => (
-                            <li key={`${entry.label}-${index}`}>
-                              {entry.label} · {entry.viability}/100 · {entry.status}
-                            </li>
-                          ))}
                         </ul>
-                      </>
-                    ) : null}
-                    {report.payload.simulation.attempts?.length ? (
-                      <p className="details__muted">
-                        Attempts tested: {report.payload.simulation.attempts.length}
-                      </p>
-                    ) : null}
-                  </div>
-                ) : (
-                  <span className="details__empty">No simulation summary yet</span>
-                )}
+                      )}
+                      {report.payload.simulation.actionPlan?.length ? (
+                        <>
+                          <p className="details__label">Next steps</p>
+                          <ol>
+                            {report.payload.simulation.actionPlan
+                              .slice(0, executiveMode ? 3 : 6)
+                              .map((item, index) => (
+                              <li key={`${item}-${index}`}>{item}</li>
+                            ))}
+                          </ol>
+                        </>
+                      ) : null}
+                      {report.payload.simulation.realityGap ? (
+                        <p className="details__muted">
+                          Reality gap: {report.payload.simulation.realityGap.label} ·{" "}
+                          {report.payload.simulation.realityGap.score}/100
+                        </p>
+                      ) : null}
+                      {report.payload.simulation.testMatrix?.length ? (
+                        <>
+                          <p className="details__label">Test matrix</p>
+                          <ul>
+                            {report.payload.simulation.testMatrix
+                              .slice(0, executiveMode ? 3 : 5)
+                              .map((entry, index) => (
+                              <li key={`${entry.label}-${index}`}>
+                                {entry.label} · {entry.viability}/100 · {entry.status}
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      ) : null}
+                      {report.payload.simulation.attempts?.length ? (
+                        <p className="details__muted">
+                          Attempts tested: {report.payload.simulation.attempts.length}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <span className="details__empty">No simulation summary yet</span>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </Details>
       </div>
 
       <div
@@ -6081,7 +6182,7 @@ export const ProjectDetails = ({
         id="section-evidence"
       >
         <div className="details__section-header">
-          <h3>Evidence snapshots</h3>
+          <h2>Evidence snapshots</h2>
           <button
             type="button"
             className="ghost"
@@ -6111,79 +6212,81 @@ export const ProjectDetails = ({
             Refresh
           </button>
         </div>
-        {evidenceLoading ? (
-          <div className="details__loader">
-            <InfinityLoader label="Loading evidence" />
-          </div>
-        ) : evidenceError ? (
-          <div className="details__error">{evidenceError}</div>
-        ) : !latestEvidence ? (
-          <p className="details__muted">No evidence snapshots yet.</p>
-        ) : (
-          <div className="details__evidence">
-            <div className="details__evidence-controls">
-              <label>
-                <span className="details__label">Snapshot</span>
-                <select
-                  value={activeEvidence?.id ?? ""}
-                  onChange={(event) => setSelectedEvidenceId(event.target.value)}
-                >
-                  {evidence.map((snapshot) => (
-                    <option key={snapshot.id} value={snapshot.id}>
-                      {new Date(snapshot.createdAt).toLocaleString()} •{" "}
-                      {snapshot.hits.length} hits
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span className="details__label">Search</span>
-                <input
-                  type="text"
-                  placeholder="Filter by title or snippet"
-                  value={evidenceQuery}
-                  onChange={(event) => setEvidenceQuery(event.target.value)}
-                />
-              </label>
-              <label>
-                <span className="details__label">Min score</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={evidenceMinScore}
-                  onChange={(event) => setEvidenceMinScore(Number(event.target.value))}
-                />
-                <span className="details__slider-value">{evidenceMinScore}</span>
-              </label>
+        <Details className="details__fold" label="Evidence snapshots" hint={`${evidence.length} snapshot${evidence.length === 1 ? "" : "s"}`}>
+          {evidenceLoading ? (
+            <div className="details__loader">
+              <InfinityLoader label="Loading evidence" />
             </div>
-            {filteredEvidenceHits.length === 0 ? (
-              <p className="details__muted">No evidence hits match your filters.</p>
-            ) : (
-              <div className="details__evidence-list">
-                {filteredEvidenceHits.map((hit) => (
-                  <div key={hit.id} className="details__evidence-item">
-                    <div>
-                      <strong>{hit.title}</strong>
-                      <p>{hit.snippet || "No summary available."}</p>
-                      <div className="details__evidence-meta">
-                        <span>Score: {Math.round(hit.score)}</span>
-                        <span>ID: {hit.id}</span>
-                      </div>
-                    </div>
-                    {hit.url ? (
-                      <a href={hit.url} target="_blank" rel="noreferrer">
-                        Open
-                      </a>
-                    ) : (
-                      <span className="details__muted">No link</span>
-                    )}
-                  </div>
-                ))}
+          ) : evidenceError ? (
+            <div className="details__error">{evidenceError}</div>
+          ) : !latestEvidence ? (
+            <p className="details__muted">No evidence snapshots yet.</p>
+          ) : (
+            <div className="details__evidence">
+              <div className="details__evidence-controls">
+                <label>
+                  <span className="details__label">Snapshot</span>
+                  <select
+                    value={activeEvidence?.id ?? ""}
+                    onChange={(event) => setSelectedEvidenceId(event.target.value)}
+                  >
+                    {evidence.map((snapshot) => (
+                      <option key={snapshot.id} value={snapshot.id}>
+                        {new Date(snapshot.createdAt).toLocaleString()} •{" "}
+                        {snapshot.hits.length} hits
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <span className="details__label">Search</span>
+                  <input
+                    type="text"
+                    placeholder="Filter by title or snippet"
+                    value={evidenceQuery}
+                    onChange={(event) => setEvidenceQuery(event.target.value)}
+                  />
+                </label>
+                <label>
+                  <span className="details__label">Min score</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={evidenceMinScore}
+                    onChange={(event) => setEvidenceMinScore(Number(event.target.value))}
+                  />
+                  <span className="details__slider-value">{evidenceMinScore}</span>
+                </label>
               </div>
-            )}
-          </div>
-        )}
+              {filteredEvidenceHits.length === 0 ? (
+                <p className="details__muted">No evidence hits match your filters.</p>
+              ) : (
+                <div className="details__evidence-list">
+                  {filteredEvidenceHits.map((hit) => (
+                    <div key={hit.id} className="details__evidence-item">
+                      <div>
+                        <strong>{hit.title}</strong>
+                        <p>{hit.snippet || "No summary available."}</p>
+                        <div className="details__evidence-meta">
+                          <span>Score: {Math.round(hit.score)}</span>
+                          <span>ID: {hit.id}</span>
+                        </div>
+                      </div>
+                      {hit.url ? (
+                        <a href={hit.url} target="_blank" rel="noreferrer">
+                          Open
+                        </a>
+                      ) : (
+                        <span className="details__muted">No link</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </Details>
       </div>
 
       <div
@@ -6191,7 +6294,7 @@ export const ProjectDetails = ({
         id="section-runs"
       >
         <div className="details__section-header">
-          <h3>Run history</h3>
+          <h2>Run history</h2>
           <button
             type="button"
             className="ghost"
@@ -6220,76 +6323,78 @@ export const ProjectDetails = ({
             Refresh
           </button>
         </div>
+        <Details className="details__fold" label="All runs" hint={`${jobs.length} run${jobs.length === 1 ? "" : "s"}`}>
 
-        {jobsLoading ? (
-          <div className="details__loader">
-            <InfinityLoader label="Loading run history" />
-          </div>
-        ) : jobsError ? (
-          <div className="details__error">{jobsError}</div>
-        ) : jobs.length === 0 ? (
-          <p className="details__muted">No runs recorded yet.</p>
-        ) : (
-          <div className="details__runs">
-            {jobs.map((job) => (
-              <div key={job.id} className="details__run">
-                <div>
-                  <span className={`details__badge details__badge--${job.status}`}>
-                    {formatStatus(job.status)}
-                  </span>
-                  <p>Started {new Date(job.startedAt).toLocaleString()}</p>
-                  <p>Ended {formatDate(job.endedAt)}</p>
-                </div>
-                <button type="button" className="ghost" onClick={() => handleViewLogs(job)}>
-                  View logs
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {selectedJob && (
-          <div className="details__logs">
-            <div className="details__logs-header">
-              <h4>Run logs</h4>
-              <div className="details__log-actions">
-                <button
-                  type="button"
-                  className="ghost"
-                  onClick={() => onViewReport({ projectId: project.id, jobId: selectedJob.id })}
-                >
-                  View report
-                </button>
-                <JobExportPdf
-                  jobId={selectedJob.id}
-                  job={selectedJob}
-                  variation={selectedJobExplorer?.variation}
-                  redesign={selectedJobExplorer?.redesign}
-                  redesignPath={selectedJobExplorer?.redesignPath}
-                  explorer={selectedJobExplorer ?? undefined}
-                />
-                <JobExport
-                  job={selectedJob}
-                  variation={selectedJobExplorer?.variation}
-                  redesign={selectedJobExplorer?.redesign}
-                  redesignPath={selectedJobExplorer?.redesignPath}
-                  explorer={selectedJobExplorer ?? undefined}
-                />
-              </div>
+          {jobsLoading ? (
+            <div className="details__loader">
+              <InfinityLoader label="Loading run history" />
             </div>
-            <div className="details__log-body">
-              {selectedJob.logs.length === 0 ? (
-                <p>No logs recorded.</p>
-              ) : (
-                selectedJob.logs.map((log, index) => (
-                  <div key={`${log.timestamp}-${index}`}>
-                    {new Date(log.timestamp).toLocaleTimeString()} - {log.message}
+          ) : jobsError ? (
+            <div className="details__error">{jobsError}</div>
+          ) : jobs.length === 0 ? (
+            <p className="details__muted">No runs recorded yet.</p>
+          ) : (
+            <div className="details__runs">
+              {jobs.map((job) => (
+                <div key={job.id} className="details__run">
+                  <div>
+                    <span className={`details__badge details__badge--${job.status}`}>
+                      {formatStatus(job.status)}
+                    </span>
+                    <p>Started {new Date(job.startedAt).toLocaleString()}</p>
+                    <p>Ended {formatDate(job.endedAt)}</p>
                   </div>
-                ))
-              )}
+                  <button type="button" className="ghost" onClick={() => handleViewLogs(job)}>
+                    View logs
+                  </button>
+                </div>
+              ))}
             </div>
-          </div>
-        )}
+          )}
+
+          {selectedJob && (
+            <div className="details__logs">
+              <div className="details__logs-header">
+                <h4>Run logs</h4>
+                <div className="details__log-actions">
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => onViewReport({ projectId: project.id, jobId: selectedJob.id })}
+                  >
+                    View report
+                  </button>
+                  <JobExportPdf
+                    jobId={selectedJob.id}
+                    job={selectedJob}
+                    variation={selectedJobExplorer?.variation}
+                    redesign={selectedJobExplorer?.redesign}
+                    redesignPath={selectedJobExplorer?.redesignPath}
+                    explorer={selectedJobExplorer ?? undefined}
+                  />
+                  <JobExport
+                    job={selectedJob}
+                    variation={selectedJobExplorer?.variation}
+                    redesign={selectedJobExplorer?.redesign}
+                    redesignPath={selectedJobExplorer?.redesignPath}
+                    explorer={selectedJobExplorer ?? undefined}
+                  />
+                </div>
+              </div>
+              <div className="details__log-body">
+                {selectedJob.logs.length === 0 ? (
+                  <p>No logs recorded.</p>
+                ) : (
+                  selectedJob.logs.map((log, index) => (
+                    <div key={`${log.timestamp}-${index}`}>
+                      {new Date(log.timestamp).toLocaleTimeString()} - {log.message}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </Details>
       </div>
 
       {hudMode && (
