@@ -1,0 +1,61 @@
+/* The plain summary that opens the progress screen, and the folds below it. */
+
+.run-now {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-1);
+}
+
+.run-now__step {
+  margin: 0;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-leading);
+  font-weight: var(--weight-semi);
+  color: var(--color-ink-hi);
+}
+
+.run-now__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  color: var(--color-ink-lo);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-now__percent {
+  font-weight: var(--weight-semi);
+  color: var(--color-ink-hi);
+}
+
+.run-now__elapsed {
+  color: var(--color-ink-dim);
+}
+
+.run-now .run__bar {
+  margin: 0;
+}
+
+.run-now__help {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+  color: var(--color-ink-lo);
+}
+
+.run__stages {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.run .run__fold .run__list,
+.run .run__fold .run__log {
+  margin-top: var(--space-sm);
+}
+
+.run__outcome .run__fold {
+  margin-top: var(--space-sm);
+}

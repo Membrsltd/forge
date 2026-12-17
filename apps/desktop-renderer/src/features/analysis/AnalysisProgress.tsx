@@ -7,6 +7,9 @@ import { Icon } from "../common/Icon";
 import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
+import { Details } from "../common/Details";
+import { summariseRun } from "./runSummary";
+import "./run-summary.css";
 
 const pipelineStages = [
   { id: "parse", label: "Understanding your idea", detail: "Turning your description into a structured brief" },
@@ -77,6 +80,19 @@ type AnalysisProgressProps = {
   onViewResult?: () => void;
   onEditIdea?: () => void;
   onOpenSettings?: (section?: SettingsSection) => void;
+  /**
+   * Test seam: the state to render first, so a static render can show a run
+   * part-way through. The app never passes it.
+   */
+  initialRun?: {
+    jobStatus?: string;
+    stageStates?: Record<string, string>;
+    logEntries?: LogEntry[];
+    error?: string | null;
+    startedAt?: number;
+    now?: number;
+    mockMode?: boolean;
+  };
 };
 
 type StatusPayload = {
@@ -134,28 +150,29 @@ export const AnalysisProgress = ({
   onViewResult,
   onEditIdea,
   onOpenSettings,
+  initialRun,
 }: AnalysisProgressProps) => {
-  const [startedAt, setStartedAt] = useState(() => Date.now());
-  const [now, setNow] = useState(() => Date.now());
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [startedAt, setStartedAt] = useState(() => initialRun?.startedAt ?? Date.now());
+  const [now, setNow] = useState(() => initialRun?.now ?? Date.now());
   const activeStages = useMemo(
     () => (mode === "simulation" ? simulationStages : pipelineStages),
     [mode]
   );
-  const [jobStatus, setJobStatus] = useState("queued");
+  const [jobStatus, setJobStatus] = useState(initialRun?.jobStatus ?? "queued");
   const [jobId, setJobId] = useState<string | null>(null);
   const [stageStates, setStageStates] = useState<Record<string, StageState>>(() =>
-    buildInitialStages(activeStages)
+    initialRun?.stageStates
+      ? normalizeStages(initialRun.stageStates, activeStages)
+      : buildInitialStages(activeStages)
   );
   const [runNonce, setRunNonce] = useState(0);
-  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  const [logEntries, setLogEntries] = useState<LogEntry[]>(initialRun?.logEntries ?? []);
   const logLines = useMemo(() => logEntries.map(formatLog), [logEntries]);
   const simulationFeed = useMemo(
     () => logEntries.filter((entry) => entry.stage === "simulation"),
     [logEntries]
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialRun?.error ?? null);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [canceling, setCanceling] = useState(false);
@@ -320,7 +337,7 @@ export const AnalysisProgress = ({
     }
     return window.localStorage.getItem("forge.forceOpenScad") === "true";
   });
-  const [mockMode, setMockMode] = useState(false);
+  const [mockMode, setMockMode] = useState(initialRun?.mockMode ?? false);
   const [executiveMode, setExecutiveMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return true;
@@ -1121,7 +1138,6 @@ export const AnalysisProgress = ({
   const failed = jobStatus === "failed" || (Boolean(error) && jobStatus !== "cancelled" && jobStatus !== "completed" && jobStatus !== "running");
   const cancelled = jobStatus === "cancelled";
   const done = jobStatus === "completed";
-  const percent = Math.round((completedCount / activeStages.length) * 100);
   const reportPayload = report?.payload as
     | (NonNullable<typeof report>["payload"] & {
         decision?: { verdict?: string; confidence?: number };
@@ -1142,6 +1158,15 @@ export const AnalysisProgress = ({
           : failed
             ? "The analysis could not finish"
             : "Analysing your idea";
+  const runSummary = summariseRun({
+    jobStatus: failed ? "failed" : jobStatus,
+    stages: activeStages,
+    stageStates,
+    completedCount,
+    elapsedMs: now - startedAt,
+    demo: mockMode,
+  });
+  const rawFailure = failedLog?.message ?? error;
 
   return (
     <section className="progress run">
@@ -1169,14 +1194,35 @@ export const AnalysisProgress = ({
         </div>
       </header>
 
+      <section className="run-now" aria-labelledby="run-now-title" aria-live="polite">
+        <h2 id="run-now-title" className="visually-hidden">
+          Where the run is
+        </h2>
+        <p className="run-now__step">{runSummary.now}</p>
+        <div className="run-now__figures">
+          <span className="run-now__percent">{runSummary.percent}% done</span>
+          {runSummary.timeLeft && <span className="run-now__left">{runSummary.timeLeft}</span>}
+          {isActive && <span className="run-now__elapsed">{formatElapsed(now - startedAt)} so far</span>}
+        </div>
+        <div
+          className="run__bar"
+          role="progressbar"
+          aria-label="Analysis progress"
+          aria-valuemin={0}
+          aria-valuemax={activeStages.length}
+          aria-valuenow={completedCount}
+          aria-valuetext={`${completedCount} of ${activeStages.length} steps finished`}
+        >
+          <span style={{ width: `${runSummary.percent}%` }} />
+        </div>
+        <p className="run-now__help">{runSummary.help}</p>
+      </section>
+
       {failed && (
         <div className="run__outcome run__outcome--bad" role="alert">
           <Icon name="alert" size={22} />
           <div>
-            <strong>{explainFailure(failedLog?.message ?? error)}</strong>
-            {(failedLog?.message || error) && (
-              <p className="run__raw">Details: {failedLog?.message ?? error}</p>
-            )}
+            <strong>{explainFailure(rawFailure)}</strong>
             <div className="run__outcome-actions">
               <button type="button" className="btn btn--primary" onClick={() => setRunNonce((value) => value + 1)}>
                 Try again
@@ -1190,6 +1236,11 @@ export const AnalysisProgress = ({
                 </button>
               )}
             </div>
+            {rawFailure && (
+              <Details className="run__fold" label="Technical detail" hint="The exact error, if you need to report it">
+                <p className="run__raw">{rawFailure}</p>
+              </Details>
+            )}
           </div>
         </div>
       )}
@@ -1267,32 +1318,16 @@ export const AnalysisProgress = ({
 
       {(
         <div className="run__body">
-          <div className="run__stages card">
-            <div className="run__summary" aria-live="polite">
-              <span>
-                {done
+          <div className="run__stages">
+            <Details
+              className="run__fold card card--flush"
+              label="All steps"
+              hint={
+                done
                   ? `All ${activeStages.length} steps finished`
-                  : activeStages.some((s) => stageStates[s.id] === "failed")
-                    ? `Stopped at step ${activeStages.findIndex((s) => stageStates[s.id] === "failed") + 1} of ${activeStages.length}`
-                    : `Step ${Math.min(completedCount + 1, activeStages.length)} of ${activeStages.length}`}
-              </span>
-              <span className="run__elapsed">
-                {isActive
-                  ? `${formatElapsed(now - startedAt)}${mockMode ? "" : " · usually 3–8 minutes"}`
-                  : ""}
-              </span>
-            </div>
-            <div
-              className="run__bar"
-              role="progressbar"
-              aria-label="Analysis progress"
-              aria-valuemin={0}
-              aria-valuemax={activeStages.length}
-              aria-valuenow={completedCount}
-              aria-valuetext={`${completedCount} of ${activeStages.length} steps finished`}
+                  : `${completedCount} of ${activeStages.length} finished`
+              }
             >
-              <span style={{ width: `${percent}%` }} />
-            </div>
             <ol className="run__list">
               {activeStages.map((stage) => {
                 const state = stageStates[stage.id] ?? "pending";
@@ -1320,39 +1355,23 @@ export const AnalysisProgress = ({
                 );
               })}
             </ol>
-            {isActive && (
-              <p className="run__tip">
-                <Icon name="info" size={15} />
-                You can open other ideas from the sidebar while this runs. It keeps going in the background.
-              </p>
-            )}
+            </Details>
+            <Details
+              className="run__fold card card--flush"
+              label="Activity log"
+              hint={logLines.length ? `${logLines.length} entries, for troubleshooting` : "Nothing yet"}
+            >
+              <div id="run-activity" className="run__log" tabIndex={0} aria-label="Activity log">
+                {logLines.length === 0 ? (
+                  <p>Waiting for the first step to report in…</p>
+                ) : (
+                  logLines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)
+                )}
+              </div>
+            </Details>
           </div>
 
           <div className="run__side">
-            <div className="card card--flush">
-              <button
-                type="button"
-                className="disclosure"
-                aria-expanded={activityOpen}
-                aria-controls="run-activity"
-                onClick={() => setActivityOpen((open) => !open)}
-              >
-                <Icon name={activityOpen ? "chevronDown" : "chevronRight"} size={18} />
-                <span>
-                  <strong>Activity log</strong>
-                  <small>{logLines.length ? `${logLines.length} entries` : "Nothing yet"}</small>
-                </span>
-              </button>
-              {activityOpen && (
-                <div id="run-activity" className="run__log" tabIndex={0} aria-label="Activity log">
-                  {logLines.length === 0 ? (
-                    <p>Waiting for the first step to report in…</p>
-                  ) : (
-                    logLines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)
-                  )}
-                </div>
-              )}
-            </div>
             {isActive && !mockMode && (
               <div className="card run__reading">
                 <h2>While you wait</h2>
@@ -1387,24 +1406,11 @@ export const AnalysisProgress = ({
       )}
 
       {jobStatus === "completed" && (
-        <div className="card card--flush run__files">
-          <button
-            type="button"
-            className="disclosure"
-            aria-expanded={filesOpen}
-            aria-controls="run-files"
-            onClick={() => setFilesOpen((open) => !open)}
-          >
-            <Icon name={filesOpen ? "chevronDown" : "chevronRight"} size={18} />
-            <span>
-              <strong>Prototype files and exports</strong>
-              <small>Parts list, blueprint, 3D preview and STL — also available from the result page</small>
-            </span>
-          </button>
-        </div>
-      )}
-
-      {jobStatus === "completed" && filesOpen && (
+        <Details
+          className="run__fold card card--flush run__files"
+          label="Prototype files and exports"
+          hint="Parts list, blueprint, 3D preview and 3D print file; also on the result page"
+        >
         <div className="progress__results" id="run-files">
           <div className="progress__results-header">
             <div>
@@ -1811,6 +1817,7 @@ export const AnalysisProgress = ({
             </div>
           )}
         </div>
+        </Details>
       )}
 
     </section>

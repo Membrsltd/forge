@@ -1,0 +1,72 @@
+// The plain summary at the top of the progress screen: what is happening
+// now, how far along it is, roughly how long is left, and what to do if it
+// is slow or fails. Pure, so it can be checked without a running analysis.
+
+export type RunStage = { id: string; label: string };
+
+export type RunSnapshot = {
+  jobStatus: string;
+  stages: RunStage[];
+  stageStates: Record<string, string>;
+  /** Steps finished, failed or skipped. */
+  completedCount: number;
+  elapsedMs: number;
+  /** Demo mode: built-in sample results, done in seconds. */
+  demo: boolean;
+};
+
+export type RunSummary = {
+  now: string;
+  percent: number;
+  timeLeft: string;
+  help: string;
+};
+
+const TYPICAL = "Usually 3–8 minutes in all";
+
+export const timeLeft = ({ jobStatus, stages, completedCount, elapsedMs, demo }: RunSnapshot): string => {
+  if (jobStatus === "completed") return "Done";
+  if (jobStatus === "failed" || jobStatus === "cancelled") return "";
+  if (demo) return "A few seconds left";
+  if (completedCount === 0 || elapsedMs <= 0) return TYPICAL;
+  const leftMs = (elapsedMs / completedCount) * Math.max(0, stages.length - completedCount);
+  if (leftMs < 60_000) return "Less than a minute left";
+  return `About ${Math.round(leftMs / 60_000)} min left`;
+};
+
+export const summariseRun = (run: RunSnapshot): RunSummary => {
+  const { jobStatus, stages, stageStates, completedCount } = run;
+  const total = stages.length;
+  const percent = total ? Math.round((completedCount / total) * 100) : 0;
+  const failedIndex = stages.findIndex((stage) => stageStates[stage.id] === "failed");
+  const running = stages.find((stage) => stageStates[stage.id] === "running");
+
+  if (jobStatus === "completed") {
+    return { now: "Finished", percent: 100, timeLeft: timeLeft(run), help: "Your result is ready below." };
+  }
+  if (jobStatus === "cancelled") {
+    return {
+      now: "Stopped",
+      percent,
+      timeLeft: "",
+      help: "You stopped this run. Nothing was lost; start again whenever you like.",
+    };
+  }
+  if (jobStatus === "failed" || failedIndex >= 0) {
+    const at = failedIndex >= 0 ? failedIndex : Math.min(completedCount, total - 1);
+    return {
+      now: `Stopped at step ${at + 1} of ${total}: ${stages[at]?.label ?? "an unknown step"}`,
+      percent,
+      timeLeft: "",
+      help: "Your idea is saved. What to do is just below.",
+    };
+  }
+  return {
+    now: running ? `Now: ${running.label}` : "Getting ready to start",
+    percent,
+    timeLeft: timeLeft(run),
+    help: run.demo
+      ? "Demo mode uses built-in sample results, so this finishes quickly."
+      : "It keeps running if you leave this page. If nothing changes for 10 minutes, stop it and try again; your idea is saved.",
+  };
+};

@@ -8,6 +8,7 @@ import type { ConnectionState } from "../../lib/connection";
 import { DISCLAIMER_TEXT, acceptDisclaimerFor, hasAcknowledgedDisclaimer } from "../../lib/disclaimer";
 import { deriveSummary, deriveTitle } from "../../lib/ideaText";
 import type { SettingsSection } from "../settings/Settings";
+import "../home/create-flow.css";
 
 type IdeaBriefProps = {
   project: Project;
@@ -17,6 +18,11 @@ type IdeaBriefProps = {
   onStart: (options: { forceReparse: boolean }) => void;
   onUseDemo: () => Promise<void>;
   onOpenSettings: (section?: SettingsSection) => void;
+  /**
+   * Test seam: a draft to show straight away instead of loading one, so a
+   * static render shows the form. The app never passes it.
+   */
+  initialDraft?: DraftState;
 };
 
 const emptyDraft: DraftState = {
@@ -78,8 +84,9 @@ export const IdeaBrief = ({
   onStart,
   onUseDemo,
   onOpenSettings,
+  initialDraft,
 }: IdeaBriefProps) => {
-  const [draft, setDraft] = useState<DraftState>(emptyDraft);
+  const [draft, setDraft] = useState<DraftState>(initialDraft ?? emptyDraft);
   const [researchMode, setResearchMode] = useState<string>("browser");
   useEffect(() => {
     void (window.forge as any)
@@ -87,7 +94,7 @@ export const IdeaBrief = ({
       .then((config: { researchMode?: string }) => setResearchMode(config?.researchMode ?? "browser"))
       .catch(() => undefined);
   }, []);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialDraft);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -100,6 +107,7 @@ export const IdeaBrief = ({
   const dirtyRef = useRef(false);
 
   useEffect(() => {
+    if (initialDraft) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -331,6 +339,11 @@ export const IdeaBrief = ({
               ? "Demo mode finishes in a few seconds and shows sample results."
               : "Usually takes 3–8 minutes. You can leave this screen while it runs."}
           </p>
+          {connection.kind !== "none" && (
+            <p className="create__next">
+              Next: Forge checks it step by step while you watch, then shows the verdict.
+            </p>
+          )}
 
           {connection.kind === "none" ? (
             <div className="upgrade">
@@ -377,11 +390,17 @@ export const IdeaBrief = ({
                   </span>
                 </label>
               )}
-              {error && (
+              {error ? (
                 <p className="notice notice--bad" role="alert">
                   <Icon name="alert" size={16} />
                   {error}
                 </p>
+              ) : (
+                needsMore && (
+                  <p className="create__empty" role="status">
+                    Add a couple of sentences about the idea to start: what it is and what it should do.
+                  </p>
+                )
               )}
               <button
                 type="button"
