@@ -469,7 +469,7 @@ export const JobExportPdf = ({
       onClick={handleExport}
       disabled={isExporting}
     >
-      {isExporting ? "Exporting..." : "Export PDF"}
+      {isExporting ? "Exporting..." : "This run as PDF"}
     </button>
   );
 };

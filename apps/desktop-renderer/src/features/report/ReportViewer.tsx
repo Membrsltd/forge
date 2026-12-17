@@ -1128,7 +1128,7 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
 
   const handleExportRfqPack = async () => {
     if (!report || !window.forge?.exportRfqPack) {
-      setMediaMessage("RFQ pack export unavailable.");
+      setMediaMessage("Supplier quote pack export isn't available.");
       return;
     }
     setRfqExporting(true);
@@ -1138,9 +1138,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      setMediaMessage(`RFQ pack exported: ${filePath}`);
+      setMediaMessage(`Supplier quote pack saved: ${filePath}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to export RFQ pack.";
+      const message = error instanceof Error ? error.message : "Couldn't save the supplier quote pack.";
       setMediaMessage(message);
     } finally {
       setRfqExporting(false);
@@ -1208,9 +1208,9 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
     setExportingExecutiveReel(true);
     try {
       const filePath = await window.forge.exportExecutiveReel(report.jobId);
-      notify(`Executive reel saved to: ${filePath}`);
+      notify(`Executive brief saved to: ${filePath}`);
     } catch {
-      notify("Unable to export executive reel.");
+      notify("Couldn't save the executive brief.");
     } finally {
       setExportingExecutiveReel(false);
     }
@@ -1260,12 +1260,6 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
             onClick={() => setExecutiveMode((prev) => !prev)}
           >
             {executiveMode ? "Show all detail" : "Show highlights only"}
-          </button>
-          <button type="button" className="ghost" onClick={handlePickDestination}>
-            Choose export folder
-          </button>
-          <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
-            {exporting ? "Exporting..." : "Export PDF"}
           </button>
         </div>
       </header>
@@ -1352,85 +1346,105 @@ export const ReportViewer = ({ projectId, jobId, onBack, initialReport, initialT
         </SummaryCard>
       )}
 
-      {/* Hidden while showing highlights, as before; with all detail on, the
-          extra exports sit in one fold rather than three rows of buttons. */}
+      {/* One place to export: Export PDF and the folder up front, every other
+          format in "More exports" (hidden while showing highlights, as before). */}
+      <div className="report__export" role="group" aria-label="Export">
+        <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
+          {exporting ? "Exporting..." : "Export PDF"}
+        </button>
+        <button type="button" className="ghost" onClick={handlePickDestination}>
+          Choose export folder
+        </button>
+        <Details
+          className="report__advanced-action report__more-exports"
+          label="More exports"
+          hint="Other PDFs, packs and bundles"
+        >
+          <div className="report__toolbar">
+      <div className="report__tool-group" role="group" aria-labelledby="report-tools-export">
+        <h2 className="report__tool-heading" id="report-tools-export">
+          PDFs and packs
+        </h2>
+        <div className="report__tool-row">
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportExecutivePdf}
+            disabled={exportingExecutive}
+          >
+            {exportingExecutive ? "Exporting..." : "Executive PDF"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportExecutiveReel}
+            disabled={exportingExecutiveReel}
+            title="Executive reel bundle: the executive PDF with its images, zipped"
+          >
+            {exportingExecutiveReel ? "Exporting..." : "Executive brief with images (zip)"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportPitchPack}
+            disabled={exportingPitchPack}
+          >
+            {exportingPitchPack ? "Exporting..." : "Pitch pack"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportCompliancePack}
+            disabled={!report || complianceExporting}
+          >
+            {complianceExporting ? "Exporting..." : "Compliance pack"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportRfqPack}
+            disabled={!report || rfqExporting}
+            title="Request for quotation (RFQ) pack"
+          >
+            {rfqExporting ? "Exporting..." : "Supplier quote pack"}
+          </button>
+        </div>
+      </div>
+      <div className="report__tool-group" role="group" aria-labelledby="report-tools-bundle">
+        <h2 className="report__tool-heading" id="report-tools-bundle">
+          Everything in one bundle
+        </h2>
+        <div className="report__tool-row">
+          <select
+            className="report__select report__advanced-action"
+            aria-label="Bundle format"
+            value={bundleFormat}
+            onChange={(event) => setBundleFormat(event.target.value as "zip" | "folder")}
+          >
+            <option value="zip">Zip bundle</option>
+            <option value="folder">Folder bundle</option>
+          </select>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportBundle}
+            disabled={!report || exportingBundle}
+          >
+            {exportingBundle ? "Exporting..." : "Export bundle"}
+          </button>
+        </div>
+      </div>
+          </div>
+        </Details>
+      </div>
+
+      {/* Hidden while showing highlights, as before. */}
       <Details
         className="report__advanced-action report__tools"
-        label="More exports and tools"
-        hint="Executive PDF, pitch, compliance and RFQ packs, bundles, voice summary"
+        label="Listen and pin"
+        hint="Hear a short summary, or keep it in the corner"
       >
         <div className="report__toolbar">
-          <div className="report__tool-group" role="group" aria-labelledby="report-tools-export">
-            <h2 className="report__tool-heading" id="report-tools-export">
-              More exports
-            </h2>
-            <div className="report__tool-row">
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportExecutivePdf}
-                disabled={exportingExecutive}
-              >
-                {exportingExecutive ? "Exporting..." : "Executive PDF"}
-              </button>
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportExecutiveReel}
-                disabled={exportingExecutiveReel}
-              >
-                {exportingExecutiveReel ? "Exporting..." : "Executive reel bundle"}
-              </button>
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportPitchPack}
-                disabled={exportingPitchPack}
-              >
-                {exportingPitchPack ? "Exporting..." : "Pitch pack"}
-              </button>
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportCompliancePack}
-                disabled={!report || complianceExporting}
-              >
-                {complianceExporting ? "Exporting..." : "Compliance pack"}
-              </button>
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportRfqPack}
-                disabled={!report || rfqExporting}
-              >
-                {rfqExporting ? "Exporting..." : "RFQ pack"}
-              </button>
-            </div>
-          </div>
-          <div className="report__tool-group" role="group" aria-labelledby="report-tools-bundle">
-            <h2 className="report__tool-heading" id="report-tools-bundle">
-              Everything in one bundle
-            </h2>
-            <div className="report__tool-row">
-              <select
-                className="report__select report__advanced-action"
-                aria-label="Bundle format"
-                value={bundleFormat}
-                onChange={(event) => setBundleFormat(event.target.value as "zip" | "folder")}
-              >
-                <option value="zip">Zip bundle</option>
-                <option value="folder">Folder bundle</option>
-              </select>
-              <button
-                type="button"
-                className="ghost report__advanced-action"
-                onClick={handleExportBundle}
-                disabled={!report || exportingBundle}
-              >
-                {exportingBundle ? "Exporting..." : "Export bundle"}
-              </button>
-            </div>
-          </div>
           <div className="report__tool-group" role="group" aria-labelledby="report-tools-listen">
             <h2 className="report__tool-heading" id="report-tools-listen">
               Listen and pin

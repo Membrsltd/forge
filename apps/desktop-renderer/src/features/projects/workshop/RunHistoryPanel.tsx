@@ -108,6 +108,7 @@ export const RunHistoryPanel = ({
                 >
                   View report
                 </button>
+                <div className="details__run-export" role="group" aria-label="Export this run">
                 <JobExportPdf
                   jobId={selectedJob.id}
                   job={selectedJob}
@@ -123,6 +124,7 @@ export const RunHistoryPanel = ({
                   redesignPath={selectedJobExplorer?.redesignPath}
                   explorer={selectedJobExplorer ?? undefined}
                 />
+                </div>
               </div>
             </div>
             <div className="details__log-body">

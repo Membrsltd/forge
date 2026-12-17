@@ -583,6 +583,7 @@
 .details__logs { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--color-stroke-subtle); border-radius: 12px; background: var(--color-surface-inset); }
 .details__logs-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
 .details__log-actions { display: flex; gap: 8px; }
+.details__run-export { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 .details__log-body { display: grid; gap: 4px; max-height: 260px; overflow: auto; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.7; color: var(--color-ink-lo); overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------ 6. Dialogs */

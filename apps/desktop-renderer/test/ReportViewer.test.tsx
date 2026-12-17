@@ -84,7 +84,7 @@ describe("ReportViewer keeps every existing part of the page", () => {
     expect(buttons).toContain("Choose export folder");
   });
 
-  it.each(["Executive PDF", "Executive reel bundle", "Pitch pack", "Compliance pack", "RFQ pack", "Export bundle", "Voice summary"])(
+  it.each(["Executive PDF", "Executive brief with images (zip)", "Pitch pack", "Compliance pack", "Supplier quote pack", "Export bundle", "Voice summary"])(
     "still renders the %s action",
     (label) => {
       expect(findAll(page, (x) => x.tag === "button").map(text)).toContain(label);

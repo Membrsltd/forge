@@ -17,6 +17,18 @@ type SidebarProps = {
   onOpenSettings: (section?: SettingsSection) => void;
 };
 
+/** The page you are on inside an idea, in plain words, for the sidebar. */
+const PAGE_NAME: Record<string, string> = {
+  brief: "Idea brief",
+  details: "Result",
+  workshop: "Workshop",
+  progress: "Check in progress",
+  report: "Full report",
+};
+
+/** The connection status in plain words; the technical detail stays in the tooltip. */
+const plainStatus = (label: string) => label.replace(/^API key needed$/, "Key needed");
+
 export const Sidebar = ({
   projects,
   summaries,
@@ -43,6 +55,7 @@ export const Sidebar = ({
       <button
         type="button"
         className={`btn btn--primary sidebar__new ${view === "home" ? "is-current" : ""}`}
+        aria-current={view === "home" ? "page" : undefined}
         onClick={onHome}
       >
         <Icon name="plus" size={16} />
@@ -61,12 +74,14 @@ export const Sidebar = ({
               const summary = summaries[project.id];
               const tone = summary?.verdict.tone ?? "pending";
               const running = runningProjectIds.includes(project.id);
+              const active = activeProjectId === project.id;
+              const where = active ? PAGE_NAME[view] : undefined;
               return (
                 <li key={project.id}>
                   <button
                     type="button"
-                    className={`sidebar__project ${activeProjectId === project.id ? "is-active" : ""}`}
-                    aria-current={activeProjectId === project.id ? "page" : undefined}
+                    className={`sidebar__project ${active ? "is-active" : ""}`}
+                    aria-current={active ? "page" : undefined}
                     onClick={() => onOpenProject(project)}
                   >
                     {running ? (
@@ -74,7 +89,10 @@ export const Sidebar = ({
                     ) : (
                       <span className={`dot dot--${tone}`} aria-hidden="true" />
                     )}
-                    <span className="sidebar__project-name">{project.name}</span>
+                    <span className="sidebar__project-text">
+                      <span className="sidebar__project-name">{project.name}</span>
+                      {where && <span className="sidebar__project-where">{where}</span>}
+                    </span>
                     <span className="sidebar__project-meta">
                       {running ? "Analysing…" : summary ? summary.verdict.label : project.draftUpdatedAt ? "Draft" : "New"}
                     </span>
@@ -89,13 +107,14 @@ export const Sidebar = ({
       <div className="sidebar__footer">
         <button
           type="button"
-          className={`sidebar__status sidebar__status--${connection.kind}`}
+          className={`sidebar__status sidebar__status--${connection.kind} ${view === "setup" ? "is-active" : ""}`}
+          aria-current={view === "setup" ? "page" : undefined}
           onClick={() => onOpenSettings("ai")}
           title={connection.detail}
         >
           <span className={`dot dot--${connection.kind === "ready" ? "go" : connection.kind === "demo" ? "hold" : "pending"}`} aria-hidden="true" />
           <span>
-            <strong>{connection.label}</strong>
+            <strong>{plainStatus(connection.label)}</strong>
             <small>AI connection</small>
           </span>
         </button>

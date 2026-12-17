@@ -431,10 +431,10 @@ export const JobExport = ({ job, variation, redesign, redesignPath, explorer }: 
   return (
     <>
       <button type="button" className="ghost" onClick={handleExportMarkdown}>
-        Export Markdown
+        This run as Markdown
       </button>
       <button type="button" className="ghost" onClick={handleExportJson}>
-        Export JSON
+        This run&apos;s data (JSON)
       </button>
     </>
   );

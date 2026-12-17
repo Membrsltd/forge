@@ -25,6 +25,16 @@
 
 .report--executive .report__advanced-action { display: none; }
 
+/* One place to export */
+.report__export {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-xs);
+}
+.report__more-exports { flex-basis: 100%; }
+/* End: one place to export */
+
 .report__toolbar {
   display: flex;
   flex-wrap: wrap;
