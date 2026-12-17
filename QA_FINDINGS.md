@@ -588,3 +588,149 @@ Logged from the reviews of eb919d2 and d0aa278. None of them is fixed.
   return nothing, even when an older readable report exists. Not fixed: it
   needs a damaged row, and serving an older report silently could also
   mislead.
+
+## IPC bridge (preload.cts, ipc.ts)
+
+`apps/desktop-main/src/__tests__/ipc-bridge.test.ts` (27 tests) runs the real
+preload against a mocked `contextBridge` and `ipcRenderer`, and the real
+handlers from `registerIpcHandlers` against a mocked Electron, a real database
+and a real config file in a fresh temp folder per test. The pipeline and the
+Codex app server are mocked at their module boundary. The tests were written
+from the item spec before any code change; 15 failed first. Two failures were
+mistakes in the tests, not bugs, and were corrected:
+- the config test saved a patent key without a patent server address, which
+  `config:save` rightly refuses;
+- the wrong-types test expected `project:delete(42)` to throw. It is a no-op:
+  42 matches no project, and an array id binds like the string inside it, so
+  it gains nothing. The test now asserts what matters, that no other project
+  changes.
+
+The other 13 failures were five real bugs, QA-015 to QA-019 below. Each
+regression test failed before its fix and passes after it.
+
+Checked and found correct, no bug:
+- the preload exposes 83 methods and the platform string: `ping`, which
+  calls no channel, 4 that listen for events, and 78 that each invoke one
+  fixed channel. There is no generic `invoke`, `send` or `on`.
+  Channel-shaped arguments never change the channel. The 78 invoked channels
+  and 4 listened channels are exactly the allow-list in the test. Every
+  allowed channel has a handler (`shell:set-theme` in main.ts). The one
+  handler registered but not exposed is `idea:parse-freetext`, which the
+  renderer cannot reach;
+- `config:get` and `config:save` return all nine keys as the placeholder,
+  and sending the placeholder back keeps the stored key. Simulation provider
+  responses carry `apiKeyConfigured`, never the key. `setup:detect` and
+  `setup:connect` do not echo keys from the environment or the one just
+  saved;
+- there are no licence keys in the config, the database or the handlers, so
+  there is nothing of that kind to redact. A test fails if one is added
+  without being made a secret field;
+- `shell:show-export` reveals only files inside the two export folders;
+- `analysis:start` refuses before the disclaimer is accepted and passes the
+  job, project and options to the pipeline; `analysis:cancel` aborts the
+  pipeline's signal and logs it; a cancel for an unknown or finished job
+  answers `not-running` and changes nothing; an empty id is refused.
+
+### QA-015: the Codex sign-in opened any address the app server gave, not only web pages
+
+- **Severity:** medium. The address comes from the local Codex app server,
+  not from a web page, so it needs a misbehaving or replaced Codex binary.
+  But `shell.openExternal` with `file:`, `smb:` or another app's scheme
+  opens a local file, a network share or another app.
+- **Status:** fixed.
+- **Description:** `codex:login` passed `login.authUrl` straight to
+  `shell.openExternal`. Every other link the app opens (main.ts) is limited
+  to http(s); this one was not.
+- **Repro:** make `startChatGptLogin` return
+  `{ authUrl: "file:///etc/passwd" }` and invoke `codex:login`. The address
+  is handed to `shell.openExternal`.
+- **Fix:** the address must parse as an http: or https: URL. Otherwise the
+  login is cancelled and the call is refused with "The sign-in page must be
+  an http(s) address."
+- **Regression tests:** "never opens %s, and cancels the login", for
+  `file:///etc/passwd`, `javascript:alert(1)`, a `data:` page,
+  `forge-app://index.html`, `smb://attacker.example/share`, `ms-settings:`
+  and "not a url"; and "opens an https sign-in page".
+
+### QA-016: a bundle export wrote to any path the renderer named
+
+- **Severity:** high. Any code running in the renderer could overwrite any
+  file the user can write (for example `~/.bashrc`) with a zip, or create
+  folders anywhere.
+- **Status:** fixed.
+- **Description:** `report:export-bundle` wrote to `payload.destination` as
+  given. The renderer only ever sends the path the save dialog returned, but
+  the handler did not check that.
+- **Repro:** invoke `report:export-bundle` with `destination` set to an
+  existing file outside any export folder. The file is replaced by the zip.
+- **Fix:** `dialog:pick-export-destination` remembers each path the person
+  chooses this session. `report:export-bundle` accepts only one of those, or
+  no destination (the app's own folder), and refuses anything else with
+  "Choose the export destination in the save dialog first." The renderer's
+  flow and the web build, whose dialog goes through the same handler, work
+  unchanged.
+- **Regression test:** "writes a bundle only where the person chose in the
+  save dialog, never to a path the renderer made up".
+
+### QA-017: a model could be loaded from a sibling folder whose name starts the same
+
+- **Severity:** low. Only `.obj` and ASCII `.stl` files are read.
+- **Status:** fixed.
+- **Description:** `media:load-model` checked the path with
+  `startsWith(userDataRoot)`. A sibling such as `…/Forge-other` next to
+  `…/Forge`, reached directly or as `…/Forge/../Forge-other/model.obj`,
+  passed the check.
+- **Repro:** put `model.obj` in a folder next to the app's data folder whose
+  name starts with the same name, and invoke `media:load-model` with that
+  path. Its contents are returned.
+- **Fix:** the check compares by path segments (`path.relative`), as
+  `shell:show-export` and main.ts already do.
+- **Regression test:** "loads a model only from inside the app's data
+  folder, not a sibling whose name starts the same".
+
+### QA-018: drafts and parsed ideas were stored with fields of any type
+
+- **Severity:** low. The renderer sends the right shape; a wrong one later
+  breaks the screens and the pipeline that read it (for example `.trim()` on
+  a number, `.map` on a string).
+- **Status:** fixed.
+- **Description:** `draft:save` and `parsed:save` stored whatever object they
+  were sent, as JSON, including numbers, objects and extra keys.
+- **Repro:** invoke `draft:save` with `{ title: 42, summary: { nested: true } }`.
+  `draft:get` returns `title: 42`.
+- **Fix:** both handlers check the shape first. A draft's seven fields must
+  be text; a parsed idea's title and summary must be text and its other five
+  fields lists of text. A missing field is stored empty, unknown keys are
+  dropped, and anything else is refused with a message naming the fields.
+- **Regression tests:** "rejects a draft whose fields are not text, and
+  stores nothing", "rejects a parsed idea whose lists are not lists of text,
+  and stores nothing".
+
+### QA-019: no limit on the size of what the renderer sends
+
+- **Severity:** low. It needs hostile code in the renderer; the effect is a
+  bloated database and a stalled main process, not a leak.
+- **Status:** fixed.
+- **Description:** no handler limited the size of its input. A 2 MB project
+  name or draft field was stored as given.
+- **Repro:** invoke `project:create` with a 2,000,000-character name. The
+  project is created with that name.
+- **Fix:** inside `registerIpcHandlers`, `ipcMain` is a wrapper that checks
+  every request before its handler runs. A text field over 1,000,000
+  characters, or nesting deeper than 32 levels, is refused with "Request to
+  <channel> is too large". Binary data (`media:save-video`) is not limited
+  by it.
+- **Regression tests:** "rejects a 2 MB project name, and creates no
+  project", "rejects a 2 MB draft field, and stores nothing".
+
+### Observations, not fixed
+
+- **Base URLs are returned as entered.** If someone typed credentials into a
+  server address (`https://user:pass@host`), `config:get` would return them;
+  only the nine key fields are masked. Found by reading the code, not tested.
+- **`shell:show-export` refuses a file whose name starts with two dots.** It
+  tests `relative.startsWith("..")`, so `exports/..report.zip` is refused. It
+  only errs on the safe side, and no export is named that way.
+- **Wrong-typed ids are mostly coerced, not refused.** `project:delete(42)`
+  is a no-op and `project:create(42)` names the project "Untitled project".
+  Neither changes anything it should not, which the tests check.

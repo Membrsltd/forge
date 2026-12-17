@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain as electronIpcMain, dialog, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
@@ -97,6 +97,101 @@ import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 
+/**
+ * The largest text the renderer may send in one field. A whole idea brief is
+ * a few kilobytes; this leaves room for any real input while refusing a
+ * payload that would bloat the database or stall the main process.
+ */
+export const MAX_IPC_STRING_LENGTH = 1_000_000;
+const MAX_IPC_DEPTH = 32;
+
+/** Throws when anything in a request is too large or too deeply nested to be real input. */
+const assertReasonableIpcPayload = (channel: string, value: unknown, depth = 0): void => {
+  if (typeof value === "string") {
+    if (value.length > MAX_IPC_STRING_LENGTH) {
+      throw new Error(
+        `Request to ${channel} is too large: a text field is over ${MAX_IPC_STRING_LENGTH.toLocaleString("en-US")} characters.`
+      );
+    }
+    return;
+  }
+  if (!value || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+  if (depth >= MAX_IPC_DEPTH) throw new Error(`Request to ${channel} is too large: nested too deeply.`);
+  for (const item of Array.isArray(value) ? value : Object.values(value)) {
+    assertReasonableIpcPayload(channel, item, depth + 1);
+  }
+};
+
+/** ipcMain, with every request checked before its handler sees it. */
+const ipcMain = {
+  handle: (
+    channel: string,
+    handler: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown
+  ) =>
+    electronIpcMain.handle(channel, (event, ...args) => {
+      assertReasonableIpcPayload(channel, args);
+      return handler(event, ...args);
+    }),
+};
+
+const DRAFT_FIELDS = ["title", "summary", "description", "constraints", "assumptions", "targetUsers", "environment"] as const;
+const PARSED_TEXT_FIELDS = ["title", "summary"] as const;
+const PARSED_LIST_FIELDS = ["constraints", "assumptions", "targetUsers", "environment", "risks"] as const;
+
+/** A draft from the renderer: an object whose seven fields are text. Anything else is refused. */
+const readDraftInput = (input: unknown): DraftInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record ? DRAFT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string") : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(`A draft must be an object whose fields are text${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`);
+  }
+  return Object.fromEntries(DRAFT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])) as DraftInput;
+};
+
+/** A parsed idea from the renderer: title and summary as text, the rest as lists of text. */
+const readParsedIdeaInput = (input: unknown): ParsedIdeaInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record
+    ? [
+        ...PARSED_TEXT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string"),
+        ...PARSED_LIST_FIELDS.filter(
+          (field) =>
+            record[field] !== undefined &&
+            !(Array.isArray(record[field]) && (record[field] as unknown[]).every((item) => typeof item === "string"))
+        ),
+      ]
+    : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(
+      `A parsed idea must have text for title and summary and lists of text for the rest${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`
+    );
+  }
+  return {
+    ...Object.fromEntries(PARSED_TEXT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])),
+    ...Object.fromEntries(PARSED_LIST_FIELDS.map((field) => [field, (record[field] as string[] | undefined) ?? []])),
+  } as ParsedIdeaInput;
+};
+
+/** True when target is root itself or inside it, by path segments, not by string prefix. */
+const isInsideDirectory = (root: string, target: string) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (!!relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
+/** Only an ordinary web address may be handed to the system to open. */
+const assertWebUrl = (target: unknown, what: string) => {
+  let url: URL | null = null;
+  try {
+    url = typeof target === "string" ? new URL(target) : null;
+  } catch {
+    url = null;
+  }
+  if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    throw new Error(`${what} must be an http(s) address.`);
+  }
+  return url.toString();
+};
+
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
   onAnalysisStatus?: (payload: AnalysisStatusPayload) => void;
@@ -110,6 +205,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     // Older databases without the jobs table: nothing to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
+  // Places the person chose in the export dialog this session. A bundle is
+  // written only there or to the app's own folder, never to a path the
+  // renderer made up, which could otherwise overwrite any file.
+  const pickedExportDestinations = new Set<string>();
   const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
@@ -1592,7 +1691,7 @@ Keep code short and parametric. Use mm units.`;
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveDraft(db, projectId, draft);
+    return saveDraft(db, projectId, readDraftInput(draft));
   });
 
   ipcMain.handle("idea:parse-freetext", async (_event, freetext: string) => {
@@ -1671,7 +1770,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveParsedIdea(db, projectId, parsed);
+    return saveParsedIdea(db, projectId, readParsedIdeaInput(parsed));
   });
 
   ipcMain.handle("settings:get", (_event, projectId: string) => {
@@ -2171,7 +2270,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const login = await getCodexAppServer().startChatGptLogin();
     void login.completion.catch(() => undefined);
     try {
-      await shell.openExternal(login.authUrl);
+      // The address comes from the Codex app server, not from Forge. Hand the
+      // system only a web page: file:, javascript:, custom schemes and the
+      // like would open a local file or another app instead.
+      await shell.openExternal(assertWebUrl(login.authUrl, "The sign-in page"));
     } catch (error) {
       await getCodexAppServer().cancelLogin(login.loginId);
       throw error;
@@ -2260,6 +2362,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (result.canceled || result.filePaths.length === 0) {
           return null;
         }
+        pickedExportDestinations.add(path.resolve(result.filePaths[0]));
         return result.filePaths[0];
       }
       const result = await showSaveDialog({
@@ -2270,6 +2373,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       if (result.canceled || !result.filePath) {
         return null;
       }
+      pickedExportDestinations.add(path.resolve(result.filePath));
       return result.filePath;
     }
   );
@@ -2473,7 +2577,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
       const compareRoot =
         process.platform === "win32" ? userDataRoot.toLowerCase() : userDataRoot;
-      if (!comparePath.startsWith(compareRoot)) {
+      // By path segments: a string prefix also matched a sibling folder whose
+      // name starts the same, such as "Forge-other" next to "Forge".
+      if (!isInsideDirectory(compareRoot, comparePath)) {
         throw new Error("Model path is outside the app data directory.");
       }
       if (!fs.existsSync(resolvedPath)) {
@@ -4448,6 +4554,12 @@ ${evidenceList || "No evidence"}\n`;
       const jobId = payload?.jobId ?? "";
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
+      }
+      if (
+        payload.destination !== undefined &&
+        (typeof payload.destination !== "string" || !pickedExportDestinations.has(path.resolve(payload.destination)))
+      ) {
+        throw new Error("Choose the export destination in the save dialog first.");
       }
       return exportReportBundleInternal(db, {
         projectId,
