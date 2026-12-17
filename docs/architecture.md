@@ -61,7 +61,7 @@ interface shows as they happen.
 | # | Stage id | Label | Notes |
 | --- | --- | --- | --- |
 | 1 | `parse` | Parsing | Structures the idea brief |
-| 2 | `evidence` | Evidence retrieval | Patent search API if configured, otherwise online research (web or the research browser). **Skipped** when research is switched off and no patent API key and base URL are set |
+| 2 | `evidence` | Evidence retrieval | Patent search API if configured, otherwise online research (web or the research browser). **Skipped** whenever research is switched off, even with patent search set up (QA-042) |
 | 3 | `technical` | Technical reasoning | Model call: physics and engineering feasibility, TRL, sub-problems, risks |
 | 4 | `novelty` | Novelty check | Model reasoning over the retrieved evidence, if any |
 | 5 | `modelling` | Numerical tests | The model writes a small quantitative model (inputs with ranges, formulas, targets quoted from the idea); the app runs it over 20,000 Monte-Carlo trials in `quant-sim.ts`. Also names compounds for PubChem lookup |

@@ -1000,7 +1000,7 @@ defect instead (then restored):
 
 ## HTTP integrations (AI providers and online services)
 
-`apps/desktop-main/src/__tests__/integrations-http.test.ts` (394 tests) replaces
+`apps/desktop-main/src/__tests__/integrations-http.test.ts` (405 tests) replaces
 global fetch in every test and runs the real clients:
 
 - the AI providers: Anthropic; Meridian, the local Claude gateway that speaks
@@ -1665,4 +1665,79 @@ fail by breaking that code (then restoring it):
 - **Regression test:** "a closing socket's late error is not reported as a
   stream error once the run is over". It failed before the fix (Received
   array: ["External stream error."]) and passes after.
+
+### Corrections (review of c90489c)
+
+- **QA-046 said both /responses fallbacks check for truncation. That was true
+  of the code, but only the first was tested.** "refuses a cut-off reply from
+  the second /responses try too (after the first refused a parameter)" now
+  tests the second. With its check removed, it fails.
+- **J-38 said a cancelled lab lookup "sends nothing more", but the test counted
+  requests only until the call ended.** "stops when cancelled, finding nothing
+  and sending nothing more" now also moves the clock 400 seconds and checks
+  the count again (`staysAt`). With a copy that sends one more request a
+  second after the cancel, all 10 lookups fail; before, that copy passed.
+- **E-32 said the simulation engine's progress events never show its key. Only
+  the messages the app writes itself were tested, and the engine's own
+  messages could show it.** See QA-048.
+- **Stale docs and comments:**
+  - `docs/architecture.md` still said evidence is skipped only when research
+    is off and no patent search is set up. Since QA-042, research off skips it
+    whatever is set up.
+  - The comments in `analysis-agents.ts` and `labs/offline.ts` said research
+    off means "no internet beyond the AI provider". They now say "nothing is
+    looked up online" and that services the person set up have their own
+    switches, which matches the decision recorded in "Corrections (review of
+    f37e8a4)".
+  - README "What leaves your machine" said the full idea is "never transmitted
+    to any API we call". That was already wrong before this round. Patent
+    search is sent the idea's summary, an external simulation engine the whole
+    parsed idea, and an image provider a prompt built from the idea. The
+    section now separates the lookups (short terms only, and only with
+    research on) from the services the person sets up, and says what each is
+    sent.
+
+### QA-048: the simulation engine's own progress messages could put its key in the job log
+
+- **Severity:** medium. The engine's progress connection carries the key in
+  its address (`?apiKey=…`). Every message the engine sent on it was passed to
+  `onEvent` as it was, and the pipeline writes those to the job log. An engine
+  that echoes its connection ("client connected: /stream?streamId=…&apiKey=…")
+  or the key put it in the job log.
+- **Status:** fixed.
+- **Repro:** set up an external engine whose progress messages include the
+  address it was reached at, then run an analysis. The job log shows the key.
+- **Fix:** each message is masked with `redactSecrets` before it is passed on.
+  `redactSecrets` now also masks a key as written in an address
+  (percent-encoded and form-encoded), since a key with characters such as
+  `+`, `/`, `=`, `&` or a space looks different there.
+- **Red, then green:** both new tests failed before the fix. The plain key was
+  shown; for the key with odd characters it showed whole, form-encoded and
+  word by word. Both pass after the fix. With the masking taken off the
+  messages again, both fail.
+- **Regression tests:** "the engine's own messages reach the log with its key
+  masked, when it echoes %s" (the key as it is, a key with characters the
+  address encodes).
+
+### QA-049: half of a key pasted with a space in it could show in errors
+
+- **Severity:** low. A key pasted with a space in the middle (for example,
+  copied across a line break that turned into a space) is sent as typed. A
+  server that rejects it often echoes the part it read, the first or the
+  second word. Error bodies were masked only for the whole key, so that half
+  showed in the thrown error, or in what the health check returned. QA-044
+  already set the standard: no fragment of a key may show.
+- **Status:** fixed.
+- **Repro:** set the OpenAI key to `sk-proj-FIRSTHALF0123456789 SECONDHALF9876543210`.
+  A 401 body of `{"error":{"message":"invalid token sk-proj-FIRSTHALF0123456789"}}`
+  becomes "OpenAI error: 401 … invalid token sk-proj-FIRSTHALF0123456789".
+- **Fix:** `redactSecrets` also masks each word of a key with more than one,
+  counting words of 8 characters or more, as `headerSecrets` already did for
+  network errors.
+- **Red, then green:** all 8 call paths failed before the fix, each showing
+  both halves. They pass after. With the word split taken out again, all 8
+  fail. The paths are Anthropic chat, the Anthropic connection test, OpenAI
+  chat, OpenAI images, the OpenAI connection test, patent search, the external
+  simulation engine and its health check.
+- **Regression test:** "%s: neither half is shown".
 

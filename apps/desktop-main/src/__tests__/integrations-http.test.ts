@@ -476,6 +476,18 @@ describe("no key", () => {
 /* ------------------------------------------------------------------------ */
 
 describe("OpenAI's fallback to /responses", () => {
+  it("refuses a cut-off reply from the second /responses try too (after the first refused a parameter)", async () => {
+    respond(
+      json({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+      json({ error: { message: "Unsupported parameter: 'max_output_tokens' is not supported with this model.", code: "unsupported_parameter" } }, 400),
+      json({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output_text: '{"verdict": "feas', output: [{ type: "message", content: [{ type: "output_text", text: '{"verdict": "feas' }] }] })
+    );
+    const result = await settle(createOpenAIClient({ apiKey: KEYS.openai }).chat([{ role: "user", content: "hi" }]), 100);
+    expect(calls.map((call) => new URL(call.url).pathname)).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/responses"]);
+    expect(result.value).toBeUndefined();
+    expect(result.error).toMatchObject({ name: "TruncatedResponseError" });
+  });
+
   it("refuses a /responses reply cut off at its token limit, rather than returning half of it", async () => {
     // The chat reply has no text, so the client asks /responses, which stops at its limit.
     respond(
@@ -830,7 +842,7 @@ describe("external simulation engine", () => {
   });
 
   describe("its progress connection (whose address carries the key)", () => {
-    type Socket = { url: string; closed: boolean; errorOnClose?: boolean };
+    type Socket = { url: string; closed: boolean; errorOnClose?: boolean; deliver?: (data: string) => void };
     let sockets: Socket[] = [];
     let original: unknown;
     const events: string[] = [];
@@ -843,7 +855,7 @@ describe("external simulation engine", () => {
         onmessage: unknown = null;
         onerror: (() => void) | null = null;
         constructor(url: string) {
-          this.record = { url, closed: false };
+          this.record = { url, closed: false, deliver: (data: string) => (this.onmessage as ((event: { data: unknown }) => void) | null)?.({ data }) };
           sockets.push(this.record);
         }
         close() {
@@ -878,6 +890,29 @@ describe("external simulation engine", () => {
       expect(sockets[0].closed).toBe(true);
       expect(leaks(errorText(result.error))).toEqual([]);
       expect(events.flatMap(leaks)).toEqual([]);
+    });
+
+    it.each([
+      ["the key as it is", KEYS.simulation],
+      ["a key with characters the address encodes", "sim key+with/odd=chars&more-0123456789"],
+    ])("the engine's own messages reach the log with its key masked, when it echoes %s", async (_label, apiKey) => {
+      respond(() => {
+        const socket = sockets[0];
+        socket.deliver!(`client connected: ${socket.url}`);
+        socket.deliver!(`authorised with key ${apiKey}`);
+        return json({ simulation: { summary: "Works", confidence: 70 } });
+      });
+      const result = await settle(
+        runExternalSimulation({ idea }, { ...config, apiKey, onEvent: (message: string) => events.push(message) }),
+        100
+      );
+      expect(result.value).toMatchObject({ summary: "Works" });
+      expect(events.some((event) => event.startsWith("client connected:"))).toBe(true); // they did arrive
+      expect(events.some((event) => event.startsWith("authorised with key"))).toBe(true);
+      const shown = [apiKey, encodeURIComponent(apiKey), new URLSearchParams({ k: apiKey }).toString().slice(2)]
+        .concat(apiKey.split(/\s+/).filter((part) => part.length >= 8))
+        .filter((form) => events.some((event) => event.includes(form)));
+      expect(shown).toEqual([]);
     });
 
     it("is closed when the run is cancelled", async () => {
@@ -1439,6 +1474,7 @@ describe.each(LAB_CASES)("$name (labs)", (lab) => {
     expect(result.value).toEqual(lab.nothing);
     expect(result.elapsed).toBeLessThan(200);
     expect(calls.length).toBe(sent);
+    await staysAt(sent); // still nothing more, well past every timeout
   });
 
   it("gives up on a reply that stalls partway through after the time limit, and not before", async () => {
@@ -2084,4 +2120,36 @@ describe("a key pasted with a line break in it", () => {
       fs.rmSync(mockUserDataDir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+/* ------------------------------------------------------------------------ */
+/* A key with a space in it, echoed in part by the server                     */
+/* ------------------------------------------------------------------------ */
+
+describe("a key with a space in it, of which the server echoes one word", () => {
+  // Pasted with a space in the middle; the server reports back only the part it read.
+  const SPACED = "sk-proj-FIRSTHALF0123456789 SECONDHALF9876543210";
+  const halves = SPACED.split(" ");
+  const showsKey = (text: string) => halves.filter((part) => text.includes(part));
+  const simConfig = { baseUrl: "https://sim.example.test/", apiKey: SPACED, timeoutMs: 2_000 };
+  const simIdea = { title: "Lock", summary: "A lock", constraints: [], assumptions: [], targetUsers: [], environment: [], risks: [] } as unknown as ParsedIdeaInput;
+
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "queueMicrotask"] }));
+
+  it.each([
+    ["Anthropic chat", () => createAnthropicClient({ apiKey: SPACED }).chat([{ role: "user", content: "hi" }])],
+    ["the Anthropic connection test", () => testAnthropicConnection({ apiKey: SPACED })],
+    ["OpenAI chat", () => createOpenAIClient({ apiKey: SPACED }).chat([{ role: "user", content: "hi" }])],
+    ["OpenAI images", () => createOpenAIClient({ apiKey: SPACED }).generateImage("a lock")],
+    ["the OpenAI connection test", () => testOpenAIConnection({ apiKey: SPACED })],
+    ["patent search", () => createPatentSearchClient({ apiKey: SPACED, baseUrl: "https://patents.example.test/v1/" }).search("x")],
+    ["the external simulation engine", () => runExternalSimulation({ idea: simIdea }, simConfig)],
+    ["the simulation health check", () => checkExternalSimulation(simConfig)],
+  ])("%s: neither half is shown", async (_name, call) => {
+    respond(json({ error: { message: `invalid token ${halves[0]}` }, detail: `unknown key part ${halves[1]}` }, 401));
+    const result = await settle((call as () => Promise<unknown>)(), 100);
+    const shown = errorText(result.error) + JSON.stringify(result.value ?? null);
+    expect(shown).toMatch(/401/); // the failure is reported
+    expect(showsKey(shown)).toEqual([]);
+  });
 });

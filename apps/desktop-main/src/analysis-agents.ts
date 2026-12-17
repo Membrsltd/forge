@@ -2179,8 +2179,10 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
       };
     }
     const client = createLLMClient({ provider: llm.provider, apiKey: llm.apiKey, model: llm.model, baseUrl: llm.baseUrl, signal });
-    // Research off promises no internet beyond the AI provider, and the labs
+    // Research off promises that nothing is looked up online, and the labs
     // read public databases: with it off they run on this computer alone.
+    // (Services the person set up, such as an external simulation engine,
+    // have their own switches.)
     const researchOff = effectiveResearchMode(config) === "off";
     const outcome = await runLabAgent({
       parsedIdea,

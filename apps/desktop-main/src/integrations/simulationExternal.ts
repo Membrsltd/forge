@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { readErrorBody, readJson, requestWithRetry } from "./http.js";
+import { readErrorBody, readJson, redactSecrets, requestWithRetry } from "./http.js";
 import type { ParsedIdeaInput, SimulationSummary } from "../db.js";
 
 export type ExternalSimulationConfig = {
@@ -115,7 +115,9 @@ const openStream = (
   ws.onmessage = (event) => {
     const data = typeof event.data === "string" ? event.data : "";
     if (data) {
-      onEvent(data);
+      // The engine's own words go to the job log: it may echo its address,
+      // which carries the key.
+      onEvent(redactSecrets(data, [apiKey]));
     }
   };
   ws.onerror = () => {

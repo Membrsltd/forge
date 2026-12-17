@@ -53,11 +53,27 @@ const MASK = "••••••••";
 export const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set(["meridian", "omniroute", "local"]);
 
 export const redactSecrets = (text: string, secrets: Array<string | undefined>) =>
-  secrets
-    .map((secret) => secret?.trim())
-    .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !PLACEHOLDER_KEYS.has(secret.toLowerCase())))
+  [
+    ...new Set(
+      secrets
+        .map((secret) => secret?.trim())
+        .filter((secret): secret is string => Boolean(secret && secret.length >= 4 && !PLACEHOLDER_KEYS.has(secret.toLowerCase())))
+        .flatMap(secretForms)
+    ),
+  ]
     .sort((a, b) => b.length - a.length)
     .reduce((masked, secret) => masked.split(secret).join(MASK), text);
+
+/**
+ * The ways a key can show up in text: whole; each word of a key pasted with
+ * a space in it (a server may echo only the part it read); and as written in
+ * an address (the simulation engine's progress address carries it).
+ */
+function secretForms(secret: string): string[] {
+  const words = secret.split(/\s+/).filter((part) => part.length >= 8);
+  const inAddress = [encodeURIComponent(secret), new URLSearchParams({ k: secret }).toString().slice(2)];
+  return [secret, ...(words.length > 1 ? words : []), ...inAddress];
+}
 
 const SECRET_HEADER = /authorization|api[-_]?key|token|secret|cookie/i;
 

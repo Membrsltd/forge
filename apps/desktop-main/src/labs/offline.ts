@@ -1,7 +1,8 @@
 /**
  * The labs with research switched off: what the real-world stage and the
- * explorer use when Settings say research is "off", which promises that an
- * analysis does not use the internet beyond the AI provider.
+ * explorer use when Settings say research is "off", which promises that
+ * nothing is looked up online. (Services the person set up, such as an
+ * external simulation engine, have their own switches.)
  *
  * - Every public-database lookup (fetch*) finds nothing, without being called.
  * - The material lookup runs, but on the curated table alone (no Wikidata).
