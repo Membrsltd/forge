@@ -2153,3 +2153,146 @@ describe("the fifth review's remaining gaps", () => {
     expect(labRulingFor(report, "runtime")).toBe("not-measured");
   });
 });
+
+describe("the gaps the sixth review found", () => {
+  it("requirement 2: a candidate with other axes still gets the dynamics reason", async () => {
+    /*
+     * `dynamicsNoLine` was computed and thrown away. It is consulted only when
+     * the whole candidate has no axes at all, so a bracket on a damped mount --
+     * beam axes present, settling_time_s deliberately absent from the monotonic
+     * table -- got a beam margin and total silence about the mount. The
+     * identical physics-only candidate got the sentence.
+     */
+    const mount = {
+      kind: "spring_mass_damper",
+      mass_kg: 2,
+      stiffness_N_per_m: 200,
+      damping_N_s_per_m: 4,
+      force_N: 10,
+      initial_displacement_m: 0,
+      duration_s: 20,
+      limit: { figure: "settling_time_s", op: "<=", value: 4.5 },
+    };
+    const inputs = {
+      beam: { span_m: 2, width_m: 0.05, height_m: 0.13, load_N_per_m: 17000, yield_strength_Pa: 250e6 },
+      dynamics: mount,
+    };
+    const labs = dynLabs({ runBeamBending: beamLab(), runDynamics: windowLab() });
+
+    const why = dynamicsNoLine(inputs);
+    expect(why).toBeDefined();
+
+    const margin = await runMargin({ candidate: ENG_MOTION, inputs, labs });
+    // Beam axes were swept, so the report is not a whole-report "no axes".
+    expect(margin.margins.some((entry) => entry.subsystem === "beam")).toBe(true);
+    // And the dynamics block is named, with the lab's own plain-words reason.
+    const dyn = margin.margins.find((entry) => entry.subsystem === "dynamics");
+    expect(dyn).toBeDefined();
+    expect(dyn!.noLine).toBe(why);
+    expect(describeMargin(margin)).toContain(why!);
+
+    const mix = await runStressMix({ candidate: ENG_MOTION, inputs, margin, labs });
+    expect(mix.subsystems.some((entry) => entry.subsystem === "dynamics")).toBe(true);
+  });
+
+  it("M-SIL-2: a condition that broke before and the tool refused after is not a repair", async () => {
+    /*
+     * The untested arm of the condition-level gate. A tool that refuses one
+     * operating point after a change leaves no verdict there either, and a
+     * breaking count that falls because the tool stopped answering is the same
+     * false repair as one that falls because the lab stopped judging.
+     */
+    const inputs = { dynamics: THERMAL };
+    const refusesWhenCooled = (async (args: Record<string, unknown>) => {
+      const cooled = Number(args.conductance_W_per_K) > 0.4;
+      // The hot-ambient condition is the one the tool stops answering.
+      if (cooled && Number(args.ambient_C) > 20) return { error: "The dynamics lab refused this operating point." };
+      return (await fakeDynamics(args as unknown as DynamicsArgs)) as unknown as Record<string, unknown>;
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+    const baseline = await runVariations({ candidate, inputs, labs: dynLabs() });
+    const hot = baseline.outcomes.find((outcome) => outcome.condition.key === "dynamics-ambient-hot");
+    expect(hot).toBeDefined();
+    expect(conditionRulingFor(hot!)).toBe("broke");
+
+    const redesign = await runRedesign({
+      candidate,
+      inputs,
+      baseline,
+      labs: dynLabs({ runDynamics: refusesWhenCooled }),
+    });
+    const attempt = redesign.attempts.find((entry) => entry.variable === "dynamics.conductance_W_per_K");
+    expect(attempt).toBeDefined();
+    const after = attempt!.report!;
+    expect(conditionRulingFor(after.outcomes.find((o) => o.condition.key === "dynamics-ambient-hot")!)).toBe("not-run");
+    expect(attempt!.verdict).toBe("rejected");
+    expect(attempt!.note).toMatch(/no verdict at/);
+    expect(redesign.kept).toBeUndefined();
+  });
+
+  it("M-VR-2: a nominal run that loses its verdict is not an improvement", async () => {
+    /*
+     * The other half of G-D. `VERDICT_RANK` gained `meets: 2` and
+     * `unjudged: 0`; only the first half was pinned, so ranking "nobody could
+     * judge it" alongside a pass went unnoticed.
+     *
+     * The lab below is contrived in the same way the G-D one is -- it is the
+     * keep RULE under test, not the physics. It answers at every varied
+     * condition and gives no verdict at the proposal's own operating point, so
+     * every condition is judged, the count improves, and the only thing wrong
+     * with the change is that the design it produces can no longer be judged
+     * where it started.
+     */
+    const inputs = { dynamics: THERMAL };
+    const blindAtNominal = (async (args: Record<string, unknown>) => {
+      const reply = (await fakeDynamics(args as unknown as DynamicsArgs)) as unknown as Record<string, unknown>;
+      const cooled = Number(args.conductance_W_per_K) > 0.4;
+      const atNominal = Number(args.power_W) === 20 && Number(args.ambient_C) === 20;
+      if (!cooled) return reply;
+      if (atNominal) return { ...reply, verdict: null, verdict_reason: "contrived: no verdict at the nominal point" };
+      return { ...reply, verdict: "meets", verdict_reason: "contrived for the keep rule" };
+    }) as unknown as NonNullable<VariationLabs["runDynamics"]>;
+
+    const baseline = await runVariations({ candidate, inputs, labs: dynLabs() });
+    expect(baseline.baseline.verdict).toBe("meets");
+
+    const redesign = await runRedesign({
+      candidate,
+      inputs,
+      baseline,
+      labs: dynLabs({ runDynamics: blindAtNominal }),
+    });
+    const attempt = redesign.attempts.find((entry) => entry.variable === "dynamics.conductance_W_per_K");
+    expect(attempt).toBeDefined();
+    expect(attempt!.report?.baseline.verdict).toBe("unjudged");
+    // Every varied condition was judged, so neither unjudged gate speaks.
+    for (const outcome of attempt!.report!.outcomes) {
+      expect(conditionRulingFor(outcome)).not.toBe("unjudged");
+      expect(conditionRulingFor(outcome)).not.toBe("not-run");
+    }
+    expect(attempt!.verdict).toBe("rejected");
+    expect(attempt!.note).toMatch(/worse where it started/);
+  });
+
+  it("a run with no limit says so at every condition, rather than 'holds'", () => {
+    /*
+     * With no limit the lab draws no line at all, so no condition is judged --
+     * yet each printed "10% higher drop — holds." directly above "Measured,
+     * but not judged: the proposal states no limit for this run."
+     */
+    const noLimit = { ...MOTION } as Record<string, unknown>;
+    delete noLimit.limit;
+    return runVariations({ candidate, inputs: { dynamics: noLimit }, labs: dynLabs() }).then((report) => {
+      expect(report.outcomes.length).toBeGreaterThan(0);
+      for (const outcome of report.outcomes) {
+        expect(outcome.deltas.every((d) => d.broke === null)).toBe(true);
+        expect(conditionRulingFor(outcome)).toBe("no-line");
+      }
+      const text = describeVariation(report);
+      expect(text).not.toMatch(/— holds\./);
+      expect(text).toContain("no line drawn");
+      // And the figure-level answer is unchanged: no line, not unjudged.
+      expect(labRulingFor(report, "impact speed")).toBe("no-line");
+    });
+  });
+});

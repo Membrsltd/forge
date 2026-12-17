@@ -34,16 +34,32 @@ const formatChangePct = (pct: number): string => {
 const formatBaselineValue = (value: number | string): string =>
   typeof value === "number" ? formatNumber(value) : value;
 
-type WatchedSummary = {
+export type WatchedSummary = {
   label: string;
   baseline?: number;
   standard: string;
   hasLine: boolean;
   broke: boolean;
+  /**
+   * Whether the labs actually ruled on this figure at every condition.
+   *
+   * The sixth review round found this panel deciding for itself, from
+   * `delta.broke` alone, and printing "survives / Held across every varied
+   * condition tried" for a figure the main process had called unjudged in the
+   * same report. `variation.survived` is the main process's own answer -- it
+   * excludes any figure some condition could not judge -- and it was being used
+   * only to ADD labels, never to withhold the claim.
+   */
+  judged: boolean;
   brokenBy: string[];
 };
 
-const summarizeWatchedFigures = (
+/*
+ * Exported for the test in apps/desktop-main/src/__tests__: the renderer has no
+ * test runner of its own, so pure functions that make an honesty claim are
+ * transpiled and exercised from there.
+ */
+export const summarizeWatchedFigures = (
   outcomes: ForgeVariationOutcome[],
   broke: VariationBreakEntry[],
   survived: string[]
@@ -58,6 +74,7 @@ const summarizeWatchedFigures = (
         standard: "",
         hasLine: false,
         broke: false,
+        judged: false,
         brokenBy: [],
       };
       byLabel.set(label, entry);
@@ -84,6 +101,8 @@ const summarizeWatchedFigures = (
     const entry = ensure(broken.label);
     entry.hasLine = true;
     entry.broke = true;
+    // The labs called it a failure, so they ruled on it.
+    entry.judged = true;
     for (const condition of broken.underConditions) {
       if (!entry.brokenBy.includes(condition)) {
         entry.brokenBy.push(condition);
@@ -93,15 +112,20 @@ const summarizeWatchedFigures = (
 
   for (const label of survived) {
     const existing = byLabel.get(label);
-    if (!existing) {
-      byLabel.set(label, {
-        label,
-        standard: "",
-        hasLine: true,
-        broke: false,
-        brokenBy: [],
-      });
+    if (existing) {
+      // The one line this function was missing: the main process says the labs
+      // judged this figure at every condition, so the panel may say so too.
+      existing.judged = true;
+      continue;
     }
+    byLabel.set(label, {
+      label,
+      standard: "",
+      hasLine: true,
+      broke: false,
+      judged: true,
+      brokenBy: [],
+    });
   }
 
   return [...byLabel.values()];
@@ -114,20 +138,38 @@ const cellStyle = {
   verticalAlign: "top" as const,
 };
 
-const subsystemBadge = (
+export const subsystemBadge = (
   outcomes: ForgeVariationOutcome[],
   summaries: WatchedSummary[],
   brokeCount: number
 ): { label: string; className: string } => {
-  const ranOutcomes = outcomes.filter((outcome) => outcome.verdict !== "not-run");
+  /*
+   * "Did the tools run here?" is answered by whether they produced
+   * measurements, not by the stored verdict word.
+   *
+   * A condition the lab could not judge is stored as "not-run" -- the record's
+   * type admits four words and has none for "unjudged" -- so filtering on that
+   * string badged a mount with four measured figures at every condition as
+   * "not run", in the red no-go styling, above a table of its measurements.
+   */
+  const ranOutcomes = outcomes.filter((outcome) => outcome.deltas.length > 0);
   if (outcomes.length > 0 && ranOutcomes.length === 0) {
     return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
   }
   if (brokeCount > 0 || summaries.some((item) => item.broke)) {
     return { label: "breaks", className: "badge badge--nogo badge--overlap-high" };
   }
-  if (summaries.some((item) => item.hasLine)) {
+  /*
+   * "Survives" is a claim about what the labs ruled, so it needs a figure they
+   * ruled on and held. A figure with a line that nobody judged everywhere is
+   * unjudged, and saying "survives" for it is the same false pass this panel
+   * was printing per figure.
+   */
+  if (summaries.some((item) => item.hasLine && item.judged)) {
     return { label: "survives", className: "badge badge--go" };
+  }
+  if (summaries.some((item) => item.hasLine && !item.judged)) {
+    return { label: "unjudged", className: "badge" };
   }
   if (outcomes.length === 0) {
     return { label: "not run", className: "badge badge--nogo badge--overlap-high" };
@@ -135,45 +177,77 @@ const subsystemBadge = (
   return { label: "no line drawn", className: "badge" };
 };
 
+/**
+ * What one figure's row claims, as a value rather than as JSX.
+ *
+ * Pulled out of the markup for the same reason `subsystemBadge` is a function:
+ * it decides what the labs said, and a decision of that kind has to be
+ * exercisable by a test. Putting "survives" back on an unjudged figure is a
+ * one-word change in the markup and nothing caught it.
+ */
+export const watchedFigureStatus = (
+  item: WatchedSummary
+): { badge: string; className: string; note: string } => {
+  if (item.broke) {
+    return {
+      badge: "breaks",
+      className: "badge badge--nogo badge--overlap-high",
+      note: `Broke under: ${item.brokenBy.join("; ")}.`,
+    };
+  }
+  if (item.hasLine && item.judged) {
+    return {
+      badge: "survives",
+      className: "badge badge--go",
+      note: "Held across every varied condition tried.",
+    };
+  }
+  if (item.hasLine) {
+    return {
+      badge: "unjudged",
+      className: "badge",
+      note:
+        "The labs produced no verdict for this figure at one or more of the conditions tried, so it is neither held nor broken — unjudged is not a pass.",
+    };
+  }
+  return {
+    badge: "no line drawn",
+    className: "badge",
+    note: "No pass/fail line is defined by the lab for this figure — no line drawn is not a pass.",
+  };
+};
+
 const WatchedSummaryList = ({ summaries }: { summaries: WatchedSummary[] }) => {
   if (summaries.length === 0) return null;
   return (
     <ul className="overlap-list" style={{ marginBottom: 12 }}>
-      {summaries.map((item) => (
+      {summaries.map((item) => {
+        const status = watchedFigureStatus(item);
+        return (
         <li key={item.label}>
           <div>
-            {item.broke ? (
-              <span className="badge badge--nogo badge--overlap-high">breaks</span>
-            ) : item.hasLine ? (
-              <span className="badge badge--go">survives</span>
-            ) : (
-              <span className="badge">no line drawn</span>
-            )}{" "}
+            <span className={status.className}>{status.badge}</span>{" "}
             <strong>{item.label}</strong>
             {item.baseline !== undefined && (
               <span style={{ color: "var(--color-ink-muted)" }}> (baseline {formatNumber(item.baseline)})</span>
             )}
           </div>
-          {item.broke ? (
-            <p style={{ margin: "2px 0 0" }}>
-              <strong>Broke under:</strong> {item.brokenBy.join("; ")}.
-            </p>
-          ) : item.hasLine ? (
-            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-              Held across every varied condition tried.
-            </p>
-          ) : (
-            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-              No pass/fail line is defined by the lab for this figure — no line drawn is not a pass.
-            </p>
-          )}
+          <p
+            style={
+              item.broke ? { margin: "2px 0 0" } : { margin: "2px 0 0", color: "var(--color-ink-muted)" }
+            }
+          >
+            {item.broke ? <strong>Broke under:</strong> : null}
+            {item.broke ? ` ${item.brokenBy.join("; ")}.` : status.note}
+          </p>
           {item.standard && (
             <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.82em" }}>
               Lab standard: {item.standard}.
             </p>
           )}
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 };

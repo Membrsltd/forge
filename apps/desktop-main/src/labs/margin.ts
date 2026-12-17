@@ -829,6 +829,35 @@ export const runMargin = async (args: {
     return { ...report, stoppedBecause: "no-axes", noAxes: { domain: String(domain ?? "unknown"), why } };
   }
 
+  /*
+   * A dynamics block with no sweepable axis, on a candidate that has other
+   * axes.
+   *
+   * `noAxes` is a whole-report field, so the reason was computed and then
+   * thrown away whenever anything else could be swept: a bracket on a damped
+   * mount got a beam margin and total silence about the mount, while the
+   * identical physics-only candidate got the sentence. It goes in as a margin
+   * entry of its own, which is the channel the record already has for "there
+   * is no line to measure a margin against" and which `describeMargin` and the
+   * margin panel already print.
+   */
+  if (dynamicsBlock(args.inputs) && !axes.some((axis) => axis.subsystem === "dynamics")) {
+    const why = dynamicsNoLine(args.inputs);
+    if (why) {
+      report.margins.push({
+        axis: "dynamics",
+        label: `the ${String(dynamicsBlock(args.inputs)!.kind)} run`,
+        subsystem: "dynamics",
+        variable: "dynamics",
+        direction: "up",
+        basis: "the proposal's own dynamics block",
+        nominalVerdict: "unknown",
+        labCalls: 0,
+        noLine: why,
+      });
+    }
+  }
+
   try {
     /*
      * Each axis is judged by its own subsystem's verdict.

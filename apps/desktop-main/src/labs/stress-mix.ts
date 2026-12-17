@@ -1,5 +1,5 @@
 import type { LabResults } from "../db.js";
-import { realVariationLabs, type VariationLabs } from "./variation.js";
+import { realVariationLabs, dynamicsBlock, type VariationLabs } from "./variation.js";
 import {
   runMargin,
   axesFor,
@@ -581,6 +581,29 @@ export const runStressMix = async (args: {
 
     entry.labCalls = labCalls;
     report.subsystems.push(entry);
+  }
+
+  /*
+   * The dynamics block, named even when it offers no axis to combine.
+   *
+   * The loop above walks the subsystems the AXES produced, so a dynamics block
+   * whose figure and operator have no monotonic entry was absent from the
+   * report altogether whenever anything else could be swept -- a bracket on a
+   * damped mount reported on the beam and said nothing about the mount. The
+   * `noLine` field is the channel the record already has for exactly this.
+   */
+  if (dynamicsBlock(args.inputs) && !report.subsystems.some((entry) => entry.subsystem === "dynamics")) {
+    const why = dynamicsNoLine(args.inputs);
+    if (why) {
+      report.subsystems.push({
+        subsystem: "dynamics",
+        label: SUBSYSTEM_LABELS.dynamics ?? "dynamics",
+        nominalVerdict: "unknown",
+        axes: [],
+        labCalls: 0,
+        noLine: why,
+      });
+    }
   }
 
   if (notReached.length > 0) report.notReached = notReached;

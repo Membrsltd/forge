@@ -116,11 +116,16 @@ export type Delta = {
  *   broke     - the lab called this operating point a failure.
  *   unjudged  - the lab ran, and drew no verdict on the figure under test.
  *               Not settled, and never a pass.
+ *   no-line   - measured, and the lab draws no pass/fail line here at all, so
+ *               there was never anything to judge. Distinct from unjudged:
+ *               nothing was withheld, there is simply no line. A condition in
+ *               this state is stable -- it counts like a held one -- but it
+ *               must not be PRINTED as "holds", because the lab did not say so.
  *   not-run   - the tool refused or failed; no figures at all.
  *   degraded  - judged, held, and something moved materially.
  *   held      - judged, and it held.
  */
-export type ConditionRuling = "broke" | "unjudged" | "not-run" | "degraded" | "held";
+export type ConditionRuling = "broke" | "unjudged" | "no-line" | "not-run" | "degraded" | "held";
 
 export type VariationOutcome = {
   condition: Condition;
@@ -649,6 +654,16 @@ const measureAt = async (args: {
    * rounds of review found half-implemented in mirror image.
    */
   limit?: { key: string; label: string; ruling: (reply: Record<string, unknown>) => "fails" | "meets" | null };
+  /**
+   * Set when this subsystem draws no pass/fail line at all at any condition.
+   *
+   * Without it a condition with no limit fell through to "held" and printed
+   * "10% higher drop -- holds." directly above its own note saying the
+   * proposal states no limit for this run. Nothing was judged, so nothing
+   * held. Only a caller that knows its lab draws no line passes this; a beam
+   * always draws one, so its conditions are unaffected.
+   */
+  noLine?: boolean;
 }): Promise<VariationOutcome> => {
   let reply: Record<string, unknown>;
   try {
@@ -793,14 +808,24 @@ const measureAt = async (args: {
     ? "broke"
     : args.limit && ruling === null
       ? "unjudged"
-      : degrades
-        ? "degraded"
-        : "held";
+      : args.noLine
+        ? "no-line"
+        : degrades
+          ? "degraded"
+          : "held";
   return {
     condition: args.condition,
     measured,
     deltas,
     ruling: conditionRuling,
+    /*
+     * `no-line` keeps the narrowed word it always had: the record's four words
+     * have no better one, the condition is stable rather than silent, and
+     * projecting it onto "not-run" would tell a reader the tool failed when it
+     * measured everything asked of it. The prose and the panel say "no line
+     * drawn", which is the honest wording, and `broke: null` on every delta
+     * already carries it into the record.
+     */
     verdict:
       conditionRuling === "broke"
         ? "breaks"
@@ -1343,7 +1368,10 @@ export const runVariations = async (args: {
                         reply.verdict === "fails" ? "fails" : reply.verdict === "meets" ? "meets" : null,
                     },
                   }
-                : { note: "Measured, but not judged: the proposal states no limit for this run." }),
+                : {
+                    noLine: true,
+                    note: "Measured, but not judged: the proposal states no limit for this run.",
+                  }),
             })
           );
         }
@@ -1692,9 +1720,11 @@ export const describeVariation = (report: VariationReport): string => {
           ? "degrades"
           : ruling === "unjudged"
             ? "unjudged"
-            : ruling === "not-run"
-              ? "not run"
-              : "holds";
+            : ruling === "no-line"
+              ? "no line drawn"
+              : ruling === "not-run"
+                ? "not run"
+                : "holds";
     lines.push(`  ${outcome.condition.label} — ${mark}.`);
     for (const delta of outcome.deltas) {
       lines.push(
