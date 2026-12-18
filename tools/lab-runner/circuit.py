@@ -27,7 +27,8 @@ def _validate_node(name: Any) -> str:
     for ch in text:
         if not (ch.isalnum() or ch == "_"):
             raise CircuitError(f"Node name {name!r} has an unsupported character.")
-    return text.lower() if text != "0" else "0"
+    lowered = text.lower()
+    return "0" if lowered in ("0", "gnd") else lowered
 
 
 def _validate_value(value: Any, name: str) -> float:

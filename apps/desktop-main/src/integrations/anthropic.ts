@@ -1,4 +1,9 @@
-import { requestWithRetry, TruncatedResponseError } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry, TruncatedResponseError } from "./http.js";
+
+/** A request is not sent without a key: it would carry the idea to the provider only to be refused. */
+const requireKey = (apiKey: string | undefined) => {
+  if (!apiKey?.trim()) throw new Error("No Anthropic API key is set. Add one in Settings.");
+};
 
 export type AnthropicConfig = {
   apiKey: string;
@@ -69,6 +74,7 @@ export const createAnthropicClient = (config: AnthropicConfig) => {
     body: unknown,
     options?: { timeoutMs?: number; retries?: number; signal?: AbortSignal }
   ) => {
+    requireKey(config.apiKey);
     const response = await requestWithRetry(
       `${baseUrl}${path}`,
       {
@@ -88,11 +94,11 @@ export const createAnthropicClient = (config: AnthropicConfig) => {
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.apiKey]);
       throw new Error(`Anthropic error: ${response.status} ${errorText}`);
     }
 
-    return response.json() as Promise<unknown>;
+    return readJson(response, "Anthropic");
   };
 
   const chat = async (
@@ -146,6 +152,7 @@ export const testAnthropicConnection = async (config: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }) => {
+  requireKey(config.apiKey);
   const baseUrl = config.baseUrl ?? "https://api.anthropic.com/v1";
   const probeModel = isMeridianBaseUrl(baseUrl)
     ? "claude-haiku-4-5"
@@ -172,7 +179,7 @@ export const testAnthropicConnection = async (config: {
     }
   );
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await readErrorBody(response, [config.apiKey]);
     throw new Error(`Anthropic connectivity check failed: ${response.status} ${errorText}`);
   }
   return true;

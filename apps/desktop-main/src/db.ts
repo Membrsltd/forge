@@ -3,8 +3,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { app } from "electron";
-import { protectLocalSecret, revealLocalSecret } from "./env.js";
+import { protectLocalSecret, revealLocalSecret, scrubSecrets } from "./env.js";
 import { DATABASE_FILE, adoptLegacyDatabase } from "./userdata-migration.js";
+import { buildAttemptSignature } from "./labs/util.js";
 
 export type DraftInput = {
   title: string;
@@ -585,10 +586,335 @@ export type LabEngineeringCheck = {
   formula?: string;
 };
 
+/** The laboratory an idea is routed to. Decides which real tools can run. */
+export type LabDomain =
+  | "drug"
+  | "circuit"
+  | "physics"
+  | "biology"
+  | "software"
+  | "business"
+  | "math"
+  | "engineering"
+  | "chemistry"
+  | "general";
+
+export type StoredVariationReport = {
+  candidateId: string;
+  candidateTitle: string;
+  baseline: Record<string, number | string>;
+  outcomes: {
+    condition: { key: string; label: string; kind: string; basis: string };
+    measured: Record<string, number | string>;
+    deltas: { key: string; label: string; baseline: number; varied: number; changePct: number; broke: boolean | null; standard: string }[];
+    verdict: "holds" | "degrades" | "breaks" | "not-run";
+    note?: string;
+    /** Which subsystem of the candidate produced this outcome (e.g. "beam", "circuit"). */
+    subsystem?: string;
+  }[];
+  notModelled: { key: string; label: string; why: string }[];
+  survived: string[];
+  broke: { label: string; underConditions: string[]; subsystem?: string }[];
+  /** Subsystems of the candidate that were stressed in this run. */
+  /**
+   * Each subsystem measured, with how much it measured and why it did not.
+   *
+   * Declared as string[] on lily/swarm-00050106a-1, where nothing populated it.
+   * runVariations emits these records, so the stored shape is theirs.
+   */
+  subsystems?: { key: string; label: string; measured: number; error?: string }[];
+  /** Subsystems or parts present on the candidate that could not be stressed. */
+  /**
+   * Parts of the candidate nothing measured, and why.
+   *
+   * A pair rather than one string: the producer was already encoding
+   * "<subsystem>: <why>" into a single value, and the renderer (CandidateTree,
+   * JobExport, SurvivalPanel) reads the two apart, so the string form only
+   * forced a split back out at the far end.
+   */
+  untested?: { subsystem: string; why: string }[];
+  error?: string;
+};
+
+export type StoredRedesignReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  attempts: {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    regressed: string[];
+    verdict: "kept" | "rejected" | "not-run";
+    note?: string;
+  }[];
+  kept?: {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    /** What the change broke that had held. Empty is the point of keeping it. */
+    regressed: string[];
+  };
+  noLever?: { domain: string; why: string };
+  error?: string;
+};
+
+export type StoredRedesignPathReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  steps: {
+    order: number;
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+  }[];
+  breaksAtStart: number;
+  breaksAtEnd: number;
+  saved: boolean;
+  stillBreaking: { label: string; underConditions: string[] }[];
+  stoppedBecause: "saved" | "stalled" | "depth" | "budget" | "cancelled";
+  noLever?: { domain: string; why: string };
+  error?: string;
+};
+
+/** Mirrors labs/margin.ts:MarginReport. */
+export type StoredMarginReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  margins: {
+    axis: string;
+    label: string;
+    subsystem: string;
+    variable: string;
+    direction: "up" | "down";
+    basis: string;
+    nominalVerdict: string;
+    nominalValue?: number;
+    flipFactor?: number;
+    flipValue?: number;
+    flipVerdict?: string;
+    headroomPct?: number;
+    /** How far the sweep went when nothing flipped; not a claim of no limit. */
+    searchedTo?: number;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }[];
+  combined: {
+    axes: string[];
+    label: string;
+    fractionOfEachMargin: number;
+    factors: number[];
+    verdict: string;
+    failedTogether: boolean;
+    note: string;
+    error?: string;
+  }[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixAxisRange. */
+export type StoredStressMixAxisRange = {
+  axis: string;
+  label: string;
+  variable: string;
+  direction: "up" | "down";
+  minFactor: number;
+  maxFactor: number;
+  /** The measured flip, or how far the sweep searched when nothing flipped. */
+  worstFactor: number;
+  basis: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixCorner. */
+export type StoredStressMixCorner = {
+  factors: Record<string, number>;
+  verdict: string;
+  held: boolean;
+  note?: string;
+  error?: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixSample. */
+export type StoredStressMixSample = {
+  /** Derived from the candidate id, so the sample can be reproduced. */
+  seed: number;
+  trials: number;
+  held: number;
+  broke: number;
+  notRun?: number;
+  share: number;
+  wilsonLow: number;
+  wilsonHigh: number;
+  label: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixSubsystem. */
+export type StoredStressMixSubsystem = {
+  subsystem: string;
+  label: string;
+  nominalVerdict: string;
+  axes: StoredStressMixAxisRange[];
+  corner?: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  labCalls: number;
+  noLine?: string;
+  error?: string;
+};
+
+/** Mirrors labs/stress-mix.ts:StressMixReport. */
+export type StoredStressMixReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: StoredStressMixSubsystem[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+  notReached?: string[];
+  noAxes?: { domain: string; why: string };
+  error?: string;
+};
+
+/**
+ * The hardening attempt on one lever, mirroring `ForgeHardeningAttempt`.
+ *
+ * `from`/`to` are `number | string` because a lever may swap a material as
+ * well as move a figure.
+ */
+export type StoredHardeningAttempt = {
+  lever: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  corner?: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  verdict: "kept" | "rejected" | "not-run";
+  reason: string;
+  intervalsOverlap?: boolean;
+  labCalls?: number;
+  note?: string;
+  error?: string;
+};
+
+/** The change that was kept, mirroring `ForgeHardeningKept`. */
+export type StoredHardeningKept = {
+  lever: string;
+  label: string;
+  variable: string;
+  from: number | string;
+  to: number | string;
+  corner: StoredStressMixCorner;
+  sample?: StoredStressMixSample;
+  reason: string;
+};
+
+/** Why a subsystem or a whole report had no lever to try. */
+export type StoredHardeningNoLever = {
+  domain: string;
+  why: string;
+};
+
+/** One subsystem's hardening pass, mirroring `ForgeHardeningSubsystem`. */
+export type StoredHardeningSubsystem = {
+  subsystem: string;
+  label: string;
+  trigger: string;
+  beforeCorner: StoredStressMixCorner;
+  beforeSample?: StoredStressMixSample;
+  afterCorner?: StoredStressMixCorner;
+  afterSample?: StoredStressMixSample;
+  attempts: StoredHardeningAttempt[];
+  kept?: StoredHardeningKept;
+  labCalls: number;
+  noLever?: StoredHardeningNoLever;
+  error?: string;
+};
+
+/**
+ * The hardening report, mirroring `ForgeHardeningReport` field for field.
+ *
+ * Holds per-subsystem hardening attempts and any kept change from the
+ * hardening pass; absent when the pass did not run.
+ */
+export type StoredHardeningReport = {
+  candidateId: string;
+  candidateTitle: string;
+  attempted: boolean;
+  subsystems: StoredHardeningSubsystem[];
+  stoppedBecause: "complete" | "budget" | "cancelled" | "nothing-to-harden" | "no-lever";
+  notReached?: string[];
+  noLever?: StoredHardeningNoLever;
+  error?: string;
+};
+
+export type SecondarySurvivalEntry = {
+  domain: string;
+  candidateId: string;
+  candidateTitle: string;
+  variation?: StoredVariationReport;
+  redesign?: StoredRedesignReport;
+  redesignPath?: StoredRedesignPathReport;
+  margin?: StoredMarginReport;
+  stressMix?: StoredStressMixReport;
+  hardening?: StoredHardeningReport;
+  /**
+   * True when this secondary discipline was never stressed. Absent when it
+   * ran; skipped must never read as survived.
+   *
+   * The name says "for time" but either cause can set it, so `skippedBecause`
+   * carries which one. Reading this field alone reported the wall clock for a
+   * run the user had cancelled.
+   */
+  skippedForTime?: boolean;
+  /** Which of the two causes left this discipline unmeasured. */
+  skippedBecause?: "budget" | "cancelled";
+  /**
+   * Set when variation ran and found breaks, but the run stopped before the
+   * named repair stage could be attempted. `repairSkippedBecause` carries
+   * which cause stopped it.
+   */
+  repairSkippedForTime?: "redesign" | "redesignPath";
+  /** Which cause stopped it: the wall clock, or a cancelled run. */
+  repairSkippedBecause?: "budget" | "cancelled";
+};
+
 export type LabResults = {
   disease?: string;
   /** The domain the AI assigned the idea to; drives which labs fire. */
-  domain?: "drug" | "circuit" | "physics" | "biology" | "software" | "business" | "math" | "engineering" | "chemistry" | "general";
+  domain?: LabDomain;
+  /**
+   * The domains the router picked to run alongside the primary one, in its
+   * order of preference and never including the primary.
+   *
+   * A real invention spans disciplines: a satellite thruster is decided by
+   * physics, but also by the mass budget an engineer computes and the cost a
+   * business model has to carry. The router has always chosen these, and
+   * always thrown the choice away once the extra labs had run, so a report
+   * could carry engineering numbers with nothing to say where they came from,
+   * and the exploration stage — which only ever saw the primary domain — could
+   * not propose a candidate in any of them.
+   */
+  secondaryDomains?: LabDomain[];
   /** Which lab tools actually ran this time (so the UI can show what was and was not available). */
   ran: {
     bioactivity: boolean;
@@ -650,6 +976,131 @@ export type LabResults = {
     attempted: number;
     message: string;
     topCandidateId?: string;
+    /**
+     * Exploration of the secondary domains, kept apart from the primary list
+     * on purpose. Each domain scores its candidates on its own rubric — a
+     * safety factor for engineering, an LTV/CAC ratio for business — so an
+     * 80 in one is not an 80 in another. Merging them into one ranking would
+     * invite exactly that comparison.
+     */
+    /**
+     * The route to building the winning candidate: each step either cites a
+     * measurement from this run or is marked as resting on something that
+     * nothing measured.
+     */
+    buildRoute?: {
+      candidateId: string;
+      candidateTitle: string;
+      prediction: boolean;
+      steps: {
+        order: number;
+        action: string;
+        successCriterion: string;
+        grounding: { key: string; label: string; value: string }[];
+        assumptions: string[];
+        costEstimate?: { usd: number | null; note?: string };
+        timeEstimate?: { days: number | null; note?: string };
+      }[];
+      measured: { key: string; label: string; value: string }[];
+      unmeasured: string[];
+      designChanges?: {
+        stage: "repair" | "hardening";
+        subsystem?: string;
+        label: string;
+        variable: string;
+        from: number | string;
+        to: number | string;
+        why: string;
+      }[];
+      designNote?: string;
+      knownBreaks?: string[];
+      verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+      blockingConstraint?: string;
+      constraintGaps?: string[];
+      totalEstimatedCostUsd?: number | null;
+      totalEstimatedTimeDays?: number | null;
+      error?: string;
+    };
+    /**
+     * The winning candidate re-measured at other operating points: which of
+     * its numbers survived and which broke. Absent when nothing in this
+     * software can vary conditions for the domain.
+     */
+    variation?: StoredVariationReport;
+    /**
+     * One design variable changed to answer what the variation run found, and
+     * whether the change survived more conditions. Absent when nothing broke,
+     * or when the domain has no variable this software can move.
+     */
+    redesign?: StoredRedesignReport;
+    /**
+     * A chain of design changes, tried when no single change kept anything.
+     * Each step is one more variable on top of the last kept state.
+     */
+    redesignPath?: StoredRedesignPathReport;
+    /** How much room the repaired design has left, and what breaks it together. */
+    margin?: StoredMarginReport;
+    /** The corner where every axis is at its worst, and a seeded sample. */
+    stressMix?: StoredStressMixReport;
+    /**
+     * What one lever at a time did to a worst-case corner that broke.
+     * Absent when the hardening pass did not run.
+     */
+    hardening?: StoredHardeningReport;
+    /**
+     * Set when the winning candidate was never stressed at all, with the
+     * reason. Without it the whole primary chain was simply absent from the
+     * record, which reads exactly like a winner that was measured and held.
+     */
+    primarySkipped?: {
+      candidateId: string;
+      candidateTitle: string;
+      because: "cancelled" | "no-inputs";
+    };
+    /**
+     * Stress and repair results for each secondary domain's winning candidate,
+     * run inside the shared exploration wall-clock budget.
+     */
+    secondarySurvival?: SecondarySurvivalEntry[];
+    /** Set when exploration stopped before its planned rounds. */
+    stoppedEarly?: {
+      reason: "budget" | "cancelled";
+      elapsedMs: number;
+      budgetMs?: number;
+      completedRounds: number;
+      plannedRounds: number;
+      skippedCandidates: number;
+    };
+    secondary?: {
+      domain: string;
+      attempted: number;
+      topCandidateId?: string;
+      candidates: {
+        id: string;
+        round: number;
+        parentId?: string;
+        title: string;
+        rationale: string;
+        domain: string;
+        score: number;
+        outcomes: string[];
+        realNumbers: Record<string, unknown>;
+        failures?: string[];
+        inputs?: Record<string, unknown>;
+        origin?: "proposed" | "refined" | "crossover";
+        parentIds?: string[];
+        inherited?: string[];
+        novel?: boolean;
+        smiles?: string;
+        tested?: {
+          measured: string[];
+          missing: string[];
+          notApplicable: string[];
+          completeness: number;
+          depth: "thorough" | "partial" | "thin";
+        };
+      }[];
+    }[];
     candidates: {
       id: string;
       round: number;
@@ -661,9 +1112,34 @@ export type LabResults = {
       outcomes: string[];
       realNumbers: Record<string, unknown>;
       failures?: string[];
+      /**
+       * The proposal the labs were given. Kept so the candidate can be
+       * measured again at other operating points; the tools take inputs, and
+       * the rest of this record is only their outputs.
+       */
+      inputs?: Record<string, unknown>;
+      /** How it came about: proposed, refined from one parent, or combined from two. */
+      origin?: "proposed" | "refined" | "crossover";
+      /** For a crossover, the two candidates it was combined from. */
+      parentIds?: string[];
+      /** For a crossover, what it took from each parent, in the same order. */
+      inherited?: string[];
       /** The structure was invented here, so its numbers are predictions. */
       novel?: boolean;
       smiles?: string;
+      /**
+       * How completely the candidate was tested: which checks that apply to a
+       * candidate of its kind produced a number, which did not, and which
+       * could not apply at all. Separate from `score`, which says how good the
+       * numbers were rather than how many there are.
+       */
+      tested?: {
+        measured: string[];
+        missing: string[];
+        notApplicable: string[];
+        completeness: number;
+        depth: "thorough" | "partial" | "thin";
+      };
     }[];
   };
 };
@@ -797,11 +1273,17 @@ export type ReportSnapshot = {
   payload: ReportPayload;
 };
 
+/**
+ * Stored in report_media.kind (TEXT, no CHECK constraint), so adding a kind
+ * needs no migration; older rows keep their values.
+ */
+export type ReportMediaKind = "image" | "video" | "model" | "document";
+
 export type ReportMediaRecord = {
   id: string;
   projectId: string;
   jobId: string;
-  kind: "image" | "video" | "model";
+  kind: ReportMediaKind;
   label: string;
   mime: string;
   filePath: string;
@@ -885,9 +1367,23 @@ export const createDatabase = () => {
 
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Deleted or replaced rows are overwritten with zeros instead of left in free
+  // space, so a key removed while it was stored in plain text does not linger.
+  db.pragma("secure_delete = ON");
 
   runMigrations(db);
   verifySchema(db);
+  protectStoredProviderKeys(db);
+  const rebuilt = rebuildOnceForOlderBuildLeftovers(db);
+  // One checkpoint at every start. It moves the re-encrypted keys and the
+  // rebuilt file into forge.db, and also clears a secret's write that a crash
+  // left in the WAL before its own checkpoint. Logged, not thrown, if blocked.
+  const checkpointed = checkpointSecrets(db);
+  // Mark the rebuild done only once its pages are in forge.db; otherwise the
+  // next start rebuilds again.
+  if (rebuilt && checkpointed) {
+    db.pragma(`application_id = ${SECURE_DELETE_MARKER}`);
+  }
 
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
@@ -1119,6 +1615,86 @@ const runMigrations = (db: Database.Database) => {
   }
 };
 
+/**
+ * Writes the WAL back into forge.db and empties it. The app keeps the database
+ * open for its whole life and never closes it, so without this a page holding
+ * a secret's old value would stay in forge.db, and the new one in the WAL,
+ * until SQLite happened to checkpoint. Run after every change to a secret.
+ */
+const checkpointSecrets = (db: Database.Database): boolean => {
+  // SQLite does not throw when another connection's read keeps the checkpoint
+  // from finishing; it returns busy = 1. Report that rather than pretend the
+  // secret is out of the file. The save itself has already succeeded.
+  const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  }[];
+  if (result && result.busy !== 0) {
+    console.warn(
+      "[db] checkpoint did not finish; a secret's old value may remain in forge.db or its WAL until the next one:",
+      result
+    );
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Marks, in the database file's header, that it has been rebuilt by a build
+ * that runs with secure_delete. Kept in the file, not in a table or beside it,
+ * so a restored older copy is cleaned again and no schema change is needed.
+ */
+const SECURE_DELETE_MARKER = 0x46524731; // "FRG1"
+
+/**
+ * Older builds deleted rows with secure_delete off, leaving their bytes, such
+ * as a provider key stored in plain text, in free pages. Turning secure_delete
+ * on only covers later deletes, so the first start after the upgrade rebuilds
+ * the file once with VACUUM. createDatabase then checkpoints and sets the
+ * marker only if the checkpoint finished. Neither a failed VACUUM nor a blocked checkpoint stops
+ * the app starting; both are logged and retried at the next start.
+ */
+const rebuildOnceForOlderBuildLeftovers = (db: Database.Database): boolean => {
+  if (db.pragma("application_id", { simple: true }) === SECURE_DELETE_MARKER) return false;
+  try {
+    db.exec("VACUUM");
+  } catch (error) {
+    // Another connection holding the file must not stop the app starting.
+    // The marker stays unset, so the next start tries again.
+    console.warn(
+      "[db] could not rebuild the database to clear older deleted data; will retry at next start:",
+      error instanceof Error ? error.message : error
+    );
+    return false;
+  }
+  // In WAL mode the rebuilt pages sit in the WAL until a checkpoint copies them
+  // over forge.db, so createDatabase marks the file only after its checkpoint.
+  return true;
+};
+
+/**
+ * Encrypts simulation provider keys that were saved in plain text, because the
+ * OS keychain was unavailable at the time, now that it is. config.json gets
+ * the same treatment in loadConfig. With secure_delete on (set on every open)
+ * and the checkpoint after, neither forge.db nor its WAL holds the old plain
+ * text once this returns.
+ */
+const protectStoredProviderKeys = (db: Database.Database) => {
+  const rows = db
+    .prepare("SELECT id, api_key FROM simulation_providers WHERE api_key IS NOT NULL AND api_key != ''")
+    .all() as { id: string; api_key: string }[];
+  const pending = rows
+    .map((row) => ({ id: row.id, stored: row.api_key, protectedKey: protectLocalSecret(row.api_key) }))
+    .filter((row) => row.protectedKey && row.protectedKey !== row.stored);
+  if (pending.length === 0) return;
+  const update = db.prepare("UPDATE simulation_providers SET api_key = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const row of pending) update.run(row.protectedKey, row.id);
+  })();
+  // createDatabase checkpoints right after this, at every start.
+};
+
 export const applyMigrationsForTest = (db: Database.Database) => {
   runMigrations(db);
   verifySchema(db);
@@ -1308,7 +1884,8 @@ export const appendJobLog = (
   entry: JobLogEntry
 ): JobRecord => {
   const job = getJob(db, jobId);
-  const nextLogs = [...job.logs, entry];
+  // SR-65: a log line can quote a server's error, which can quote a key.
+  const nextLogs = [...job.logs, { ...entry, message: scrubSecrets(entry.message) }];
   db.prepare("UPDATE analysis_jobs SET logs_json = ? WHERE id = ?").run(
     JSON.stringify(nextLogs),
     jobId
@@ -1331,19 +1908,43 @@ export const updateJobStage = (
   return { ...job, stages: nextStages };
 };
 
+/** The statuses a job can finish with. A finished job keeps its status. */
+const FINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 export const completeJob = (
   db: Database.Database,
   jobId: string,
   status: string
 ): JobRecord => {
+  if (!FINAL_JOB_STATUSES.has(status)) {
+    throw new Error(`"${status}" is not a final status for a job (completed, failed or cancelled).`);
+  }
   const job = getJob(db, jobId);
+  // Once finished, a job is not rewritten. The pipeline finishes a job and then
+  // records and announces it in the same try; if that announcement threw, the
+  // catch used to turn a completed analysis, with its report saved, into a failed one.
+  if (FINAL_JOB_STATUSES.has(job.status)) {
+    return job;
+  }
   const now = new Date().toISOString();
-  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ? WHERE id = ?").run(
+  // A run that stopped short never reaches its later stages. Left as "pending",
+  // they read as still waiting to run, on a run that has ended.
+  const stages =
+    status === "completed"
+      ? job.stages
+      : Object.fromEntries(
+          Object.entries(job.stages).map(([stageId, stageStatus]) => [
+            stageId,
+            stageStatus === "pending" ? "skipped" : stageStatus,
+          ])
+        );
+  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ?, stages_json = ? WHERE id = ?").run(
     status,
     now,
+    JSON.stringify(stages),
     jobId
   );
-  return { ...job, status, endedAt: now };
+  return { ...job, status, endedAt: now, stages };
 };
 
 /**
@@ -1352,13 +1953,16 @@ export const completeJob = (
  */
 export const failInterruptedJobs = (db: Database.Database): number => {
   const rows = db
-    .prepare("SELECT id, logs_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
-    .all() as { id: string; logs_json: string | null }[];
+    .prepare("SELECT id, logs_json, stages_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
+    .all() as { id: string; logs_json: string | null; stages_json: string | null }[];
   const now = new Date().toISOString();
   for (const row of rows) {
     let logs: unknown[] = [];
     try {
-      logs = JSON.parse(row.logs_json ?? "[]");
+      const parsed = JSON.parse(row.logs_json ?? "[]") as unknown;
+      // A value that parses but is not a list would make push throw, and the
+      // jobs after this one would stay marked as running for ever.
+      logs = Array.isArray(parsed) ? parsed : [];
     } catch {
       logs = [];
     }
@@ -1368,11 +1972,25 @@ export const failInterruptedJobs = (db: Database.Database): number => {
       status: "failed",
       message: "The app was closed while this analysis was running. Run it again to finish.",
     });
-    db.prepare("UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ? WHERE id = ?").run(
-      now,
-      JSON.stringify(logs),
-      row.id
+    // The stage it was in failed with it, and the ones it never reached will not
+    // run: as completeJob records for a run that stopped short (QA-056, QA-063).
+    let stages: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.stages_json ?? "{}") as unknown;
+      stages = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      stages = {};
+    }
+    const settled = Object.fromEntries(
+      Object.entries(stages).map(([stageId, stageStatus]) => [
+        stageId,
+        stageStatus === "running" ? "failed" : stageStatus === "pending" ? "skipped" : stageStatus,
+      ])
     );
+    db.prepare(
+      "UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ?, stages_json = ? WHERE id = ?"
+      // SR-65: the logs are still scrubbed on the way in.
+    ).run(now, scrubSecrets(JSON.stringify(logs)), JSON.stringify(settled), row.id);
   }
   return rows.length;
 };
@@ -1386,7 +2004,7 @@ export const getLatestJob = (
       `SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC
+       ORDER BY started_at DESC, rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -1417,7 +2035,7 @@ export const listJobs = (
       `SELECT id, project_id, status, started_at, ended_at
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC`
+       ORDER BY started_at DESC, rowid DESC`
     )
     .all(projectId) as {
     id: string;
@@ -1498,13 +2116,15 @@ const parseJobRow = (row: {
   let stages: Record<string, string> = {};
 
   try {
-    logs = JSON.parse(row.logs_json) as JobLogEntry[];
+    // SR-65: also rows written before keys were scrubbed on the way in.
+    const parsedLogs = JSON.parse(scrubSecrets(row.logs_json)) as unknown;
+    logs = Array.isArray(parsedLogs) ? (parsedLogs as JobLogEntry[]) : [];
   } catch {
     logs = [];
   }
 
   try {
-    stages = JSON.parse(row.stages_json) as Record<string, string>;
+    stages = asObject(JSON.parse(row.stages_json)) as Record<string, string>;
   } catch {
     stages = {};
   }
@@ -1518,6 +2138,20 @@ const parseJobRow = (row: {
     logs,
     stages,
   };
+};
+
+/** A parsed JSON value as a plain object, or an empty one if it is anything else. */
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** A stored row's JSON as an object, or null when it cannot be read as one. */
+const parseRowJson = (dataJson: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(dataJson) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 };
 
 export const getDraft = (
@@ -1543,7 +2177,9 @@ export const getDraft = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as DraftInput;
+    // Merged over the defaults: a draft saved by an older build may lack fields
+    // added since, and DraftRecord promises every one of them as a string.
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as DraftInput;
   } catch {
     return null;
   }
@@ -1579,7 +2215,7 @@ export const getParsedIdea = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as ParsedIdeaInput;
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as ParsedIdeaInput;
   } catch {
     return null;
   }
@@ -1647,7 +2283,8 @@ export const saveEvidence = (
 
 const parseReportPayload = (dataJson: string): ReportPayload | null => {
   try {
-    const parsed = JSON.parse(dataJson) as ReportPayload;
+    // SR-65: also reports saved before keys were scrubbed on the way in.
+    const parsed = JSON.parse(scrubSecrets(dataJson)) as ReportPayload;
     if (!parsed || parsed.reportVersion !== 1) {
       return null;
     }
@@ -1665,7 +2302,8 @@ export const saveReport = (
 ): ReportSnapshot => {
   const id = crypto.randomUUID();
   const createdAt = new Date().toISOString();
-  const dataJson = JSON.stringify(payload);
+  // SR-65: a report can quote a server's error (a failed simulation's summary).
+  const dataJson = scrubSecrets(JSON.stringify(payload));
 
   db.prepare(
     "INSERT INTO analysis_reports (id, project_id, job_id, data_json, created_at) VALUES (?, ?, ?, ?, ?)"
@@ -1691,10 +2329,15 @@ export const getLatestReport = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      `SELECT id, job_id, data_json, created_at
-       FROM analysis_reports
-       WHERE project_id = ?
-       ORDER BY created_at DESC
+      // The project's latest report is the newest version of the report of
+      // its latest analysis. Re-saving an older analysis's report (a build plan
+      // added from run history) makes it newer, not the latest analysis.
+      `SELECT r.id, r.job_id, r.data_json, r.created_at
+       FROM analysis_reports r
+       LEFT JOIN analysis_jobs j ON j.id = r.job_id
+       WHERE r.project_id = ?
+       ORDER BY COALESCE(j.started_at, r.created_at) DESC, j.rowid DESC,
+                r.created_at DESC, r.rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -1725,7 +2368,12 @@ export const getReportByJob = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      "SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports WHERE job_id = ?"
+      // A job's report is updated by saving it again (build plan, SOPs,
+      // assumption map), which adds a row. The newest one is the report.
+      `SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports
+       WHERE job_id = ?
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1`
     )
     .get(jobId) as
     | {
@@ -1794,6 +2442,18 @@ export const saveReportMedia = (
   };
 };
 
+/**
+ * Removes a job's media entries for one file, so re-exporting a file that
+ * keeps its name replaces its entry instead of adding a duplicate.
+ * Returns how many entries were removed.
+ */
+export const deleteReportMediaForFile = (
+  db: Database.Database,
+  jobId: string,
+  filePath: string
+): number =>
+  db.prepare("DELETE FROM report_media WHERE job_id = ? AND file_path = ?").run(jobId, filePath).changes;
+
 export const listReportMedia = (
   db: Database.Database,
   jobId: string
@@ -1809,7 +2469,7 @@ export const listReportMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;
@@ -1846,7 +2506,7 @@ export const listProjectMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;
@@ -1918,10 +2578,6 @@ export const listExportBundles = (
   }));
 };
 
-const buildAttemptSignature = (label: string, approach: string) => {
-  const normalized = `${label}::${approach}`.toLowerCase().trim();
-  return crypto.createHash("sha256").update(normalized).digest("hex");
-};
 
 export const listSimulationAttempts = (
   db: Database.Database,
@@ -1944,15 +2600,16 @@ export const listSimulationAttempts = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as {
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as {
       label: string;
       hypothesis: string;
       approach: string;
       viability: number;
       blockers: string[];
       nextSteps: string[];
-    };
+    } | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2080,6 +2737,7 @@ export const saveSimulationProvider = (
       (id, name, base_url, api_key, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(id, input.name, input.baseUrl, protectLocalSecret(input.apiKey) ?? null, createdAt, now);
+  checkpointSecrets(db);
   return {
     id,
     name: input.name,
@@ -2095,6 +2753,7 @@ export const deleteSimulationProvider = (db: Database.Database, id: string) => {
     return;
   }
   db.prepare(`DELETE FROM simulation_providers WHERE id = ?`).run(id);
+  checkpointSecrets(db);
 };
 
 export const listExperiments = (
@@ -2120,11 +2779,12 @@ export const listExperiments = (
     created_at: string;
     updated_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       ExperimentEntry,
       "id" | "projectId" | "jobId" | "createdAt" | "updatedAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2202,11 +2862,12 @@ export const listDecisionLog = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       DecisionLogEntry,
       "id" | "projectId" | "jobId" | "createdAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2286,6 +2947,7 @@ export const savePatentCache = (
      VALUES (?, ?, ?, ?)
      ON CONFLICT(query) DO UPDATE SET
        results_json = excluded.results_json,
+       created_at = excluded.created_at,
        last_used_at = excluded.last_used_at`
   ).run(query, data, now, now);
 };
@@ -2380,9 +3042,10 @@ export const saveDraft = (
   // JSON.stringify(undefined) is undefined, not "undefined", so a missing input
   // used to reach SQLite as a absent bind parameter and surface the driver's
   // "Too few parameter values were provided" — a message that points at the
-  // database rather than at the caller's mistake.
+  // database rather than at the caller's mistake. It names a draft's fields,
+  // not a parsed idea's (QA-062).
   if (!input || typeof input !== "object") {
-    throw new Error("A parsed idea object is required (title, summary, constraints, assumptions, targetUsers, environment, risks).");
+    throw new Error("A draft object is required (title, summary, description, constraints, assumptions, targetUsers, environment).");
   }
   const dataJson = JSON.stringify(input);
 

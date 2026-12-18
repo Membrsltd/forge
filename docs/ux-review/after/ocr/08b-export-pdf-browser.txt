@@ -1,0 +1,38 @@
+sha256 f97a7122c3aa6eef4f534b3c401cdcfcd7287eb0dbddc7b65b58e975ad6c33ad
+Self-watering planter for apartment herbs
+
+Analysed Det ‘17, 2026, 7:06 PM
+
+@  Thisis asample result from damo mode
+The numbers and findings below are built-in examples, not an assessment of this idea,
+
+i) Hold
+
+Promising, but resolve the open risks first
+
+Sample verdict from demo mode: buildable with known parts, with integration and
+real-world durability as the open questions.
+
+Overall score Targets met together Sources checked
+75/100 45% Samples only
+Go from 78 + Hold from 55 of 20,000 trials
+Confidence
+Medium confidence
+
+Settle this first
+
+Measure average current on a breadboard prototype for 48 hours.
+
+v Why, and the full plan
+Reasoning
+
+Sample verdict from demo mode: buildable with known parts, with integration and
+real-world durability as the open questions. The scenario check raised the buildability
+score by 3 points.
+
+What to settle before bullding anything
+
+1 Measure average current on a breadboard prototype for 48 hours.
+
+How It scored
+

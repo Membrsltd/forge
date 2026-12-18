@@ -1,8 +1,8 @@
 import { createOpenAIClient, testOpenAIConnection } from "./integrations/openai.js";
 import { createLLMClient, resolveLlm, testLLMConnection, type LLMProvider } from "./integrations/llm.js";
 import { runExternalSimulation } from "./integrations/simulationExternal.js";
-import crypto from "node:crypto";
 import type { ParsedIdeaInput, SimulationSummary } from "./db.js";
+import { buildAttemptSignature, clampScore, delay, parseJsonFromResponse } from "./labs/util.js";
 
 export type SimulationEngineId = "auto" | "openai" | "mock" | "external" | "disabled";
 export type SimulationProfile =
@@ -54,9 +54,6 @@ type SimulationMaterial = {
   criticality?: "low" | "medium" | "high";
 };
 
-const clampConfidence = (value: number) =>
-  Math.max(0, Math.min(100, Math.round(value)));
-
 const truncate = (value: string, max: number) => {
   if (!value) {
     return "";
@@ -77,7 +74,14 @@ const isTimeoutError = (error: unknown) => {
   return name === "TimeoutError" || message.toLowerCase().includes("timed out");
 };
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * A cancelled run ends as a cancellation, never as a result: the caller saves
+ * a result over the report's last one and marks the job finished. Checked by
+ * name, so an AbortError made in another realm still counts.
+ */
+const cancelled = () => Object.assign(new Error("The simulation was cancelled."), { name: "AbortError" });
+const isAbortError = (error: unknown) =>
+  Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "AbortError");
 
 const isNetworkError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -93,15 +97,6 @@ const isNetworkError = (error: unknown) => {
   );
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const extractFindings = (text: string) => {
   const lines = text
@@ -157,10 +152,6 @@ const buildFallbackSimulation = (response: string): SimulationSummary => {
   };
 };
 
-const buildAttemptSignature = (label: string, approach: string) => {
-  const normalized = `${label}::${approach}`.toLowerCase().trim();
-  return crypto.createHash("sha256").update(normalized).digest("hex");
-};
 
 const runSimulationWithLLM = async (
   parsed: ParsedIdeaInput,
@@ -710,9 +701,9 @@ const runSimulationWithLLM = async (
         (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
         0
       );
-      const riskScore = clampConfidence(blockerCount * 15 + (100 - avgViability) * 0.4);
+      const riskScore = clampScore(blockerCount * 15 + (100 - avgViability) * 0.4);
       rows.push(category.name);
-      values.push([clampConfidence(avgViability), clampConfidence(riskScore)]);
+      values.push([clampScore(avgViability), clampScore(riskScore)]);
     }
     if (rows.length === 0) {
       return undefined;
@@ -737,7 +728,7 @@ const runSimulationWithLLM = async (
       (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
       0
     );
-    const score = clampConfidence(
+    const score = clampScore(
       inputs.assumptions.length * 6 +
         inputs.risks.length * 7 +
         blockersCount * 5 +
@@ -830,6 +821,8 @@ Environment: ${environmentText || "none"}`;
         return materials;
       }
     } catch (error) {
+      // Cancelled while asking: not a reason to fall back to the built-in plan.
+      if (signal?.aborted) throw isAbortError(error) ? error : cancelled();
       const message = error instanceof Error ? error.message : "";
       if (allowFallbackModel && (message.includes("OpenAI response missing content") || message.includes("OpenAI refused"))) {
         try {
@@ -852,7 +845,7 @@ Environment: ${environmentText || "none"}`;
   const previousAttempts = options?.previousAttempts ?? [];
   const previousSignatures = new Set(previousAttempts.map((item) => item.signature));
   const searchMode = guaranteeMode ? "extended" : options?.searchMode ?? "bounded";
-  const targetConfidence = clampConfidence(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
+  const targetConfidence = clampScore(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
   const viabilityThreshold = targetConfidence;
   const startedAt = Date.now();
   const maxAttempts = searchMode === "extended" ? (guaranteeMode ? 60 : 20) : attemptsToRun.length;
@@ -1006,7 +999,7 @@ Environment: ${environmentText || "none"}`;
               );
             }
             const backoff = Math.min(9000, 1500 * networkRetries);
-            await delay(backoff);
+            await delay(backoff, signal);
             continue;
           }
           throw error;
@@ -1042,7 +1035,7 @@ Environment: ${environmentText || "none"}`;
     if (parsedAttempt && Number.isFinite(Number(parsedAttempt.viability))) {
       usableAttempts += 1;
     }
-    const viability = clampConfidence(Number(parsedAttempt?.viability ?? 45));
+    const viability = clampScore(Number(parsedAttempt?.viability ?? 45));
     const attemptRecord = {
       label: parsedAttempt?.label ?? seed.label,
       hypothesis:
@@ -1162,7 +1155,7 @@ Environment: ${environmentText || "none"}`;
             : "."
         }`,
     findings,
-    confidence: clampConfidence(best.viability),
+    confidence: clampScore(best.viability),
     attempts,
     success,
     recommendedPath: success ? best.approach : undefined,
@@ -1481,6 +1474,9 @@ export const runSimulation = async (
     },
   };
 
+  // Already cancelled: nothing is sent.
+  if (options?.signal?.aborted) throw cancelled();
+
   const requested = (config.simulationEngine ?? "auto").toLowerCase() as SimulationEngineId;
   let selected: SimulationEngine;
   let fallbackNote = "";
@@ -1517,6 +1513,8 @@ export const runSimulation = async (
         });
         options?.onAttempt?.(`${providerLabel} connectivity check: OK.`);
       } catch (error) {
+        // A cancel during the check is not an AI that "could not be reached".
+        if (options?.signal?.aborted) throw isAbortError(error) ? error : cancelled();
         const message = error instanceof Error ? error.message : "Unknown error";
         fallbackNote = message;
         if (guaranteeMode) {
@@ -1557,8 +1555,11 @@ export const runSimulation = async (
       },
     };
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
+    if (isAbortError(error)) {
       throw error;
+    }
+    if (options?.signal?.aborted) {
+      throw cancelled();
     }
     if (selected.id === "openai" && isNetworkError(error)) {
       const message = error instanceof Error ? error.message : "Network error";

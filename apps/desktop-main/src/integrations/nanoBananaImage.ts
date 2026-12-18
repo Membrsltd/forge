@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { cliOptionValue, cliPositional } from "../exec-guards.js";
 
 export type NanoBananaConfig = {
   binPath?: string;
@@ -77,20 +78,24 @@ export const generateNanoBananaImage = async (
   const bin = config.binPath ?? DEFAULT_BIN;
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "forge-nb-"));
   const outName = `nb-${Date.now()}`;
+  // The prompt is the first argument; cliPositional keeps one that starts with
+  // "-" from being read as an option (SR-50). The model and size settings are
+  // option values, so anything but a plain name falls back (SR-59).
   const args = [
-    prompt,
+    cliPositional(prompt),
     "-o",
     outName,
     "-d",
     tmpDir,
     "-s",
-    config.size ?? "1K",
+    cliOptionValue(config.size, "1K"),
     "-m",
-    config.model ?? "flash",
+    cliOptionValue(config.model, "flash"),
   ];
   if (config.aspect) args.push("-a", config.aspect);
   if (config.transparent) args.push("-t");
-  if (config.apiKey) args.push("--api-key", config.apiKey);
+  // The key goes only in the environment (GEMINI_API_KEY, below), never on the
+  // command line, where other local users can read it (SR-09).
 
   try {
     await runCli(bin, args, {

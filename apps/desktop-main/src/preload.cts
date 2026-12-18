@@ -207,6 +207,14 @@ contextBridge.exposeInMainWorld("forge", {
     prompt?: string;
     label?: string;
   }) => ipcRenderer.invoke("media:generate-image", payload),
+  generateReportVideo: (payload: {
+    projectId: string;
+    jobId: string;
+    prompt?: string;
+    label?: string;
+    durationS?: number;
+  }) => ipcRenderer.invoke("media:generate-video", payload),
+  getGrokStatus: () => ipcRenderer.invoke("grok:status"),
   loadModel: (payload: { filePath: string }) => ipcRenderer.invoke("media:load-model", payload),
   exportReportBundle: (payload: {
     projectId: string;
@@ -245,6 +253,14 @@ contextBridge.exposeInMainWorld("forge", {
     ipcRenderer.invoke("cad:generate-preview", payload),
   exportPrototypeStl: (payload: { projectId: string; jobId: string; forceOpenScad?: boolean }) =>
     ipcRenderer.invoke("cad:export-stl", payload),
+  exportGltf: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-gltf", payload),
+  exportBlueprintSvg: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-blueprint-svg", payload),
+  exportBlueprintPdf: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-blueprint-pdf", payload),
+  exportAnimation: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-animation", payload),
   generateTrellisMesh: (payload: {
     projectId: string;
     jobId: string;

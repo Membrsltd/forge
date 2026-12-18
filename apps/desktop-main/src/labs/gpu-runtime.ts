@@ -20,6 +20,7 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { findLabRunner } from "./lab-runner.js";
+import { powershellExpandArchiveArgs } from "../exec-guards.js";
 
 const UV_VERSION = "0.13.13";
 const PYTHON_VERSION = "3.12";
@@ -212,16 +213,51 @@ export const detectGpu = async (options: { pythonPath?: string; signal?: AbortSi
   return JSON.parse(stdout) as GpuReport;
 };
 
-export const readRuntimeState = async (userDataPath: string): Promise<RuntimeState | null> => {
-  try {
-    const raw = await readFile(statePath(userDataPath), "utf8");
-    const state = JSON.parse(raw) as RuntimeState;
-    // A state file whose interpreter has been deleted is stale, not valid.
-    if (!existsSync(state.pythonPath)) return null;
-    return state;
-  } catch {
+/**
+ * Why readRuntimeState returned null when a state file was there.
+ *
+ * unreadable: the file exists but could not be read (permissions, EISDIR...).
+ * corrupt: it was read but is not JSON, or has no interpreter path.
+ * stale: it names an interpreter that has since been deleted.
+ *
+ * No state file at all is not a problem: it is what "never installed" looks like.
+ */
+export type RuntimeStateProblem = {
+  kind: "unreadable" | "corrupt" | "stale";
+  path: string;
+  message: string;
+};
+
+export const readRuntimeState = async (
+  userDataPath: string,
+  options: { onProblem?: (problem: RuntimeStateProblem) => void } = {}
+): Promise<RuntimeState | null> => {
+  const path = statePath(userDataPath);
+  // Every path below returns null exactly as the old bare catch did; the
+  // difference is only that a caller can now learn which null it got.
+  const problem = (kind: RuntimeStateProblem["kind"], message: string) => {
+    options.onProblem?.({ kind, path, message: message.slice(0, 200) });
     return null;
+  };
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    return problem("unreadable", error instanceof Error ? error.message : String(error));
   }
+  let state: RuntimeState | null;
+  try {
+    state = JSON.parse(raw) as RuntimeState | null;
+  } catch (error) {
+    return problem("corrupt", `The state file is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!state || typeof state.pythonPath !== "string" || !state.pythonPath) {
+    return problem("corrupt", "The state file has no interpreter path.");
+  }
+  // A state file whose interpreter has been deleted is stale, not valid.
+  if (!existsSync(state.pythonPath)) return problem("stale", `The runtime's interpreter is missing: ${state.pythonPath}`);
+  return state;
 };
 
 /**
@@ -288,14 +324,15 @@ const downloadUv = async (userDataPath: string, signal?: AbortSignal): Promise<s
     async () => {
       const response = await fetch(url, { signal, redirect: "follow" });
       if (!response.ok || !response.body) throw new Error(`Downloading uv failed: HTTP ${response.status}`);
-      await pipeline(response.body as any, createWriteStream(archivePath));
+      await pipeline(response.body, createWriteStream(archivePath));
     },
     { tries: 3, signal }
   );
 
   if (asset.endsWith(".zip")) {
     // PowerShell's Expand-Archive is present on every supported Windows build.
-    await exec("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${binDir}' -Force`], { signal });
+    // The paths are quoted with their own quotes doubled (SR-29).
+    await exec("powershell", powershellExpandArchiveArgs(archivePath, binDir), { signal });
   } else {
     await exec("tar", ["-xzf", archivePath, "-C", binDir, "--strip-components=1"], { signal });
   }

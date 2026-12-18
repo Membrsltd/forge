@@ -4,8 +4,14 @@
 
 # Forge
 
+[![CI](https://github.com/Membrsltd/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Membrsltd/forge/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/Membrsltd/forge)](https://github.com/Membrsltd/forge/releases/latest) [![Licence: FSL-1.1-MIT](https://img.shields.io/badge/licence-FSL--1.1--MIT-blue)](LICENSE)
+
 **An imagination studio for real-world inventions.**
 Any idea. Any human. Any domain. Tested with real tools against reality — locally, on your own machine.
+
+![Forge demo: typing a migraine-drug idea, starting the analysis, the 11 stages running live with real tools, then a Hold verdict of 24/100 with the top candidate from 6 approaches tried](docs/screenshots/demo.gif)
+
+*A real run of the idea "A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8", sped up (about 8 minutes shown in under 30 seconds).*
 
 Describe anything — a new drug, a boost converter, a solar sail, a SaaS product,
 a steel bridge, a maths claim — and Forge runs it through real simulations
@@ -14,6 +20,8 @@ and gives you a **Go / Hold / No-go** verdict with every number the real tools
 produced along the way.
 
 ![Forge home screen](docs/screenshots/home.png)
+
+> **What you need:** the installer for your platform, and an AI to talk to: Claude or ChatGPT sign-in, an API key, or a local model through Ollama or LM Studio. The science labs (docking, RDKit, symbolic maths) also need Python 3.10+ and one pip install line, [shown below](#optional-lab-packs-unlocks-the-classical-tools). Everything else works without Python.
 
 [Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [What it costs](#what-it-costs) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
 
@@ -24,9 +32,7 @@ produced along the way.
 
 ## What makes it different
 
-Every other "AI idea validator" tool (IdeaProof, Validator AI, WorthBuild,
-SimpleFeasibility, 10+ others) is pure AI opinion. Forge is the only one that
-runs **real scientific tools locally on your laptop** against your idea:
+Most "AI idea validator" tools return a model's opinion. Forge has the model propose, then runs **real scientific tools locally on your laptop** against each proposal, and scores on what those tools measure:
 
 | Domain | Real tool Forge runs |
 | --- | --- |
@@ -41,7 +47,7 @@ runs **real scientific tools locally on your laptop** against your idea:
 
 ### Autonomous candidate exploration
 
-On top of the single-pass labs, Forge does what nothing else on the market does:
+On top of the single-pass labs, Forge explores candidates on its own:
 once it has classified your idea's domain, it **asks the AI for 6 genuinely
 different concrete approaches**, runs **every real lab tool against each
 candidate**, scores them on actual numbers (not opinion), picks the top two,
@@ -63,6 +69,8 @@ nothing has ever been measured on them.
 | AutoDock Vina against the bundled COX-2 structure (PDB 5KIR), RDKit properties, measured bioactivities from ChEMBL, hazard data from PubChem. | **Hold, 30/100.** The docking was fine; the idea lost on being a me-too against an approved celecoxib solution. Forge is built to say so. |
 | ![The eleven stages of an analysis, six done and real-world simulations in progress](docs/screenshots/analysis.png) | ![ClinicalTrials.gov, Open Targets and UniProt results for the migraine run](docs/screenshots/data-sources.png) |
 | Eleven stages, each shown as it runs. This one took about ten minutes. | Live public data: ClinicalTrials.gov, Open Targets, UniProt, openFDA, Europe PMC. |
+
+**How much room before it breaks (`labs/margin.ts`, `labs/stress-mix.ts`, `labs/harden.ts`).** For each measured subsystem of a winning candidate (on the repaired design when a repair was kept), Forge sweeps individual operating axes to find the breaking point where that subsystem's own lab verdict flips and tests pairwise combined faults within the same subsystem (`labs/margin.ts`), and runs a worst-case corner plus a seeded, reproducible sample of combined conditions (`labs/stress-mix.ts`, persisted as `stressMix` and shown in the app and exports) inside the shared budget with a Wilson 95% interval labelled *"share of sampled combinations within these ranges"* (explicitly not a real-world failure rate). When a measured subsystem's worst-case corner breaks, `labs/harden.ts` tries one lever at a time with a paired seed over the same ranges, keeping a computational-prediction change (persisted as `hardening` and shown in the app and exports) only if the corner flips to a genuinely different verdict or the Wilson intervals do not overlap.
 
 > **What to trust in a numerical test, and what not to.** The Monte Carlo runs
 > 20,000 trials over a model the AI writes for your specific idea: it chooses
@@ -168,7 +176,10 @@ Two things worth knowing before you rely on it:
 - **Nothing leaves your machine, and Forge will not pretend otherwise.** If
   Local AI is selected with no address set, it refuses outright rather than
   quietly falling back to a public API. Online research is a separate switch;
-  with it off, no part of an analysis reaches the internet.
+  with it off, nothing is looked up online: no web search, patents, papers or
+  public databases. A service you set up yourself, such as an external
+  simulation engine, has its own switch, and research mode does not turn it
+  off.
 
 ### The science tools need Python
 
@@ -259,40 +270,84 @@ calls you configure yourself.
 
 ## What leaves your machine
 
-Short named terms only, never the full idea. Everything else stays local.
+The public databases and search services Forge looks things up in get short
+named terms only, never the full idea, and only while online research is on.
 
-Per service:
+Per lookup:
 compound names → PubChem/ChEMBL/openFDA; disease name → Open Targets; a research
 phrase → CrossRef/arXiv/EuropePMC; `GBR` + `SP.POP.TOTL` → World Bank; a
-company term → SEC EDGAR / GitHub Search. **The full idea text, your compound
-structures, your netlists, your numerical models — never transmitted to any
-API we call.** Only the AI provider you chose (Claude Code / OpenAI / Ollama)
-sees the actual analysis prompts, and that's your account acting on your
-behalf, not ours.
+company term → SEC EDGAR / GitHub Search. Your compound structures, netlists
+and numerical models are never sent to any of them.
+
+Services you choose and set up yourself get more, because their job needs it:
+
+- **The AI provider** (Claude Code / OpenAI / Ollama) sees the analysis
+  prompts, which carry the idea. That is your account acting on your behalf.
+- **Patent search**, if you set it up, is sent the idea's summary (only while
+  online research is on).
+- **An external simulation engine**, if you set one up, is sent the whole
+  parsed idea. Research mode does not switch it off; its own switch does.
+- **An image provider**, if you choose one, is sent a picture prompt built
+  from the idea.
+- **The public MSA server** (ColabFold), only while online research is on and
+  you allow it in Settings: Boltz-2 binding runs send it the protein sequence
+  they fold. Downloading the Boltz-2 weights sends it a short test protein,
+  so with research off the weights are not downloaded.
+
+Forge itself also asks GitHub for the latest release's version number when it
+starts, to tell you about an update; switch that off in Settings. It sends
+nothing about you or your ideas, and downloads nothing by itself. Installing
+the GPU runtime from Settings downloads its packages (PyPI, PyTorch, GitHub).
+
+Everything else stays local.
 
 ---
 
 ## Build from source
 
-Requirements: Node 22.12+ for development, Python 3.10+ for the lab runner.
-(Node 20 cannot install the dependencies: electron's installer `require()`s an
-ESM module, and `require(ESM)` needs 22.12. `package.json` enforces this.)
+Requirements: Node 22.12+ and Python 3.10+ for the lab runner. The repo pins
+Node 22 in `.nvmrc`, so `nvm use` with no version picks it. Node 20 doesn't
+work: electron's installer `require()`s an ESM module, which needs Node 22.12,
+and `engines` in `package.json` enforces this.
 
 ```sh
 git clone https://github.com/Membrsltd/forge.git
 cd forge
-nvm use 20
-npm install
-npm test                   # 84 tests
-npm run typecheck          # TypeScript across all workspaces
-npm run build              # Compile main process + renderer
-npm start                  # Launch the Electron app in dev mode
+nvm use                    # reads .nvmrc → Node 22
+npm ci                     # clean install from package-lock.json
+npm run typecheck          # TypeScript for the main process and renderer
+npm run test:main          # main-process Jest suite (`npm test` runs the same)
+npm run build              # compile main process + renderer
+npm run check:placeholders # no unset placeholders outside the checklist
+npm run dev                # launch the Electron app in dev mode
 ```
 
-To package a signed desktop build:
+### better-sqlite3: Electron vs Node builds
+
+better-sqlite3 is a native module, and its compiled binary works with one
+runtime at a time. Electron and Node 22 need different builds. With the wrong
+build, the desktop window fails during startup before anything is drawn, or
+the tests fail with "Module did not self-register" or a `NODE_MODULE_VERSION`
+error. Rebuild for the runtime you're about to use:
 
 ```sh
-nvm use 22                 # electron-builder needs Node 22
+npm run native:electron    # before the desktop app (npm run dev)
+npm run native:node        # before npm run test:main (and the web adapter)
+```
+
+`npm ci` builds it for Node, so the tests run straight after install. Switch
+to the Electron build before launching the app:
+
+```sh
+npm run native:electron
+npm run dev                # renderer dev server + Electron (there is no `npm start`)
+npm run native:node        # switch back before running tests again
+```
+
+To package a signed desktop build (Node 22.12+). `dist` builds better-sqlite3
+for Electron itself and switches it back to Node when it finishes:
+
+```sh
 npm run dist -- --linux dir --publish never   # or --mac / --win
 ```
 
@@ -370,6 +425,8 @@ from day one** — it works without Forge and is free for any use.
   provider's terms.
 
 ## Support and contributing
+
+If Forge was useful, a star on GitHub helps other people find it.
 
 Open an [issue on GitHub](https://github.com/Membrsltd/forge/issues), or email
 isla@membrs.ai. For security issues see [SECURITY.md](SECURITY.md).

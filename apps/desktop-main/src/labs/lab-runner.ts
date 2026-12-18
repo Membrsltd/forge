@@ -11,9 +11,12 @@
 // access, and is evaluated with no built-ins (math_check.py).
 
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** import.meta, of which only the url is read. */
+type ImportMetaLike = { url?: unknown };
 
 // The packaged app runs as ESM so we use import.meta; under Jest (CommonJS) this
 // throws before any code runs, so the expression is wrapped in a function that
@@ -22,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const getModuleDir = (): string => {
   try {
     // eslint-disable-next-line no-new-func
-    const meta: any = new Function("return import.meta")();
+    const meta = new Function("return import.meta")() as ImportMetaLike | undefined;
     if (meta?.url) return dirname(fileURLToPath(String(meta.url)));
   } catch {
     // Jest/CommonJS: fall back to process.cwd().
@@ -56,6 +59,7 @@ export type LabCapabilities = {
   canNgspice: boolean;
   canBoltz2: boolean;
   canRfdiffusion: boolean;
+  canDynamics?: boolean;
   /** Set when the GPU packs were found in Forge's own managed runtime. */
   managedRuntimePython?: string;
   /** How to get the missing bits, written for a non-developer. */
@@ -205,6 +209,9 @@ export const guessPython = (configuredPath?: string): string => {
   return onWindows ? "python" : "python3";
 };
 
+/** Electron adds resourcesPath to process; plain Node (tests, the CLI) does not. */
+type ElectronProcess = { resourcesPath?: string };
+
 /** Where the bundled runner and receptors live, in dev and in packaged app. */
 /**
  * Every place the science tools might live, in priority order. Exported so a
@@ -216,8 +223,8 @@ export const findLabRunnerCandidates = (overrideRoot?: string): string[] =>
     overrideRoot,
     process.env.FORGE_LAB_ROOT,
     // Packaged: files are extracted next to the asar with the same tree
-    (process as any).resourcesPath
-      ? join((process as any).resourcesPath, "app.asar.unpacked", "tools", "lab-runner")
+    (process as ElectronProcess).resourcesPath
+      ? join((process as ElectronProcess).resourcesPath!, "app.asar.unpacked", "tools", "lab-runner")
       : undefined,
     // Dev: this file lives at apps/desktop-main/dist or /src; walk up
     resolve(MODULE_DIR, "..", "..", "..", "..", "tools", "lab-runner"),
@@ -248,6 +255,15 @@ const runPython = async (
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<Record<string, unknown>> => {
   return await new Promise((resolve, reject) => {
+    /*
+     * A signal that is already aborted never fires "abort" again, so the
+     * listener below would never run: the lab used to start, run to
+     * completion and hand back a result for a run that had been cancelled.
+     */
+    if (signal?.aborted) {
+      reject(new Error("The lab was stopped."));
+      return;
+    }
     const child = spawn(python, [runner], { cwd: dirname(runner), stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
@@ -313,6 +329,16 @@ const runPython = async (
         reject(new Error(`The lab returned something that is not JSON: ${String(error).slice(0, 120)}`));
       }
     });
+    /*
+     * When Python exits before reading its input (a crash on import, a bad
+     * interpreter), writing a payload larger than the pipe buffer fails with
+     * EPIPE on stdin. With no listener that is an uncaught exception, which
+     * takes down the main process. The failure itself is still reported: the
+     * "close" handler above turns the exit into the lab's own error, or keeps
+     * a reply the child wrote before it went. Checked with typeof because a
+     * test stand-in for the child may give stdin no event methods.
+     */
+    if (typeof child.stdin.on === "function") child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
   });
 };
@@ -339,6 +365,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: false,
       canBoltz2: false,
       canRfdiffusion: false,
+      canDynamics: false,
       // Says where it looked, because "reinstall" is the wrong advice when the
       // files are present and only the path lookup missed them. That happens in
       // the browser adapter, whose working directory is apps/web rather than the
@@ -376,6 +403,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: reply.can_ngspice === true,
       canBoltz2: reply.can_boltz2 === true,
       canRfdiffusion: reply.can_rfdiffusion === true,
+      canDynamics: reply.can_dynamics === true,
     };
     // The GPU packs live in the managed runtime, not the user's Python, so the
     // probe above cannot see them. Ask that interpreter separately.
@@ -406,16 +434,44 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canNgspice: false,
       canBoltz2: false,
       canRfdiffusion: false,
+      canDynamics: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
 };
 
-export const listTargets = (root?: string): TargetSite[] => {
+/** Why listTargets returned no targets although a lab runner was found. */
+export type TargetsProblem = { kind: "unreadable"; path: string; message: string };
+
+export const listTargets = (
+  root?: string,
+  options: { onProblem?: (problem: TargetsProblem) => void } = {}
+): TargetSite[] => {
   const runner = findLabRunner(root);
   if (!runner) return [];
   const targets: TargetSite[] = [];
-  for (const entry of readdirSync(runner.receptors, { withFileTypes: true })) {
+  /*
+   * The folder exists (findLabRunner checked), but may still be unreadable: a
+   * file where the folder should be, or no permission. Unguarded, that threw
+   * out of every caller, and the explorer calls this once per run, so a broken
+   * receptors folder ended the whole exploration. No readable folder means no
+   * targets, the same answer as no runner at all -- and the reason goes to
+   * onProblem, so a caller can say why no receptor was offered.
+   */
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(runner.receptors, { withFileTypes: true });
+  } catch (error) {
+    options.onProblem?.({
+      kind: "unreadable",
+      path: runner.receptors,
+      // Read .message structurally: fs errors can come from another realm
+      // (Jest's module sandbox), where instanceof Error is false.
+      message: String(typeof (error as { message?: unknown })?.message === "string" ? (error as Error).message : error).slice(0, 200),
+    });
+    return [];
+  }
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
       const siteFile = join(runner.receptors, entry.name, "site.json");
@@ -647,7 +703,12 @@ const runOneShot = async (
 export const runMathSolve = (args: { equation: string; unknown?: string; numericOnly?: boolean }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("math_solve", { equation: args.equation, unknown: args.unknown ?? "x", numeric_only: args.numericOnly ?? false }, options);
 
-export const runMathCalc = (args: { operation: "integrate" | "differentiate" | "limit" | "simplify"; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+/** One root from the math lab: a numeric value when it has one, else the exact form. */
+export type MathSolution = { numeric?: unknown; exact?: unknown };
+export type MathCalcOperation = "integrate" | "differentiate" | "limit" | "simplify";
+export type StatsPowerKind = "t_test" | "proportion";
+
+export const runMathCalc = (args: { operation: MathCalcOperation; expression: string; variable?: string; point?: string }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("math_calc", { operation: args.operation, expression: args.expression, variable: args.variable ?? "x", point: args.point }, options);
 
 export type MathConjectureResult = {
@@ -720,7 +781,7 @@ export const runMathDiscover = (
 ) =>
   runOneShot("math_discover", { x: args.x, y: args.y, forms: args.forms }, options) as Promise<MathDiscoverResult>;
 
-export const runStatsPower = (args: { kind: "t_test" | "proportion"; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
+export const runStatsPower = (args: { kind: StatsPowerKind; effectSize?: number; p1?: number; p2?: number; alpha?: number; power?: number }, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("stats_power", { kind: args.kind, effect_size: args.effectSize, p1: args.p1, p2: args.p2, alpha: args.alpha, power: args.power }, options);
 
 export const runMarketSize = (args: {
@@ -753,6 +814,39 @@ export const runColumnBuckling = (args: Record<string, unknown>, options?: { pyt
 
 export const runHeatConduction = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("heat_conduction", args, options);
+
+export type DynamicsKind = "motion" | "spring_mass_damper" | "lumped_thermal" | "battery_discharge";
+
+export type DynamicsLimit = {
+  figure: string;
+  op: "<=" | ">=";
+  value: number;
+};
+
+export type DynamicsArgs = {
+  kind: DynamicsKind;
+  duration_s: number;
+  limit?: DynamicsLimit;
+  [parameter: string]: unknown;
+};
+
+export type DynamicsResult = {
+  kind: DynamicsKind;
+  figures: Record<string, number | null>;
+  series: { t_s: number[]; [channel: string]: number[] };
+  convergence_pct: number;
+  verdict: "meets" | "fails" | null;
+  verdict_reason?: string;
+  limit?: DynamicsLimit;
+  stopped_because: string;
+  assumptions: string[];
+};
+
+export const runDynamics = (
+  args: DynamicsArgs,
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string; timeoutMs?: number }
+): Promise<DynamicsResult> =>
+  runOneShot("dynamics", args as Record<string, unknown>, { ...options, timeoutMs: options?.timeoutMs ?? 60_000 }) as Promise<DynamicsResult>;
 
 export type AlphaFoldDockResult = {
   target: { key: string; label: string; uniprot: string; pdb: string; description: string };
@@ -819,7 +913,8 @@ export type MaterialRecord = {
 };
 
 export const runMaterialLookup = async (
-  args: { name: string },
+  /** offline: the curated table only, without asking Wikidata (research off). */
+  args: { name: string; offline?: boolean },
   options?: { pythonPath?: string; signal?: AbortSignal }
 ): Promise<MaterialRecord> => {
   const reply = (await runOneShot("material_lookup", args, options)) as MaterialReply;
@@ -874,13 +969,31 @@ export type NgspiceResult = {
  * which is nearly everything proposed at the feasibility stage. ngspice stays
  * available for real semiconductor device models.
  */
+export type CircuitNodeSummary = {
+  // AC analysis (circuit_dynamic.py, ac summary)
+  max_dB?: number;
+  min_dB?: number;
+  dB_at_f_start?: number;
+  dB_at_f_stop?: number;
+  /** Present only when the response crosses -3 dB. */
+  minus_3dB?: { frequency_Hz?: number; [key: string]: unknown };
+  shape?: string;
+  // Transient analysis (circuit_dynamic.py, tran summary)
+  max?: number;
+  min?: number;
+  final?: number;
+  mean?: number;
+  peak_to_peak?: number;
+  settling_time_s?: number;
+};
+
 export type DynamicCircuitResult = {
   analysis: "ac" | "tran";
   backend: "forge-mna";
   frequencies_Hz?: number[];
   time_s?: number[];
   nodes: Record<string, number[] | { magnitude: number[]; dB: number[]; phase_deg: number[] }>;
-  summary: Record<string, Record<string, any>>;
+  summary: Record<string, CircuitNodeSummary>;
   method?: string;
   points: number;
 };

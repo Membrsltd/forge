@@ -1,8 +1,7 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain as electronIpcMain, dialog, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
 import {
@@ -45,6 +44,7 @@ import {
   saveEvidence,
   saveParsedIdea,
   saveReportMedia,
+  deleteReportMediaForFile,
   saveReport,
   saveExportBundle,
   saveSimulationAttempts,
@@ -63,6 +63,8 @@ import {
   mergeConfigSecrets,
   redactConfigSecrets,
   saveConfig,
+  scrubSecrets,
+  scrubSecretsDeep,
   type AppConfig,
   staleKeyForChangedAddress,
 } from "./env.js";
@@ -71,6 +73,7 @@ import { createLLMClient, resolveLlm } from "./integrations/llm.js";
 import { getCodexAppServer } from "./integrations/codex.js";
 import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
+import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
 import {
@@ -81,9 +84,11 @@ import {
   registerManagedPython,
 } from "./labs/lab-runner.js";
 import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
-import { requestWithRetry } from "./integrations/http.js";
+import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
+import { readErrorBody, readJson, requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { clampRounded, inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf, parseJsonFromResponse } from "./labs/util.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
@@ -93,9 +98,252 @@ import {
   setResearchBrowserHeaded,
   showResearchBrowser,
 } from "./research-browser.js";
+import { buildPrimitiveStl } from "./exports/stl.js";
+import { buildBlueprintSpec, buildBlueprintSvg } from "./exports/blueprint.js";
+import { buildExportFiles, type ExportKind, type ExportSource } from "./exports/bundle.js";
+import { saveExportFiles } from "./export-save.js";
 import { checkForUpdate } from "./updates.js";
+import { toWebUrl } from "./shell.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
+import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
+import { assertHttpUrl, checkedHandler, checkPythonPath, IpcInputError } from "./ipc-validate.js";
+import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOption } from "./exec-guards.js";
+
+/**
+ * SR-65: what a handler returns or throws goes to the renderer, which is never
+ * shown a key. A reply can quote a server's answer, and a server can quote the
+ * key it was sent, so every reply and error has the known keys replaced.
+ */
+const withoutSecrets =
+  <E>(listener: (event: E, ...args: any[]) => unknown) =>
+  (event: E, ...args: any[]): unknown => {
+    let result: unknown;
+    try {
+      result = listener(event, ...args);
+    } catch (error) {
+      throw scrubSecretsDeep(error);
+    }
+    if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+      return Promise.resolve(result).then(scrubSecretsDeep, (error: unknown) => {
+        throw scrubSecretsDeep(error);
+      });
+    }
+    return scrubSecretsDeep(result);
+  };
+
+/**
+ * The largest text the renderer may send in one field. A whole idea brief is
+ * a few kilobytes; this leaves room for any real input while refusing a
+ * payload that would bloat the database or stall the main process.
+ */
+export const MAX_IPC_STRING_LENGTH = 1_000_000;
+/**
+ * The most text one request may carry in all, so seven fields just under the
+ * per-field limit (about 7 MB) are refused too. Binary data (a recorded
+ * video) is not counted; media:save-video limits it itself.
+ */
+export const MAX_IPC_TOTAL_TEXT = 2_000_000;
+const MAX_IPC_DEPTH = 32;
+
+/** Throws when anything in a request is too large or too deeply nested to be real input. */
+const assertReasonableIpcPayload = (
+  channel: string,
+  value: unknown,
+  depth = 0,
+  total = { text: 0 }
+): void => {
+  if (typeof value === "string") {
+    if (value.length > MAX_IPC_STRING_LENGTH) {
+      throw new IpcInputError(
+        `Request to ${channel} is too large: a text field is over ${MAX_IPC_STRING_LENGTH.toLocaleString("en-US")} characters.`
+      );
+    }
+    total.text += value.length;
+    if (total.text > MAX_IPC_TOTAL_TEXT) {
+      throw new IpcInputError(
+        `Request to ${channel} is too large: its text adds up to over ${MAX_IPC_TOTAL_TEXT.toLocaleString("en-US")} characters.`
+      );
+    }
+    return;
+  }
+  if (!value || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+  if (depth >= MAX_IPC_DEPTH) throw new IpcInputError(`Request to ${channel} is too large: nested too deeply.`);
+  for (const [key, item] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    if (typeof key === "string") assertReasonableIpcPayload(channel, key, depth + 1, total);
+    assertReasonableIpcPayload(channel, item, depth + 1, total);
+  }
+};
+
+// The event type, taken from whichever ipcMain this is built with: the web
+// build's shim has no Electron namespace, so Electron.IpcMainInvokeEvent does
+// not compile there.
+type IpcInvokeEvent = Parameters<Parameters<typeof electronIpcMain.handle>[1]>[0];
+
+/**
+ * ipcMain, with every request checked before its handler sees it. Both branches
+ * of this work wrote such a wrapper, each checking something the other did not,
+ * so this one does all three: the payload is capped first, then the arguments
+ * are checked against the channel's rule in ipc-validate.ts (a channel with no
+ * rule fails at registration), and the reply and any error carry no key (SR-65).
+ */
+const ipcMain = {
+  handle: (
+    channel: string,
+    handler: (event: IpcInvokeEvent, ...args: any[]) => unknown
+  ) =>
+    electronIpcMain.handle(
+      channel,
+      /*
+       * The channel's own rule first, so a field that is too long, missing or
+       * of the wrong type is named exactly, then the cap on the request as a
+       * whole, which catches what no field rule covers: the text of every field
+       * added up, and a structure nested too deeply. checkedHandler marks the
+       * function it returns with the channel, which is what proves every
+       * channel is registered through here, so it wraps the registration
+       * rather than being called inside it.
+       */
+      checkedHandler(
+        channel,
+        withoutSecrets((event: IpcInvokeEvent, ...args: unknown[]) => {
+          assertReasonableIpcPayload(channel, args);
+          return handler(event, ...args);
+        })
+      )
+    ),
+};
+
+/** The largest recorded video the renderer may save. A simulation timelapse is a few megabytes. */
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The bytes of a video from the renderer: an ArrayBuffer (what it sends) or a
+ * typed array, or the same bytes as base64 text. Anything else, including a
+ * number that Uint8Array would turn into that many zero bytes, is refused.
+ */
+const readVideoBytes = (data: unknown): Buffer => {
+  let bytes: Buffer | null = null;
+  if (data instanceof ArrayBuffer) bytes = Buffer.from(new Uint8Array(data));
+  else if (ArrayBuffer.isView(data)) bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  else if (typeof data === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(data) && data.length % 4 === 0) {
+    bytes = Buffer.from(data, "base64");
+  }
+  if (!bytes || bytes.length === 0) {
+    throw new Error("The video must be sent as its bytes (an ArrayBuffer, or base64 text).");
+  }
+  if (bytes.length > MAX_VIDEO_BYTES) {
+    throw new Error(`The video is too large: over ${MAX_VIDEO_BYTES / 1024 / 1024} MB.`);
+  }
+  return bytes;
+};
+
+/** The statuses the pipeline records for a finished run (pipeline.ts). */
+const RUN_STATUSES: unknown[] = ["completed", "cancelled", "failed"];
+
+/** Settings held as text; anything else sent for one is refused by name. */
+const CONFIG_TEXT_FIELDS = [
+  "anthropicApiKey", "anthropicModel", "codexModel", "geminiApiKey", "imageBaseUrl",
+  "meridianBaseUrl", "meridianModel", "nanoBananaBin", "nanoBananaModel", "omnirouteApiKey",
+  "omnirouteBaseUrl", "omnirouteModel", "openaiApiKey", "openaiImageModel", "openaiModel",
+  "patentApiKey", "patentBaseUrl", "searchApiKey", "simulationApiKey", "simulationBaseUrl",
+  "simulationExternalProviderId", "simulationModel", "simulationParameterFocus",
+  "simulationParameterRanges", "trellisApiKey", "trellisBaseUrl", "trellisHfToken", "trellisModel",
+] as const;
+
+/** Every setting is text, a number or true/false; say which one is not, instead of failing inside. */
+const assertConfigValueTypes = (config: Record<string, unknown>) => {
+  for (const [field, value] of Object.entries(config)) {
+    if (value === undefined || value === null) continue;
+    if ((CONFIG_TEXT_FIELDS as readonly string[]).includes(field) && typeof value !== "string") {
+      throw new Error(`The setting ${field} must be text.`);
+    }
+    if (!["string", "number", "boolean"].includes(typeof value)) {
+      throw new Error(`The setting ${field} must be text, a number or true/false.`);
+    }
+  }
+};
+
+const DECISION_STATUSES: unknown[] = ["approved", "hold", "rejected", "needs-review"];
+const EXPERIMENT_STATUSES: unknown[] = ["planned", "running", "passed", "failed"];
+
+const DRAFT_FIELDS = ["title", "summary", "description", "constraints", "assumptions", "targetUsers", "environment"] as const;
+const PARSED_TEXT_FIELDS = ["title", "summary"] as const;
+const PARSED_LIST_FIELDS = ["constraints", "assumptions", "targetUsers", "environment", "risks"] as const;
+
+/** A draft from the renderer: an object whose seven fields are text. Anything else is refused. */
+const readDraftInput = (input: unknown): DraftInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record ? DRAFT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string") : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(`A draft must be an object whose fields are text${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`);
+  }
+  return Object.fromEntries(DRAFT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])) as DraftInput;
+};
+
+/** A parsed idea from the renderer: title and summary as text, the rest as lists of text. */
+const readParsedIdeaInput = (input: unknown): ParsedIdeaInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record
+    ? [
+        ...PARSED_TEXT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string"),
+        ...PARSED_LIST_FIELDS.filter(
+          (field) =>
+            record[field] !== undefined &&
+            !(Array.isArray(record[field]) && (record[field] as unknown[]).every((item) => typeof item === "string"))
+        ),
+      ]
+    : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(
+      `A parsed idea must have text for title and summary and lists of text for the rest${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`
+    );
+  }
+  return {
+    ...Object.fromEntries(PARSED_TEXT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])),
+    ...Object.fromEntries(PARSED_LIST_FIELDS.map((field) => [field, (record[field] as string[] | undefined) ?? []])),
+  } as ParsedIdeaInput;
+};
+
+/** True when target is root itself or inside it, by path segments, not by string prefix. */
+const isInsideDirectory = (root: string, target: string) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (!!relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
+/**
+ * The one place a file name built from renderer input becomes a path. The
+ * resolved path must stay inside root, by path segments and by real path (so
+ * a symlinked folder cannot lead out), and must not be a symbolic link that a
+ * write would follow to somewhere else.
+ */
+export const confinedPath = (root: string, fileName: string) => {
+  const resolvedRoot = path.resolve(root);
+  const target = path.resolve(resolvedRoot, fileName);
+  if (target === resolvedRoot || !isInsideDirectory(resolvedRoot, target)) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  const realRoot = fs.existsSync(resolvedRoot) ? fs.realpathSync(resolvedRoot) : resolvedRoot;
+  let existing = path.dirname(target);
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
+  if (!isInsideDirectory(realRoot, fs.realpathSync(existing))) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  let isLink = false;
+  try {
+    isLink = fs.lstatSync(target).isSymbolicLink();
+  } catch {
+    isLink = false; // nothing there yet
+  }
+  if (isLink) throw new Error(`Refusing to write through a symbolic link at ${target}.`);
+  return target;
+};
+
+/** Only an ordinary web address may be handed to the system to open (the rule lives in shell.ts). */
+const assertWebUrl = (target: unknown, what: string) => {
+  const url = toWebUrl(target);
+  if (!url) throw new Error(`${what} must be an http(s) address.`);
+  return url;
+};
 
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
@@ -110,7 +358,30 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     // Older databases without the jobs table: nothing to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
-  const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
+  // Places the person chose in the export dialog this session. A bundle is
+  // written only there or to the app's own folder, never to a path the
+  // renderer made up, which could otherwise overwrite any file.
+  const pickedExportDestinations = new Set<string>();
+
+  /**
+   * Ids from the renderer end up in file names. Accept only a project and a
+   * job that exist and belong together: real ids are UUIDs made here, so
+   * nothing with "..", a separator or a drive letter can pass.
+   */
+  const requireProjectJob = (projectId: unknown, jobId: unknown) => {
+    if (typeof projectId !== "string" || !projectId || typeof jobId !== "string" || !jobId) {
+      throw new Error("Project and job id are required, as text.");
+    }
+    const job = getJobById(db, jobId);
+    if (!job || job.projectId !== projectId) {
+      throw new Error("Unknown project or job.");
+    }
+    return { projectId, jobId };
+  };
+  const emitAnalysisStatus = (unscrubbed: AnalysisStatusPayload) => {
+    // SR-65: a status line can quote a server's error; it goes to the renderer
+    // and to notifications.
+    const payload = scrubSecretsDeep(unscrubbed);
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
     });
@@ -121,11 +392,11 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     }
   };
 
-  const ensureMediaDir = () => {
-    const dir = path.join(app.getPath("userData"), "media");
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  };
+  // SR-34: every output path below goes through writablePathInside, which
+  // checks with links followed that it is inside userData (or inside the
+  // folder the person picked) and only then creates the folder.
+  const userDataDir = () => app.getPath("userData");
+  const mediaDir = () => path.join(userDataDir(), "media");
 
   const createLog = (stage: string, status: string, message: string): JobLogEntry => ({
     timestamp: new Date().toISOString(),
@@ -232,156 +503,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
 </svg>`;
   };
 
-  const inferPrimitive = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    if (!parsed) {
-      return "box";
-    }
-    const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
-      .join(" ")
-      .toLowerCase();
-    if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
-      return "cylinder";
-    }
-    if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
-      return "sphere";
-    }
-    if (/(panel|plate|sheet|screen|slab)/.test(text)) {
-      return "plate";
-    }
-    return "box";
-  };
+  // The shape helpers, keyed by project: one read of the parsed idea each, as before.
+  const inferPrimitive = (projectId: string) => inferPrimitiveOf(getParsedIdea(db, projectId));
 
-  const parseDimensions = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
-    if (!parsed) {
-      return fallback;
-    }
-    const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
-    const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
-    const values: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text))) {
-      const raw = Number.parseFloat(match[1]);
-      const unit = match[2].toLowerCase();
-      if (Number.isNaN(raw)) {
-        continue;
-      }
-      const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
-      values.push(raw * scale);
-    }
-    if (values.length === 0) {
-      return fallback;
-    }
-    const clamp = (value: number) =>
-      Math.max(20, Math.min(500, Math.round(value)));
-    if (values.length === 1) {
-      const size = clamp(values[0]);
-      return { width: size, height: size, depth: size, unit: "mm" };
-    }
-    if (values.length === 2) {
-      const width = clamp(values[0]);
-      const height = clamp(values[1]);
-      const depth = clamp((width + height) / 2);
-      return { width, height, depth, unit: "mm" };
-    }
-    return {
-      width: clamp(values[0]),
-      height: clamp(values[1]),
-      depth: clamp(values[2]),
-      unit: "mm",
-    };
-  };
-
-  const clampBlueprintNumber = (value: number, min: number, max: number) =>
-    Math.max(min, Math.min(max, Math.round(value)));
-
-  const buildBlueprintSpec = (input: {
-    title: string;
-    dimensions: { width: number; height: number; depth: number; unit: string };
-    primitive: string;
-    callouts?: string[];
-    notes?: string[];
-  }) => {
-    const escapeXml = (value: unknown) =>
-      String(value ?? "").replace(/[&<>"']/g, (character) => {
-        if (character === "&") return "&amp;";
-        if (character === "<") return "&lt;";
-        if (character === ">") return "&gt;";
-        if (character === '"') return "&quot;";
-        return "&apos;";
-      });
-    const safeTitle = escapeXml(input.title);
-    const width = clampBlueprintNumber(input.dimensions.width, 20, 800);
-    const height = clampBlueprintNumber(input.dimensions.height, 20, 800);
-    const depth = clampBlueprintNumber(input.dimensions.depth, 20, 800);
-    const unit = "mm";
-    const primitive = ["box", "cylinder", "sphere", "plate"].includes(input.primitive)
-      ? input.primitive
-      : "box";
-    const callouts = (input.callouts ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 6)
-      .map(escapeXml);
-    const notes = (input.notes ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 4)
-      .map(escapeXml);
-    return { title: safeTitle, width, height, depth, unit, primitive, callouts, notes };
-  };
-
-  const buildBlueprintSvg = (spec: ReturnType<typeof buildBlueprintSpec>) => {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f1b2a"/>
-      <stop offset="100%" stop-color="#0c2a32"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#bg)"/>
-  <text x="60" y="80" font-family="Segoe UI, sans-serif" font-size="28" fill="#e8f1f6">
-    ${spec.title || "Prototype Blueprint"}
-  </text>
-  <text x="60" y="120" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
-    Dimensions: ${spec.width} x ${spec.height} x ${spec.depth} ${spec.unit}
-  </text>
-  <text x="60" y="148" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
-    Primitive: ${spec.primitive}
-  </text>
-  <g stroke="#4ac1cf" stroke-width="2" fill="none">
-    <rect x="80" y="180" width="360" height="220" rx="8"/>
-    <rect x="520" y="180" width="360" height="180" rx="8"/>
-    <rect x="80" y="460" width="360" height="180" rx="8"/>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
-    <text x="90" y="420">Top view (W x D)</text>
-    <text x="530" y="380">Side view (W x H)</text>
-    <text x="90" y="660">Front view (D x H)</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#9fb5c1">
-    <text x="90" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="90" y="235">D: ${spec.depth} ${spec.unit}</text>
-    <text x="530" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="530" y="235">H: ${spec.height} ${spec.unit}</text>
-    <text x="90" y="490">D: ${spec.depth} ${spec.unit}</text>
-    <text x="90" y="515">H: ${spec.height} ${spec.unit}</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">
-    <text x="900" y="220">Callouts</text>
-    ${(spec.callouts.length ? spec.callouts : ["No callouts provided"])
-      .map((item, index) => `<text x="900" y="${250 + index * 20}">${item}</text>`)
-      .join("")}
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="12" fill="#9fb5c1">
-    <text x="900" y="380">Notes</text>
-    ${(spec.notes.length ? spec.notes : ["No notes provided"])
-      .map((item, index) => `<text x="900" y="${405 + index * 18}">${item}</text>`)
-      .join("")}
-  </g>
-</svg>`;
-  };
+  const parseDimensions = (projectId: string) => parseDimensionsOf(getParsedIdea(db, projectId));
 
   const wrapText = (text: string, maxLen: number) => {
     const words = text.split(/\s+/).filter(Boolean);
@@ -527,166 +652,15 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
 </svg>`;
   };
 
-  const buildBoxStl = (dims: { width: number; height: number; depth: number }) => {
-    const { width, height, depth } = dims;
-    const x0 = 0;
-    const x1 = width;
-    const y0 = 0;
-    const y1 = depth;
-    const z0 = 0;
-    const z1 = height;
-    const fmt = (value: number) => value.toFixed(2);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (nx: number, ny: number, nz: number, a: [number, number, number], b: [number, number, number], c: [number, number, number]) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(...a)}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-    return `solid forge\n${facet(0, 0, -1, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0])}${facet(0, 0, -1, [x0, y0, z0], [x1, y1, z0], [x0, y1, z0])}${facet(0, 0, 1, [x0, y0, z1], [x1, y1, z1], [x1, y0, z1])}${facet(0, 0, 1, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1])}${facet(0, -1, 0, [x0, y0, z0], [x1, y0, z1], [x1, y0, z0])}${facet(0, -1, 0, [x0, y0, z0], [x0, y0, z1], [x1, y0, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z1], [x0, y1, z1])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y1, z1], [x0, y1, z0])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z1], [x1, y0, z1])}endsolid forge\n`;
-  };
-
-  const buildCylinderStl = (dims: { width: number; height: number; depth: number }) => {
-    const radius = Math.max(10, Math.min(dims.width, dims.depth) / 2);
-    const height = Math.max(10, dims.height);
-    const segments = 32;
-    const lines: string[] = ["solid forge\n"];
-    const fmt = (value: number) => value.toFixed(4);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (
-      nx: number,
-      ny: number,
-      nz: number,
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number]
-    ) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
-        ...a
-      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-
-    for (let i = 0; i < segments; i += 1) {
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      const x1 = radius * Math.cos(a1);
-      const y1 = radius * Math.sin(a1);
-      const x2 = radius * Math.cos(a2);
-      const y2 = radius * Math.sin(a2);
-
-      lines.push(
-        facet(0, 0, -1, [0, 0, 0], [x2, y2, 0], [x1, y1, 0]),
-        facet(0, 0, 1, [0, 0, height], [x1, y1, height], [x2, y2, height]),
-        facet(
-          x1,
-          y1,
-          0,
-          [x1, y1, 0],
-          [x2, y2, height],
-          [x2, y2, 0]
-        ),
-        facet(
-          x1,
-          y1,
-          0,
-          [x1, y1, 0],
-          [x1, y1, height],
-          [x2, y2, height]
-        )
-      );
-    }
-    lines.push("endsolid forge\n");
-    return lines.join("");
-  };
-
-  const buildSphereStl = (dims: { width: number; height: number; depth: number }) => {
-    const radius = Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2);
-    const latSegments = 12;
-    const lonSegments = 24;
-    const lines: string[] = ["solid forge\n"];
-    const fmt = (value: number) => value.toFixed(4);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (
-      nx: number,
-      ny: number,
-      nz: number,
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number]
-    ) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
-        ...a
-      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-
-    for (let lat = 0; lat < latSegments; lat += 1) {
-      const theta1 = (lat / latSegments) * Math.PI - Math.PI / 2;
-      const theta2 = ((lat + 1) / latSegments) * Math.PI - Math.PI / 2;
-      for (let lon = 0; lon < lonSegments; lon += 1) {
-        const phi1 = (lon / lonSegments) * Math.PI * 2;
-        const phi2 = ((lon + 1) / lonSegments) * Math.PI * 2;
-        const p1: [number, number, number] = [
-          radius * Math.cos(theta1) * Math.cos(phi1),
-          radius * Math.cos(theta1) * Math.sin(phi1),
-          radius * Math.sin(theta1),
-        ];
-        const p2: [number, number, number] = [
-          radius * Math.cos(theta2) * Math.cos(phi1),
-          radius * Math.cos(theta2) * Math.sin(phi1),
-          radius * Math.sin(theta2),
-        ];
-        const p3: [number, number, number] = [
-          radius * Math.cos(theta2) * Math.cos(phi2),
-          radius * Math.cos(theta2) * Math.sin(phi2),
-          radius * Math.sin(theta2),
-        ];
-        const p4: [number, number, number] = [
-          radius * Math.cos(theta1) * Math.cos(phi2),
-          radius * Math.cos(theta1) * Math.sin(phi2),
-          radius * Math.sin(theta1),
-        ];
-        lines.push(facet(0, 0, 0, p1, p2, p3), facet(0, 0, 0, p1, p3, p4));
-      }
-    }
-    lines.push("endsolid forge\n");
-    return lines.join("");
-  };
-
-  const buildPrimitiveStl = (
-    primitive: string,
-    dims: { width: number; height: number; depth: number }
-  ) => {
-    if (primitive === "cylinder") {
-      return buildCylinderStl(dims);
-    }
-    if (primitive === "sphere") {
-      return buildSphereStl(dims);
-    }
-    if (primitive === "plate") {
-      return buildBoxStl({
-        width: dims.width,
-        depth: dims.depth,
-        height: Math.max(6, Math.round(dims.height * 0.15)),
-      });
-    }
-    return buildBoxStl(dims);
-  };
-
   const getOpenScadInfo = () => {
-    const result = spawnSync("openscad", ["--version"], { encoding: "utf8" });
-    if (result.status === 0) {
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+    const result = runOpenScad(["--version"], { timeoutMs: OPENSCAD_VERSION_TIMEOUT_MS });
+    if (result.ok) {
+      const output = `${result.stdout}${result.stderr}`.trim();
       return { available: true, version: output || "OpenSCAD detected" };
     }
     const error =
       result.error instanceof Error ? result.error.message : (result.stderr ?? "").trim();
     return { available: false, error: error || "OpenSCAD not found" };
-  };
-
-  const extractJsonBlock = (text: string) => {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start === -1 || end === -1 || end <= start) {
-      return null;
-    }
-    return text.slice(start, end + 1);
   };
 
   const generateBlueprintSpecWithAI = async (
@@ -740,15 +714,14 @@ ${materialText}`;
       },
       { role: "user", content: prompt },
     ]);
-    const jsonText = extractJsonBlock(response) ?? response;
     try {
-      const parsedJson = JSON.parse(jsonText) as {
+      const parsedJson = parseJsonFromResponse<{
         title?: string;
         dimensions?: { width?: number; height?: number; depth?: number; unit?: string };
         primitive?: string;
         callouts?: string[];
         notes?: string[];
-      };
+      }>(response);
       const safe = buildBlueprintSpec({
         title: parsedJson.title ?? parsed.title,
         dimensions: {
@@ -801,7 +774,15 @@ Keep code short and parametric. Use mm units.`;
     if (!cleaned) {
       return null;
     }
-    return cleaned;
+    // The source can be chosen by a compromised renderer (through the parsed
+    // idea, or an LLM address it set). Source that reads other files is not
+    // run; the caller falls back to the app's own primitive (SR-58).
+    try {
+      return checkScadSource(cleaned);
+    } catch (error) {
+      console.warn("[openscad] generated source refused:", error instanceof Error ? error.message : error);
+      return null;
+    }
   };
 
   const escapeHtml = (value: unknown) =>
@@ -1237,12 +1218,8 @@ Keep code short and parametric. Use mm units.`;
       logs: job?.logs ?? [],
     };
     const exportDir = path.join(app.getPath("userData"), "exports", "compliance-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "compliance-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "compliance-pack.json",
@@ -1307,12 +1284,8 @@ Keep code short and parametric. Use mm units.`;
       constraints: report.payload.constraintGates ?? [],
     };
     const exportDir = path.join(app.getPath("userData"), "exports", "rfq-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "rfq-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "rfq-pack.json",
@@ -1322,6 +1295,9 @@ Keep code short and parametric. Use mm units.`;
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     return zipPath;
   };
+
+  // SR-02: paths the person picked in the export dialog this session.
+  const exportGrants = createDestinationGrants();
 
   const exportReportBundleInternal = async (
     database: Database.Database,
@@ -1334,13 +1310,26 @@ Keep code short and parametric. Use mm units.`;
     }
   ) => {
     const { projectId, jobId } = payload;
+    fileToken(jobId, "job id");
+    fileToken(projectId, "project id");
+    // SR-37: no "..": the file system applies it after following a link, so it
+    // could lead somewhere the grant below, which compares resolved paths, never saw.
+    if (payload.destination && String(payload.destination).split(/[\\/]/).includes("..")) {
+      throw new Error('Refused: an export destination may not contain "..".');
+    }
+    // SR-02: only a destination the person picked in the dialog this session.
+    if (payload.destination && !exportGrants.isAllowed(payload.destination)) {
+      throw new Error("Refused: that export destination was not picked in the save dialog.");
+    }
     const report = getReportByJob(database, jobId);
     if (!report) {
       throw new Error("Report not found for bundle export.");
     }
+    if (report.projectId !== projectId) {
+      throw new Error("Refused: that job does not belong to this project.");
+    }
 
     const exportRoot = path.join(app.getPath("userData"), "exports", "bundles");
-    fs.mkdirSync(exportRoot, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const baseName = `bundle-${projectId}-${jobId.slice(0, 6)}-${timestamp}`;
     const format = payload.format ?? "zip";
@@ -1377,7 +1366,8 @@ Keep code short and parametric. Use mm units.`;
       if (!payload.destination) {
         return { parentDir: exportRoot, filePath: "" };
       }
-      const dest = payload.destination;
+      // SR-37: write to the granted path itself, not the spelling the renderer sent.
+      const dest = path.resolve(payload.destination);
       try {
         const stat = fs.existsSync(dest) ? fs.statSync(dest) : null;
         if (stat?.isDirectory()) {
@@ -1391,7 +1381,7 @@ Keep code short and parametric. Use mm units.`;
 
     if (format === "folder") {
       const { parentDir, filePath } = resolveDestination();
-      const folderPath = filePath ? filePath : path.join(parentDir, baseName);
+      const folderPath = filePath ? filePath : writablePathInside(payload.destination ? parentDir : userDataDir(), parentDir, baseName);
       fs.mkdirSync(folderPath, { recursive: true });
       fs.writeFileSync(path.join(folderPath, "report.json"), reportJson, "utf8");
       if (roadmapSopsJson) {
@@ -1401,17 +1391,20 @@ Keep code short and parametric. Use mm units.`;
         fs.writeFileSync(path.join(folderPath, "report.pdf"), pdfBuffer);
       }
       if (media.length > 0) {
-        const mediaDir = path.join(folderPath, "media");
-        fs.mkdirSync(mediaDir, { recursive: true });
+        const bundleMediaDir = path.join(folderPath, "media");
+        fs.mkdirSync(bundleMediaDir, { recursive: true });
         for (const [index, item] of media.entries()) {
-          if (!fs.existsSync(item.filePath)) {
+          // SR-35, SR-40: only media really inside userData (null for a
+          // missing file too); copy the checked real path, not the row's.
+          const source = realPathInside(userDataDir(), item.filePath);
+          if (!source) {
             continue;
           }
           const fileName = `${String(index + 1).padStart(2, "0")}-${safeFileName(
             item.label,
             "asset"
           )}${path.extname(item.filePath) || ""}`;
-          fs.copyFileSync(item.filePath, path.join(mediaDir, fileName));
+          fs.copyFileSync(source, path.join(bundleMediaDir, fileName));
         }
       }
       const record = saveExportBundle(database, {
@@ -1432,21 +1425,24 @@ Keep code short and parametric. Use mm units.`;
       zipWriter.addFile("report.pdf", pdfBuffer);
     }
     media.forEach((item, index) => {
-      if (!fs.existsSync(item.filePath)) {
+      // SR-35, SR-40: only media really inside userData; read the checked path.
+      const source = realPathInside(userDataDir(), item.filePath);
+      if (!source) {
         return;
       }
       const fileName = `media/${String(index + 1).padStart(2, "0")}-${safeFileName(
         item.label,
         "asset"
       )}${path.extname(item.filePath) || ""}`;
-      const data = fs.readFileSync(item.filePath);
+      const data = fs.readFileSync(source);
       zipWriter.addFile(fileName, data);
     });
 
     const { parentDir, filePath } = resolveDestination();
-    const zipPath = filePath.endsWith(".zip")
+    // SR-38: a picked file is written exactly as picked, with or without ".zip".
+    const zipPath = filePath
       ? filePath
-      : path.join(parentDir, `${baseName}.zip`);
+      : writablePathInside(payload.destination ? parentDir : userDataDir(), parentDir, `${baseName}.zip`);
     fs.mkdirSync(parentDir, { recursive: true });
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     const record = saveExportBundle(database, {
@@ -1478,8 +1474,8 @@ Keep code short and parametric. Use mm units.`;
 
     const writeFallback = () => {
       const svg = buildFallbackSvg("Concept render", fallbackTitle);
-      const fileName = `concept-${payload.jobId}-${Date.now()}.svg`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.svg`;
+      filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
       fs.writeFileSync(filePath, svg, "utf8");
       mime = "image/svg+xml";
     };
@@ -1494,14 +1490,36 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       } catch (error) {
         console.warn(
           "[nano-banana] image generation failed, falling back to SVG:",
-          error instanceof Error ? error.message : error
+          // SR-65: the program's error output can repeat the key it was given.
+          scrubSecrets(error instanceof Error ? error.message : String(error))
+        );
+        writeFallback();
+      }
+    } else if (imageProvider === "grok") {
+      try {
+        const image = await generateGrokImage(prompt, {
+          auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+          apiKey: config.grokApiKey,
+          binPath: config.grokBin,
+          aspectRatio: "16:9",
+          signal: options?.signal,
+        });
+        const extension = image.mime.includes("jpeg") ? "jpg" : image.mime.includes("webp") ? "webp" : "png";
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+        fs.writeFileSync(filePath, image.buffer);
+        mime = image.mime;
+      } catch (error) {
+        console.warn(
+          "[grok] image generation failed, falling back to SVG:",
+          scrubSecrets(error instanceof Error ? error.message : String(error))
         );
         writeFallback();
       }
@@ -1514,8 +1532,8 @@ Keep code short and parametric. Use mm units.`;
         size: "1024x1024",
         signal: options?.signal,
       });
-      const fileName = `concept-${payload.jobId}-${Date.now()}.png`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.png`;
+      filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
       fs.writeFileSync(filePath, image.buffer);
       mime = image.mime;
     } else if (imageProvider === "openai") {
@@ -1533,8 +1551,8 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       }
@@ -1571,12 +1589,19 @@ Keep code short and parametric. Use mm units.`;
     if (!projectId) {
       throw new Error("Project id is required");
     }
+    if (typeof name !== "string") {
+      // Coercing it to "Untitled project" silently lost the real name.
+      throw new Error("A project name must be text.");
+    }
     return renameProject(db, projectId, name);
   });
 
   ipcMain.handle("run:record", (_event, projectId: string, status: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
+    }
+    if (!RUN_STATUSES.includes(status)) {
+      throw new Error("A run status must be completed, cancelled or failed.");
     }
     return recordRun(db, projectId, status);
   });
@@ -1592,7 +1617,7 @@ Keep code short and parametric. Use mm units.`;
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveDraft(db, projectId, draft);
+    return saveDraft(db, projectId, readDraftInput(draft));
   });
 
   ipcMain.handle("idea:parse-freetext", async (_event, freetext: string) => {
@@ -1640,23 +1665,30 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
       throw new Error("Failed to parse idea from free text. Please try again.");
     }
-    const parsed = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as {
-      title?: string;
-      summary?: string;
-      description?: string;
-      constraints?: string;
-      assumptions?: string;
-      targetUsers?: string;
-      environment?: string;
-    };
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as unknown;
+      parsed = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    } catch {
+      // A reply with broken JSON is the same failure as one with none.
+      throw new Error("Failed to parse idea from free text. Please try again.");
+    }
+    // Models often answer a "comma-separated list" with a list: keep its text
+    // items. Anything else that is not text (a number, an object) is dropped.
+    const text = (value: unknown) =>
+      typeof value === "string"
+        ? value.trim()
+        : Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).join(", ")
+          : "";
     return {
-      title: parsed.title?.trim() ?? "",
-      summary: parsed.summary?.trim() ?? "",
-      description: parsed.description?.trim() ?? "",
-      constraints: parsed.constraints?.trim() ?? "",
-      assumptions: parsed.assumptions?.trim() ?? "",
-      targetUsers: parsed.targetUsers?.trim() ?? "",
-      environment: parsed.environment?.trim() ?? "",
+      title: text(parsed.title),
+      summary: text(parsed.summary),
+      description: text(parsed.description),
+      constraints: text(parsed.constraints),
+      assumptions: text(parsed.assumptions),
+      targetUsers: text(parsed.targetUsers),
+      environment: text(parsed.environment),
     };
   });
 
@@ -1671,7 +1703,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveParsedIdea(db, projectId, parsed);
+    return saveParsedIdea(db, projectId, readParsedIdeaInput(parsed));
   });
 
   ipcMain.handle("settings:get", (_event, projectId: string) => {
@@ -1682,20 +1714,16 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("settings:accept-disclaimer", (_event, projectId: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
     }
     return acceptDisclaimer(db, projectId);
   });
 
   const applyNetworkOverrides = (config?: AppConfig) => {
     if (config?.forceIpv4) {
-      process.env.NODE_OPTIONS = [
-        process.env.NODE_OPTIONS,
-        "--dns-result-order=ipv4first",
-      ]
-        .filter(Boolean)
-        .join(" ");
+      // Added once: this runs on every settings read and save (SR-61).
+      process.env.NODE_OPTIONS = withNodeOption(process.env.NODE_OPTIONS, "--dns-result-order=ipv4first");
       if ("setDefaultResultOrder" in dns) {
         try {
           dns.setDefaultResultOrder("ipv4first");
@@ -1723,13 +1751,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     }
   };
 
-  const clampNumber = (value: unknown, min: number, max: number, fallback: number) => {
-    const numeric = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(numeric)) {
-      return fallback;
-    }
-    return Math.min(max, Math.max(min, Math.round(numeric)));
-  };
+  const clampNumber = (value: unknown, min: number, max: number, fallback: number) =>
+    clampRounded(value, min, max, fallback);
 
   const normalizeConfig = (config?: AppConfig): AppConfig => {
     const llmProvider =
@@ -1757,9 +1780,12 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const patentApiKey = normalizeText(config?.patentApiKey);
     const imageProvider =
       config?.imageProvider &&
-      ["nano-banana", "openai", "local-sd-webui", "mock"].includes(config.imageProvider)
+      ["nano-banana", "openai", "local-sd-webui", "grok", "mock"].includes(config.imageProvider)
         ? config.imageProvider
         : "nano-banana";
+    const grokAuth = config?.grokAuth === "api-key" ? "api-key" : "cli";
+    const grokApiKey = normalizeText(config?.grokApiKey);
+    const grokBin = normalizeText(config?.grokBin);
     const nanoBananaBin = normalizeText(config?.nanoBananaBin);
     const nanoBananaModel = normalizeText(config?.nanoBananaModel);
     const nanoBananaSize =
@@ -1783,9 +1809,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (imageProvider === "local-sd-webui" && !imageBaseUrl) {
       throw new Error("Local image base URL is required for the GPU renderer.");
     }
-    if (patentBaseUrl && !patentApiKey) {
-      throw new Error("Patent API key is required when base URL is set.");
-    }
+    // A patent address with no key is allowed: it is what config:save leaves when
+    // the address changes without a new key (the old key is dropped), and the
+    // readers treat it as "patent search off" (analysis-agents.ts, pipeline.ts).
+    // Refusing it made every later save fail until the person fixed the fields.
     if (patentApiKey && !patentBaseUrl) {
       throw new Error("Patent API base URL is required when API key is set.");
     }
@@ -1861,6 +1888,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       nanoBananaModel,
       nanoBananaSize,
       geminiApiKey,
+      grokAuth,
+      grokApiKey,
+      grokBin,
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
       researchMode: effectiveResearchMode(config ?? {}),
@@ -1911,6 +1941,22 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       return { baseUrl: provider.baseUrl, apiKey: provider.apiKey, name: provider.name };
     }
     return null;
+  };
+
+  // SR-17: the key for a simulation server. A provider sends its own key. The
+  // key in settings belongs to the settings' simulation address, so a provider
+  // without a key gets it only when it is that same server. Otherwise a
+  // renderer could save a provider at an address of its own choosing and
+  // receive the saved key.
+  const simulationKeyFor = (
+    config: AppConfig,
+    provider: { baseUrl: string; apiKey?: string } | null
+  ): string | undefined => {
+    if (!provider) return config.simulationApiKey;
+    if (provider.apiKey) return provider.apiKey;
+    const sameServer = (a?: string, b?: string) =>
+      Boolean(a && b) && a!.trim().replace(/\/+$/, "").toLowerCase() === b!.trim().replace(/\/+$/, "").toLowerCase();
+    return sameServer(provider.baseUrl, config.simulationBaseUrl) ? config.simulationApiKey : undefined;
   };
 
   // Real (non-mock) analysis jobs currently running; counted against the free limit.
@@ -1972,14 +2018,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   ipcMain.handle("gpu:detect", async () => {
     const config = loadConfig();
-    try {
-      const report = await detectGpu({ pythonPath: config.pythonPath });
-      const state = await readRuntimeState(app.getPath("userData"));
-      const diskBytes = await runtimeDiskUsage(app.getPath("userData"));
-      return { report, state, diskBytes };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : "GPU detection failed", state: null, diskBytes: 0 };
-    }
+    // Tested in gpu-runtime-wiring.test.ts: stateProblem is present only when
+    // the state file is there but unusable.
+    return gpuDetectReply(app.getPath("userData"), config.pythonPath);
   });
 
   let gpuProvisionAbort: AbortController | null = null;
@@ -2038,6 +2079,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const send = (progress: unknown) => {
       if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
     };
+    // Boltz-2 has no download-only command: the weights come with a short
+    // warm-up prediction, which sends a test protein sequence to the public
+    // MSA server. With research off nothing is looked up online, so the
+    // warm-up does not run, and the person is told why.
+    if (effectiveResearchMode(loadConfig()) === "off") {
+      const message =
+        "Research is off in Settings, so the Boltz-2 weights were not downloaded: the download runs a short warm-up prediction that sends a test protein sequence to the public MSA server. Turn research on in Settings to download them.";
+      weightsAbort = null;
+      send({ phase: "skipped", message });
+      return { ok: false, skipped: true, message };
+    }
     send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 8 GB)…", percent: 10 });
     try {
       const result = await boltz2DownloadWeights({}, { signal: weightsAbort.signal });
@@ -2078,8 +2130,33 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Settings must be sent as an object.");
+    }
+    assertConfigValueTypes(config as Record<string, unknown>);
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
+    // Settings that name a program are not the renderer's to choose (SR-01).
+    // nanoBananaBin has no control in Settings: it is set in config.json or by
+    // NANO_BANANA_BIN, so whatever the renderer sends is ignored. pythonPath is
+    // chosen in Settings, so a changed value must be a real Python program;
+    // an unchanged one (including one set by hand in config.json) is kept.
+    normalized.nanoBananaBin = current.nanoBananaBin;
+    // The same for the Grok CLI's location: config.json only.
+    normalized.grokBin = current.grokBin;
+    // The project panel saves only the fields it shows; a save that does not
+    // mention the Grok route keeps the one chosen in Settings.
+    if ((config as AppConfig).grokAuth === undefined && current.grokAuth) {
+      normalized.grokAuth = current.grokAuth;
+    }
+    if (normalized.pythonPath !== undefined && normalized.pythonPath !== current.pythonPath) {
+      normalized.pythonPath = checkPythonPath(normalized.pythonPath);
+    }
+    // meridianBaseUrl is not checked by normalizeConfig (an empty value means the
+    // built-in gateway). A changed one must be an http(s) address.
+    if (normalized.meridianBaseUrl && normalized.meridianBaseUrl !== current.meridianBaseUrl) {
+      assertHttpUrl(normalized.meridianBaseUrl, "Claude gateway address");
+    }
     // A key saved for one server must not follow a change of address.
     if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
       normalized.omnirouteApiKey = undefined;
@@ -2100,6 +2177,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       ["patentBaseUrl", "patentApiKey"],
       ["simulationBaseUrl", "simulationApiKey"],
       ["trellisBaseUrl", "trellisApiKey"],
+      // The Hugging Face token goes to the Trellis address too (SR-15).
+      ["trellisBaseUrl", "trellisHfToken"],
     ] as const;
     for (const [address, key] of pairs) {
       if (staleKeyForChangedAddress(normalized[address], previous[address], incoming[key])) {
@@ -2171,7 +2250,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const login = await getCodexAppServer().startChatGptLogin();
     void login.completion.catch(() => undefined);
     try {
-      await shell.openExternal(login.authUrl);
+      // The address comes from the Codex app server, not from Forge. Hand the
+      // system only a web page: file:, javascript:, custom schemes and the
+      // like would open a local file or another app instead.
+      await shell.openExternal(assertWebUrl(login.authUrl, "The sign-in page"));
     } catch (error) {
       await getCodexAppServer().cancelLogin(login.loginId);
       throw error;
@@ -2233,7 +2315,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       return checkExternalSimulation({
         baseUrl,
-        apiKey: resolved?.apiKey ?? config.simulationApiKey,
+        apiKey: simulationKeyFor(config, resolved),
       });
     }
   );
@@ -2260,6 +2342,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (result.canceled || result.filePaths.length === 0) {
           return null;
         }
+        exportGrants.allow(result.filePaths[0]);
+        pickedExportDestinations.add(path.resolve(result.filePaths[0]));
         return result.filePaths[0];
       }
       const result = await showSaveDialog({
@@ -2270,6 +2354,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       if (result.canceled || !result.filePath) {
         return null;
       }
+      exportGrants.allow(result.filePath);
+      pickedExportDestinations.add(path.resolve(result.filePath));
       return result.filePath;
     }
   );
@@ -2297,10 +2383,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       { timeoutMs: 20000, retries: 1 }
     );
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.openaiApiKey]);
       throw new Error(`OpenAI models error: ${response.status} ${errorText}`);
     }
-    const data = (await response.json()) as { data?: { id?: string }[] };
+    const data = await readJson<{ data?: { id?: string }[] }>(response, "OpenAI");
     const models = (data.data ?? [])
       .map((item) => item.id)
       .filter((id): id is string => Boolean(id))
@@ -2469,15 +2555,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       const resolvedPath = path.resolve(filePath);
       const userDataRoot = path.resolve(app.getPath("userData"));
-      const comparePath =
-        process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
-      const compareRoot =
-        process.platform === "win32" ? userDataRoot.toLowerCase() : userDataRoot;
-      if (!comparePath.startsWith(compareRoot)) {
+      // SR-05: a real containment check, not a prefix match, and again with
+      // every link followed, so neither a sibling folder named like userData
+      // nor a link inside it that points out can be read.
+      if (!isInside(userDataRoot, resolvedPath)) {
         throw new Error("Model path is outside the app data directory.");
       }
       if (!fs.existsSync(resolvedPath)) {
         throw new Error("Model file not found.");
+      }
+      if (!isRealPathInside(userDataRoot, resolvedPath)) {
+        throw new Error("Model path is outside the app data directory.");
       }
       const extension = path.extname(resolvedPath).toLowerCase();
       if (extension !== ".obj" && extension !== ".stl") {
@@ -2499,9 +2587,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
 
       return generateReportImageInternal(db, {
         projectId,
@@ -2526,19 +2612,15 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
-      const data = payload?.data;
-      if (!data) {
-        throw new Error("Missing video payload.");
-      }
+      requireProjectJob(projectId, jobId);
+      const buffer = readVideoBytes(payload?.data);
 
       const mime = payload?.mime ?? "video/webm";
-      const buffer = Buffer.from(new Uint8Array(data));
-      const fileName = `simulation-${jobId}-${Date.now()}.webm`;
-      const filePath = path.join(ensureMediaDir(), fileName);
-      fs.writeFileSync(filePath, buffer);
+      // The random part keeps two saves in the same millisecond apart, and
+      // "wx" refuses to replace a file that is already there.
+      const fileName = `simulation-${fileToken(jobId, "job id")}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.webm`;
+      const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+      fs.writeFileSync(filePath, buffer, { flag: "wx" });
 
       return saveReportMedia(db, {
         projectId,
@@ -2551,14 +2633,63 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     }
   );
 
+  ipcMain.handle("grok:status", async () => {
+    const config = loadConfig();
+    return grokStatus({
+      auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+      apiKey: config.grokApiKey,
+      binPath: config.grokBin,
+    });
+  });
+
+  ipcMain.handle(
+    "media:generate-video",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; prompt?: string; label?: string; durationS?: number }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      requireProjectJob(projectId, jobId);
+      const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+      const subject = report?.payload.summary ?? "the invention";
+      const prompt =
+        typeof payload?.prompt === "string" && payload.prompt.trim()
+          ? payload.prompt.trim()
+          : `A short cinematic concept clip of: ${subject}. The product shown working in a realistic setting, slow camera move, studio-quality lighting, real-world materials, no text or labels.`;
+      const config = loadConfig();
+      try {
+        const video = await generateGrokVideo(prompt, {
+          auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+          apiKey: config.grokApiKey,
+          binPath: config.grokBin,
+          durationS: typeof payload?.durationS === "number" ? payload.durationS : 8,
+        });
+        const extension = video.mime === "video/webm" ? "webm" : video.mime === "video/quicktime" ? "mov" : "mp4";
+        const fileName = `concept-video-${fileToken(jobId, "job id")}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+        const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+        fs.writeFileSync(filePath, video.buffer, { flag: "wx" });
+        return saveReportMedia(db, {
+          projectId,
+          jobId,
+          kind: "video",
+          label: payload?.label ?? "Concept video (Grok)",
+          mime: video.mime,
+          filePath,
+        });
+      } catch (error) {
+        // SR-65: an error from xAI or the CLI can repeat the key it was given.
+        throw new Error(scrubSecrets(error instanceof Error ? error.message : String(error)));
+      }
+    }
+  );
+
   ipcMain.handle(
     "simulation:generate-infographic",
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateSimulationInfographicMedia(projectId, jobId, payload?.label);
     }
   );
@@ -2571,9 +2702,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const report =
         getReportByJob(db, jobId) ??
         getLatestReport(db, projectId);
@@ -2582,9 +2711,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         throw new Error("No BOM materials available for export.");
       }
       const exportDir = path.join(app.getPath("userData"), "exports");
-      fs.mkdirSync(exportDir, { recursive: true });
-      const format = payload?.format === "json" ? "json" : "csv";
-      const filePath = path.join(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
+        const format = payload?.format === "json" ? "json" : "csv";
+      const filePath = writablePathInside(userDataDir(), exportDir, `bom-${fileToken(jobId, "job id")}-${Date.now()}.${format}`);
       if (format === "json") {
         fs.writeFileSync(
           filePath,
@@ -3552,9 +3680,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateBlueprintMedia(projectId, jobId, payload?.label);
     }
   );
@@ -3587,9 +3713,9 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       callouts: ["Top view", "Side view", "Front view"],
       notes: ["Verify tolerances before printing."],
     });
-    const svg = buildBlueprintSvg(spec ?? fallbackSpec);
-    const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const svg = buildBlueprintSvg({ ...(spec ?? fallbackSpec), title: listProjects(db).find((p) => p.id === projectId)?.name || (spec ?? fallbackSpec).title });
+    const fileName = `blueprint-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3609,10 +3735,9 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
     const exportDir = path.join(app.getPath("userData"), "exports");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const fileName = `preview-${jobId}-${Date.now()}.png`;
-    const filePath = path.join(ensureMediaDir(), fileName);
-    const scadPath = path.join(exportDir, `preview-${jobId}.scad`);
+    const fileName = `preview-${fileToken(jobId, "job id")}-${Date.now()}.png`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+    const scadPath = writablePathInside(userDataDir(), exportDir, `preview-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3629,15 +3754,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!openScadInfo.available) {
       return null;
     }
-    const render = spawnSync("openscad", [
-      "-o",
-      filePath,
-      "--imgsize",
-      "900,700",
-      "--viewall",
-      scadPath,
-    ]);
-    if (render.status !== 0) {
+    const render = runOpenScad(["-o", filePath, "--imgsize", "900,700", "--viewall", scadPath]);
+    if (!render.ok) {
       return null;
     }
     return saveReportMedia(db, {
@@ -3690,10 +3808,12 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!source) {
       throw new Error("Concept image not available for Trellis conversion.");
     }
-    if (!fs.existsSync(source.filePath)) {
-      throw new Error("Concept image file missing on disk.");
+    // SR-40: only an image really inside userData, read from the checked path.
+    const sourcePath = realPathInside(app.getPath("userData"), source.filePath);
+    if (!sourcePath) {
+      throw new Error("Concept image file missing on disk, or outside the app's data folder.");
     }
-    const imageBuffer = fs.readFileSync(source.filePath);
+    const imageBuffer = fs.readFileSync(sourcePath);
     const requestBody = {
       imageBase64: imageBuffer.toString("base64"),
       imageMime: source.mime,
@@ -3721,10 +3841,10 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       }
     );
     if (!response.ok) {
-      const text = await response.text();
+      const text = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       throw new Error(`Trellis error: ${response.status} ${text}`);
     }
-    const data = (await response.json()) as Record<string, unknown>;
+    const data = await readJson<Record<string, unknown>>(response, "Trellis");
     const meshBase64 =
       (typeof data.meshBase64 === "string" && data.meshBase64) ||
       (typeof data.mesh === "string" && data.mesh) ||
@@ -3743,8 +3863,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         ? "glb"
         : "obj";
     const exportDir = path.join(app.getPath("userData"), "exports", "trellis");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const meshPath = path.join(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
+    const meshPath = writablePathInside(userDataDir(), exportDir, `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${extension}`);
     fs.writeFileSync(meshPath, Buffer.from(meshBase64, "base64"));
     const meshRecord = saveReportMedia(db, {
       projectId,
@@ -3764,7 +3883,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       const previewMime =
         (typeof data.previewMime === "string" && data.previewMime) || "image/png";
       const previewExt = previewMime.includes("jpeg") ? "jpg" : "png";
-      const previewPath = path.join(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
+      const previewPath = writablePathInside(userDataDir(), mediaDir(), `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${previewExt}`);
       fs.writeFileSync(previewPath, Buffer.from(previewBase64, "base64"));
       const media = saveReportMedia(db, {
         projectId,
@@ -3805,8 +3924,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         viability: item.viability,
       })),
     });
-    const fileName = `simulation-infographic-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const fileName = `simulation-infographic-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3818,6 +3937,106 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     });
   };
 
+  /** Folder every CAD export is saved in (STL, glTF, blueprint SVG/PDF, animation). */
+  const cadExportDir = () => path.join(app.getPath("userData"), "exports");
+
+  /** What the exporters need from the job's report, falling back to the parsed idea. */
+  const buildExportSource = (projectId: string, jobId: string): ExportSource => {
+    const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+    const parsed = getParsedIdea(db, projectId);
+    const payload = report?.payload;
+    const cad = payload?.cad;
+    const projectName = listProjects(db).find((p) => p.id === projectId)?.name;
+    const generatedAt = typeof payload?.generatedAt === "string" ? payload.generatedAt : "";
+    return {
+      title: projectName || payload?.summary || parsed?.summary || "Prototype",
+      primitive: cad?.primitive ?? inferPrimitive(projectId),
+      dimensions: cad?.dimensions ?? parseDimensions(projectId),
+      materials: payload?.simulation?.materials,
+      engine: cad?.engineLabel || cad?.engine || undefined,
+      prototypePlan: payload?.prototypePlan,
+      actionPlan: payload?.simulation?.actionPlan,
+      date: /^\d{4}-\d{2}-\d{2}/.test(generatedAt) ? generatedAt.slice(0, 10) : undefined,
+    };
+  };
+
+  /** Builds, saves to userData/exports, and records each file as report media of the requested job. */
+  const exportCadFiles = (kind: ExportKind, projectId: string, jobId: string) => {
+    const source = buildExportSource(projectId, jobId);
+    const files = buildExportFiles(kind, source, jobId);
+    const saved = saveExportFiles(cadExportDir(), files);
+    for (const file of files) {
+      const filePath = saved[`${file.role}Path`];
+      deleteReportMediaForFile(db, jobId, filePath);
+      saveReportMedia(db, {
+        projectId,
+        jobId,
+        kind: file.mediaKind,
+        label: file.label,
+        mime: file.mime,
+        filePath,
+      });
+    }
+    return saved;
+  };
+
+  const requireExportIds = (payload: { projectId?: unknown; jobId?: unknown } | undefined) => {
+    const projectId = typeof payload?.projectId === "string" ? payload.projectId : "";
+    const jobId = typeof payload?.jobId === "string" ? payload.jobId : "";
+    if (!projectId || !jobId) {
+      throw new Error("Project and job id are required.");
+    }
+    return { projectId, jobId };
+  };
+
+  /** Re-throw with the export named, so the report viewer can show what failed. */
+  const runCadExport = <T>(label: string, run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`${label} export failed`, error);
+      throw new Error(`${label} export failed: ${reason}`);
+    }
+  };
+
+  ipcMain.handle("cad:export-source", async (_event, payload: { projectId: string; jobId: string }) => {
+    const { projectId, jobId } = requireExportIds(payload);
+    return buildExportSource(projectId, jobId);
+  });
+
+  ipcMain.handle(
+    "cad:export-gltf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("glTF", () => exportCadFiles("gltf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-svg",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint SVG", () => exportCadFiles("blueprint-svg", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-pdf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint PDF", () => exportCadFiles("blueprint-pdf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-animation",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Animation", () => exportCadFiles("animation", projectId, jobId));
+    }
+  );
+
   ipcMain.handle(
     "cad:export-stl",
     async (
@@ -3826,9 +4045,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return exportPrototypeStlInternal(projectId, jobId, Boolean(payload?.forceOpenScad));
     }
   );
@@ -3840,10 +4057,9 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   ) => {
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
-    const exportDir = path.join(app.getPath("userData"), "exports");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
-    const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
+    const exportDir = cadExportDir();
+    const filePath = writablePathInside(userDataDir(), exportDir, `prototype-${fileToken(jobId, "job id")}.stl`);
+    const scadPath = writablePathInside(userDataDir(), exportDir, `prototype-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3861,8 +4077,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("OpenSCAD not available. Install it or disable Force OpenSCAD.");
     }
     if (openScadInfo.available) {
-      const render = spawnSync("openscad", ["-o", filePath, scadPath]);
-      if (render.status === 0) {
+      const render = runOpenScad(["-o", filePath, scadPath]);
+      if (render.ok) {
         return { stlPath: filePath, scadPath, openScad: openScadInfo.version };
       }
       if (forceOpenScad) {
@@ -3884,9 +4100,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const preview = await generateCadPreviewMedia(projectId, jobId, payload?.label);
       if (!preview) {
         throw new Error("3D preview unavailable. Install OpenSCAD to enable preview renders.");
@@ -3916,7 +4130,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
           retries: 0,
         }
       );
-      const body = await response.text();
+      const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       if (response.ok) {
         let message = body || "Trellis online.";
         try {
@@ -3971,7 +4185,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         retries: 0,
       }
     );
-    const body = await response.text();
+    const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
     if (response.ok) {
       let message = "Token accepted.";
       let details = "";
@@ -4003,9 +4217,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateTrellisMeshInternal(
         projectId,
         jobId,
@@ -4039,8 +4251,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     let lastError: unknown;
     for (const exportDir of candidates) {
       try {
-        fs.mkdirSync(exportDir, { recursive: true });
-        const filePath = path.join(exportDir, fileName);
+        const filePath = writablePathInside(exportDir, exportDir, fileName);
         fs.writeFileSync(filePath, pdfBuffer);
         return filePath;
       } catch (error) {
@@ -4054,16 +4265,28 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   // folders this app writes exports to.
   ipcMain.handle("shell:show-export", (_event, filePath: string) => {
     if (typeof filePath !== "string" || !filePath) return false;
-    const resolved = path.resolve(filePath);
+    // SR-19: compare real paths, so a link inside an export folder that points
+    // elsewhere is judged by where it points.
+    const real = (target: string) => {
+      try {
+        return fs.realpathSync(target);
+      } catch {
+        return null;
+      }
+    };
+    const resolved = real(path.resolve(filePath));
+    if (!resolved) return false;
     const roots = [
       path.join(app.getPath("documents"), "Forge"),
       path.join(app.getPath("userData"), "exports"),
-    ];
+    ]
+      .map(real)
+      .filter((root): root is string => Boolean(root));
     const inside = roots.some((root) => {
-      const relative = path.relative(path.resolve(root), resolved);
+      const relative = path.relative(root, resolved);
       return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
     });
-    if (!inside || !fs.existsSync(resolved)) return false;
+    if (!inside) return false;
     shell.showItemInFolder(resolved);
     return true;
   });
@@ -4073,8 +4296,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("Job id is required");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "executive");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `executive-${jobId}.pdf`);
+    const filePath = writablePathInside(userDataDir(), exportDir, `executive-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
@@ -4089,18 +4311,21 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("Report not found");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "executive-reel");
-    fs.mkdirSync(exportDir, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const baseName = `exec-reel-${report.projectId}-${jobId.slice(0, 6)}-${timestamp}`;
-    const zipPath = path.join(exportDir, `${baseName}.zip`);
+    const baseName = `exec-reel-${fileToken(report.projectId, "project id")}-${fileToken(jobId, "job id").slice(0, 6)}-${timestamp}`;
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}.zip`);
     const zipWriter = createZipWriter();
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     zipWriter.addFile("executive-brief.pdf", pdfBuffer);
     const media = listReportMedia(db, jobId);
-    const infographic = media.find((item) => /infographic/i.test(item.label));
-    if (infographic && fs.existsSync(infographic.filePath)) {
+    const found = media.find((item) => /infographic/i.test(item.label));
+    // SR-39, SR-40: only an infographic really inside userData (null if
+    // missing too), read from the checked real path.
+    const infographicPath = found ? realPathInside(userDataDir(), found.filePath) : null;
+    const infographic = infographicPath ? found : undefined;
+    if (infographic && infographicPath) {
       const ext = path.extname(infographic.filePath) || ".png";
-      const data = fs.readFileSync(infographic.filePath);
+      const data = fs.readFileSync(infographicPath);
       zipWriter.addFile(`assets/simulation-infographic${ext}`, data);
     }
     const manifest = JSON.stringify(
@@ -4110,7 +4335,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         generatedAt: new Date().toISOString(),
         includes: {
           executivePdf: true,
-          simulationInfographic: Boolean(infographic && fs.existsSync(infographic.filePath)),
+          simulationInfographic: Boolean(infographic),
         },
       },
       null,
@@ -4338,6 +4563,23 @@ ${evidenceList || "No evidence"}\n`;
       if (!payload?.projectId || !payload?.jobId || !payload?.id) {
         throw new Error("Project id, job id, and experiment id are required.");
       }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.id !== "string" ||
+        typeof payload.title !== "string" ||
+        !payload.title.trim() ||
+        !EXPERIMENT_STATUSES.includes(payload.status) ||
+        !(payload.costEstimate === undefined || (typeof payload.costEstimate === "number" && Number.isFinite(payload.costEstimate))) ||
+        !["hypothesis", "approach", "successCriteria", "outcome", "impact", "notes"].every((field) =>
+          isOptionalText((payload as Record<string, unknown>)[field])
+        )
+      ) {
+        throw new Error(
+          "An experiment needs a title, a status of planned, running, passed or failed, text for its notes, and a number for its cost."
+        );
+      }
       return saveExperiment(db, {
         id: payload.id,
         projectId: payload.projectId,
@@ -4382,6 +4624,19 @@ ${evidenceList || "No evidence"}\n`;
       if (!payload?.projectId || !payload?.jobId || !payload?.decision) {
         throw new Error("Project id, job id, and decision are required.");
       }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.decision !== "string" ||
+        !isOptionalText(payload.owner) ||
+        !isOptionalText(payload.rationale) ||
+        !(payload.status === undefined || DECISION_STATUSES.includes(payload.status))
+      ) {
+        throw new Error(
+          "A decision needs text for the decision, owner and rationale, and a status of approved, hold, rejected or needs-review."
+        );
+      }
       return addDecisionLogEntry(db, {
         projectId: payload.projectId,
         jobId: payload.jobId,
@@ -4398,8 +4653,7 @@ ${evidenceList || "No evidence"}\n`;
       throw new Error("Job id is required");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "pitch-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `pitch-pack-${jobId}.pdf`);
+    const filePath = writablePathInside(userDataDir(), exportDir, `pitch-pack-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildPitchPackPdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
@@ -4413,6 +4667,9 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      // The pack joins this job's report with the project's decisions and
+      // evidence: both must belong to the same project.
+      requireProjectJob(projectId, jobId);
       return exportCompliancePackInternal(projectId, jobId);
     }
   );
@@ -4428,6 +4685,7 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      requireProjectJob(projectId, jobId);
       return exportRfqPackInternal(projectId, jobId, payload.costOverrides);
     }
   );
@@ -4446,8 +4704,12 @@ ${evidenceList || "No evidence"}\n`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project id and job id are required.");
+      requireProjectJob(projectId, jobId);
+      if (
+        payload.destination !== undefined &&
+        (typeof payload.destination !== "string" || !pickedExportDestinations.has(path.resolve(payload.destination)))
+      ) {
+        throw new Error("Choose the export destination in the save dialog first.");
       }
       return exportReportBundleInternal(db, {
         projectId,
@@ -4465,13 +4727,13 @@ ${evidenceList || "No evidence"}\n`;
       _event,
       payload: string | { projectId: string; forceReparse?: boolean }
     ) => {
-      const projectId =
+      const projectId: unknown =
         typeof payload === "string" ? payload : payload?.projectId ?? "";
       const forceReparse = Boolean(
         typeof payload === "object" && payload?.forceReparse
       );
-      if (!projectId) {
-        throw new Error("Project id is required");
+      if (typeof projectId !== "string" || !projectId) {
+        throw new Error("Project id is required, as text.");
       }
 
       const settings = getProjectSettings(db, projectId);
@@ -4640,7 +4902,7 @@ ${evidenceList || "No evidence"}\n`;
             useMockAgents: currentConfig.useMockAgents,
             simulationEngine: currentConfig.simulationEngine,
             simulationBaseUrl: externalProvider?.baseUrl ?? currentConfig.simulationBaseUrl,
-            simulationApiKey: externalProvider?.apiKey ?? currentConfig.simulationApiKey,
+            simulationApiKey: simulationKeyFor(currentConfig, externalProvider),
             simulationModel: currentConfig.simulationModel,
             simulationSearchMode: currentConfig.simulationSearchMode,
             simulationTimeBudgetMinutes: currentConfig.simulationTimeBudgetMinutes,
@@ -4670,15 +4932,20 @@ ${evidenceList || "No evidence"}\n`;
           }
         );
 
-        if (result.simulation.attempts?.length) {
-          saveSimulationAttempts(db, projectId, result.simulation.attempts);
-        }
-
         let cadSummaryResult: Awaited<ReturnType<typeof buildCadSummary>> | null = null;
         try {
           cadSummaryResult = await buildCadSummary(parsed, { signal: controller.signal });
         } catch {
           cadSummaryResult = null;
+        }
+        // A cancel during the CAD summary is a cancel, not a missing summary:
+        // nothing is saved over the report and the run ends cancelled.
+        controller.signal.throwIfAborted();
+
+        // Kept only once the run is not cancelled: the next run treats saved
+        // attempts as already tried and steers away from them.
+        if (result.simulation.attempts?.length) {
+          saveSimulationAttempts(db, projectId, result.simulation.attempts);
         }
         const latestReport = getLatestReport(db, projectId);
         const now = new Date().toISOString();
@@ -4849,6 +5116,10 @@ ${evidenceList || "No evidence"}\n`;
           log: doneLog,
         });
 
+        // The run is over: the artifact steps after it belong to a completed
+        // job, so a cancel now answers "not running" and logs nothing on it
+        // (QA-067).
+        activeJobs.delete(job.id);
         await ensureSimulationArtifacts();
       } catch (error) {
         if (controller.signal.aborted) {

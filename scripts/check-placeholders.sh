@@ -21,12 +21,10 @@ status=0
 # These SHOULD contain the placeholder strings; finding them is the point.
 EXCLUDES=(
   ":!apps/desktop-main/src/__tests__"
-  ":!docs/LAUNCH-CHECKLIST.md"
   # Describes past states, including placeholders that have since been removed.
   # A changelog quoting "https://YOUR_PERSONAL_CHECKOUT_URL" while explaining
   # that those links were taken out is history, not configuration.
   ":!CHANGELOG.md"
-  ":!docs/MONETIZATION.md"
   ":!scripts/check-placeholders.sh"
 )
 
@@ -62,9 +60,8 @@ if [ -n "$live_links" ]; then
 fi
 
 if [ "$status" -eq 0 ]; then
-  printf 'No unset placeholders outside the documented checklist and test fixtures.\n'
+  printf 'No unset placeholders outside the test fixtures.\n'
 else
-  printf '\nSee docs/LAUNCH-CHECKLIST.md. These are business and legal decisions;\n'
-  printf 'the code cannot choose them for you.\n'
+  printf '\nThese need a decision or an account; the code cannot choose them for you.\n'
 fi
 exit "$status"

@@ -1,0 +1,93 @@
+sha256 9ba9eb378160742e9066a0d1fe5e017278d223fd242b155aaf3d8070be043827
+Forge Review your idea
+
+Check the details, then start. You can change anything and run it again later.
+
+ 
+
+YOUR IDEAS
+Name
+Self-watering planter for ... pratt /
+Idea brief Self-watering planter for apartment herbs
+
+ 
+
+© Solar cold-chain monitor... Draft The idea Required
+
+What it is, how it works, and what it should achieve. More detail gives a sharper answer.
+
+ 
+
+A self-watering planter for apartment herbs that uses a wicking reservoir and a
+small moisture sensor to tell you when to refill. It should cost under £25 to
+make, run for a year on one coin cell, and be made from recycled plastic.
+
+2
+
+Add detail for a sharper result
+Optional - takes two minutes
+
+Who is it for?
+
+The people who would use or buy it.
+
+ 
+
+e.g. Who would use it, and who would pay for it
+
+2
+
+Where will it be used?
+
+Conditions it has to cope with.
+
+ 
+
+Demo mode (
+Al connection e.g. Indoors or outdoors, heat and cold, damp, knocks
+
+& Settings
+
+2
+
+What you will get
+
+©
+
+©
+
+Can it be built?
+Physics, components and manufacturing
+reality
+
+Does it already exist?
+Similar existing work, and what sets yours
+apart
+
+What could go wrong?
+The risks ranked by how much they matter
+
+What should you do first?
+A prototype plan, parts list and first tests
+
+Demo mode finishes in a few seconds and shows
+sample results.
+
+Next: Forge checks it step by step while you watch,
+
+then shows the verdict.
+
+CL I understand this is decision support.
+
+Forge gives decision support based on AI
+analysis and the sources it can find. It is
+not legal, patent, safety, medical or
+engineering certification advice. Check
+important findings with a qualified
+professional before you spend money or
+file anything.
+
+cael ied
+
+Using demo mode - Connect an AI
+

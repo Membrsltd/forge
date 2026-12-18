@@ -51,10 +51,23 @@ def probe():
         info["numpy"] = numpy.__version__
     except Exception as e:
         info["sympy_error"] = str(e)
+    if "numpy" not in info:
+        try:
+            import numpy
+            info["numpy"] = numpy.__version__
+        except Exception:
+            pass
+    if "scipy" not in info:
+        try:
+            import scipy
+            info["scipy"] = scipy.__version__
+        except Exception:
+            pass
     info["can_cheminfo"] = "rdkit" in info
     info["can_dock"] = all(k in info for k in ("rdkit", "openbabel", "vina"))
     info["can_circuit"] = "numpy" in info
     info["can_physics"] = all(k in info for k in ("sympy", "scipy"))
+    info["can_dynamics"] = all(k in info for k in ("numpy", "scipy"))
     info["can_math"] = "sympy" in info
     info["can_stats"] = "scipy" in info
     info["can_business"] = "numpy" in info
@@ -354,6 +367,10 @@ def _conduction(args):
     from engineering import heat_transfer_conduction
     return heat_transfer_conduction(args)
 
+def _dynamics(args):
+    from dynamics import simulate_dynamics
+    return simulate_dynamics(args)
+
 def _prep_alphafold(args):
     from prep_alphafold import prep_alphafold_receptor
     return prep_alphafold_receptor(args)
@@ -438,6 +455,7 @@ COMMANDS = {
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,
     "market_size": _market, "unit_economics": _unit_econ,
     "beam_bending": _beam, "column_buckling": _column, "heat_conduction": _conduction,
+    "dynamics": _dynamics,
     "prep_alphafold": _prep_alphafold,
     "dock_alphafold": _dock_alphafold,
     "material_lookup": _material_lookup,

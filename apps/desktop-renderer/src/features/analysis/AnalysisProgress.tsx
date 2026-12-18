@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./analysis-progress.css";
+import { appendLogEntry, skipReason } from "./runLog";
+import { latestReportForJob } from "../../lib/reports";
 import { SimulationVisual } from "./SimulationVisual";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { mediaUrl } from "../../web-helpers";
@@ -7,6 +9,12 @@ import { Icon } from "../common/Icon";
 import { confidenceBand, resolveVerdict } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
 import { notify } from "../../lib/toast";
+import { Details } from "../common/Details";
+import { countDone, stepsHint, stepsValueText, summariseRun } from "./runSummary";
+import { explainFailure } from "./failureAdvice";
+import { stopRun } from "./runActions";
+import "./run-summary.css";
+import { pickProgressMedia } from "./progress-media";
 
 const pipelineStages = [
   { id: "parse", label: "Understanding your idea", detail: "Turning your description into a structured brief" },
@@ -42,27 +50,6 @@ const formatElapsed = (ms: number) => {
   return minutes > 0 ? `${minutes} min ${String(seconds).padStart(2, "0")} s` : `${seconds} s`;
 };
 
-// Raw provider errors are kept behind "Show activity"; this is what to do next.
-const explainFailure = (message: string | null) => {
-  const text = (message ?? "").toLowerCase();
-  if (/401|unauthori|invalid api key|incorrect api key|authentication/.test(text)) {
-    return "Your AI provider rejected the sign-in or API key. Check the connection in Settings, then try again.";
-  }
-  if (/429|rate limit|quota|insufficient|billing|credit/.test(text)) {
-    return "Your AI provider says the usage limit or credit has run out. Check your plan with the provider, then try again.";
-  }
-  if (/econnrefused|enotfound|network|fetch failed|timed? ?out|socket|offline/.test(text)) {
-    return "The AI could not be reached. Check your internet connection (or that your local AI is running), then try again.";
-  }
-  if (/did not return a usable/.test(text)) {
-    return "The AI answered, but not in a form the app could use, so no verdict was produced. This is more common with small local models. Try again, or connect a stronger model. This run was not counted against your free analyses.";
-  }
-  if (/codex/.test(text) && /not (installed|found|signed|logged)/.test(text)) {
-    return "The ChatGPT connection is not ready. Open Settings and sign in again.";
-  }
-  return "Something went wrong part-way through. Your idea is safe — try again, and if it keeps failing check the AI connection in Settings.";
-};
-
 type StageState = "pending" | "running" | "completed" | "failed" | "cancelled" | "skipped";
 
 type AnalysisProgressProps = {
@@ -73,10 +60,26 @@ type AnalysisProgressProps = {
   /** Show a run that is already in progress instead of starting a new one. */
   attachJobId?: string;
   onBack: () => void;
+  /** Where the back link goes, in words. */
+  backLabel?: string;
   onComplete: () => void;
   onViewResult?: () => void;
   onEditIdea?: () => void;
   onOpenSettings?: (section?: SettingsSection) => void;
+  /**
+   * Test seam: the state to render first, so a static render can show a run
+   * part-way through. The app never passes it.
+   */
+  initialRun?: {
+    jobStatus?: string;
+    stageStates?: Record<string, string>;
+    logEntries?: LogEntry[];
+    error?: string | null;
+    startedAt?: number;
+    now?: number;
+    mockMode?: boolean;
+    cancelError?: string | null;
+  };
 };
 
 type StatusPayload = {
@@ -130,35 +133,38 @@ export const AnalysisProgress = ({
   mode = "analysis",
   attachJobId,
   onBack,
+  backLabel = "Back to your idea",
   onComplete,
   onViewResult,
   onEditIdea,
   onOpenSettings,
+  initialRun,
 }: AnalysisProgressProps) => {
-  const [startedAt, setStartedAt] = useState(() => Date.now());
-  const [now, setNow] = useState(() => Date.now());
-  const [activityOpen, setActivityOpen] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [startedAt, setStartedAt] = useState(() => initialRun?.startedAt ?? Date.now());
+  const [now, setNow] = useState(() => initialRun?.now ?? Date.now());
   const activeStages = useMemo(
     () => (mode === "simulation" ? simulationStages : pipelineStages),
     [mode]
   );
-  const [jobStatus, setJobStatus] = useState("queued");
+  const [jobStatus, setJobStatus] = useState(initialRun?.jobStatus ?? "queued");
   const [jobId, setJobId] = useState<string | null>(null);
   const [stageStates, setStageStates] = useState<Record<string, StageState>>(() =>
-    buildInitialStages(activeStages)
+    initialRun?.stageStates
+      ? normalizeStages(initialRun.stageStates, activeStages)
+      : buildInitialStages(activeStages)
   );
   const [runNonce, setRunNonce] = useState(0);
-  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  const [logEntries, setLogEntries] = useState<LogEntry[]>(initialRun?.logEntries ?? []);
   const logLines = useMemo(() => logEntries.map(formatLog), [logEntries]);
   const simulationFeed = useMemo(
     () => logEntries.filter((entry) => entry.stage === "simulation"),
     [logEntries]
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialRun?.error ?? null);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(initialRun?.cancelError ?? null);
   const [images, setImages] = useState<
     { id: string; src: string; label: string }[]
   >([]);
@@ -320,7 +326,7 @@ export const AnalysisProgress = ({
     }
     return window.localStorage.getItem("forge.forceOpenScad") === "true";
   });
-  const [mockMode, setMockMode] = useState(false);
+  const [mockMode, setMockMode] = useState(initialRun?.mockMode ?? false);
   const [executiveMode, setExecutiveMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return true;
@@ -358,9 +364,7 @@ export const AnalysisProgress = ({
       ? `${budgetCurrency} ${Math.round(value).toLocaleString()}`
       : "--";
   const listLimit = executiveMode ? 3 : undefined;
-  const completedCount = activeStages.filter(
-    (s) => stageStates[s.id] === "completed" || stageStates[s.id] === "failed" || stageStates[s.id] === "skipped"
-  ).length;
+  const completedCount = countDone(activeStages, stageStates);
   const summarizeText = (text: string, maxSentences = 2) => {
     const parts = text.split(". ").filter(Boolean);
     if (parts.length <= maxSentences) {
@@ -532,7 +536,7 @@ export const AnalysisProgress = ({
           setStageStates(normalizeStages(data.stages, activeStages));
           const nextLog = data.log;
           if (nextLog) {
-            setLogEntries((prev) => [...prev, nextLog]);
+            setLogEntries((prev) => appendLogEntry(prev, nextLog));
           }
           if (data.jobStatus === "cancelled") {
             setCanceling(false);
@@ -636,28 +640,19 @@ export const AnalysisProgress = ({
       let infographicItem = infographic;
       try {
         const media = await api.listReportMedia(jobId);
-        const imageItems = media
-          .filter((item) => item.kind === "image")
-          .map((item) => {
-            return {
-              id: item.id,
-              label: item.label,
-              src: mediaUrl(item.filePath),
-            };
-          });
-        blueprintItem =
-          imageItems.find((item) => /blueprint/i.test(item.label)) ?? null;
-        previewItem =
-          imageItems.find((item) => /3d preview/i.test(item.label)) ?? null;
-        infographicItem =
-          imageItems.find((item) => /simulation infographic/i.test(item.label)) ?? null;
-        const filteredImages = imageItems.filter(
-          (item) =>
-            !/blueprint/i.test(item.label) &&
-            !/3d preview/i.test(item.label) &&
-            !/simulation infographic/i.test(item.label)
-        );
-        if (imageItems.length > 0) {
+        const toImage = (item: { id: string; label: string; filePath: string }) => ({
+          id: item.id,
+          label: item.label,
+          src: mediaUrl(item.filePath),
+        });
+        const picked = pickProgressMedia(media);
+        blueprintItem = picked.blueprint ? toImage(picked.blueprint) : null;
+        previewItem = picked.preview ? toImage(picked.preview) : null;
+        infographicItem = picked.infographic ? toImage(picked.infographic) : null;
+        const filteredImages = picked.images.map(toImage);
+        const hasPipelineImages =
+          filteredImages.length > 0 || blueprintItem !== null || previewItem !== null || infographicItem !== null;
+        if (hasPipelineImages) {
           setImages(filteredImages);
           setBlueprint(blueprintItem);
           setCadPreview(previewItem);
@@ -919,7 +914,7 @@ export const AnalysisProgress = ({
     try {
       await window.forge.generateBuildPlan({ projectId, jobId });
       setReportLoading(true);
-      const latest = await window.forge.getReportByJob(jobId);
+      const latest = await latestReportForJob(window.forge, projectId, jobId);
       setReport(latest);
       setReportLoading(false);
       setRecordError("Build roadmap generated.");
@@ -1035,16 +1030,19 @@ export const AnalysisProgress = ({
   ].filter((item): item is string => Boolean(item));
 
   const handleCancel = async () => {
-    if (!jobIdRef.current || !window.forge?.cancelAnalysis) {
+    const cancel = window.forge?.cancelAnalysis;
+    if (!jobIdRef.current || !cancel) {
       setError("Cancel API unavailable.");
+      setCancelError(await stopRun(undefined, null));
       return;
     }
+    setCancelError(null);
     setCanceling(true);
-    try {
-      await window.forge.cancelAnalysis(jobIdRef.current);
-    } catch {
+    const problem = await stopRun((id) => cancel(id), jobIdRef.current);
+    if (problem) {
       setCanceling(false);
       setError("Unable to cancel analysis.");
+      setCancelError(problem);
     }
   };
 
@@ -1121,7 +1119,6 @@ export const AnalysisProgress = ({
   const failed = jobStatus === "failed" || (Boolean(error) && jobStatus !== "cancelled" && jobStatus !== "completed" && jobStatus !== "running");
   const cancelled = jobStatus === "cancelled";
   const done = jobStatus === "completed";
-  const percent = Math.round((completedCount / activeStages.length) * 100);
   const reportPayload = report?.payload as
     | (NonNullable<typeof report>["payload"] & {
         decision?: { verdict?: string; confidence?: number };
@@ -1134,7 +1131,11 @@ export const AnalysisProgress = ({
     mode === "simulation"
       ? done
         ? "Scenario run finished"
-        : "Exploring scenarios"
+        : cancelled
+          ? "Scenario run stopped"
+          : failed
+            ? "The scenario run could not finish"
+            : "Exploring scenarios"
       : done
         ? "Analysis finished"
         : cancelled
@@ -1142,8 +1143,31 @@ export const AnalysisProgress = ({
           : failed
             ? "The analysis could not finish"
             : "Analysing your idea";
+  const runSummary = summariseRun({
+    jobStatus: failed ? "failed" : jobStatus,
+    stages: activeStages,
+    stageStates,
+    completedCount,
+    elapsedMs: now - startedAt,
+    demo: mockMode,
+    scenario: mode === "simulation",
+  });
+  const rawFailure = failedLog?.message ?? error;
+  const advice = explainFailure(rawFailure);
 
   return (
+    <>
+    {/* The same back link as every other page. It stays during a run: the
+        check carries on, and opening the idea again comes back here. */}
+    <button
+      type="button"
+      className="back-link"
+      onClick={onBack}
+      title={isActive ? "The check keeps running while you are away. Open the idea again to come back to it." : undefined}
+    >
+      <Icon name="arrowLeft" size={16} />
+      {backLabel}
+    </button>
     <section className="progress run">
       <header className="page-head">
         <div>
@@ -1160,23 +1184,43 @@ export const AnalysisProgress = ({
               {canceling ? "Stopping…" : "Stop analysis"}
             </button>
           )}
-          {!isActive && (
-            <button type="button" className="btn btn--ghost" onClick={onBack}>
-              <Icon name="arrowLeft" size={15} />
-              Back
-            </button>
-          )}
         </div>
       </header>
+
+      <section className="run-now" aria-labelledby="run-now-title" aria-live="polite">
+        <h2 id="run-now-title" className="visually-hidden">
+          Where the run is
+        </h2>
+        <p className="run-now__step">{runSummary.now}</p>
+        <div className="run-now__figures">
+          <span className="run-now__percent">{runSummary.percent}% done</span>
+          {runSummary.timeLeft && <span className="run-now__left">{runSummary.timeLeft}</span>}
+          {isActive && <span className="run-now__elapsed">{formatElapsed(now - startedAt)} so far</span>}
+        </div>
+        <div
+          className="run__bar"
+          role="progressbar"
+          aria-label="Analysis progress"
+          aria-valuemin={0}
+          aria-valuemax={activeStages.length}
+          aria-valuenow={completedCount}
+          aria-valuetext={stepsValueText(completedCount, activeStages.length)}
+        >
+          <span style={{ width: `${runSummary.percent}%` }} />
+        </div>
+        <p className="run-now__help">{runSummary.help}</p>
+        {cancelError && isActive && (
+          <p className="run-now__alert" role="alert">
+            {cancelError}
+          </p>
+        )}
+      </section>
 
       {failed && (
         <div className="run__outcome run__outcome--bad" role="alert">
           <Icon name="alert" size={22} />
           <div>
-            <strong>{explainFailure(failedLog?.message ?? error)}</strong>
-            {(failedLog?.message || error) && (
-              <p className="run__raw">Details: {failedLog?.message ?? error}</p>
-            )}
+            <strong title={advice.term}>{advice.text}</strong>
             <div className="run__outcome-actions">
               <button type="button" className="btn btn--primary" onClick={() => setRunNonce((value) => value + 1)}>
                 Try again
@@ -1190,6 +1234,11 @@ export const AnalysisProgress = ({
                 </button>
               )}
             </div>
+            {rawFailure && (
+              <Details className="run__fold" label="Technical detail" hint="The exact error, if you need to report it">
+                <p className="run__raw">{rawFailure}</p>
+              </Details>
+            )}
           </div>
         </div>
       )}
@@ -1198,7 +1247,7 @@ export const AnalysisProgress = ({
         <div className="run__outcome">
           <Icon name="stop" size={22} />
           <div>
-            <strong>You stopped this analysis.</strong>
+            <strong>{mode === "simulation" ? "You stopped this scenario run." : "You stopped this analysis."}</strong>
             <p>Nothing was lost. Earlier results for this idea are still available.</p>
             <div className="run__outcome-actions">
               <button type="button" className="btn btn--primary" onClick={() => setRunNonce((value) => value + 1)}>
@@ -1267,32 +1316,12 @@ export const AnalysisProgress = ({
 
       {(
         <div className="run__body">
-          <div className="run__stages card">
-            <div className="run__summary" aria-live="polite">
-              <span>
-                {done
-                  ? `All ${activeStages.length} steps finished`
-                  : activeStages.some((s) => stageStates[s.id] === "failed")
-                    ? `Stopped at step ${activeStages.findIndex((s) => stageStates[s.id] === "failed") + 1} of ${activeStages.length}`
-                    : `Step ${Math.min(completedCount + 1, activeStages.length)} of ${activeStages.length}`}
-              </span>
-              <span className="run__elapsed">
-                {isActive
-                  ? `${formatElapsed(now - startedAt)}${mockMode ? "" : " · usually 3–8 minutes"}`
-                  : ""}
-              </span>
-            </div>
-            <div
-              className="run__bar"
-              role="progressbar"
-              aria-label="Analysis progress"
-              aria-valuemin={0}
-              aria-valuemax={activeStages.length}
-              aria-valuenow={completedCount}
-              aria-valuetext={`${completedCount} of ${activeStages.length} steps finished`}
+          <div className="run__stages">
+            <Details
+              className="run__fold card card--flush"
+              label="All steps"
+              hint={stepsHint(done, completedCount, activeStages.length)}
             >
-              <span style={{ width: `${percent}%` }} />
-            </div>
             <ol className="run__list">
               {activeStages.map((stage) => {
                 const state = stageStates[stage.id] ?? "pending";
@@ -1316,43 +1345,30 @@ export const AnalysisProgress = ({
                       </small>
                     </span>
                     <span className="run__stage-state">{STAGE_STATE_LABEL[state] ?? state}</span>
+                    {state === "skipped" && skipReason(logEntries, stage.id) && (
+                      <small className="run__stage-reason">{skipReason(logEntries, stage.id)}</small>
+                    )}
                   </li>
                 );
               })}
             </ol>
-            {isActive && (
-              <p className="run__tip">
-                <Icon name="info" size={15} />
-                You can open other ideas from the sidebar while this runs. It keeps going in the background.
-              </p>
-            )}
+            </Details>
+            <Details
+              className="run__fold card card--flush"
+              label="Activity log"
+              hint={logLines.length ? `${logLines.length} entries, for troubleshooting` : "Nothing yet"}
+            >
+              <div id="run-activity" className="run__log" tabIndex={0} aria-label="Activity log">
+                {logLines.length === 0 ? (
+                  <p>Waiting for the first step to report in…</p>
+                ) : (
+                  logLines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)
+                )}
+              </div>
+            </Details>
           </div>
 
           <div className="run__side">
-            <div className="card card--flush">
-              <button
-                type="button"
-                className="disclosure"
-                aria-expanded={activityOpen}
-                aria-controls="run-activity"
-                onClick={() => setActivityOpen((open) => !open)}
-              >
-                <Icon name={activityOpen ? "chevronDown" : "chevronRight"} size={18} />
-                <span>
-                  <strong>Activity log</strong>
-                  <small>{logLines.length ? `${logLines.length} entries` : "Nothing yet"}</small>
-                </span>
-              </button>
-              {activityOpen && (
-                <div id="run-activity" className="run__log" tabIndex={0} aria-label="Activity log">
-                  {logLines.length === 0 ? (
-                    <p>Waiting for the first step to report in…</p>
-                  ) : (
-                    logLines.map((line, index) => <div key={`${line}-${index}`}>{line}</div>)
-                  )}
-                </div>
-              )}
-            </div>
             {isActive && !mockMode && (
               <div className="card run__reading">
                 <h2>While you wait</h2>
@@ -1387,24 +1403,11 @@ export const AnalysisProgress = ({
       )}
 
       {jobStatus === "completed" && (
-        <div className="card card--flush run__files">
-          <button
-            type="button"
-            className="disclosure"
-            aria-expanded={filesOpen}
-            aria-controls="run-files"
-            onClick={() => setFilesOpen((open) => !open)}
-          >
-            <Icon name={filesOpen ? "chevronDown" : "chevronRight"} size={18} />
-            <span>
-              <strong>Prototype files and exports</strong>
-              <small>Parts list, blueprint, 3D preview and STL — also available from the result page</small>
-            </span>
-          </button>
-        </div>
-      )}
-
-      {jobStatus === "completed" && filesOpen && (
+        <Details
+          className="run__fold card card--flush run__files"
+          label="Prototype files and exports"
+          hint="Parts list, blueprint, 3D preview and 3D print file; also on the result page"
+        >
         <div className="progress__results" id="run-files">
           <div className="progress__results-header">
             <div>
@@ -1811,8 +1814,10 @@ export const AnalysisProgress = ({
             </div>
           )}
         </div>
+        </Details>
       )}
 
     </section>
+    </>
   );
 };

@@ -236,6 +236,16 @@
   --tracking-wide:    0.02em;
   --tracking-kicker:  0.12em;
 
+  /* Type roles — a size and line height that belong together. Use these in
+     new components instead of picking a raw --text-* step. Mirrored in
+     design/tokens.ts as `textRole`. */
+  --type-caption-size:    var(--text-xs);    --type-caption-leading: var(--leading-normal);
+  --type-body-size:       var(--text-base);  --type-body-leading:    var(--leading-relaxed);
+  --type-lead-size:       var(--text-lg);    --type-lead-leading:    var(--leading-relaxed);
+  --type-title-size:      var(--text-xl);    --type-title-leading:   var(--leading-snug);
+  --type-heading-size:    var(--text-2xl);   --type-heading-leading: var(--leading-snug);
+  --type-display-size:    var(--text-4xl);   --type-display-leading: var(--leading-tight);
+
   /* ---------- Spacing — 4-based scale, t-shirt aliases */
   --space-0:  0;
   --space-1:  0.25rem;   /* 4 */
@@ -251,6 +261,16 @@
   --space-16: 4rem;      /* 64 */
   --space-20: 5rem;      /* 80 */
   --space-24: 6rem;      /* 96 */
+
+  /* Named aliases on the scale above. Mirrored in design/tokens.ts as
+     `spaceAlias`. */
+  --space-2xs:     var(--space-1);   /* 4  — icon to text */
+  --space-xs:      var(--space-2);   /* 8  — inside a control */
+  --space-sm:      var(--space-3);   /* 12 — between related items */
+  --space-md:      var(--space-4);   /* 16 — card padding, stack gap */
+  --space-lg:      var(--space-6);   /* 24 — between groups */
+  --space-xl:      var(--space-8);   /* 32 — between cards */
+  --space-section: var(--space-12);  /* 48 — between page sections */
 
   /* ---------- Radii */
   --radius-xs:  4px;

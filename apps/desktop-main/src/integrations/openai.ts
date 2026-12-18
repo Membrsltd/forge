@@ -131,7 +131,7 @@ const extractTextFromResponse = (response: unknown) => {
  * Checked before the text is used, not only when there is none. A reply cut
  * off at the ceiling used to be returned as if complete, so a simulation model
  * truncated halfway could be parsed, run over 20,000 trials, and reported as a
- * finished result. See TruncatedResponseError in anthropic.ts.
+ * finished result. See TruncatedResponseError in http.ts.
  */
 const wasTruncated = (response: unknown): boolean => {
   if (!response || typeof response !== "object") return false;
@@ -228,6 +228,7 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     body: unknown,
     options?: { timeoutMs?: number; retries?: number; signal?: AbortSignal }
   ) => {
+    requireKey(config.apiKey);
     const response = await requestWithRetry(
       `${baseUrl}${path}`,
       {
@@ -246,11 +247,11 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     );
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.apiKey]);
       throw new Error(`OpenAI error: ${response.status} ${errorText}`);
     }
 
-    return response.json() as Promise<unknown>;
+    return readJson(response, "OpenAI");
   };
 
   const chat = async (
@@ -290,9 +291,21 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
      * the context has to hold both sides.
      */
     const budgetFromRefusal = (message: string, current: number | undefined): number | undefined => {
-      const numbers = (message.match(/\d{3,6}/g) ?? []).map(Number).filter((value) => value >= 256);
+      // Only a figure the server names as its context limit. Taking the
+      // smallest number in the message took the HTTP status ("OpenAI error:
+      // 400 ..."), so every refusal lowered the ask to the 512 floor.
+      const labelled = [
+        /maximum context length is\s*(\d{3,7})/i,
+        /context (?:length|window|size)[^0-9]{0,24}?(\d{3,7})\s*tokens/i,
+        /"n_ctx"\s*:\s*(\d{3,7})/i,
+        /\bn_ctx\b[^0-9]{0,12}(\d{3,7})/i,
+      ];
+      const numbers = labelled
+        .map((pattern) => pattern.exec(message)?.[1])
+        .filter((value): value is string => Boolean(value))
+        .map(Number)
+        .filter((value) => value >= 256);
       if (numbers.length === 0) return undefined;
-      // The smallest plausible figure in the message is the limit, not the ask.
       const ceiling = Math.min(...numbers);
       if (current !== undefined && ceiling >= current) return undefined;
       // Two thirds, so the prompt still fits alongside the completion.
@@ -400,18 +413,26 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
         signal: options?.signal ?? config.signal,
       });
       const fallbackSummary = summarizeResponse(fallbackResponse);
+      // A /responses reply that stopped at its limit is half an answer too.
+      if (wasTruncated(fallbackResponse)) {
+        throw new TruncatedResponseError("OpenAI", options?.maxTokens ?? config.maxTokens);
+      }
       const fallbackContent = extractTextFromResponse(fallbackResponse);
       if (fallbackContent) {
         return fallbackContent;
       }
       responseSummary = `${responseSummary} | responses:${fallbackSummary}`;
     } catch (error) {
+      if (error instanceof TruncatedResponseError) throw error;
       const message = error instanceof Error ? error.message : "";
       if (message.includes("max_output_tokens") || message.includes("unsupported_parameter")) {
         const fallbackResponse = await request("/responses", buildResponsesPayload(false), {
           signal: options?.signal ?? config.signal,
         });
         const fallbackSummary = summarizeResponse(fallbackResponse);
+        if (wasTruncated(fallbackResponse)) {
+          throw new TruncatedResponseError("OpenAI", options?.maxTokens ?? config.maxTokens);
+        }
         const fallbackContent = extractTextFromResponse(fallbackResponse);
         if (fallbackContent) {
           return fallbackContent;
@@ -480,7 +501,14 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
     }
 
     if (item.url) {
-      const imageResponse = await fetch(item.url, { signal });
+      // Under the same time limit, retries and cancel as the image request:
+      // a bare fetch here had no time limit, so a stalled download hung.
+      // No key is sent: the image lives at another address.
+      const imageResponse = await requestWithRetry(
+        item.url,
+        { method: "GET" },
+        { timeoutMs: imageTimeoutMs, retries: imageRetries, signal }
+      );
       if (!imageResponse.ok) {
         throw new Error(`Image download failed: ${imageResponse.status}`);
       }
@@ -497,7 +525,12 @@ export const createOpenAIClient = (config: OpenAIConfig) => {
 
   return { chat, generateImage };
 };
-import { requestWithRetry, TruncatedResponseError } from "./http.js";
+import { readErrorBody, readJson, requestWithRetry, TruncatedResponseError } from "./http.js";
+
+/** A request is not sent without a key: it would carry the idea to the provider only to be refused. */
+const requireKey = (apiKey: string | undefined) => {
+  if (!apiKey?.trim()) throw new Error("No OpenAI API key is set. Add one in Settings.");
+};
 
 export const testOpenAIConnection = async (config: {
   apiKey: string;
@@ -505,6 +538,7 @@ export const testOpenAIConnection = async (config: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }) => {
+  requireKey(config.apiKey);
   const baseUrl = config.baseUrl ?? "https://api.openai.com/v1";
   const response = await requestWithRetry(
     `${baseUrl}/models`,
@@ -521,7 +555,7 @@ export const testOpenAIConnection = async (config: {
     }
   );
   if (!response.ok) {
-    const errorText = await response.text();
+    const errorText = await readErrorBody(response, [config.apiKey]);
     throw new Error(`OpenAI connectivity check failed: ${response.status} ${errorText}`);
   }
   return true;

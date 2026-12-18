@@ -583,6 +583,20 @@
 .details__logs { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--color-stroke-subtle); border-radius: 12px; background: var(--color-surface-inset); }
 .details__logs-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
 .details__log-actions { display: flex; gap: 8px; }
+/* Export this run: a plain hint, then one primary and two ghost buttons that
+   each say what their file contains. */
+.details__run-export { display: grid; gap: var(--space-xs); margin: var(--space-sm) 0; }
+.details__run-export-hint { margin: 0; font-size: var(--text-sm); color: var(--color-ink-lo); }
+.details__run-export-buttons { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.shell button.export-choice {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-0);
+  max-width: 18rem;
+  text-align: left;
+}
+.export-choice__label { font-weight: 600; }
+.export-choice__what { font-size: var(--text-xs); font-weight: 400; line-height: var(--type-caption-leading); opacity: 0.85; }
 .details__log-body { display: grid; gap: 4px; max-height: 260px; overflow: auto; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.7; color: var(--color-ink-lo); overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------ 6. Dialogs */
@@ -683,6 +697,125 @@
 .details__trellis-step.is-done .details__trellis-step-dot { background: var(--color-good); box-shadow: none; }
 .details__trellis-progress-error { margin-top: 12px; font-size: 0.875rem; color: var(--color-bad); }
 
+/* Repair attempts and multi-step path (RedesignPanel.tsx) */
+.survival__subsystem {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+.survival__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.redesign { margin-top: 14px; }
+.redesign__subsystem {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+}
+.redesign__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.redesign__verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
+.redesign__badge--partial { background: var(--color-warn-soft); color: var(--color-warn); }
+.redesign__muted { color: var(--color-ink-lo); }
+.redesign__intro { font-size: 0.875rem; color: var(--color-ink-lo); }
+.redesign__breaks { margin: 0 0 8px; font-size: 0.85em; color: var(--color-ink-lo); }
+.redesign__attempts { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.redesign__attempt {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+.redesign__attempt--best { border-color: var(--color-good-border); border-left: 3px solid var(--color-good); }
+.redesign__attempt-header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.redesign__change-values { font-family: var(--font-mono, monospace); font-size: 0.84em; color: var(--color-ink-hi); }
+.redesign__detail { margin: 0; font-size: 0.84rem; color: var(--color-ink); }
+.redesign__cost { margin: 2px 0 0; font-size: 0.82rem; color: var(--color-ink-lo); }
+.redesign__not-modelled { margin-top: 12px; }
+.redesign__path { margin-top: 14px; }
+.redesign__path-steps { display: grid; gap: 10px; margin: 10px 0 0; padding: 0; list-style: none; }
+.redesign__path-step {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-left: 3px solid var(--color-accent);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+.redesign__path-outcome {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+
+/* Margins and combined stress mix (MarginPanel.tsx) */
+.margin { margin-top: 14px; }
+.margin__verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 6px 0 8px; }
+.margin__intro { margin: 4px 0 8px; font-size: 0.875rem; color: var(--color-ink-lo); }
+.margin__subblock { margin-top: 12px; }
+.margin__list { display: grid; gap: 10px; margin: 8px 0 0; padding: 0; list-style: none; }
+.margin__item {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  font-size: 0.875rem;
+}
+.margin__header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.margin__detail { margin: 0; font-size: 0.84rem; color: var(--color-ink); }
+.margin__muted { color: var(--color-ink-lo); }
+.margin__subsystem {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 10px;
+  background: var(--color-surface-2);
+  display: grid;
+  gap: 8px;
+}
+.margin__subsystem-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.margin__box {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: 8px;
+  background: var(--color-surface-1, transparent);
+}
+
 /* --------------------------------------------------------- 7. Responsive */
 
 @media (max-width: 1240px) {
@@ -723,4 +856,74 @@
   .details__exec-modal,
   .details__trellis-modal { padding: 12px; }
   :is(.details__lightbox-content, .details__mission-modal-content, .details__roadmap-modal-content, .details__exec-modal-content, .details__trellis-modal-content) { padding: 18px; max-height: calc(100vh - 24px); }
+}
+
+/* ---- Item 6: summary first, then where everything is ------------------ */
+
+.details__intro {
+  display: grid;
+  gap: var(--space-2xs);
+}
+.details__intro p {
+  margin: 0;
+  max-width: 64ch;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  color: var(--color-ink-dim);
+}
+
+.details__verdict-chip {
+  display: inline-block;
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  color: var(--color-ink-hi);
+}
+.details__verdict-chip--yes { background: color-mix(in srgb, var(--color-good) 22%, transparent); }
+.details__verdict-chip--maybe { background: var(--color-warn-soft); }
+.details__verdict-chip--no { background: color-mix(in srgb, var(--color-bad) 22%, transparent); }
+.details__verdict-chip--pending { background: var(--color-surface-inset); }
+.details__verdict-meaning {
+  color: var(--color-ink-dim);
+}
+
+/* Where each part of the work lives: one row per place, read top to bottom. */
+.details__sections {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--color-stroke-subtle);
+  border-radius: var(--radius-lg);
+}
+.details__sections-title {
+  margin: 0;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-leading);
+}
+.details__sections-list {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.details__sections-item {
+  display: grid;
+  grid-template-columns: minmax(8rem, 10rem) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-sm);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+}
+.details__sections-where {
+  color: var(--color-ink-dim);
+}
+@media (max-width: 700px) {
+  .details__sections-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .details__sections-where { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Long text inside a section, one click away. */
+.details__fold {
+  margin-top: var(--space-sm);
 }

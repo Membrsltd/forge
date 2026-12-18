@@ -1,0 +1,64 @@
+sha256 fd72c267227cce9f4d6f5e62e5d868b1ea3f4bbcb2e8327793c68a8d5d658ecb
+Forge
+
+YOUR IDEAS
+
+e Self-watering planter for ...
+Result
+
+© Solar cold-chain monitor ...
+
+Demo mode
+Al connection
+
+& Settings
+
+Hold
+
+Draft
+
+How it scored
+
+Higher is better on every line.
+
+Buildable
+
+Original
+
+Simple to build
+
+Cost realistic
+
+Resilient
+
+> What each score is based on
+
+5 notes, weakest: original at 70
+
+Numerical tests
+Sample model. All targets met together in 45% of 20,000 trials.
+
+@® These are sample targets from demo mode, not taken from your description. Connect an AI to check your own limits.
+
+> Each target, what limits it, and the model
+
+2 targets
+
+Critical review
+
+Sample reviewer challenged this result. 2 of 2 objections stand.
+
+> Objections and rulings
+
+2 objections, 2 still standing - 1 test that would settle it
+
+72/100 - Fair
+
+70/100 - Fair
+
+77/100 - Strong
+
+78/100 - Strong
+
+88/100 + Strong
+

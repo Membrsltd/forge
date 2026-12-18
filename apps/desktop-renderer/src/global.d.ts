@@ -1,3 +1,7 @@
+// Renderer IPC contract declarations. Paired explorer variation/redesign shapes
+// are verified against main-process types by:
+// apps/desktop-main/src/__tests__/renderer-contract.test.ts
+
 export {};
 
 type CodexStatus = {
@@ -36,7 +40,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -116,7 +123,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -157,7 +167,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -688,6 +701,10 @@ declare global {
               qaChecks?: string[];
             }
           >;
+          labResults?: {
+            explorer?: ForgeExplorerReport;
+            [key: string]: unknown;
+          };
         };
       } | null>;
       getReportByJob: (jobId: string) => Promise<{
@@ -902,6 +919,10 @@ declare global {
               qaChecks?: string[];
             }
           >;
+          labResults?: {
+            explorer?: ForgeExplorerReport;
+            [key: string]: unknown;
+          };
         };
       } | null>;
       listReportMedia: (jobId: string) => Promise<
@@ -909,7 +930,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;
@@ -944,7 +965,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;
@@ -997,6 +1018,24 @@ declare global {
         scadPath?: string;
         openScad?: string;
       }>;
+      /** Saves prototype .gltf and .glb; in the web build, the downloaded file names. */
+      exportGltf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ gltfPath: string; glbPath: string }>;
+      exportBlueprintSvg: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ svgPath: string }>;
+      exportBlueprintPdf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ pdfPath: string }>;
+      /** Turntable .glb plus the build-sequence .svg. */
+      exportAnimation: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ glbPath: string; svgPath: string }>;
       generateReportImage: (payload: {
         projectId: string;
         jobId: string;
@@ -1011,6 +1050,32 @@ declare global {
         mime: string;
         filePath: string;
         createdAt: string;
+      }>;
+      generateReportVideo: (payload: {
+        projectId: string;
+        jobId: string;
+        prompt?: string;
+        label?: string;
+        durationS?: number;
+      }) => Promise<{
+        id: string;
+        projectId: string;
+        jobId: string;
+        kind: "image" | "video";
+        label: string;
+        mime: string;
+        filePath: string;
+        createdAt: string;
+      }>;
+      getGrokStatus: () => Promise<{
+        auth: "cli" | "api-key";
+        cliFound: boolean;
+        cliWhere?: "windows" | "wsl" | "system";
+        cliVersion?: string;
+        signedInAs?: string;
+        apiKeySaved: boolean;
+        ready: boolean;
+        problem?: string;
       }>;
       loadModel: (payload: { filePath: string }) => Promise<{
         format: string;
@@ -1129,4 +1194,469 @@ declare global {
       }>;
     };
   }
+
+  /**
+   * The IPC channel behind each CAD export on window.forge, as handled in
+   * ipc.ts and exposed by preload.cts. web-shim.ts is typechecked against it;
+   * export-ipc-contract.test.ts checks all four files agree.
+   */
+  interface ForgeCadExportChannels {
+    exportPrototypeStl: "cad:export-stl";
+    exportGltf: "cad:export-gltf";
+    exportBlueprintSvg: "cad:export-blueprint-svg";
+    exportBlueprintPdf: "cad:export-blueprint-pdf";
+    exportAnimation: "cad:export-animation";
+  }
+}
+
+declare global {
+
+  /**
+   * The shapes the autonomous explorer sends across IPC.
+   *
+   * These mirror `LabResults["explorer"]` in apps/desktop-main/src/db.ts. The
+   * renderer reads the analysis payload as `any`, so until now every field of a
+   * candidate was untyped here and a renamed field would have failed silently at
+   * runtime rather than at build time. Declaring the parts this view depends on
+   * means the compiler checks them.
+   */
+  interface ForgeMeasurement {
+    key: string;
+    label: string;
+    value: string;
+  }
+
+  interface ForgeCandidateCoverage {
+    measured: { label: string; detail?: string }[];
+    missing: string[];
+    notApplicable: string[];
+    completeness: number;
+    depth: "thorough" | "partial" | "thin";
+  }
+
+  interface ForgeExplorerCandidate {
+    id: string;
+    round: number;
+    /** The single parent of a refinement. */
+    parentId?: string;
+    /** How it came about. Absent on records saved before this was tracked. */
+    origin?: "proposed" | "refined" | "crossover";
+    /** Both parents of a crossover. A crossover has no single parent. */
+    parentIds?: string[];
+    /** What a crossover took from each parent, in the same order. */
+    inherited?: string[];
+    title: string;
+    rationale: string;
+    domain: string;
+    score: number;
+    outcomes: string[];
+    realNumbers?: Record<string, unknown>;
+    failures?: string[];
+    novel?: boolean;
+    smiles?: string;
+    tested?: ForgeCandidateCoverage;
+  }
+
+  interface ForgeBuildRouteDesignChange {
+    stage: "repair" | "hardening";
+    subsystem?: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    why: string;
+  }
+
+  interface ForgeBuildRouteCostEstimate {
+    usd: number | null;
+    note?: string;
+  }
+
+  interface ForgeBuildRouteTimeEstimate {
+    days: number | null;
+    note?: string;
+  }
+
+  interface ForgeBuildRouteStep {
+    order: number;
+    action: string;
+    successCriterion: string;
+    /** Measurements from the run that this step rests on. Verified, not claimed. */
+    grounding: ForgeMeasurement[];
+    /** What the step takes on trust because nothing in the run measured it. */
+    assumptions: string[];
+    costEstimate?: ForgeBuildRouteCostEstimate;
+    timeEstimate?: ForgeBuildRouteTimeEstimate;
+  }
+
+  interface ForgeBuildRoute {
+    candidateId: string;
+    candidateTitle: string;
+    /** Nobody has made this, so every figure in the route is predicted. */
+    prediction: boolean;
+    steps: ForgeBuildRouteStep[];
+    measured: ForgeMeasurement[];
+    unmeasured: string[];
+    designChanges?: ForgeBuildRouteDesignChange[];
+    designNote?: string;
+    knownBreaks?: string[];
+    verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+    blockingConstraint?: string;
+    constraintGaps?: string[];
+    totalEstimatedCostUsd?: number | null;
+    totalEstimatedTimeDays?: number | null;
+    error?: string;
+  }
+
+  interface ForgeVariationCondition {
+    key: string;
+    label: string;
+    kind: "load" | "tolerance" | "temperature" | "material" | "supply" | "repeat";
+    basis: string;
+  }
+
+  interface ForgeVariationDelta {
+    key: string;
+    label: string;
+    baseline: number;
+    varied: number;
+    changePct: number;
+    /** Whether this figure broke by the lab's own standard; null means the tool draws no pass/fail line (not a pass). */
+    broke: boolean | null;
+    standard: string;
+  }
+
+  interface ForgeVariationOutcome {
+    condition: ForgeVariationCondition;
+    measured: Record<string, number | string>;
+    deltas: ForgeVariationDelta[];
+    verdict: "holds" | "degrades" | "breaks" | "not-run";
+    note?: string;
+    /** Subsystem that produced this outcome when a candidate spans multiple parts. */
+    subsystem?: string;
+  }
+
+  interface ForgeVariationNotModelled {
+    key: string;
+    label: string;
+    why: string;
+  }
+
+  interface ForgeVariationUntested {
+    subsystem: string;
+    why: string;
+  }
+
+  interface ForgeVariationReport {
+    candidateId: string;
+    candidateTitle: string;
+    domain?: string;
+    baseline: Record<string, number | string>;
+    outcomes: ForgeVariationOutcome[];
+    notModelled: ForgeVariationNotModelled[];
+    survived: string[];
+    broke: { label: string; underConditions: string[]; subsystem?: string }[];
+    /**
+     * Mirrors db.ts: each subsystem measured, with how much it measured and
+     * why it did not. The contract guard does not compare this field, so the
+     * string[] it carried went unnoticed against the records runVariations
+     * actually emits.
+     */
+    subsystems?: { key: string; label: string; measured: number; error?: string }[];
+    untested?: ForgeVariationUntested[];
+    error?: string;
+  }
+
+  interface ForgeRedesignAttempt {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    regressed: string[];
+    verdict: "kept" | "rejected" | "not-run";
+    note?: string;
+  }
+
+  interface ForgeRedesignKept {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+    /** What the change broke that had held. Empty is the point of keeping it. */
+    regressed: string[];
+  }
+
+  interface ForgeRedesignNoLever {
+    domain: string;
+    why: string;
+  }
+
+  interface ForgeRedesignReport {
+    candidateId: string;
+    candidateTitle: string;
+    domain?: string;
+    /** False when nothing broke, so there was nothing to redesign for. */
+    attempted: boolean;
+    attempts: ForgeRedesignAttempt[];
+    kept?: ForgeRedesignKept;
+    noLever?: ForgeRedesignNoLever;
+    error?: string;
+  }
+
+  interface ForgeRedesignPathStep {
+    /** 1 for the first change, 2 for the one applied on top of it. */
+    order?: number;
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    breaksBefore: number;
+    breaksAfter: number;
+    fixed: string[];
+  }
+
+  /**
+   * Mirrors what the main process actually stores (see LabResults.explorer
+   * .redesignPath in apps/desktop-main/src/db.ts). This file is hand-written,
+   * so tsc cannot check it against the producer: an earlier version declared
+   * `survivesAll` and `remaining`, neither of which is ever emitted, and the
+   * panel rendered an empty state for every real run without any build error.
+   */
+  interface ForgeRedesignPath {
+    candidateId?: string;
+    candidateTitle?: string;
+    attempted?: boolean;
+    steps: ForgeRedesignPathStep[];
+    breaksAtStart?: number;
+    breaksAtEnd?: number;
+    /** True when the chain reached a design that breaks under no condition. */
+    saved?: boolean;
+    /** Figures still breaking when the chain stopped, and under what. */
+    stillBreaking?: { label: string; underConditions: string[] }[];
+    stoppedBecause: string;
+    noLever?: { domain: string; why: string };
+    error?: string;
+  }
+
+  interface ForgeMarginAxisResult {
+    axis: string;
+    label: string;
+    subsystem: string;
+    variable: string;
+    direction: "up" | "down";
+    basis: string;
+    nominalVerdict: string;
+    nominalValue?: number;
+    flipFactor?: number;
+    flipValue?: number;
+    flipVerdict?: string;
+    headroomPct?: number;
+    /** How far the sweep went when nothing flipped; not a claim of no limit. */
+    searchedTo?: number;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }
+
+  interface ForgeMarginCombinedFault {
+    axes: string[];
+    label: string;
+    fractionOfEachMargin: number;
+    factors: number[];
+    verdict: string;
+    failedTogether: boolean;
+    note: string;
+    error?: string;
+  }
+
+  interface ForgeMarginReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    margins: ForgeMarginAxisResult[];
+    combined: ForgeMarginCombinedFault[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+    notReached?: string[];
+    noAxes?: { domain: string; why: string };
+    error?: string;
+  }
+
+  interface ForgeStressMixAxisRange {
+    axis: string;
+    label: string;
+    variable: string;
+    direction: "up" | "down";
+    minFactor: number;
+    maxFactor: number;
+    worstFactor: number;
+    basis: string;
+  }
+
+  interface ForgeStressMixCorner {
+    factors: Record<string, number>;
+    verdict: string;
+    held: boolean;
+    note?: string;
+    error?: string;
+  }
+
+  interface ForgeStressMixSample {
+    seed: number;
+    trials: number;
+    held: number;
+    broke: number;
+    notRun?: number;
+    share: number;
+    wilsonLow: number;
+    wilsonHigh: number;
+    label: string;
+  }
+
+  interface ForgeStressMixSubsystem {
+    subsystem: string;
+    label: string;
+    nominalVerdict: string;
+    axes: ForgeStressMixAxisRange[];
+    corner?: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    labCalls: number;
+    noLine?: string;
+    error?: string;
+  }
+
+  interface ForgeStressMixReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    subsystems: ForgeStressMixSubsystem[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "no-axes";
+    notReached?: string[];
+    noAxes?: { domain: string; why: string };
+    error?: string;
+  }
+
+  interface ForgeHardeningNoLever {
+    domain: string;
+    why: string;
+  }
+
+  interface ForgeHardeningAttempt {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    corner?: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    verdict: "kept" | "rejected" | "not-run";
+    reason: string;
+    intervalsOverlap?: boolean;
+    labCalls?: number;
+    note?: string;
+    error?: string;
+  }
+
+  interface ForgeHardeningKept {
+    lever: string;
+    label: string;
+    variable: string;
+    from: number | string;
+    to: number | string;
+    corner: ForgeStressMixCorner;
+    sample?: ForgeStressMixSample;
+    reason: string;
+  }
+
+  interface ForgeHardeningSubsystem {
+    subsystem: string;
+    label: string;
+    trigger: string;
+    beforeCorner: ForgeStressMixCorner;
+    beforeSample?: ForgeStressMixSample;
+    afterCorner?: ForgeStressMixCorner;
+    afterSample?: ForgeStressMixSample;
+    attempts: ForgeHardeningAttempt[];
+    kept?: ForgeHardeningKept;
+    labCalls: number;
+    noLever?: ForgeHardeningNoLever;
+    error?: string;
+  }
+
+  interface ForgeHardeningReport {
+    candidateId: string;
+    candidateTitle: string;
+    attempted: boolean;
+    subsystems: ForgeHardeningSubsystem[];
+    stoppedBecause: "complete" | "budget" | "cancelled" | "nothing-to-harden" | "no-lever";
+    notReached?: string[];
+    noLever?: ForgeHardeningNoLever;
+    error?: string;
+  }
+
+  interface ForgeSecondarySurvival {
+    domain: string;
+    candidateId?: string;
+    candidateTitle?: string;
+    variation?: ForgeVariationReport;
+    redesign?: ForgeRedesignReport;
+    redesignPath?: ForgeRedesignPath;
+    margin?: ForgeMarginReport;
+    stressMix?: ForgeStressMixReport;
+    hardening?: ForgeHardeningReport;
+    /**
+     * True when this discipline was never stressed. `skippedBecause` says
+     * which of the two causes it was; without it the panel reported the budget
+     * for a run the user had cancelled.
+     *
+     * Declared as `skipped?: string` on lily/swarm-00050106a-3, which nothing
+     * emits: analysis-agents.ts sets this boolean, and the panel was sniffing
+     * /time|budget|cancel/ over the absent string to recover it.
+     */
+    skippedForTime?: boolean;
+    /** Which cause left it unmeasured: the wall clock, or a cancelled run. */
+    skippedBecause?: "budget" | "cancelled";
+    /** Set when the repair stage itself was skipped, with the cause. */
+    repairSkippedForTime?: "redesign" | "redesignPath";
+    repairSkippedBecause?: "budget" | "cancelled";
+  }
+
+  interface ForgeExplorerReport {
+    rounds: number;
+    attempted: number;
+    message: string;
+    topCandidateId?: string;
+    candidates: ForgeExplorerCandidate[];
+    buildRoute?: ForgeBuildRoute;
+    variation?: ForgeVariationReport;
+    redesign?: ForgeRedesignReport;
+    redesignPath?: ForgeRedesignPath;
+    margin?: ForgeMarginReport;
+    stressMix?: ForgeStressMixReport;
+    hardening?: ForgeHardeningReport;
+    stoppedEarly?: {
+      reason: "budget" | "cancelled";
+      elapsedMs: number;
+      budgetMs?: number;
+      completedRounds: number;
+      plannedRounds: number;
+      skippedCandidates: number;
+    };
+    secondary?: {
+      domain: string;
+      attempted: number;
+      topCandidateId?: string;
+      candidates: ForgeExplorerCandidate[];
+    }[];
+    secondarySurvival?: ForgeSecondarySurvival[];
+  }
+
 }

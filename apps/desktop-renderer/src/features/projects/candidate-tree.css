@@ -1,0 +1,12 @@
+/* CandidateTree: each candidate's headline, with its detail folded below. */
+
+/* The list item is a grid that starts each child at its content width;
+   a fold should span the item so its summary is a full-width target. */
+.candidate > .fold {
+  justify-self: stretch;
+  margin-top: var(--space-2xs);
+}
+
+.candidate-tree__fold {
+  margin-top: var(--space-sm);
+}

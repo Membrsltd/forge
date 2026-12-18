@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
-import { requestWithRetry } from "./http.js";
+import { readErrorBody, readJson, redactSecrets, requestWithRetry } from "./http.js";
 import type { ParsedIdeaInput, SimulationSummary } from "../db.js";
+import { toNumber } from "../labs/util.js";
 
 export type ExternalSimulationConfig = {
   baseUrl: string;
@@ -28,9 +29,6 @@ type ExternalSimulationRequest = {
 };
 
 const normalizeBaseUrl = (value: string) => (value.endsWith("/") ? value.slice(0, -1) : value);
-
-const toNumber = (value: unknown, fallback: number) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
 const parseAttempts = (value: unknown) => {
   if (!Array.isArray(value)) {
@@ -68,6 +66,27 @@ const toWsUrl = (baseUrl: string, streamId: string, apiKey?: string) => {
   return url.toString();
 };
 
+type ProgressSocket = {
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onerror: (() => void) | null;
+  close: () => void;
+};
+
+/**
+ * Closes the progress connection. Its handlers are taken off first: a socket
+ * closed while still connecting reports an error afterwards, which is not a
+ * stream failure once the run is over.
+ */
+const closeStream = (ws: ProgressSocket) => {
+  ws.onmessage = null;
+  ws.onerror = null;
+  try {
+    ws.close();
+  } catch {
+    // Ignore close errors.
+  }
+};
+
 const openStream = (
   baseUrl: string,
   streamId: string,
@@ -94,7 +113,9 @@ const openStream = (
   ws.onmessage = (event) => {
     const data = typeof event.data === "string" ? event.data : "";
     if (data) {
-      onEvent(data);
+      // The engine's own words go to the job log: it may echo its address,
+      // which carries the key.
+      onEvent(redactSecrets(data, [apiKey]));
     }
   };
   ws.onerror = () => {
@@ -103,13 +124,7 @@ const openStream = (
   if (signal) {
     signal.addEventListener(
       "abort",
-      () => {
-        try {
-          ws.close();
-        } catch {
-          // Ignore close errors.
-        }
-      },
+      () => closeStream(ws),
       { once: true }
     );
   }
@@ -135,57 +150,58 @@ export const runExternalSimulation = async (
         },
       }
     : payload;
-  const response = await requestWithRetry(
-    url,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+  // The progress connection's address carries the key: it is closed however
+  // the run ends. It was closed only after a success, so every failed run
+  // (an error status, a reply that was not JSON, a timeout, a network failure)
+  // left it open.
+  try {
+    const response = await requestWithRetry(
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+        },
+        body: JSON.stringify(streamPayload),
       },
-      body: JSON.stringify(streamPayload),
-    },
-    {
-      timeoutMs: config.timeoutMs ?? 90000,
-      retries: 2,
-      signal: config.signal,
+      {
+        timeoutMs: config.timeoutMs ?? 90000,
+        retries: 2,
+        signal: config.signal,
+      }
+    );
+
+    if (!response.ok) {
+      const errorText = await readErrorBody(response, [config.apiKey]);
+      throw new Error(`External simulation error: ${response.status} ${errorText}`);
     }
-  );
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`External simulation error: ${response.status} ${errorText}`);
+    const data = await readJson<Record<string, unknown> | null>(response, "External simulation");
+    const raw = data && typeof data === "object" && "simulation" in data
+      ? (data.simulation as Record<string, unknown>)
+      : (data as Record<string, unknown>);
+    const summary = typeof raw?.summary === "string" ? raw.summary : "External simulation response received.";
+    const findings = Array.isArray(raw?.findings)
+      ? raw.findings.filter((item): item is string => typeof item === "string")
+      : [];
+    const confidence = Math.max(0, Math.min(100, Math.round(toNumber(raw?.confidence, 0))));
+    const success = typeof raw?.success === "boolean" ? raw.success : undefined;
+    const recommendedPath =
+      typeof raw?.recommendedPath === "string" ? raw.recommendedPath : undefined;
+    const attempts = parseAttempts(raw?.attempts);
+
+    return {
+      summary,
+      findings,
+      confidence,
+      success,
+      recommendedPath,
+      attempts,
+    };
+  } finally {
+    if (ws) closeStream(ws);
   }
-
-  const data = (await response.json()) as Record<string, unknown> | null;
-  const raw = data && typeof data === "object" && "simulation" in data
-    ? (data.simulation as Record<string, unknown>)
-    : (data as Record<string, unknown>);
-  const summary = typeof raw?.summary === "string" ? raw.summary : "External simulation response received.";
-  const findings = Array.isArray(raw?.findings)
-    ? raw.findings.filter((item): item is string => typeof item === "string")
-    : [];
-  const confidence = Math.max(0, Math.min(100, Math.round(toNumber(raw?.confidence, 0))));
-  const success = typeof raw?.success === "boolean" ? raw.success : undefined;
-  const recommendedPath =
-    typeof raw?.recommendedPath === "string" ? raw.recommendedPath : undefined;
-  const attempts = parseAttempts(raw?.attempts);
-  if (ws) {
-    try {
-      ws.close();
-    } catch {
-      // Ignore close errors.
-    }
-  }
-
-  return {
-    summary,
-    findings,
-    confidence,
-    success,
-    recommendedPath,
-    attempts,
-  };
 };
 
 export const checkExternalSimulation = async (
@@ -209,7 +225,7 @@ export const checkExternalSimulation = async (
         signal: config.signal,
       }
     );
-    const body = await response.text();
+    const body = await readErrorBody(response, [config.apiKey]);
     if (response.ok) {
       return {
         ok: true,

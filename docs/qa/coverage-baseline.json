@@ -1,0 +1,33 @@
+{
+  "commit": "e26bd9b",
+  "node": "22.22.2",
+  "command": "npm run test:coverage",
+  "lines": 49.39,
+  "statements": 50,
+  "branches": 39.09,
+  "functions": 46.22,
+  "tests": 748,
+  "suites": 53,
+  "detail": {
+    "lines": {
+      "covered": 4815,
+      "total": 9747,
+      "pct": 49.39
+    },
+    "statements": {
+      "covered": 5528,
+      "total": 11054,
+      "pct": 50
+    },
+    "branches": {
+      "covered": 2971,
+      "total": 7599,
+      "pct": 39.09
+    },
+    "functions": {
+      "covered": 752,
+      "total": 1627,
+      "pct": 46.22
+    }
+  }
+}

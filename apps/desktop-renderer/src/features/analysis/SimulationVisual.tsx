@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./simulation-visual.css";
 import { InfinityLoader } from "../common/InfinityLoader";
+import { Details } from "../common/Details";
 
 type SimulationVisualProps = {
   active: boolean;
@@ -17,6 +18,27 @@ type SimulationVisualProps = {
   };
   networkStatus?: "online" | "offline" | "unknown";
   logEntries?: { message: string }[];
+};
+
+/** The scenario focus without its "(n/m)" counter or closing full stop; "Tried N" already counts. */
+export const plainFocus = (focus: string | null | undefined) =>
+  focus ? focus.replace(/\s*\(\d+\/\d+\)\s*$/, "").replace(/\.\s*$/, "") : focus ?? null;
+
+/** What the scenario run is doing, in one plain line. */
+export const scenarioStatus = (
+  active: boolean,
+  telemetry?: { attempts: number; bestViability: number | null; focus: string | null },
+) => {
+  // Not active means queued, finished, failed or stopped (nothing is ever
+  // paused); the progress summary above says which.
+  if (!active) return "Scenarios aren't running right now. The page above shows where the run is.";
+  const attempts = telemetry?.attempts ?? 0;
+  if (attempts === 0) return "Now: exploring scenarios. Getting the first one ready.";
+  const best = telemetry?.bestViability;
+  const tried = `Tried ${attempts} so far${best !== null && best !== undefined ? `; the best scores ${best}%` : ""}.`;
+  const focusText = plainFocus(telemetry?.focus);
+  const focus = focusText ? ` Looking at: ${focusText}.` : "";
+  return `Now: exploring scenarios. ${tried}${focus}`;
 };
 
 type NodePoint = {
@@ -89,7 +111,6 @@ export const SimulationVisual = ({
   const [labTick, setLabTick] = useState(0);
   const [cinematicMode, setCinematicMode] = useState(false);
   const [cameraMode, setCameraMode] = useState(false);
-  const [logTick, setLogTick] = useState(0);
 
   const clamp = (value: number, min: number, max: number) =>
     Math.min(max, Math.max(min, value));
@@ -248,16 +269,6 @@ export const SimulationVisual = ({
     }, 900);
     return () => window.clearInterval(id);
   }, [active]);
-
-  useEffect(() => {
-    if (!active || logEntries.length === 0) {
-      return;
-    }
-    const id = window.setInterval(() => {
-      setLogTick((prev) => prev + 1);
-    }, 2400);
-    return () => window.clearInterval(id);
-  }, [active, logEntries.length]);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -423,9 +434,6 @@ export const SimulationVisual = ({
             ? 210
             : 180;
   const logFeed = logEntries.slice(-6);
-  const logMessage = logFeed.length
-    ? logFeed[logTick % logFeed.length].message
-    : "No log stream yet.";
   const containerStyle = {
     "--viability": (bestViability ?? 0) / 100,
     "--specimen-level": clamp(viabilityScore / 100, 0, 1).toFixed(2),
@@ -444,7 +452,9 @@ export const SimulationVisual = ({
       <div className="sim-visual__header">
         <div>
           <span className="sim-visual__kicker">Live simulation</span>
-          <h3>{active ? "Rendering feasibility map" : "Simulation idle"}</h3>
+          <h3 title={active ? "Rendering feasibility map" : "Simulation idle"}>
+            {active ? "Exploring scenarios" : "Scenarios not running"}
+          </h3>
         </div>
         <div className="sim-visual__header-actions">
           <button
@@ -469,27 +479,33 @@ export const SimulationVisual = ({
             Lab camera
           </button>
           <span className={`sim-visual__status ${active ? "is-active" : ""}`}>
-            {active ? "Live" : "Paused"}
+            {active ? "Live" : "Not running"}
           </span>
         </div>
       </div>
+      <p className="sim-visual__now" role="status">
+        {scenarioStatus(active, telemetry)}
+      </p>
       {audioPulseError && <div className="sim-visual__note">{audioPulseError}</div>}
       <div className="sim-visual__telemetry">
           <div className="sim-visual__telemetry-card">
-            <span>Attempts</span>
+            <span title="Attempts">Tried</span>
             <strong>{telemetry?.attempts ?? 0}</strong>
           </div>
           <div className="sim-visual__telemetry-card">
-            <span>Best viability</span>
+            <span title="Best viability">Best score</span>
             <strong>{bestViability !== null ? `${bestViability}%` : "--"}</strong>
             <div className="sim-visual__telemetry-bar">
               <div className="sim-visual__telemetry-fill" style={viabilityStyle} />
             </div>
           </div>
           <div className="sim-visual__telemetry-card sim-visual__telemetry-card--wide">
-            <span>Current focus</span>
-            <strong>{telemetry?.focus ?? "Awaiting simulation focus"}</strong>
+            <span title="Current focus">Looking at</span>
+            <strong>{plainFocus(telemetry?.focus) ?? "Waiting for the first scenario"}</strong>
           </div>
+      </div>
+      <Details className="sim-visual__readouts" label="Live readouts" hint="Gauges and lanes from the scenario run">
+      <div className="sim-visual__telemetry">
           <div className="sim-visual__telemetry-card">
             <span>Signal</span>
             <strong>{active ? "LIVE" : "STANDBY"}</strong>
@@ -590,6 +606,23 @@ export const SimulationVisual = ({
           <span>Viability {viabilityScore}%</span>
         </div>
       </div>
+      <div className="sim-visual__hud-readout">
+        <span>CORE STATUS {active ? "ACTIVE" : "IDLE"}</span>
+        <span>NODE COUNT 28</span>
+        <span>SCAN RATE {telemetry?.status ?? "—"}</span>
+      </div>
+      </Details>
+      <Details className="sim-visual__log" label="Recent activity" hint="The last few log lines">
+        {logFeed.length ? (
+          <ul className="sim-visual__log-list">
+            {logFeed.map((entry, index) => (
+              <li key={`${index}-${entry.message}`}>{entry.message}</li>
+            ))}
+          </ul>
+        ) : (
+          <p className="sim-visual__log-empty">Nothing yet.</p>
+        )}
+      </Details>
       <div className="sim-visual__signal" aria-hidden="true">
         {Array.from({ length: 10 }).map((_, index) => (
           <span
@@ -616,34 +649,18 @@ export const SimulationVisual = ({
         <div className="sim-visual__haze" aria-hidden="true" />
         <div className="sim-visual__specimen-overlay" aria-hidden="true" />
         <div className="sim-visual__ticker" aria-hidden="true">
-          {cameraMode
-            ? `LAB CAMERA FEED • ${logMessage}`
-            : "LIVE FEASIBILITY SIMULATION STREAM • REAL-WORLD CONSTRAINTS • ITERATIVE OPTIMIZATION"}
+          {cameraMode ? "LAB CAMERA" : "LIVE SCENARIO VIEW • REAL-WORLD LIMITS • TRYING VARIATIONS"}
         </div>
         {cameraMode && (
           <div className="sim-visual__camera" aria-hidden="true">
             <span>CAM 07</span>
             <strong>MAGNIFICATION x{viabilityScore >= 70 ? "1.4" : "1.2"}</strong>
-            <em>{logMessage}</em>
           </div>
         )}
-        <div className="sim-visual__hud" aria-hidden="true">
-          <div className="sim-visual__hud-left">
-            <span>CORE STATUS</span>
-            <strong>{active ? "ACTIVE" : "IDLE"}</strong>
-            <span>FIELD MAP</span>
-          </div>
-          <div className="sim-visual__hud-right">
-            <span>NODE COUNT</span>
-            <strong>28</strong>
-            <span>SCAN RATE</span>
-            <strong>{telemetry?.status ?? "—"}</strong>
-          </div>
-        </div>
       </div>
       <div className="sim-visual__media">
         <div className="sim-visual__media-header">
-          <span>Concept render</span>
+          <span title="Concept render">Concept image</span>
           <span className="sim-visual__tag">
             {imageLoading ? "Generating" : activeImage ? "Ready" : "Waiting"}
           </span>
@@ -654,7 +671,7 @@ export const SimulationVisual = ({
           ) : (
             <div className="sim-visual__placeholder">
               {imageLoading ? (
-                <InfinityLoader label="Synthesizing image" />
+                <InfinityLoader label="Making the image" />
               ) : (
                 <span>No image yet</span>
               )}
@@ -678,10 +695,13 @@ export const SimulationVisual = ({
           </div>
         )}
       </div>
-      <div className="sim-visual__footer">
+      <div
+        className="sim-visual__footer"
+        title={active ? "AI is generating a synthetic simulation snapshot." : "Simulation will resume on the next analysis run."}
+      >
         {active
-          ? "AI is generating a synthetic simulation snapshot."
-          : "Simulation will resume on the next analysis run."}
+          ? "This picture is an illustration; the scenario results go into the report."
+          : "Scenarios show here while a run is in progress."}
       </div>
     </div>
   );

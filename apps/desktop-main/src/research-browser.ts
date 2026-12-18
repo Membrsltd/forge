@@ -19,11 +19,15 @@ import * as electron from "electron";
 import { app } from "electron";
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import type { ResearchHit } from "./research.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
 import { PERSON_WAIT_MS, SELF_CLEAR_MS, createPersonPolicy, waitForClear } from "./research-challenge.js";
+import { delay as sleep } from "./labs/util.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
 type PageLoader = {
@@ -45,7 +49,6 @@ type PageLoader = {
   busyOnScreen?: () => boolean;
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min));
 
 // Search engines tried in order until enough relevant results are found.
@@ -64,13 +67,28 @@ const isPublicWebAddress = (raw: string) => {
   try {
     const url = new URL(raw);
     if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    const host = url.hostname.toLowerCase();
+    // "localhost." and "box.local." are the same names as without the dot.
+    const host = url.hostname.toLowerCase().replace(/\.+$/, "");
     // Never let a search result steer the browser at this computer or the local network.
+    // The URL parser has already turned 2130706433, 0x7f.1, 127.1 and the like into
+    // dotted IPv4, so these prefixes see every spelling of an address.
     return !(
+      host === "" ||
       host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
+      // Chromium sends every *.localhost name to this computer without asking DNS.
+      host.endsWith(".localhost") ||
+      // A single-label name ("nas", "intranet") is answered by a home router or a
+      // company resolver, never by the public web.
+      !host.includes(".") ||
+      // Suffixes used only inside local networks; none is a public top-level domain.
+      /\.(local|internal|home\.arpa|lan|corp|home|localdomain|intranet|private)$/.test(host) ||
       /^(127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+      // 100.64.0.0/10, carrier-grade NAT: the private side of someone else's network.
+      /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+      // 192.0.0.0/24 (protocol assignments) and 198.18.0.0/15 (benchmarking networks).
+      /^(192\.0\.0\.|198\.1[89]\.)/.test(host) ||
+      // 224.0.0.0/4 multicast, and 240.0.0.0/4 reserved, which holds the broadcast address.
+      /^(22[4-9]|2[3-5]\d)\./.test(host) ||
       host.startsWith("[")
     );
   } catch {
@@ -78,7 +96,142 @@ const isPublicWebAddress = (raw: string) => {
   }
 };
 
+/**
+ * The address a request may be sent to, or null when it must be refused.
+ *
+ * The name is checked first, then every IPv4 address it resolves to. The
+ * caller connects to the address returned here, not to the name, so a name
+ * cannot resolve to a public address for the check and a private one for the
+ * connection (DNS rebinding).
+ */
+const publicAddressFor = async (hostname: string): Promise<string | null> => {
+  const literal = hostname.replace(/^\[|\]$/g, "");
+  const asUrl = net.isIPv6(literal) ? `http://[${literal}]/` : `http://${hostname}/`;
+  if (!isPublicWebAddress(asUrl)) return null;
+  if (net.isIP(literal)) return literal;
+  try {
+    const found = await dns.promises.lookup(hostname, { all: true, family: 4 });
+    if (found.length === 0) return null;
+    return found.every((entry) => isPublicWebAddress(`http://${entry.address}/`)) ? found[0].address : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * SR-16: a proxy on this computer that every request from the headless Chrome
+ * goes through, whatever made it: the page, an iframe, a dedicated, shared or
+ * service worker, a WebSocket, a prefetch. CDP's Fetch interception sees only
+ * some of these, so this is the check that covers all of them. Requests to
+ * this computer or the local network are refused.
+ *
+ * Chrome is started with --proxy-bypass-list=<-loopback>, so even 127.0.0.1
+ * and localhost go to the proxy instead of straight to the address.
+ */
+const startAddressGuardProxy = async (): Promise<http.Server> => {
+  const refuse = (socket: net.Socket) => {
+    if (!socket.destroyed) socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+  };
+  const tunnel = async (target: URL, client: net.Socket, onOpen: (upstream: net.Socket) => void) => {
+    const address = await publicAddressFor(target.hostname);
+    if (!address) return refuse(client);
+    const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+    const upstream = net.connect({ host: address, port }, () => {
+      onOpen(upstream);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    });
+    upstream.on("error", () => client.destroy());
+    client.on("error", () => upstream.destroy());
+    client.on("close", () => upstream.destroy());
+  };
+
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      let target: URL;
+      try {
+        target = new URL(req.url ?? "");
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const address = target.protocol === "http:" ? await publicAddressFor(target.hostname) : null;
+      if (!address) {
+        res.writeHead(403, { connection: "close" }).end();
+        return;
+      }
+      const headers = { ...req.headers };
+      delete headers["proxy-connection"];
+      delete headers["proxy-authorization"];
+      const upstream = http.request(
+        {
+          method: req.method,
+          path: `${target.pathname}${target.search}`,
+          headers,
+          setHost: false,
+          createConnection: () => net.connect({ host: address, port: Number(target.port || 80) }),
+        },
+        (reply) => {
+          res.writeHead(reply.statusCode ?? 502, reply.headers);
+          reply.pipe(res);
+        }
+      );
+      upstream.on("error", () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      });
+      req.pipe(upstream);
+    })();
+  });
+  // https://, wss:// and (through an HTTP proxy) ws:// arrive as CONNECT host:port.
+  server.on("connect", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    let target: URL;
+    try {
+      target = new URL(`https://${req.url ?? ""}`);
+    } catch {
+      return refuse(client);
+    }
+    void tunnel(target, client, (upstream) => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length) upstream.write(head);
+    });
+  });
+  // A ws:// upgrade sent to the proxy as an absolute URL.
+  server.on("upgrade", (req: http.IncomingMessage, client: net.Socket, head: Buffer) => {
+    let target: URL;
+    try {
+      target = new URL(req.url ?? "");
+    } catch {
+      return refuse(client);
+    }
+    if (target.protocol !== "http:" && target.protocol !== "ws:") return refuse(client);
+    void tunnel(new URL(`http://${target.host}${target.pathname}${target.search}`), client, (upstream) => {
+      const lines = [`${req.method} ${target.pathname}${target.search} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        if (!/^proxy-/i.test(req.rawHeaders[i])) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+      }
+      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+      if (head.length) upstream.write(head);
+    });
+  });
+  server.on("clientError", (_error, socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  return server;
+};
+
 // ---------------------------------------------------------------- desktop app
+
+// SR-21, desktop: a page's remote ICE candidate named <uuid>.local made
+// Chromium send a multicast DNS query to the LAN (224.0.0.251:5353). Turning
+// this feature off stops that resolution. It has to be set before Electron is
+// ready, which holds because main.ts imports this module at startup. It
+// applies to the whole app; the main window uses no WebRTC.
+if (process.versions.electron) {
+  electron.app?.commandLine?.appendSwitch?.("disable-features", "WebRtcHideLocalIpsWithMdns");
+}
 
 // The bar across the top of the research browser: what the AI is doing and which page is open.
 const BAR_HEIGHT = 56;
@@ -100,6 +253,31 @@ const BAR_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
   <span class="tag">Forge research browser</span></div></body></html>`;
 
 const createDesktopLoader = (): PageLoader => {
+  // SR-16 and SR-22, desktop: the research page's whole session goes through
+  // the address-guard proxy, so images, fetch(), WebSockets and workers are
+  // refused private addresses as in the headless browser, and WebRTC may use
+  // only proxied traffic, so it sends no UDP.
+  let guardServer: http.Server | null = null;
+  let guardReady: Promise<void> | null = null;
+  const routeThroughGuard = (contents: any): Promise<void> => {
+    if (!guardReady) {
+      guardReady = (async () => {
+        guardServer = await startAddressGuardProxy();
+        // It must not keep the app (or a test run) alive on its own; dispose() closes it.
+        guardServer.unref();
+        const port = (guardServer.address() as net.AddressInfo).port;
+        await contents.session.setProxy({ proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: "<-loopback>" });
+      })();
+    }
+    return guardReady;
+  };
+  const closeGuard = () => {
+    guardServer?.close();
+    guardServer?.closeAllConnections?.();
+    guardServer = null;
+    guardReady = null;
+  };
+
   // BaseWindow and WebContentsView exist only in the desktop app's engine.
   const { BaseWindow, WebContentsView } = electron as any;
   let win: any = null;
@@ -166,13 +344,31 @@ const createDesktopLoader = (): PageLoader => {
     // Look like the ordinary browser engine it is, without the app's own name tokens.
     contents.setUserAgent(contents.getUserAgent().replace(/\s(?:forge|Electron)\/\S+/gi, ""));
     contents.setAudioMuted(true);
+    // SR-22: STUN/TURN only through the proxy, which means none, since it speaks HTTP.
+    contents.setWebRTCIPHandlingPolicy?.("disable_non_proxied_udp");
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.session.setPermissionRequestHandler((_contents: unknown, _permission: unknown, callback: (ok: boolean) => void) =>
       callback(false)
     );
+    // Checks are asked separately from requests, without a prompt; answer them no as well.
+    contents.session.setPermissionCheckHandler(() => false);
     contents.session.on("will-download", (event: { preventDefault: () => void }) => event.preventDefault());
     contents.on("will-navigate", (event: { preventDefault: () => void }, url: string) => {
       if (!isPublicWebAddress(url)) event.preventDefault();
+    });
+    // A server redirect (a 30x Location) and a navigation inside an iframe
+    // never raise will-navigate, so each gets the same check. Without them any
+    // public page could steer this browser at this computer or the local
+    // network, by redirecting or by embedding a frame, and what it found there
+    // would be read back into the report.
+    contents.on("will-redirect", (event: { url?: string; preventDefault: () => void }, url?: string) => {
+      if (!isPublicWebAddress(event.url ?? url ?? "")) event.preventDefault();
+    });
+    contents.on("will-frame-navigate", (event: { url?: string; isMainFrame?: boolean; preventDefault: () => void }) => {
+      const target = event.url ?? "";
+      // Frames that fetch nothing over the network are left alone; pages build ads and widgets from them.
+      if (!event.isMainFrame && /^(about|blob|data):/i.test(target)) return;
+      if (!isPublicWebAddress(target)) event.preventDefault();
     });
     layout();
     win.on("resize", layout);
@@ -196,6 +392,7 @@ const createDesktopLoader = (): PageLoader => {
     idle: (text) => setStatus(text, "", false),
     html: async (url, options) => {
       const contents = getPage();
+      await routeThroughGuard(contents);
       await Promise.race([contents.loadURL(url).catch(() => undefined), sleep(15_000)]);
       await sleep(options?.settleMs ?? 400);
       let html = "";
@@ -240,6 +437,7 @@ const createDesktopLoader = (): PageLoader => {
       pinned = true;
       win.show();
       setStatus("Opened for you. Close this window when you are done.", url);
+      await routeThroughGuard(contents);
       await contents.loadURL(url).catch(() => undefined);
     },
     busyOnScreen: () => Boolean(pinned && win && !win.isDestroyed() && win.isVisible()),
@@ -248,6 +446,7 @@ const createDesktopLoader = (): PageLoader => {
       win = null;
       bar = null;
       page = null;
+      closeGuard();
     },
   };
 };
@@ -287,24 +486,69 @@ const createChromeLoader = (executable: string): PageLoader => {
   let nextId = 1;
   let buffer = "";
   let session: string | null = null;
-  const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+  let proxy: http.Server | null = null;
+  const closeProxy = () => {
+    proxy?.close();
+    proxy?.closeAllConnections?.();
+    proxy = null;
+  };
+  const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
 
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> =>
     new Promise((resolve, reject) => {
       const pipe = child?.stdio[3] as NodeJS.WritableStream | undefined;
       if (!child || child.exitCode !== null || !pipe) return reject(new Error("browser is not running"));
       const id = nextId++;
-      waiting.set(id, { resolve, reject });
-      setTimeout(() => {
+      // Cleared as soon as the browser answers, so a finished command leaves nothing running.
+      const timer = setTimeout(() => {
         if (waiting.delete(id)) reject(new Error("browser did not answer"));
       }, 20_000);
+      waiting.set(id, { resolve, reject, timer });
       pipe.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
+
+  // SR-16: every request the page makes, not only the first address, is
+  // checked. A 30x redirect, an iframe, an image or a fetch() to this computer
+  // or the local network is failed before it leaves the browser. Cross-site
+  // iframes run as their own targets, so each is attached as it appears,
+  // held paused until its own interception is on, and only then released.
+  const intercept = (sessionId: string) =>
+    send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] }, sessionId);
+  const onEvent = (message: { method: string; sessionId?: string; params?: any }) => {
+    if (message.method === "Fetch.requestPaused" && message.sessionId) {
+      const { requestId, request } = message.params ?? {};
+      const url = String(request?.url ?? "");
+      const allowed = /^(data|blob|about):/i.test(url) || isPublicWebAddress(url);
+      void send(
+        allowed ? "Fetch.continueRequest" : "Fetch.failRequest",
+        allowed ? { requestId } : { requestId, errorReason: "BlockedByClient" },
+        message.sessionId
+      ).catch(() => undefined);
+    } else if (message.method === "Target.attachedToTarget") {
+      const frameSession = message.params?.sessionId as string | undefined;
+      if (!frameSession) return;
+      void (async () => {
+        try {
+          await intercept(frameSession);
+          await send(
+            "Target.setAutoAttach",
+            { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+            frameSession
+          ).catch(() => undefined);
+        } finally {
+          await send("Runtime.runIfWaitingForDebugger", {}, frameSession).catch(() => undefined);
+        }
+      })().catch(() => undefined);
+    }
+  };
 
   const start = async () => {
     if (child && child.exitCode === null && session) return;
     const profile = path.join(app.getPath("userData"), "research-browser");
     fs.mkdirSync(profile, { recursive: true });
+    closeProxy();
+    proxy = await startAddressGuardProxy();
+    const proxyPort = (proxy.address() as net.AddressInfo).port;
     child = spawn(
       executable,
       [
@@ -317,6 +561,21 @@ const createChromeLoader = (executable: string): PageLoader => {
         "--mute-audio",
         "--disable-extensions",
         "--window-size=1200,900",
+        // SR-16: every request goes through the address guard, loopback included.
+        `--proxy-server=http://127.0.0.1:${proxyPort}`,
+        "--proxy-bypass-list=<-loopback>",
+        // WebRTC sends STUN/TURN over UDP, which no HTTP proxy sees. This policy
+        // allows it only through the proxy, so no UDP leaves at all. The
+        // "--force-" spelling of the same switch is ignored by current Chrome:
+        // with only that one, STUN still reached 127.0.0.1 and the LAN
+        // (security-research-chrome-live.test.ts).
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+        // SR-21: a remote ICE candidate named <uuid>.local made Chrome send a
+        // multicast DNS query for it to the LAN (224.0.0.251:5353), outside the
+        // proxy. Turning this feature off stops that resolution. It does not
+        // expose local addresses instead: with the policy above no host
+        // candidates are gathered (security-research-chrome-live.test.ts).
+        "--disable-features=WebRtcHideLocalIpsWithMdns",
       ],
       { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], windowsHide: true }
     );
@@ -331,9 +590,14 @@ const createChromeLoader = (executable: string): PageLoader => {
         buffer = buffer.slice(end + 1);
         try {
           const message = JSON.parse(raw);
+          if (!message.id && message.method) {
+            onEvent(message);
+            continue;
+          }
           const pending = message.id ? waiting.get(message.id) : undefined;
           if (!pending) continue;
           waiting.delete(message.id);
+          clearTimeout(pending.timer);
           if (message.error) pending.reject(new Error(String(message.error.message ?? "browser error")));
           else pending.resolve(message.result);
         } catch {
@@ -342,10 +606,14 @@ const createChromeLoader = (executable: string): PageLoader => {
       }
     });
     const stopped = () => {
-      for (const pending of waiting.values()) pending.reject(new Error("browser closed"));
+      for (const pending of waiting.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error("browser closed"));
+      }
       waiting.clear();
       child = null;
       session = null;
+      closeProxy();
     };
     child.on("exit", stopped);
     child.on("error", stopped);
@@ -355,6 +623,8 @@ const createChromeLoader = (executable: string): PageLoader => {
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const attached = await send("Target.attachToTarget", { targetId, flatten: true });
     session = attached.sessionId;
+    await intercept(session!);
+    await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session!);
     await send("Page.enable", {}, session!);
     await send(
       "Network.setUserAgentOverride",
@@ -392,6 +662,7 @@ const createChromeLoader = (executable: string): PageLoader => {
     },
     dispose: () => {
       if (child && child.exitCode === null) child.kill();
+      closeProxy();
       child = null;
       session = null;
     },

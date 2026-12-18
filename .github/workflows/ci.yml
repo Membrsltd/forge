@@ -25,13 +25,36 @@ jobs:
           node-version: 22
           cache: npm
 
+      - uses: actions/setup-python@v5
+        with:
+          # Minor version, not a patch pin: the runner image carries whichever
+          # 3.12.x it carries, and "3.12.9" failed with "not found for Ubuntu
+          # 26.04" the first time this ran.
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: tests/python/requirements.txt
+
+      - name: Install Python test dependencies
+        run: python3 -m pip install -r tests/python/requirements.txt
+
       - name: Install dependencies
         run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Python lab tests
+        run: python3 -m unittest discover -s tests/python -p 'test_*.py'
+
       - name: Test
+        # The lab-runner tests shell out to Python. Point them at the
+        # interpreter this job installed numpy and scipy into, or they fall
+        # back to a bare python3 and fail on the import rather than skipping.
+        env:
+          # An absolute path, not a bare name: guessPython() takes FORGE_PYTHON
+          # only when existsSync() says it is there, so "python3" is ignored and
+          # it falls through to /usr/bin/python3, which has no numpy.
+          FORGE_PYTHON: ${{ env.pythonLocation }}/bin/python3
         run: npm test
 
       - name: Build

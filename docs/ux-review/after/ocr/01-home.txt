@@ -1,0 +1,44 @@
+sha256 a1f4c7c59244c2112a2faefc791fa501fca8fd52336a8acd9b43325f3381152a
+Forge
+
+YOUR IDEAS
+
+Ideas you check will appear here.
+
+No AI connected
+Al connection
+
+& Settings
+
+Welcome. Choose the AI that will check your ideas
+
+Forge uses an AI account you control, so your ideas go only where you choose. Pick
+one below; it is tested before anything is saved, and you can change it later.
+
+FOUND ON THIS COMPUTER
+
+Nothing found yet. That is normal on anew computer. Look again
+
+CONNECT AN AI
+
+©) Signin with ChatGPT Easiest
+Use the ChatGPT plan you already pay for. No API key and no extra bill.
+
+©, Sign in with Claude
+Use the Claude plan you already pay for, through Claude Code. Needs two free helper tools.
+
+(©) OpenAl API key
+Paste a key from platform.openai.com. You pay OpenAl per use.
+
+(©) Claude (Anthropic) API key
+Paste a key from console.anthropic.com. You pay Anthropic per use.
+
+© Another Al server Most flexible
+
+Any OpenAlI-compatible address: Ollama, LM Studio, OpenRouter, a company gateway or your own
+server.
+
+Try demo mode first Skip for now
+
+& The scan only reads what is on this computer. Demo mode uses built-in sample results and sends nothing anywhere.
+

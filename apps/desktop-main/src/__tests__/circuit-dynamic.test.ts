@@ -11,7 +11,14 @@ const LAB_RUNNER = resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runn
 const RUNNER = join(LAB_RUNNER, "runner.py");
 
 const findPython = (): string => {
-  const candidates = [`${process.env.HOME}/miniconda3/bin/python3`, "/usr/bin/python3", "python3"];
+  // FORGE_PYTHON first, as guessPython() does: CI installs numpy into the
+  // interpreter it names, and /usr/bin/python3 there has none.
+  const candidates = [
+    ...(process.env.FORGE_PYTHON ? [process.env.FORGE_PYTHON] : []),
+    `${process.env.HOME}/miniconda3/bin/python3`,
+    "/usr/bin/python3",
+    "python3",
+  ];
   return candidates.find((candidate) => candidate === "python3" || existsSync(candidate)) ?? "python3";
 };
 
@@ -41,9 +48,19 @@ const hasNumpy = (() => {
   }
 })();
 
-const maybe = hasNumpy ? describe : describe.skip;
+// These ran only when numpy was found, and were skipped (not failed) when it
+// was missing. They now always run, and the test below says what is missing,
+// so a machine without numpy fails loudly rather than passing with less.
+describe("the circuit simulator's Python", () => {
+  it("has numpy, which the AC and transient analyses need", () => {
+    expect({ python: findPython(), canRunAcAndTransient: hasNumpy }).toEqual({
+      python: findPython(),
+      canRunAcAndTransient: true,
+    });
+  });
+});
 
-maybe("AC analysis", () => {
+describe("AC analysis", () => {
   // R = 1k, C = 159.1549 nF places the corner at exactly 1 kHz:
   //   fc = 1 / (2 * pi * R * C)
   const lowPass = [
@@ -129,7 +146,7 @@ maybe("AC analysis", () => {
   });
 });
 
-maybe("transient analysis", () => {
+describe("transient analysis", () => {
   const rcStep = [
     { kind: "V", name: "V1", nodes: ["in", "0"], value: 5, wave: { type: "step", low: 0, high: 5, at: 0 } },
     { kind: "R", name: "R1", nodes: ["in", "out"], value: 1000 },

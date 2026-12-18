@@ -9,7 +9,188 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+**In plain words:** Forge no longer stops at "the best idea it found". It now
+tests the winner under changing real-world conditions, finds how much room it
+has before it breaks, tries every stressor at once, and tries to make it
+sturdier, then tells you honestly what held and what did not. A multi-part
+invention is judged part by part, so a strong frame can't hide an untested
+motor. You can export the design as a 3D model (glTF/GLB), a dimensioned
+blueprint (SVG or PDF) and animations, and make concept images and short
+concept videos with Grok. Many fixes make the app steadier and safer.
+
 ### Added
+
+- **Concept images and videos with Grok Imagine.** Settings → AI → *Images and
+  video (Grok)* connects Grok in one of two ways: the person's own signed-in
+  Grok CLI ("Grok Build", run headless with only the Imagine tools; on Windows
+  it is also found inside WSL), or an xAI API key against the xAI API. Grok can
+  be the concept-image provider, and the report's Media tab gains *Generate
+  concept video (Grok)*, saved as report media. The xAI key is stored encrypted
+  and scrubbed from errors; Forge reads only the CLI's sign-in email, never its
+  tokens. The CLI route is marked experimental: it depends on xAI continuing to
+  allow its sign-in to be used this way. New IPC channels: `grok:status`,
+  `media:generate-video`.
+- **Make the winner sturdier (Milestone 10).**
+  - **Hardening pass (`labs/harden.ts`):**
+    - *What it does:* Runs when a measured subsystem's worst-case corner breaks (`corner.held` is `false` with a real lab). Tries one controllable design lever at a time on the repaired winning candidate and re-runs the stress-mix corner and a paired-seed sample over the same operating ranges. Keeps a change only if it passes the keep rule — either flipping the worst-case corner to held or producing non-overlapping Wilson 95% confidence intervals in the right direction — and persists the result as `hardening`, shown in the app and exports.
+    - *What it does not do:* It does not re-measure operating ranges, does not report a real-world failure rate, and any kept changes are computational predictions rather than tested builds.
+- **Combined-condition stress mix (Milestone 9).**
+  - **Worst-case corner and sampled combinations (`labs/stress-mix.ts`):** For each measured subsystem (primary and secondary) of the repaired winning candidate, runs a worst-case corner (every stressor at its worst at once, judged by that subsystem's own lab) and a seeded, reproducible sample of combined conditions inside the shared wall-clock budget, persisted as `stressMix` (rather than `variation.combined`) and shown in the app and exports.
+  - **Wilson 95% interval:** Summarizes the sampled combinations with a Wilson 95% confidence interval labelled `"share of sampled combinations within these ranges"`, explicitly marked as not a real-world failure rate.
+- **How much room before it breaks (Milestone 8).**
+  - **Breaking points (`labs/margin.ts`):** Sweeps each measured subsystem's operating axes with coarse steps (up to 12 steps across `0.1×–4×`) and bisection to 1% tolerance inside a 3-minute budget, using that subsystem's own lab verdict rather than an invented threshold. Records `noAxes` / `noLine` where there is no operating parameter or pass/fail line (such as `drug` or `conduction` without a stated limit), and reports out-of-range sweeps as `searchedTo` rather than claiming infinite margin.
+  - **Combined faults:** Tests pairs of axes within the same subsystem at half of each axis's measured headroom (never pairing across subsystems that share no verdict) to surface faults that are survivable alone but fail together.
+  - **Persistence (`db.ts`, `analysis-agents.ts`):** Runs `runMargin` after `runRedesignPath` on the repaired inputs when a repair was kept, and persists `StoredMarginReport` on `LabResults["explorer"]["margin"]` and `SecondarySurvivalEntry.margin`.
+- **Real-world CAD exports: glTF/GLB, blueprint SVG/PDF and animations.** The
+  report viewer's 3D generation panel and Media tab (next to Export STL) can
+  now export the design:
+  - **glTF 2.0:** `.gltf` with the buffer embedded, and `.glb`.
+  - **Dimensioned blueprint:** top, front and side views to scale, mm
+    dimension lines, a title block and a numbered BOM from the simulation's
+    materials. As an SVG, or as a multi-page A3 vector PDF written in plain
+    TypeScript (no `printToPDF`).
+  - **Animations:** a 360° turntable `.glb`, and an animated SVG build
+    sequence that reveals each part and plan step, then the dimensions.
+
+  New IPC channels: `cad:export-gltf`, `cad:export-blueprint-svg`,
+  `cad:export-blueprint-pdf` and `cad:export-animation`. Files are saved to
+  `userData/exports` and recorded as report media (GLB and glTF as `model`,
+  the PDF as a new `document` kind); re-exporting replaces the earlier entry.
+  The `forge-media://` and `/media-abs` routes now also serve
+  `userData/exports`. The web build builds the files in the browser and
+  downloads them without recording media. See
+  [docs/real-world-exports.md](docs/real-world-exports.md); MP4/WebM video via
+  ffmpeg is planned and not implemented.
+
+- **Whole-device survival across subsystems (Milestone 7).** A multi-part
+  invention is now presented by subsystem so a passing primary structure cannot
+  hide an untested or skipped companion discipline:
+  - **Subsystem grouping and explicit `untested` parts:** `SurvivalPanel`,
+    `RedesignPanel`, and `redesignFormat.ts` group varied-condition outcomes,
+    broken figures, and single-lever or multi-step repairs (including
+    cross-subsystem paths) by subsystem, and render `untested[]` parts loudly
+    rather than omitting them.
+  - **Candidate tree and exports:** `CandidateTree` flags candidates whose
+    other discipline was skipped for time or never stressed (`secondarySurvival[]`),
+    and `JobExport` (Markdown/JSON) and `JobExportPdf` carry the same
+    per-subsystem grouping, `untested` callouts, and secondary-discipline status
+    so exported files match the screen.
+  - **Shared IPC contract and demo fixture:** Extended `global.d.ts` and
+    `apps/desktop-main/src/__tests__/renderer-contract.test.ts` with
+    `outcome.subsystem`, `broke[].subsystem`, `subsystems[]`, `untested[]`, and
+    `explorer.secondarySurvival[]`, and added a two-subsystem (structure plus
+    circuit) whole-device demo candidate to `demoProject.ts`.
+- **Circuits can now break, and be fixed.** Circuit candidates get honest
+  pass/fail lines and bounded design levers when re-run under varied supply and
+  tolerance conditions.
+
+  What it does: judges the circuit's output voltage against the window the
+  proposal itself states (`target_voltage` with `output_tolerance_pct`, or an
+  explicit `circuitRequirements` block), checks the hottest single resistor's
+  dissipation against the rating the proposal states, and re-runs a broken
+  circuit through the solver using three bounded levers -- shunt resistor value
+  up or down 20%, series resistor value up 20%, roughly one E12 step each,
+  identified from the netlist's own topology. A change is kept only if it
+  lowers breaks without regressing a figure that held, and kept changes are
+  labelled computational predictions, not tested builds.
+
+  What it does not do: **it does not assume a default rating.** A proposal that
+  states no output window and no resistor rating gets no pass/fail line at all,
+  and every circuit figure says so rather than being quietly judged against a
+  number nobody chose. There is no thermal model (ambient rise, self-heating
+  and copper derating are not modelled), no semiconductor ratings, and no
+  part-number substitution.
+
+- **One design change, tried against the real tools.** When the winning
+  candidate breaks under the varied conditions above, Forge now changes one
+  design variable, puts the changed design back through the same real labs
+  under the same conditions, and keeps the change only if it breaks under
+  fewer of them.
+
+  What it does: changes exactly one input field and names it, re-measures from
+  the lab's formulae rather than scaling the earlier answer, and refuses a
+  change that fixes one figure by breaking another that held, or that leaves
+  the design worse where it started. The levers are bounded -- dimensions
+  within 15%, price within 10% -- because a redesign free to move a variable
+  without limit would always "survive" and would mean nothing.
+
+  What it does not do: it will not invent a design variable the lab does not
+  take as an input, and it will not redesign a molecule, because changing one
+  atom is a different compound and nothing here can judge that from a docking
+  score. Engineering and business are the only domains with levers; the rest
+  refuse by name and say why.
+
+  **Multi-step path to survival.** When a run records a multi-step
+  `redesignPath` (chaining up to three bounded single-variable changes on top
+  of the last kept state, each re-measured by the same real labs under the same
+  conditions and kept only if it lowers breaks without regressions), Forge
+  surfaces both the ordered path and any material lever as **computational
+  predictions** from the lab tools, **not tested builds**, and leaves any
+  unfixed figures open.
+
+  **What the app now shows.** In the project result view, `RedesignPanel`
+  renders under the candidate tree and build route alongside `SurvivalPanel`,
+  showing single-lever attempts (kept, rejected, or not run), the ordered
+  multi-step path with each step's variable, from/to values, break counts, and
+  fixed figures, plus either survival across every tested condition or the
+  remaining breaks and stop reason. Never-run or failed panels are shown
+  plainly as not run rather than as passes. In the project workshop's run logs
+  view, the Markdown, JSON (`JobExport`), and renderer-generated run PDF
+  (`JobExportPdf`) exports include varied-condition survival, single-lever
+  attempts, and multi-step redesign paths when present on the run's report (the
+  separate main-process `analysis:export-pdf` report export is unchanged).
+
+  A worked refusal, from the real labs: a steel beam safe at a safety factor of
+  3.21 breaks only when the supplier substitutes ABS plastic (0.56, which the
+  lab calls "fails"). Making the section 15% deeper improves the steel figure to
+  4.24 and leaves ABS at 0.75 -- still failing -- so the change is refused
+  rather than reported as progress because one number moved.
+
+- **Varied conditions: which of the winning candidate's numbers survive, and
+  which break.** Every figure Forge measures comes from one operating point --
+  the load the proposal named, the nominal supply, the acquisition cost
+  someone assumed. There is now an engine that re-runs the winning candidate
+  through the same real tools at other operating points and reports what holds
+  and what does not.
+
+  In live (AI-connected) analyses, the `realworld` stage keeps each
+  candidate's proposal (`inputs`) alongside its results, re-measures the
+  winning candidate under varied conditions when those inputs are present, and
+  displays in `SurvivalPanel` and the run exports which numbers survive, which
+  break, and which conditions are not modelled (demo and offline runs skip
+  real-world simulations).
+
+  On the first real candidate it was tried on -- a UK direct-to-consumer
+  subscription scoring 85/100, at 18/month, 72% gross margin, 6% monthly churn
+  and 45 to acquire a customer -- the verdict was:
+
+  | Number | Verdict | What happened |
+  | --- | --- | --- |
+  | Lifetime value (216) | **survives** | Untouched by acquisition cost; falls with churn (144 at 9%, 108 at 12%) but never past a line the lab draws |
+  | Payback period (3.5 months) | **survives** | Worst case 6.9 months, still inside the lab's 18-month requirement |
+  | Lifetime value over acquisition cost (4.8) | **breaks** | Holds at 50% higher acquisition cost (3.2), breaks when that cost doubles (2.4) or churn doubles (2.4) |
+
+  In both breaking cases the business lab stops calling the economics healthy
+  and calls them risky; that verdict is the lab's own, not Forge's. A 10% price
+  cut (lifetime value 194.40) and a five-point margin squeeze (201.00) were
+  both absorbed. Two figures provably cannot move and are checked for it:
+  acquisition cost never touches lifetime value, and churn never touches
+  payback.
+
+  So the single sentence a reader needs: **this business survives a price cut,
+  a margin squeeze and moderately worse acquisition costs, and fails if
+  acquisition cost doubles or if churn doubles.**
+
+  Two rules keep this honest. Forge only varies what a tool genuinely models,
+  so a compound is not given a figure at 80 degrees -- AutoDock Vina's scoring
+  function has no temperature term, and that is said plainly rather than
+  estimated from a coefficient nobody measured. And the pass/fail line comes
+  from the lab, not from Forge: a beam "breaks" when the engineering lab's own
+  safety verdict turns over, not when a percentage chosen here is exceeded.
+  Where a tool draws no line at all, Forge says so, which is not the same as
+  passing.
 
 - Line-art beside the home screen's heading on a wide window, in a dark and a
   light version. On the website, a slow looping background behind the headline
@@ -359,3 +540,4 @@ Initial hackathon build. Not publicly released, so there is no download for it.
 - Standalone `feasibility-rnd` skill.
 
 [0.2.0]: https://github.com/Membrsltd/forge/releases/tag/v0.2.0
+[0.4.0]: https://github.com/Membrsltd/forge/releases/tag/v0.4.0

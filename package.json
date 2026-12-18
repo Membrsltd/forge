@@ -1,7 +1,7 @@
 {
   "name": "forge",
   "productName": "Forge",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Forge: an imagination studio for real-world inventions. Tests any idea against reality with real scientific tools - docking, circuit simulation, materials, physics and live research - entirely on your own machine.",
   "license": "SEE LICENSE IN LICENSE",
   "author": {
@@ -43,12 +43,14 @@
     "lint": "npm run typecheck",
     "test": "npm run test:main",
     "test:main": "npm --workspace apps/desktop-main test -- --runInBand",
+    "test:coverage": "npm --workspace apps/desktop-main test -- --runInBand --coverage --coverageReporters=json-summary --coverageReporters=text-summary",
     "typecheck": "npm run typecheck:renderer && npm run typecheck:main",
     "typecheck:renderer": "tsc -p apps/desktop-renderer/tsconfig.json --noEmit",
     "typecheck:main": "tsc -p apps/desktop-main/tsconfig.json --noEmit",
     "check:placeholders": "bash scripts/check-placeholders.sh",
     "native:electron": "node scripts/native-for.mjs electron",
-    "native:node": "node scripts/native-for.mjs node"
+    "native:node": "node scripts/native-for.mjs node",
+    "test:scripts": "node --test scripts/lib/*.test.mjs"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.0",
@@ -64,6 +66,7 @@
   },
   "overrides": {
     "tar": "^8.1.6",
-    "node-gyp": "^13.2.0"
+    "node-gyp": "^13.2.0",
+    "semver@~7.7.3": "7.8.6"
   }
 }

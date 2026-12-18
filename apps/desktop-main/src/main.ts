@@ -3,14 +3,18 @@ import { disposeClaudeGateway } from "./integrations/claude-signin.js";
 import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDatabase } from "./db.js";
 import { disposeCodexAppServer } from "./integrations/codex.js";
 import { registerIpcHandlers } from "./ipc.js";
-import { readRuntimeState } from "./labs/gpu-runtime.js";
-import { registerManagedPython } from "./labs/lab-runner.js";
+import { loadStartupRuntime } from "./labs/gpu-runtime-status.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
+import { resolveForgeMediaUrl } from "./media-roots.js";
+import { resolveForgeAppPath } from "./safe-paths.js";
+import { installWebContentsGuards } from "./web-guards.js";
+import { externalHttpUrl } from "./exec-guards.js";
 import {
   MIN_SIZE,
   contextMenuTemplate,
@@ -23,10 +27,17 @@ import {
   type ShellCommand,
   type ShellState,
   type ThemeChoice,
+  openWebLink,
 } from "./shell.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
+// This module's own folder: the preload sits next to it in the build. Jest runs
+// this file as CommonJS, and jest/import-meta-transform.cjs rewrites the
+// expression for it; the shipped ESM build uses it as written.
+const mainDir = path.dirname(fileURLToPath(import.meta.url));
+// SR-23: only an unpackaged (development) run may load a dev server. In a
+// packaged app this variable would let anyone who can set its environment
+// load their own loopback page with the preload bridge and IPC access.
+const rawDevServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL?.trim();
 
 const resolveDevServerUrl = () => {
   if (!rawDevServerUrl) {
@@ -43,6 +54,41 @@ const resolveDevServerUrl = () => {
 const devServerUrl = resolveDevServerUrl();
 const isDev = Boolean(devServerUrl);
 
+/**
+ * Only the app's own page may call into the main process.
+ *
+ * The preload bridge is exposed to whatever the main window shows, so without
+ * a check here a page the window ended up on, or a frame inside the app, could
+ * reach every handler. The window already refuses to navigate away, and
+ * webviews are blocked. This is the check that still holds if either of those
+ * ever fails. A call is answered only from the top-level frame, and only when
+ * that frame is serving the app itself (forge-app://renderer, or the
+ * loopback dev server in development).
+ */
+const isTrustedIpcSender = (event: { senderFrame?: { url?: string; parent?: unknown } | null }) => {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  try {
+    const url = new URL(String(frame.url ?? ""));
+    if (devServerUrl) return url.origin === new URL(devServerUrl).origin;
+    return url.protocol === "forge-app:" && url.host === "renderer";
+  } catch {
+    return false;
+  }
+};
+
+// Every handler goes through ipcMain.handle, both main.ts's own and the ones
+// registerIpcHandlers adds, so the check is applied once, here, before any of
+// them is registered.
+const registerHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = ((channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+  registerHandle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error(`Refused "${channel}": the IPC sender is not Forge's own page.`);
+    }
+    return listener(event, ...args);
+  })) as typeof ipcMain.handle;
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "forge-app",
@@ -55,30 +101,48 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-const isPathWithin = (root: string, candidate: string) => {
-  const relative = path.relative(path.resolve(root), path.resolve(candidate));
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
+/*
+ * Links from the page, new-window requests and menu items: web pages only.
+ * Both guards are kept, and both are pinned by a test. externalHttpUrl
+ * (exec-guards.ts) is what security-exec.test.ts requires this file to call,
+ * and openWebLink (shell.ts) is what opens the result and reports an opener
+ * that failed, as ipc-bridge.test.ts checks. Each refuses anything but
+ * http(s), so nothing else reaches the operating system (SR-64).
+ *
+ * The local copy of the containment check that arrived with this is gone:
+ * that check belongs to media-roots.ts, and security-paths.test.ts refuses a
+ * copy of it here. Nothing else referred to it.
+ */
+const openExternalUrl = async (target: string) => {
+  const url = externalHttpUrl(target);
+  if (!url) return false;
+  return openWebLink(url, (safe) => shell.openExternal(safe));
 };
 
-const openExternalUrl = async (target: string) => {
-  try {
-    const url = new URL(target);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      await shell.openExternal(url.toString());
-    }
-  } catch {
-    return;
-  }
-};
+// SR-31: every renderer sandboxed, and every web contents (including any no
+// window code set up) refuses window.open, <webview> and non-web navigation.
+// Before the app is ready, as enableSandbox requires.
+app.enableSandbox();
+app.on("web-contents-created", (_event, contents) => installWebContentsGuards(contents));
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 app.commandLine.appendSwitch("enable-accelerated-video-decode");
+
+// Under WSL, stopping Forge with `pkill`/`killall` (SIGTERM to every Electron
+// process at once) kills the zygote and GPU helpers first. The browser process
+// then fails to relaunch the GPU process three times and aborts with "GPU
+// process isn't usable. Goodbye." WSL turns that abort into a crash dump of the
+// whole address space, up to 1 TB on the Windows drive. Without the crash
+// limit it keeps retrying and exits cleanly when its own SIGTERM is handled.
+// WSL only: elsewhere the limit is what falls back to software rendering on a
+// broken GPU driver.
+const isWsl =
+  process.platform === "linux" &&
+  (Boolean(process.env.WSL_DISTRO_NAME) || /microsoft/i.test(os.release()));
+if (isWsl) {
+  app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+}
 
 const readManifest = (): { homepage?: string; bugs?: { url?: string } } => {
   try {
@@ -156,7 +220,7 @@ const createWindow = () => {
     ...(process.platform === "linux" && fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: path.join(mainDir, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -171,6 +235,10 @@ const createWindow = () => {
   mainWindow.webContents.session.setPermissionRequestHandler(
     (_webContents, _permission, callback) => callback(false)
   );
+  // Electron asks this separately from requests, when a page queries a
+  // permission without prompting (navigator.permissions.query, device labels).
+  // With no handler many of those answer "granted". Forge's page needs none.
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void openExternalUrl(url);
     return { action: "deny" };
@@ -348,54 +416,17 @@ app.whenReady().then(() => {
     "desktop-renderer",
     "dist"
   );
+  // SR-14, SR-36: resolveForgeAppPath (safe-paths.ts) keeps every request
+  // inside the renderer folder, with links followed.
   protocol.registerFileProtocol("forge-app", (request, callback) => {
-    let requestPath: string;
-    try {
-      requestPath = decodeURIComponent(new URL(request.url).pathname);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const relativePath = requestPath === "/" ? "index.html" : requestPath.slice(1);
-    const resolvedPath = path.resolve(rendererRoot, relativePath);
-    if (
-      !isPathWithin(rendererRoot, resolvedPath) ||
-      !fs.existsSync(resolvedPath) ||
-      !fs.statSync(resolvedPath).isFile()
-    ) {
-      callback({ error: -6 });
-      return;
-    }
-    callback({ path: resolvedPath });
+    const resolvedPath = resolveForgeAppPath(rendererRoot, request.url);
+    callback(resolvedPath ? { path: resolvedPath } : { error: -6 });
   });
 
-  const mediaRoot = path.join(app.getPath("userData"), "media");
+  // Serves report media from userData/media and userData/exports (CAD exports).
   protocol.registerFileProtocol("forge-media", (request, callback) => {
-    const rawPath = request.url.replace("forge-media://", "");
-    let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(rawPath);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const resolvedPath = path.resolve(decodedPath);
-    const resolvedRoot = path.resolve(mediaRoot);
-    if (!isPathWithin(resolvedRoot, resolvedPath)) {
-      callback({ error: -6 });
-      return;
-    }
-    try {
-      const realRoot = fs.realpathSync(resolvedRoot);
-      const realPath = fs.realpathSync(resolvedPath);
-      if (!isPathWithin(realRoot, realPath) || !fs.statSync(realPath).isFile()) {
-        callback({ error: -6 });
-        return;
-      }
-      callback({ path: realPath });
-    } catch {
-      callback({ error: -6 });
-    }
+    const filePath = resolveForgeMediaUrl(request.url, app.getPath("userData"));
+    callback(filePath ? { path: filePath } : { error: -6 });
   });
 
   const db = createDatabase();
@@ -414,9 +445,9 @@ app.whenReady().then(() => {
   // Pick up a GPU runtime the user provisioned in an earlier session, so the
   // deep-learning labs are available immediately rather than after a visit to
   // Settings. Failure here is harmless: the classical labs do not need it.
-  void readRuntimeState(app.getPath("userData"))
-    .then((state) => registerManagedPython(state?.pythonPath ?? null))
-    .catch(() => registerManagedPython(null));
+  // An unusable state file is named in one console warning (tested in
+  // gpu-runtime-wiring.test.ts).
+  void loadStartupRuntime(app.getPath("userData"));
 
   createWindow();
 

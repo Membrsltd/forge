@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, useSyncExternalStore } from "r
 import { Icon } from "../common/Icon";
 import type { ConnectionState } from "../../lib/connection";
 import { ThemePreference, getThemePreference, setThemePreference, subscribeTheme } from "../../lib/theme";
+import { weightsOutcome } from "./weights-outcome";
 
 export type SettingsSection = "ai" | "privacy" | "appearance";
 
@@ -12,6 +13,8 @@ type SettingsProps = {
   onConnectionChanged: () => Promise<void>;
   onTryDemo: () => Promise<void>;
   onGuidedSetup?: () => void;
+  onBack?: () => void;
+  backLabel?: string;
 };
 
 type CodexStatus = {
@@ -34,6 +37,17 @@ type ConfigShape = Record<string, unknown> & {
 };
 
 const api = () => window.forge as any;
+
+type GrokStatus = {
+  auth: "cli" | "api-key";
+  cliFound: boolean;
+  cliWhere?: "windows" | "wsl" | "system";
+  cliVersion?: string;
+  signedInAs?: string;
+  apiKeySaved: boolean;
+  ready: boolean;
+  problem?: string;
+};
 
 const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: "ai", label: "AI connection", icon: "cpu" },
@@ -78,6 +92,7 @@ const GpuRuntimeCard = () => {
   const [progress, setProgress] = React.useState<null | { phase: string; message: string; percent?: number; detail?: string }>(null);
   const [installing, setInstalling] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
   const [withRfd, setWithRfd] = React.useState(false);
 
   const [weights, setWeights] = React.useState<null | { present?: boolean; bytes?: number; path?: string; error?: string }>(null);
@@ -146,10 +161,13 @@ const GpuRuntimeCard = () => {
   const fetchWeights = async () => {
     setInstalling(true);
     setError(null);
+    setNotice(null);
     setProgress({ phase: "models", message: "Starting the download…" });
     try {
       const result = await (window as any).forge?.downloadGpuWeights?.();
-      if (result && result.ok === false) setError(result.message || "The weights could not be downloaded.");
+      const shown = weightsOutcome(result);
+      setError(shown.error);
+      setNotice(shown.notice);
       await refresh();
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -216,8 +234,10 @@ const GpuRuntimeCard = () => {
                 ) : (
                   <>
                     About 8 GB, and it needs roughly 12 GB free to download and unpack safely. Forge can fetch them
-                    now, or leave it and the first binding-affinity run will do it — which makes that one analysis
-                    take much longer with no explanation on screen.
+                    now, or, with online research on and the MSA server allowed, leave it and the first
+                    binding-affinity run will do it — which makes that one analysis take much longer with no
+                    explanation on screen. Both send a protein sequence to the public MSA server, so with online
+                    research off the weights are not downloaded at all.
                   </>
                 )}
               </p>
@@ -257,6 +277,7 @@ const GpuRuntimeCard = () => {
         </div>
       )}
 
+      {notice && <p className="tests__fine" role="status" style={{ marginTop: 8 }}>{notice}</p>}
       {error && <p className="tests__fine" style={{ color: "var(--color-bad)", marginTop: 8 }}>{error}</p>}
 
       <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
@@ -440,6 +461,8 @@ export const Settings = ({
   onConnectionChanged,
   onTryDemo,
   onGuidedSetup,
+  onBack,
+  backLabel = "All ideas",
 }: SettingsProps) => {
   const [config, setConfig] = useState<ConfigShape>({});
   const [searchKey, setSearchKey] = useState("");
@@ -481,12 +504,15 @@ export const Settings = ({
    */
   const [localModels, setLocalModels] = useState<string[] | null>(null);
   const [localProbe, setLocalProbe] = useState<"idle" | "checking" | "failed">("idle");
+  const [grok, setGrok] = useState<GrokStatus | null>(null);
+  const [grokChecking, setGrokChecking] = useState(false);
+  const [grokKey, setGrokKey] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference);
+  const themePreference = useSyncExternalStore(subscribeTheme, getThemePreference, getThemePreference);
 
 
   const selected: Provider | null = config.useMockAgents
@@ -530,10 +556,29 @@ export const Settings = ({
     }
   }, []);
 
+  const loadGrok = useCallback(async () => {
+    if (!api()?.getGrokStatus) {
+      setGrok(null);
+      return;
+    }
+    setGrokChecking(true);
+    try {
+      setGrok(((await api().getGrokStatus()) as GrokStatus) ?? null);
+    } catch {
+      setGrok(null);
+    } finally {
+      setGrokChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadConfig();
     void loadCodex();
   }, [loadConfig, loadCodex]);
+
+  useEffect(() => {
+    if (section === "ai") void loadGrok();
+  }, [section, loadGrok]);
 
   const save = async (patch: ConfigShape, done: string) => {
     const current = ((await api()?.getConfig?.()) ?? {}) as ConfigShape;
@@ -672,6 +717,12 @@ export const Settings = ({
 
   return (
     <div className="settings">
+      {onBack && (
+        <button type="button" className="back-link" onClick={onBack}>
+          <Icon name="arrowLeft" size={16} />
+          {backLabel}
+        </button>
+      )}
       <header className="page-head">
         <div>
           <h1>Settings</h1>
@@ -1078,7 +1129,8 @@ export const Settings = ({
           <div className="card prose research">
             <p>
               Let the analysis look up what already exists, so the originality score rests on real sources and not
-              only on what the AI remembers. Only short search phrases are sent, never your full idea.
+              only on what the AI remembers. Only short search phrases are sent, never your full idea. If you set up
+              patent search, it is sent the idea's summary.
             </p>
             <div className="research__options" role="radiogroup" aria-label="Online research">
               {(
@@ -1296,6 +1348,152 @@ export const Settings = ({
                 </label>
               ))}
             </div>
+          </div>
+
+          <h2 className="settings__subhead">Images and video (Grok)</h2>
+          <div className="card prose research">
+            <p>
+              Grok Imagine makes concept images of your idea and short concept videos you can share. Connect your own
+              Grok account through the Grok CLI, or use an xAI API key.
+            </p>
+            <p className="tests__fine" role="status">
+              {grokChecking
+                ? "Checking Grok…"
+                : !grok
+                  ? "Grok is not available in this build."
+                  : grok.auth === "api-key"
+                    ? grok.apiKeySaved
+                      ? "Using your xAI API key."
+                      : "No xAI API key saved yet."
+                    : grok.signedInAs
+                      ? `Grok CLI ${grok.cliVersion ?? ""} signed in as ${grok.signedInAs}${grok.cliWhere === "wsl" ? " (inside WSL)" : ""}.`
+                      : grok.problem}
+            </p>
+            <div className="research__options" role="radiogroup" aria-label="How to connect Grok">
+              {(
+                [
+                  [
+                    "cli",
+                    "Grok CLI sign-in (experimental)",
+                    "Uses the Grok CLI already signed in on this computer, with your SuperGrok or xAI account. Forge runs it in the background with only the image and video tools switched on, and never reads its tokens. xAI may change whether its sign-in can be used this way.",
+                  ],
+                  [
+                    "api-key",
+                    "xAI API key",
+                    "Pay xAI per image or video. The supported route; the key is stored encrypted on this computer.",
+                  ],
+                ] as const
+              ).map(([value, label, detail]) => (
+                <label
+                  key={value}
+                  className={`setup-option ${(grok?.auth ?? config.grokAuth ?? "cli") === value ? "is-selected" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="grok-auth"
+                    checked={(grok?.auth ?? config.grokAuth ?? "cli") === value}
+                    onChange={() =>
+                      void run(
+                        "grok-auth",
+                        async () => {
+                          await save({ grokAuth: value }, `Grok will use the ${label.toLowerCase()}.`);
+                          await loadGrok();
+                        },
+                        "That setting could not be saved. Try again."
+                      )
+                    }
+                  />
+                  <span className="setup-option__text">
+                    <strong>{label}</strong>
+                    <small>{detail}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {(grok?.auth ?? config.grokAuth) === "api-key" && (
+              <form
+                className="provider__form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const key = grokKey.trim();
+                  if (!/^xai-[A-Za-z0-9]{20,}$/.test(key)) {
+                    setFormError("An xAI API key starts with xai- . Copy it from console.x.ai.");
+                    return;
+                  }
+                  setFormError(null);
+                  void run(
+                    "grok-key",
+                    async () => {
+                      await save({ grokApiKey: key, grokAuth: "api-key" }, "xAI key saved.");
+                      setGrokKey("");
+                      await loadGrok();
+                    },
+                    "The key could not be saved. Try again."
+                  );
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="settings-grok-key">xAI API key</label>
+                  <p className="field__hint" id="settings-grok-key-hint">
+                    Create one at{" "}
+                    <a href="https://console.x.ai" target="_blank" rel="noreferrer">
+                      console.x.ai
+                    </a>
+                    . It is stored encrypted on this computer and never shown again.
+                  </p>
+                  <input
+                    id="settings-grok-key"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={grok?.apiKeySaved ? "A key is saved. Paste a new one to replace it." : "xai-…"}
+                    aria-describedby={`settings-grok-key-hint${formError ? " settings-grok-key-error" : ""}`}
+                    aria-invalid={formError ? true : undefined}
+                    value={grokKey}
+                    onChange={(event) => {
+                      setGrokKey(event.target.value);
+                      setFormError(null);
+                    }}
+                  />
+                  {formError && (
+                    <p id="settings-grok-key-error" className="field__error" role="alert">
+                      <Icon name="alert" size={14} />
+                      {formError}
+                    </p>
+                  )}
+                </div>
+                <button type="submit" className="primary" disabled={busy === "grok-key" || !grokKey.trim()}>
+                  Save key
+                </button>
+              </form>
+            )}
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={config.imageProvider === "grok"}
+                onChange={(event) =>
+                  void run(
+                    "grok-images",
+                    () =>
+                      save(
+                        { imageProvider: event.target.checked ? "grok" : "openai" },
+                        event.target.checked
+                          ? "Concept images will be made with Grok."
+                          : "Concept images will be made with OpenAI when a key is saved."
+                      ),
+                    "That setting could not be saved. Try again."
+                  )
+                }
+              />
+              <span>
+                <strong>Use Grok for concept images.</strong> Concept videos always use Grok. The text of your idea
+                summary is sent to xAI to make them.
+              </span>
+            </label>
+            <button type="button" className="ghost" onClick={() => void loadGrok()} disabled={grokChecking}>
+              {grokChecking ? "Checking…" : "Check again"}
+            </button>
           </div>
 
           <h2 className="settings__subhead">GPU acceleration (experimental)</h2>

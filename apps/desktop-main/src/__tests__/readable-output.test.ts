@@ -62,10 +62,12 @@ describe("trimToWord", () => {
  * tools measured, so that presented an arbitrary choice as a result.
  */
 describe("ties in autonomous exploration", () => {
-  const ui = readFileSync(
-    resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", "ProjectResult.tsx"),
-    "utf8",
-  );
+  const renderer = (...file: string[]) =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+  const ui = renderer("ProjectResult.tsx");
+  // The candidate list moved into its own component when it became a lineage
+  // tree; the rule it has to keep lives there now.
+  const tree = renderer("CandidateTree.tsx");
 
   it("says the candidates tied instead of crowning one", () => {
     expect(ui).toMatch(/candidates scored the same/);
@@ -73,8 +75,15 @@ describe("ties in autonomous exploration", () => {
   });
 
   it("only marks a leader when the top score is not shared", () => {
-    expect(ui).toMatch(/const outright =/);
-    expect(ui).toMatch(/const isTop = outright &&/);
+    expect(tree).toMatch(/const outright =/);
+    expect(tree).toMatch(/isTop=\{outright &&/);
+    // The badge itself must be behind that flag, not merely near it.
+    expect(tree).toMatch(/\{isTop && \(/);
+    expect(tree).toMatch(/filter\(\(c\) => c\.score === best\.score\)\.length === 1/);
+    // The rule only holds on the page if the page draws the candidates
+    // through that component, and does not crown one itself as it once did.
+    expect(ui).toMatch(/<CandidateTree explorer=\{labs\.explorer/);
+    expect(ui).not.toMatch(/>top</);
   });
 
   /**
@@ -87,7 +96,87 @@ describe("ties in autonomous exploration", () => {
     // Eight are listed; the label must not call eight "all" when more were tried.
     expect(ui).toMatch(/See the top 8 of the \$\{labs\.explorer\.candidates\.length\} approaches/);
     expect(ui).toMatch(/See all \$\{labs\.explorer\.candidates\.length\} approaches/);
+    // And the tree really does cap what it draws, so the label is not a lie.
+    expect(tree).toMatch(/limit = 8/);
+    expect(tree).toMatch(/explorer\.candidates\.slice\(0, limit\)/);
     expect(ui).toMatch(/papers?\{labs\.papers\.length === 1 \? "" : "s"\} found/);
     expect(ui).toMatch(/sources?\{sources\.length === 1 \? "" : "s"\} checked/);
+  });
+});
+
+/*
+ * A repair reports how many figures it fixed, not which.
+ *
+ * RedesignPanel showed each attempt's break counts ("1 -> 0"), which tells a
+ * reader how many figures moved but never which ones, so they could not tell
+ * whether the repair touched the figure they cared about. The names and the
+ * conditions are already measured and stored on the variation run's `broke`
+ * list; the panel simply was not given them.
+ *
+ * Ported from lily/swarm-1707492ce-1, whose panel framed this well but read it
+ * from an `originalBreaks` field the main process does not emit. The idea was
+ * sound, the field was not: this reads the real one.
+ */
+describe("a repair says which figures it was fixing", () => {
+  const renderer = (...file: string[]) =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+  const panel = renderer("RedesignPanel.tsx");
+  const tree = renderer("CandidateTree.tsx");
+
+  it("names the broken figures and the conditions that broke them", () => {
+    expect(panel).toMatch(/Breaks to fix:/);
+    expect(panel).toMatch(/under \$\{item\.underConditions\.join\(", "\)\}/);
+    expect(panel).toMatch(/\$\{item\.label\}/);
+  });
+
+  it("reads them from the variation run rather than a field of its own", () => {
+    // The shape the main process really stores: see LabResults.explorer
+    // .variation.broke in db.ts.
+    expect(panel).toMatch(/breaks\?: \{ label: string; underConditions: string\[\] \}\[\]/);
+    expect(panel).not.toMatch(/originalBreaks/);
+  });
+
+  it("is wired at every place the panel is mounted", () => {
+    const mounts = tree.match(/<RedesignPanel/g) ?? [];
+    expect(mounts.length).toBeGreaterThan(0);
+    // Every mount passes the breaks, or the section silently never appears.
+    expect(tree.match(/breaks=\{[^}]*\.broke\}/g) ?? []).toHaveLength(mounts.length);
+  });
+
+  it("stays out of the way when nothing broke", () => {
+    expect(panel).toMatch(/breaks && breaks\.length > 0 && <BreaksToFix/);
+  });
+});
+
+describe("margins and stress mix read honestly", () => {
+  const renderer = (...file: string[]) =>
+    readFileSync(resolve(__dirname, "..", "..", "..", "desktop-renderer", "src", "features", "projects", ...file), "utf8");
+  const marginPanel = renderer("MarginPanel.tsx");
+  const marginFormat = renderer("marginFormat.ts");
+  const jobExport = renderer("JobExport.tsx");
+
+  it("uses the exact sample share label, Wilson interval, and bounded-range wording", () => {
+    expect(marginPanel).toContain("share of sampled combinations within these ranges");
+    expect(marginPanel).toMatch(/95% Wilson interval/);
+    expect(marginPanel).toMatch(/not a\s*\n?\s*real-world probability/);
+    expect(marginFormat).toMatch(/breaks at \$\{formatFactor\(item\.flipFactor\)\}× the stated \$\{item\.label\}/);
+    expect(marginFormat).toMatch(/end of range searched, not a claim of no limit/);
+  });
+
+  it("shows honest states for budget, noAxes, noLine, notReached, and subsystem grouping", () => {
+    for (const src of [marginPanel, marginFormat, jobExport]) {
+      expect(src).toMatch(/stoppedBecause/);
+      expect(src).toMatch(/isStoppedEarly/);
+      expect(src).toMatch(/noAxes/);
+      expect(src).toMatch(/no-axes/);
+      expect(src).toMatch(/noLine/);
+      expect(src).toMatch(/notReached/);
+      expect(src).toMatch(/no line drawn is not a pass/i);
+      expect(src).toMatch(/stopped before every check finished/);
+    }
+
+    expect(marginFormat).toMatch(/export const groupMarginsBySubsystem/);
+    expect(marginPanel).toMatch(/groupMarginsBySubsystem\(margin\.margins\)/);
+    expect(marginPanel).toMatch(/<StoppedEarlyNotice/);
   });
 });

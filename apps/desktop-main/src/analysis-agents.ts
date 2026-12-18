@@ -1,9 +1,26 @@
-import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers } from "./quant-sim.js";
+import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers, type SimResult } from "./quant-sim.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
-import { runLabAgent, describeLabResults } from "./labs/agent.js";
-import { runAutonomousExplorer } from "./labs/explorer.js";
-import type { LabResults } from "./db.js";
+import { runLabAgent, describeLabResults, realLabTools } from "./labs/agent.js";
+import { runAutonomousExplorer, realLabs, type ExplorerLabs } from "./labs/explorer.js";
+import { withoutOnlineLookups } from "./labs/offline.js";
+import { planBuildRoute } from "./labs/build-route.js";
+import { runVariations, describeVariation, type VariationLabs } from "./labs/variation.js";
+import { runRedesign, describeRedesign, type RedesignReport } from "./labs/redesign.js";
+import { runRedesignPath, describeRedesignPath, type RedesignPathReport } from "./labs/redesign-path.js";
+import { runMargin, describeMargin, type MarginReport } from "./labs/margin.js";
+import { runStressMix, describeStressMix } from "./labs/stress-mix.js";
+import { runHarden, describeHarden } from "./labs/harden.js";
+import type {
+  LabResults,
+  SecondarySurvivalEntry,
+  StoredMarginReport,
+  StoredStressMixReport,
+  StoredHardeningReport,
+  StoredRedesignPathReport,
+  StoredRedesignReport,
+  StoredVariationReport,
+} from "./db.js";
 import { effectiveResearchMode, researchOnline, tidyQueries } from "./research.js";
 import { browserReadPage, browserSearch, browserSearchAvailable } from "./research-browser.js";
 import { createLLMClient, resolveLlm, type LLMResolution, resolveSecondOpinionLlm } from "./integrations/llm.js";
@@ -12,6 +29,7 @@ import type { DraftRecord, ParsedIdeaInput } from "./db.js";
 import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { clampRounded, parseJsonFromResponse } from "./labs/util.js";
 
 /**
  * POLICY. Temperature for the stages whose output is numbers.
@@ -281,10 +299,70 @@ const describeNumericalTests = (tests: NumericalTests | null): string => {
   return parts.join("\n");
 };
 
-const clampInt = (value: unknown, low: number, high: number) => {
-  const number = Math.round(Number(value));
-  return Number.isFinite(number) ? Math.min(Math.max(number, low), high) : 0;
+/**
+ * The sample model shown when no LLM is available (demo mode, or no key).
+ *
+ * Its inputs are constants and runSimulation is seeded, so every pipeline run
+ * used to simulate the same 20,000 trials to the same answer -- most of a
+ * demo run's CPU time. It is simulated once per process instead.
+ *
+ * Each caller gets its own deep copy of that one result, never the result
+ * itself: the stages and the report builder are free to change what they are
+ * handed, and nothing they do may reach the next run.
+ */
+let sampleNumericalResult: SimResult | undefined;
+const sampleNumericalModel = (): SimResult => {
+  sampleNumericalResult ??= runNumericalModel(
+    normaliseModel({
+      title: "Sample model: unit cost and battery life",
+      inputs: [
+        { name: "parts_cost", label: "Cost of parts per unit", unit: "£", low: 6, likely: 9, high: 15, basis: "Sample figures" },
+        { name: "assembly_cost", label: "Assembly and test per unit", unit: "£", low: 2, likely: 3.5, high: 7, basis: "Sample figures" },
+        { name: "capacity_mAh", label: "Usable battery capacity", unit: "mAh", low: 1500, likely: 2200, high: 2600, basis: "Sample figures" },
+        { name: "draw_mA", label: "Average current draw", unit: "mA", low: 0.15, likely: 0.3, high: 0.8, basis: "Sample figures" },
+      ],
+      outputs: [
+        { name: "unit_cost", label: "Unit cost", unit: "£", formula: "parts_cost + assembly_cost" },
+        { name: "life_days", label: "Battery life", unit: "days", formula: "capacity_mAh / draw_mA / 24" },
+      ],
+      requirements: [
+        { label: "Unit cost stays under £15", output: "unit_cost", op: "<=", target: 15 },
+        { label: "Runs for six months on one charge", output: "life_days", op: ">=", target: 180 },
+      ],
+    })
+  );
+  return copyPlainData(sampleNumericalResult);
 };
+
+/**
+ * A deep copy of plain data (objects, arrays, primitives) that a caller cannot
+ * tell from the original.
+ *
+ * Not a JSON round trip: the sample result has keys holding undefined and a
+ * mainDriver that is the same object as its drivers[0], and JSON would drop
+ * the one and split the other. Not structuredClone either: it builds its copy
+ * in the realm that owns it, so under a test VM the copy's objects carry a
+ * different Object.prototype. This keeps key order, undefined-valued keys and
+ * every shared reference, and builds each object here.
+ */
+const copyPlainData = <T>(value: T, copies = new Map<object, unknown>()): T => {
+  if (value === null || typeof value !== "object") return value;
+  const known = copies.get(value);
+  if (known !== undefined) return known as T;
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    copies.set(value, out);
+    for (const item of value) out.push(copyPlainData(item, copies));
+    return out as T;
+  }
+  const out: Record<string, unknown> = {};
+  copies.set(value, out);
+  for (const key of Object.keys(value)) out[key] = copyPlainData((value as Record<string, unknown>)[key], copies);
+  return out as T;
+};
+
+const clampInt = (value: unknown, low: number, high: number) =>
+  clampRounded(value, low, high, 0);
 
 const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Claude",
@@ -298,21 +376,13 @@ const fetchEvidence = async (
   summary: string,
   apiKey: string,
   baseUrl: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  researchMode?: string
 ) => {
-  const client = createPatentSearchClient({ apiKey, baseUrl });
+  const client = createPatentSearchClient({ apiKey, baseUrl, researchMode });
   return client.search(summary, { signal });
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const buildMockEvidenceHits = (parsedIdea: ParsedIdeaInput): EvidenceHit[] => {
   const base = parsedIdea.title || parsedIdea.summary || "Concept";
@@ -432,6 +502,839 @@ const buildMockPrototypePlan = (parsedIdea: ParsedIdeaInput): string[] => {
     `Estimate bill-of-materials cost and identify supply chain risks.`,
     `Prepare a short demo video and summary for stakeholder review.`,
   ];
+};
+
+/**
+ * Drop the raw re-measurement reports carried in memory on each attempt while
+ * keeping the findings (including `kept.regressed`) that justify keeping a
+ * change.
+ */
+const toStoredRedesign = (redesign: RedesignReport): StoredRedesignReport => ({
+  candidateId: redesign.candidateId,
+  candidateTitle: redesign.candidateTitle,
+  attempted: redesign.attempted,
+  attempts: redesign.attempts.map(({ report: _unused, ...rest }) => rest),
+  ...(redesign.kept
+    ? {
+        kept: {
+          lever: redesign.kept.lever,
+          label: redesign.kept.label,
+          variable: redesign.kept.variable,
+          from: redesign.kept.from,
+          to: redesign.kept.to,
+          breaksBefore: redesign.kept.breaksBefore,
+          breaksAfter: redesign.kept.breaksAfter,
+          fixed: redesign.kept.fixed,
+          // Dropping this left the stored record unable to show
+          // that the kept change broke nothing that had held,
+          // which is the whole basis for keeping it.
+          regressed: redesign.kept.regressed,
+        },
+      }
+    : {}),
+  ...(redesign.noLever ? { noLever: redesign.noLever } : {}),
+  ...(redesign.error ? { error: redesign.error } : {}),
+});
+
+/**
+ * Same reasoning as the redesign record: keep the findings and drop the raw
+ * re-measurements on each step.
+ */
+const toStoredRedesignPath = (path: RedesignPathReport): StoredRedesignPathReport => ({
+  candidateId: path.candidateId,
+  candidateTitle: path.candidateTitle,
+  attempted: path.attempted,
+  steps: path.steps.map(({ report: _unused, ...rest }) => rest),
+  breaksAtStart: path.breaksAtStart,
+  breaksAtEnd: path.breaksAtEnd,
+  saved: path.saved,
+  stillBreaking: path.stillBreaking,
+  stoppedBecause: path.stoppedBecause,
+  ...(path.noLever ? { noLever: path.noLever } : {}),
+  ...(path.error ? { error: path.error } : {}),
+});
+
+/**
+ * Normalise a secondary winner's proposal inputs for `runVariations`,
+ * preferring the candidate's own `unitEconomics` or snake_case `unit_economics`
+ * and falling back to the idea-level `unitEconomics` only when absent.
+ */
+const buildSecondaryVariationInputs = (
+  candidateInputs: Record<string, unknown>,
+  fallbackUnitEconomics?: LabResults["unitEconomics"]
+): Record<string, unknown> => {
+  const result: Record<string, unknown> = { ...candidateInputs };
+  if (!result.unitEconomics) {
+    const rawEcon = candidateInputs.unit_economics as Record<string, unknown> | undefined;
+    if (
+      rawEcon &&
+      typeof rawEcon === "object" &&
+      rawEcon.arpu_per_month !== undefined &&
+      rawEcon.arpu_per_month !== null &&
+      Number.isFinite(Number(rawEcon.arpu_per_month))
+    ) {
+      result.unitEconomics = {
+        arpuPerMonth: Number(rawEcon.arpu_per_month),
+        grossMarginPct: Number(rawEcon.gross_margin_pct ?? 70),
+        churnPerMonth: Number(rawEcon.churn_per_month ?? 0.03),
+        cac: Number(rawEcon.cac ?? 100),
+      };
+    } else if (fallbackUnitEconomics) {
+      result.unitEconomics = {
+        arpuPerMonth: fallbackUnitEconomics.arpuPerMonth,
+        grossMarginPct: fallbackUnitEconomics.grossMarginPct,
+        churnPerMonth: fallbackUnitEconomics.churnPerMonth,
+        cac: fallbackUnitEconomics.cac,
+      };
+    }
+  }
+  return result;
+};
+
+/**
+ * Run the full survival and repair chain (`runVariations` -> `runRedesign` ->
+ * `runRedesignPath` -> `runMargin` -> `runStressMix`) on one winning
+ * candidate, stripping raw per-step reports and optionally enforcing a shared
+ * wall-clock budget.
+ */
+const runSurvivalChain = async (args: {
+  candidate: { id: string; title: string; domain?: LabResults["domain"]; smiles?: string };
+  inputs: Record<string, unknown>;
+  labs?: VariationLabs;
+  pythonPath?: string;
+  signal?: AbortSignal;
+  remainingBudgetMs?: () => number;
+  now?: () => number;
+}): Promise<{
+  variation: StoredVariationReport;
+  redesign?: StoredRedesignReport;
+  redesignPath?: StoredRedesignPathReport;
+  margin?: StoredMarginReport;
+  stressMix?: StoredStressMixReport;
+  hardening?: StoredHardeningReport;
+  messages: string[];
+  budgetExhausted: boolean;
+  repairSkippedForTime?: "redesign" | "redesignPath";
+  repairSkippedBecause?: "budget" | "cancelled";
+}> => {
+  const messages: string[] = [];
+  let budgetExhausted = false;
+  let repairSkippedForTime: "redesign" | "redesignPath" | undefined;
+  /*
+   * What stopped the chain, kept as the FIRST cause rather than the latest.
+   *
+   * Reading the signal at the moment a later stage is skipped blames a
+   * cancellation that merely arrived after the budget had already run out --
+   * and the budget is what actually cost the stage. runStressMix keeps the
+   * first cause at every one of its own gates; this is the same rule.
+   */
+  type StopCause = "budget" | "cancelled";
+  /*
+   * Declared as a named type, and read through a getter, because every write
+   * goes through the closure below: TypeScript's control-flow analysis does not
+   * follow that, so it narrows the variable to whatever the initializer and the
+   * last visible assignment allow and then calls a comparison with the other
+   * arm unintentional. The getter keeps both arms checkable.
+   */
+  let stopCauseValue: StopCause | undefined;
+  const stopCause = (): StopCause | undefined => stopCauseValue;
+  /** Stages that never ran, each with the cause, in the order they were skipped. */
+  const skippedStages: { stage: string; cause: StopCause }[] = [];
+  const noteStop = (cause: StopCause, stage?: string): void => {
+    if (stopCauseValue === undefined) stopCauseValue = cause;
+    if (cause === "budget") budgetExhausted = true;
+    if (stage !== undefined && !skippedStages.some((item) => item.stage === stage)) {
+      skippedStages.push({ stage, cause });
+    }
+  };
+  const because = (cause: StopCause): string =>
+    cause === "cancelled" ? "the run was cancelled" : "the exploration budget ran out";
+
+  const variation = await runVariations({
+    candidate: args.candidate,
+    inputs: args.inputs,
+    labs: args.labs,
+    pythonPath: args.pythonPath,
+    signal: args.signal,
+  });
+
+  let redesign: StoredRedesignReport | undefined;
+  let redesignPath: StoredRedesignPathReport | undefined;
+  /*
+   * The proposal as it stands after any kept repair.
+   *
+   * The margin that matters is the margin of the design that will be built, so
+   * when a repair was kept the sweep starts from the repaired inputs. Sweeping
+   * the original would report the headroom of a design nobody is going to make.
+   */
+  let repairedInputs: Record<string, unknown> | undefined;
+
+  if (variation.broke.length > 0 && args.signal?.aborted) {
+    // The cancellation twin of the gate below, which used to say nothing.
+    noteStop("cancelled", "redesign");
+    repairSkippedForTime = "redesign";
+  }
+  if (variation.broke.length > 0 && !args.signal?.aborted) {
+    if (args.remainingBudgetMs && args.remainingBudgetMs() <= 0) {
+      noteStop("budget", "redesign");
+      repairSkippedForTime = "redesign";
+    } else {
+      const redesignReport = await runRedesign({
+        candidate: args.candidate,
+        inputs: args.inputs,
+        baseline: variation,
+        labs: args.labs,
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      redesign = toStoredRedesign(redesignReport);
+      if (redesignReport.kept && redesignReport.revisedInputs) repairedInputs = redesignReport.revisedInputs;
+      if (redesignReport.attempts.length > 0 || redesignReport.noLever) {
+        messages.push(describeRedesign(redesignReport));
+      }
+
+      if (!redesignReport.kept && !redesignReport.noLever && args.signal?.aborted) {
+        noteStop("cancelled", "redesignPath");
+        repairSkippedForTime = "redesignPath";
+      }
+      if (!redesignReport.kept && !redesignReport.noLever && !args.signal?.aborted) {
+        const remaining = args.remainingBudgetMs?.();
+        if (remaining !== undefined && remaining <= 0) {
+          noteStop("budget", "redesignPath");
+          repairSkippedForTime = "redesignPath";
+        } else {
+          const pathReport = await runRedesignPath({
+            candidate: args.candidate,
+            inputs: args.inputs,
+            baseline: variation,
+            labs: args.labs,
+            ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+            pythonPath: args.pythonPath,
+            signal: args.signal,
+          });
+          redesignPath = toStoredRedesignPath(pathReport);
+          if (pathReport.steps.length > 0 && pathReport.revisedInputs) repairedInputs = pathReport.revisedInputs;
+          if (pathReport.attempted) {
+            messages.push(describeRedesignPath(pathReport));
+          }
+          if (pathReport.stoppedBecause === "budget") noteStop("budget", "redesignPath");
+          if (pathReport.stoppedBecause === "cancelled") noteStop("cancelled", "redesignPath");
+        }
+      }
+    }
+  }
+
+  /*
+   * How much room is left, measured after the repairs rather than before, and
+   * only once there is something to measure: a run whose budget is already
+   * gone does not start a sweep it cannot finish.
+   */
+  let margin: StoredMarginReport | undefined;
+  /** The same report, unstripped, for the stage that reuses its ranges. */
+  let marginMeasured: MarginReport | undefined;
+  if (args.signal?.aborted) noteStop("cancelled", "margin");
+  else if (budgetExhausted) noteStop("budget", "margin");
+  if (!args.signal?.aborted && !budgetExhausted) {
+    const remaining = args.remainingBudgetMs?.();
+    // The clock running out AT this gate is the budget being exhausted.
+    if (remaining !== undefined && remaining <= 0) noteStop("budget", "margin");
+    if (remaining === undefined || remaining > 0) {
+      const marginReport = await runMargin({
+        candidate: args.candidate,
+        inputs: repairedInputs ?? args.inputs,
+        labs: args.labs,
+        ...(remaining !== undefined ? { budgetMs: remaining, now: args.now } : {}),
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      margin = marginReport;
+      marginMeasured = marginReport;
+      if (marginReport.attempted || marginReport.noAxes) {
+        messages.push(describeMargin(marginReport));
+      }
+      if (marginReport.stoppedBecause === "budget") noteStop("budget");
+      if (marginReport.stoppedBecause === "cancelled") noteStop("cancelled");
+    }
+  }
+  /*
+   * A stage that did not run says so, wherever the clock stopped it.
+   *
+   * This sits outside the guard above on purpose: the budget can be gone
+   * before this stage is reached -- at the redesign gate, at the redesign-path
+   * gate, or inside the path itself -- and the sentence has to be pushed from
+   * somewhere those cases also reach.
+   */
+  const marginSkip = skippedStages.find((item) => item.stage === "margin");
+  if (margin === undefined && marginSkip !== undefined) {
+    messages.push(
+      `The margins of "${args.candidate.title}" were not measured: ` +
+        `${because(marginSkip.cause)} before the sweep could start.`
+    );
+  }
+
+  /*
+   * Everything at once, measured inside the ranges runMargin just found.
+   *
+   * It runs on the same design the margins were measured on -- the repaired one
+   * when a repair was kept -- so the corner and the sample describe the thing
+   * that would actually be built, and share the same wall-clock budget as the
+   * rest of the chain.
+   */
+  let stressMix: StoredStressMixReport | undefined;
+  let hardening: StoredHardeningReport | undefined;
+  /*
+   * A stage that does not run still says why.
+   *
+   * When the margin sweep used up the budget there is no time to combine
+   * anything, and the field used to be simply absent from the record -- a
+   * reader could not tell a design nobody stressed from one that was stressed
+   * and held. The secondary entries carry skippedForTime for this; the primary
+   * explorer entry has no such field, so the honest answer goes in the report
+   * itself, as the budget outcome the module already models.
+   */
+  const stressMixNotRun = (cancelled: boolean): StoredStressMixReport => ({
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    attempted: false,
+    subsystems: [],
+    stoppedBecause: cancelled ? "cancelled" : "budget",
+    notReached: [
+      `every subsystem: the ${cancelled ? "run was cancelled" : "shared budget ran out"} before the combinations could be measured`,
+    ],
+  });
+
+  /*
+   * A skipped hardening pass says so, for the same reason the stress mix does:
+   * an absent record reads exactly like "nothing needed hardening", which is
+   * the opposite of "nobody looked".
+   */
+  const hardeningNotRun = (cancelled: boolean): StoredHardeningReport => ({
+    candidateId: args.candidate.id,
+    candidateTitle: args.candidate.title,
+    attempted: false,
+    subsystems: [],
+    stoppedBecause: cancelled ? "cancelled" : "budget",
+    notReached: [
+      `every subsystem: the ${cancelled ? "run was cancelled" : "shared budget ran out"} before any lever could be tried`,
+    ],
+  });
+
+  if (budgetExhausted || args.signal?.aborted) {
+    /*
+     * The first cause, not the latest: a budget that ran out and was then
+     * followed by a cancellation is still the budget's doing, and reading the
+     * signal here blamed the abort for a stage the clock had already cost.
+     */
+    if (args.signal?.aborted) noteStop("cancelled");
+    stressMix = stressMixNotRun(stopCause() === "cancelled");
+    messages.push(describeStressMix(stressMix));
+    hardening = hardeningNotRun(stopCause() === "cancelled");
+    messages.push(describeHarden(hardening));
+  } else {
+    const remaining = args.remainingBudgetMs?.();
+    if (remaining !== undefined && remaining <= 0) {
+      budgetExhausted = true;
+      stressMix = stressMixNotRun(false);
+      messages.push(describeStressMix(stressMix));
+      hardening = hardeningNotRun(false);
+      messages.push(describeHarden(hardening));
+    }
+    if (remaining === undefined || remaining > 0) {
+      const mixReport = await runStressMix({
+        candidate: args.candidate,
+        inputs: repairedInputs ?? args.inputs,
+        labs: args.labs,
+        // The margins measured a moment ago, on these same inputs: sweeping
+        // them again would double every lab call inside the shared budget.
+        margin: marginMeasured,
+        ...(remaining !== undefined ? { budgetMs: remaining } : {}),
+        ...(args.now ? { now: args.now } : {}),
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
+      stressMix = mixReport;
+      messages.push(describeStressMix(mixReport));
+      if (mixReport.stoppedBecause === "budget") budgetExhausted = true;
+
+      /*
+       * Then try to make it sturdier, if a measured corner broke.
+       *
+       * Same inputs (the repaired design when a repair was kept) and the same
+       * margins, so the levers are judged over the ranges the corner that
+       * triggered this was measured on. A fresh sweep here would compare the
+       * change against a different box.
+       */
+      const leftForHarden = args.remainingBudgetMs?.();
+      if (leftForHarden !== undefined && leftForHarden <= 0) {
+        budgetExhausted = true;
+        hardening = hardeningNotRun(stopCause() === "cancelled");
+        messages.push(describeHarden(hardening));
+      } else {
+        const hardenReport = await runHarden({
+          candidate: args.candidate,
+          inputs: repairedInputs ?? args.inputs,
+          stressMix: mixReport,
+          margin: marginMeasured,
+          labs: args.labs,
+          ...(leftForHarden !== undefined ? { budgetMs: leftForHarden } : {}),
+          ...(args.now ? { now: args.now } : {}),
+          pythonPath: args.pythonPath,
+          signal: args.signal,
+        });
+        hardening = hardenReport;
+        messages.push(describeHarden(hardenReport));
+        if (hardenReport.stoppedBecause === "budget") budgetExhausted = true;
+      }
+    }
+  }
+
+  if (variation.outcomes.length > 0) {
+    messages.push(describeVariation(variation));
+  }
+
+  const repairSkip = skippedStages.find((item) => item.stage === "redesign" || item.stage === "redesignPath");
+  return {
+    variation, redesign, redesignPath, margin, stressMix, hardening, messages, budgetExhausted, repairSkippedForTime,
+    ...(repairSkip ? { repairSkippedBecause: repairSkip.cause } : {}),
+  };
+};
+
+/**
+ * Run the autonomous explorer for a finished lab outcome and fold the result
+ * back into it.
+ *
+ * Lifted out of the realworld stage so the seam between the router, the labs
+ * and the exploration stage can actually be executed by a test. It was four
+ * untested things in one: choosing the schema for a domain that has none,
+ * translating the settings depth into a round budget, handing the router's
+ * secondary domains on, and mapping candidates into the record that reaches
+ * the database and the report.
+ */
+export const exploreCandidates = async (
+  outcome: { message: string; labResults?: LabResults },
+  options: {
+    parsedIdea: ParsedIdeaInput;
+    client: { chat: (messages: any, options?: any) => Promise<string> };
+    depth: "fast" | "standard" | "deep";
+    allowMsaServer?: boolean;
+    pythonPath?: string;
+    signal?: AbortSignal;
+    labs?: ExplorerLabs;
+    variationLabs?: VariationLabs;
+    /** Clock used to measure the exploration budget. Defaults to Date.now. */
+    now?: () => number;
+  }
+): Promise<void> => {
+  if (!outcome.labResults?.domain) return;
+  try {
+        const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
+          ? "business"
+          : outcome.labResults.domain;
+        /*
+         * Each depth now carries a wall-clock budget as well as a round count.
+         * Rounds alone do not bound a run: a deep round is 25 candidates, each
+         * of which may dock, and the explorer would keep going as long as the
+         * model kept proposing. The budget is checked between rounds and
+         * between candidates, and a run that stops early says so rather than
+         * presenting a partial search as a finished one.
+         */
+        const depthPresets = {
+          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2, budgetMs: 5 * 60_000 },
+          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3, budgetMs: 15 * 60_000 },
+          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5, budgetMs: 40 * 60_000 },
+        } as const;
+        const depth = depthPresets[options.depth];
+        const now = options.now ?? Date.now;
+        const startedAt = now();
+        const remainingBudgetMs = () => depth.budgetMs - Math.max(0, now() - startedAt);
+        const variationLabs = options.variationLabs ?? options.labs;
+        // Two combinations of the leading pair at any depth, three when the
+        // person asked for a deep run. One further model call, and the only
+        // way the explorer can reach an approach whose merits are split
+        // across two candidates.
+        const crossoverCount = options.depth === "deep" ? 3 : 2;
+        const explorer = await runAutonomousExplorer({
+          parsedIdea: options.parsedIdea,
+          client: options.client,
+          domain: explorerDomain,
+          signal: options.signal,
+          pythonPath: options.pythonPath,
+          rounds: depth.rounds,
+          candidatesPerRound: depth.candidatesPerRound,
+          keepTopPerRound: depth.keepTopPerRound,
+          allowMsaServer: options.allowMsaServer === true,
+          labs: options.labs,
+          // The router already judged which other disciplines decide this
+          // idea; until now that judgement reached the extra labs and stopped
+          // there, so exploration only ever proposed candidates in one field.
+          secondaryDomains: outcome.labResults.secondaryDomains,
+          crossoverCount,
+          budgetMs: depth.budgetMs,
+          now,
+        });
+        /*
+         * A run that ran out of time before a single candidate finished still
+         * has something to report: why there is nothing. Without this the
+         * whole explorer result was dropped, so the reader saw no candidates
+         * and no explanation, which reads as "exploration found nothing"
+         * rather than "exploration did not get to finish".
+         */
+        if (explorer.candidates.length === 0 && explorer.truncated) {
+          outcome.labResults.skipped = [
+            ...(outcome.labResults.skipped ?? []),
+            `Autonomous exploration stopped on its ${explorer.truncated.reason === "budget" ? "time budget" : "cancellation"} after ${Math.round(explorer.truncated.elapsedMs / 1000)}s, before any candidate finished: ${explorer.truncated.skippedCandidates} were abandoned.`,
+          ];
+        }
+
+        if (explorer.candidates.length > 0) {
+          outcome.labResults.explorer = {
+            rounds: explorer.rounds,
+            attempted: explorer.attempted,
+            message: explorer.message,
+            topCandidateId: explorer.topCandidate?.id,
+            candidates: explorer.candidates.map((candidate) => ({
+              id: candidate.id,
+              round: candidate.round,
+              parentId: candidate.parentId,
+              inputs: candidate.inputs,
+              origin: candidate.origin,
+              parentIds: candidate.parentIds,
+              inherited: candidate.inherited,
+              title: candidate.title,
+              rationale: candidate.rationale,
+              domain: String(candidate.domain ?? "general"),
+              score: candidate.score,
+              outcomes: candidate.outcomes,
+              realNumbers: candidate.realNumbers,
+              failures: candidate.failures,
+              // Carried so the report can mark an invented structure as a
+              // prediction rather than letting it read as a known substance.
+              novel: candidate.novel,
+              smiles: candidate.smiles,
+              tested: candidate.tested,
+            })),
+            ...(explorer.secondary?.length
+              ? {
+                  secondary: explorer.secondary.map((entry) => ({
+                    domain: String(entry.domain ?? "general"),
+                    attempted: entry.attempted,
+                    topCandidateId: entry.topCandidateId,
+                    candidates: entry.candidates.map((candidate) => ({
+                      id: candidate.id,
+                      round: candidate.round,
+                      parentId: candidate.parentId,
+                      inputs: candidate.inputs,
+                      origin: candidate.origin,
+                      parentIds: candidate.parentIds,
+                      inherited: candidate.inherited,
+                      title: candidate.title,
+                      rationale: candidate.rationale,
+                      domain: String(candidate.domain ?? "general"),
+                      score: candidate.score,
+                      outcomes: candidate.outcomes,
+                      realNumbers: candidate.realNumbers,
+                      failures: candidate.failures,
+                      novel: candidate.novel,
+                      smiles: candidate.smiles,
+                      tested: candidate.tested,
+                    })),
+                  })),
+                }
+              : {}),
+          };
+          outcome.labResults.ran.explorer = true;
+          outcome.message = `${outcome.message} ${explorer.message}`;
+
+          // The prototype stage writes its plan from the idea brief alone, so
+          // until now nothing turned the winning candidate and the figures the
+          // labs measured into a route to actually building it.
+          if (explorer.truncated) outcome.labResults.explorer.stoppedEarly = explorer.truncated;
+
+          const winner = explorer.topCandidate ?? explorer.candidates[0];
+          /** Set when stressing the primary winner used up the shared budget. */
+          let outOfTimeForSecondaries = false;
+
+          /*
+           * Re-measure the winner at other operating points. Every figure above
+           * comes from the single operating point the proposal named, and a
+           * candidate that scores well at one point is not the same as one that
+           * holds across a realistic spread. This needs the candidate's own
+           * proposal, which is why the explorer now keeps it.
+           */
+          /*
+           * The gate's other arms say why they did nothing.
+           *
+           * This is the structural sibling of the secondary loop's skip gate,
+           * which records the discipline and names it. Here the whole primary
+           * chain -- variation, repair, margins, stress mix -- was simply
+           * absent from the record with nothing anywhere saying so, which a
+           * reader cannot tell from a winner that was measured and held.
+           */
+          if (winner && options.signal?.aborted) {
+            outcome.labResults.explorer.primarySkipped = {
+              candidateId: winner.id,
+              candidateTitle: winner.title,
+              because: "cancelled",
+            };
+            outcome.message =
+              `${outcome.message} "${winner.title}" was never stressed: the run was cancelled` +
+              ` before the varied conditions, the repair, the margins or the combinations could be measured.`;
+          } else if (winner && !winner.inputs) {
+            outcome.labResults.explorer.primarySkipped = {
+              candidateId: winner.id,
+              candidateTitle: winner.title,
+              because: "no-inputs",
+            };
+            outcome.message =
+              `${outcome.message} "${winner.title}" was never stressed: it carries no proposal inputs to vary.`;
+          }
+
+          if (winner?.inputs && !options.signal?.aborted) {
+            // Built once and shared, so the redesign provably starts from the
+            // same proposal the variation run measured.
+            const variationInputs: Record<string, unknown> = {
+              ...winner.inputs,
+              // The business lab is driven by figures the earlier stage
+              // measured for the idea as a whole, not by the candidate's
+              // proposal, so they are passed through when present.
+              ...(outcome.labResults.unitEconomics
+                ? {
+                    unitEconomics: {
+                      arpuPerMonth: outcome.labResults.unitEconomics.arpuPerMonth,
+                      grossMarginPct: outcome.labResults.unitEconomics.grossMarginPct,
+                      churnPerMonth: outcome.labResults.unitEconomics.churnPerMonth,
+                      cac: outcome.labResults.unitEconomics.cac,
+                    },
+                  }
+                : {}),
+            };
+            /*
+             * The primary winner is stressed inside the same shared budget as
+             * the secondary ones. Without these two the primary's margin and
+             * stress mix fell back to their own three-minute defaults on the
+             * real clock: they neither saw the exploration budget nor spent
+             * it, so a run could overrun it and an injected test clock was
+             * ignored on this path alone.
+             */
+            const primarySurvival = await runSurvivalChain({
+              candidate: { id: winner.id, title: winner.title, domain: winner.domain, smiles: winner.smiles },
+              inputs: variationInputs,
+              labs: variationLabs,
+              pythonPath: options.pythonPath,
+              signal: options.signal,
+              remainingBudgetMs,
+              now,
+            });
+            if (primarySurvival.budgetExhausted) outOfTimeForSecondaries = true;
+            outcome.labResults.explorer.variation = primarySurvival.variation;
+            if (primarySurvival.redesign) {
+              outcome.labResults.explorer.redesign = primarySurvival.redesign;
+            }
+            if (primarySurvival.redesignPath) {
+              outcome.labResults.explorer.redesignPath = primarySurvival.redesignPath;
+            }
+            if (primarySurvival.margin) {
+              outcome.labResults.explorer.margin = primarySurvival.margin;
+            }
+            if (primarySurvival.stressMix) {
+              outcome.labResults.explorer.stressMix = primarySurvival.stressMix;
+            }
+            if (primarySurvival.hardening) {
+              outcome.labResults.explorer.hardening = primarySurvival.hardening;
+            }
+            if (primarySurvival.repairSkippedForTime) {
+              /*
+               * Said for the primary winner too. runSurvivalChain reports which
+               * repair stage the clock cost, and only the secondary entries
+               * were reading it -- so a primary winner that broke and was never
+               * repaired read as one that needed no repair.
+               */
+              outcome.message =
+                `${outcome.message} The ${primarySurvival.repairSkippedForTime === "redesign" ? "repair" : "repair chain"}` +
+                ` for "${winner.title}" was skipped: ${
+                  primarySurvival.repairSkippedBecause === "cancelled" ? "the run was cancelled" : "the exploration budget ran out"
+                } before it could run.`;
+            }
+            for (const message of primarySurvival.messages) {
+              outcome.message = `${outcome.message} ${message}`;
+            }
+          }
+
+          /*
+           * Stress and repair each secondary domain's winning candidate inside
+           * the same wall-clock budget and cancellation signal. Disciplines the
+           * budget cannot reach are explicitly recorded as skippedForTime so
+           * they never read as survived.
+           */
+          if (explorer.secondary?.length) {
+            const secondarySurvival: SecondarySurvivalEntry[] = [];
+            let outOfTime = outOfTimeForSecondaries;
+            let cancelled = options.signal?.aborted === true;
+
+            for (const entry of explorer.secondary) {
+              const secondaryWinner =
+                entry.candidates.find((candidate) => candidate.id === entry.topCandidateId) ?? entry.candidates[0];
+              if (!secondaryWinner) continue;
+
+              const domain = String(entry.domain ?? secondaryWinner.domain ?? "general");
+
+              if (cancelled || options.signal?.aborted) {
+                /*
+                 * Recorded, not dropped. A cancelled run used to leave the
+                 * discipline out of secondarySurvival entirely with nothing
+                 * anywhere saying why, so a reader could not tell it from one
+                 * that was never explored.
+                 */
+                cancelled = true;
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  skippedForTime: true,
+                  skippedBecause: "cancelled",
+                });
+                continue;
+              }
+
+              if (outOfTime || remainingBudgetMs() <= 0) {
+                outOfTime = true;
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  skippedForTime: true,
+                  skippedBecause: "budget",
+                });
+                continue;
+              }
+
+              if (!secondaryWinner.inputs || Object.keys(secondaryWinner.inputs).length === 0) {
+                secondarySurvival.push({
+                  domain,
+                  candidateId: secondaryWinner.id,
+                  candidateTitle: secondaryWinner.title,
+                  variation: {
+                    candidateId: secondaryWinner.id,
+                    candidateTitle: secondaryWinner.title,
+                    baseline: {},
+                    outcomes: [],
+                    notModelled: [],
+                    survived: [],
+                    broke: [],
+                    untested: [{ subsystem: String(domain), why: "no proposal inputs to vary" }],
+                  },
+                });
+                outcome.message = `${outcome.message} [${domain}] Secondary survival untested: no proposal inputs to vary.`;
+                continue;
+              }
+
+              const secondaryInputs = buildSecondaryVariationInputs(
+                secondaryWinner.inputs,
+                domain === "business" ? outcome.labResults.unitEconomics : undefined
+              );
+
+              const secondaryResult = await runSurvivalChain({
+                candidate: {
+                  id: secondaryWinner.id,
+                  title: secondaryWinner.title,
+                  domain: (secondaryWinner.domain ?? entry.domain) as LabResults["domain"],
+                  smiles: secondaryWinner.smiles,
+                },
+                inputs: secondaryInputs,
+                labs: variationLabs,
+                pythonPath: options.pythonPath,
+                signal: options.signal,
+                remainingBudgetMs,
+                now,
+              });
+
+              if (secondaryResult.budgetExhausted) outOfTime = true;
+
+              secondarySurvival.push({
+                domain,
+                candidateId: secondaryWinner.id,
+                candidateTitle: secondaryWinner.title,
+                variation: secondaryResult.variation,
+                ...(secondaryResult.redesign ? { redesign: secondaryResult.redesign } : {}),
+                ...(secondaryResult.redesignPath ? { redesignPath: secondaryResult.redesignPath } : {}),
+                ...(secondaryResult.margin ? { margin: secondaryResult.margin } : {}),
+                ...(secondaryResult.stressMix ? { stressMix: secondaryResult.stressMix } : {}),
+                ...(secondaryResult.hardening ? { hardening: secondaryResult.hardening } : {}),
+                ...(secondaryResult.repairSkippedForTime
+                  ? { repairSkippedForTime: secondaryResult.repairSkippedForTime }
+                  : {}),
+                ...(secondaryResult.repairSkippedBecause
+                  ? { repairSkippedBecause: secondaryResult.repairSkippedBecause }
+                  : {}),
+              });
+
+              for (const message of secondaryResult.messages) {
+                outcome.message = `${outcome.message} [${domain}] ${message}`;
+              }
+            }
+
+            if (secondarySurvival.length > 0) {
+              outcome.labResults.explorer.secondarySurvival = secondarySurvival;
+              // Named by cause, because "for time" is wrong for half of them.
+              const skippedByBudget = secondarySurvival
+                .filter((item) => item.skippedForTime && item.skippedBecause !== "cancelled")
+                .map((item) => item.domain);
+              if (skippedByBudget.length > 0) {
+                outcome.message = `${outcome.message} Secondary survival skipped for time: ${skippedByBudget.join(", ")}.`;
+              }
+              const skippedByCancel = secondarySurvival
+                .filter((item) => item.skippedBecause === "cancelled")
+                .map((item) => item.domain);
+              if (skippedByCancel.length > 0) {
+                outcome.message = `${outcome.message} Secondary survival not measured, the run was cancelled: ${skippedByCancel.join(", ")}.`;
+              }
+              const repairSkipped = secondarySurvival.filter((item) => item.repairSkippedForTime);
+              // Split by cause, as the survival sentence above already is.
+              const repairByBudget = repairSkipped.filter((item) => item.repairSkippedBecause !== "cancelled");
+              if (repairByBudget.length > 0) {
+                outcome.message = `${outcome.message} Secondary repair skipped for time: ${repairByBudget
+                  .map((item) => `${item.domain} (${item.repairSkippedForTime})`)
+                  .join(", ")}.`;
+              }
+              const repairByCancel = repairSkipped.filter((item) => item.repairSkippedBecause === "cancelled");
+              if (repairByCancel.length > 0) {
+                outcome.message = `${outcome.message} Secondary repair not attempted, the run was cancelled: ${repairByCancel
+                  .map((item) => `${item.domain} (${item.repairSkippedForTime})`)
+                  .join(", ")}.`;
+              }
+            }
+          }
+
+          if (winner) {
+            /*
+             * Read back from the record the survival chain just wrote, rather
+             * than from `primarySurvival`: that binding went out of scope when
+             * its block closed above, and these are the same objects it put
+             * there. Planning from the proposal alone is what this call used to
+             * do -- it named neither the repair nor the hardening change, so
+             * the route described a design nobody was going to build.
+             */
+            const explorerRecord = outcome.labResults.explorer;
+            outcome.labResults.explorer.buildRoute = await planBuildRoute({
+              parsedIdea: options.parsedIdea,
+              candidate: winner,
+              client: options.client,
+              signal: options.signal,
+              survival: {
+                variation: explorerRecord.variation,
+                redesign: explorerRecord.redesign,
+                redesignPath: explorerRecord.redesignPath,
+                margin: explorerRecord.margin,
+                stressMix: explorerRecord.stressMix,
+                hardening: explorerRecord.hardening,
+              },
+            });
+          }
+        }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";
+    outcome.labResults.skipped = [...(outcome.labResults.skipped ?? []), `Autonomous exploration: ${reason}`];
+  }
 };
 
 export const createAnalysisAgents = (options?: {
@@ -628,12 +1531,17 @@ If something important is still missing (the closest competing product by name, 
             : `Online research found nothing relevant.${trouble}`,
       };
     }
+    if (effectiveResearchMode(config) === "off") {
+      // Patent search is an online lookup too: off means none at all.
+      return { hits: [], message: "Research is off in Settings, so patents were not searched." };
+    }
     try {
       const hits = await fetchEvidence(
         parsedIdea.summary,
         config.patentApiKey,
         config.patentBaseUrl,
-        signal
+        signal,
+        effectiveResearchMode(config)
       );
       if (cache?.set) {
         cache.set(query, hits);
@@ -1077,25 +1985,7 @@ Aim for 5–8 steps covering: materials sourcing, initial build, core function t
     if (!parsedIdea) return { message: "Numerical tests were not run: the idea brief is missing.", skipped: true };
     const llm = resolveLlm(config);
     if (useMock || !llm) {
-      const sample = runNumericalModel(
-        normaliseModel({
-          title: "Sample model: unit cost and battery life",
-          inputs: [
-            { name: "parts_cost", label: "Cost of parts per unit", unit: "£", low: 6, likely: 9, high: 15, basis: "Sample figures" },
-            { name: "assembly_cost", label: "Assembly and test per unit", unit: "£", low: 2, likely: 3.5, high: 7, basis: "Sample figures" },
-            { name: "capacity_mAh", label: "Usable battery capacity", unit: "mAh", low: 1500, likely: 2200, high: 2600, basis: "Sample figures" },
-            { name: "draw_mA", label: "Average current draw", unit: "mA", low: 0.15, likely: 0.3, high: 0.8, basis: "Sample figures" },
-          ],
-          outputs: [
-            { name: "unit_cost", label: "Unit cost", unit: "£", formula: "parts_cost + assembly_cost" },
-            { name: "life_days", label: "Battery life", unit: "days", formula: "capacity_mAh / draw_mA / 24" },
-          ],
-          requirements: [
-            { label: "Unit cost stays under £15", output: "unit_cost", op: "<=", target: 15 },
-            { label: "Runs for six months on one charge", output: "life_days", op: ">=", target: 180 },
-          ],
-        })
-      );
+      const sample = sampleNumericalModel();
       return {
         message: `Sample numerical tests run (${sample.trials} trials).`,
         numericalTests: { ...sample, sample: true },
@@ -1437,72 +2327,33 @@ Return only JSON: {"rulings": [{"index": 1, "stands": true, "ruling": "..."}], "
       };
     }
     const client = createLLMClient({ provider: llm.provider, apiKey: llm.apiKey, model: llm.model, baseUrl: llm.baseUrl, signal });
+    // Research off promises that nothing is looked up online, and the labs
+    // read public databases: with it off they run on this computer alone.
+    // (Services the person set up, such as an external simulation engine,
+    // have their own switches.)
+    const researchOff = effectiveResearchMode(config) === "off";
     const outcome = await runLabAgent({
       parsedIdea,
       compoundChecks,
       client,
       signal,
       pythonPath: config.pythonPath,
+      ...(researchOff ? { tools: withoutOnlineLookups(realLabTools) } : {}),
     });
 
     // Autonomous exploration: once the realworld labs picked a domain, try
     // many diverse concrete candidates, run the real lab tools against each,
-    // score them on actual numbers, pick winners, and iterate once.
-    // For software/general ideas we fall back to the business schema so the
-    // explorer can still score Monte-Carlo market size and unit economics.
-    if (outcome.labResults?.domain) {
-      try {
-        const explorerDomain = (outcome.labResults.domain === "software" || outcome.labResults.domain === "general")
-          ? "business"
-          : outcome.labResults.domain;
-        const depthPresets = {
-          fast:     { rounds: 2, candidatesPerRound: 6,  keepTopPerRound: 2 },
-          standard: { rounds: 3, candidatesPerRound: 12, keepTopPerRound: 3 },
-          deep:     { rounds: 4, candidatesPerRound: 25, keepTopPerRound: 5 },
-        } as const;
-        const depth = depthPresets[config.explorerDepth ?? "fast"];
-        const explorer = await runAutonomousExplorer({
-          parsedIdea,
-          client,
-          domain: explorerDomain,
-          signal,
-          pythonPath: config.pythonPath,
-          rounds: depth.rounds,
-          candidatesPerRound: depth.candidatesPerRound,
-          keepTopPerRound: depth.keepTopPerRound,
-          allowMsaServer: config.allowMsaServer === true,
-        });
-        if (explorer.candidates.length > 0) {
-          outcome.labResults.explorer = {
-            rounds: explorer.rounds,
-            attempted: explorer.attempted,
-            message: explorer.message,
-            topCandidateId: explorer.topCandidate?.id,
-            candidates: explorer.candidates.map((candidate) => ({
-              id: candidate.id,
-              round: candidate.round,
-              parentId: candidate.parentId,
-              title: candidate.title,
-              rationale: candidate.rationale,
-              domain: String(candidate.domain ?? "general"),
-              score: candidate.score,
-              outcomes: candidate.outcomes,
-              realNumbers: candidate.realNumbers,
-              failures: candidate.failures,
-              // Carried so the report can mark an invented structure as a
-              // prediction rather than letting it read as a known substance.
-              novel: candidate.novel,
-              smiles: candidate.smiles,
-            })),
-          };
-          outcome.labResults.ran.explorer = true;
-          outcome.message = `${outcome.message} ${explorer.message}`;
-        }
-      } catch (error) {
-        const reason = error instanceof Error ? error.message.slice(0, 160) : "unknown";
-        outcome.labResults.skipped = [...(outcome.labResults.skipped ?? []), `Autonomous exploration: ${reason}`];
-      }
-    }
+    // score them on actual numbers, pick winners, and iterate once — in the
+    // primary domain and in every secondary the router named.
+    await exploreCandidates(outcome, {
+      parsedIdea,
+      client,
+      depth: config.explorerDepth ?? "fast",
+      allowMsaServer: config.allowMsaServer === true && !researchOff,
+      pythonPath: config.pythonPath,
+      signal,
+      ...(researchOff ? { labs: withoutOnlineLookups(realLabs) } : {}),
+    });
 
     return outcome;
   };

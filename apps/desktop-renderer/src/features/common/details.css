@@ -1,0 +1,77 @@
+.fold {
+  border: 1px solid var(--color-stroke);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-1);
+}
+
+.fold__summary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-lg);
+}
+
+/* Hide the default disclosure triangle; the chevron below replaces it. */
+.fold__summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold__summary:hover {
+  background: var(--color-surface-2);
+}
+
+.fold__summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.fold__chevron {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-top: calc((var(--type-body-size) * var(--type-body-leading) - 0.5rem) / 2);
+  border-right: 2px solid var(--color-ink-lo);
+  border-bottom: 2px solid var(--color-ink-lo);
+  transform: rotate(-45deg);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.fold[open] > .fold__summary .fold__chevron {
+  transform: rotate(45deg);
+}
+
+.fold__text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+.fold__label {
+  color: var(--color-ink-hi);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+  font-weight: var(--weight-semi);
+}
+
+.fold__hint {
+  color: var(--color-ink-lo);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-leading);
+}
+
+.fold__body {
+  padding: 0 var(--space-md) var(--space-md);
+  color: var(--color-ink);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-leading);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fold__chevron {
+    transition: none;
+  }
+}
