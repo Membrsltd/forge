@@ -739,4 +739,25 @@ describe("Simulator Lab archive grid", () => {
       expect(text(table(section))).not.toContain(r.change);
     });
   });
+  it("keeps a cell the source marks not measured as not measured, even when its attempt has a value", () => {
+    const { source, tick } = mockRun();
+    tick(30);
+    const s = source.getStatus();
+    const i = s.archive.cells.findIndex((c) => c.blocker === "peak stress" && c.column === "rib");
+    const before = s.archive.cells[i]!;
+    expect(before.state).toBe("measured");
+    if (before.state === "empty") return;
+    // The attempt behind it still has a provenanced 117 MPa; the source holds it back.
+    s.archive.cells[i] = { blocker: "peak stress", column: "rib", state: "not-measured", attemptIndex: before.attemptIndex, reason: "not measured: lab result rejected by review" };
+    const section = grid(s);
+    const td = cellAt(section, "peak stress", "rib");
+    expect(td.attrs["data-state"]).toBe("not-measured");
+    expect(text(td)).toBe("not measured: lab result rejected by review");
+    expect(td.attrs["aria-label"]).toBe("peak stress, rib: not measured: lab result rejected by review");
+    expect(byClass(td, "simlab__value")).toBeUndefined();
+    expect(text(td)).not.toMatch(/117/);
+    const measured = cellsOf(section).filter((c) => c.attrs["data-state"] === "measured").length;
+    expect(filled(section)).toBe(`Archive cells filled: ${measured} of 12`);
+    expect(measured).toBe(s.progress.archive.measured - 1);
+  });
 });

@@ -265,11 +265,11 @@ type CellView =
 const readCell = (status: SimLabStatus, blocker: string, column: string): CellView => {
   const cell = status.archive.cells.find((c) => c.blocker === blocker && c.column === column);
   if (!cell || cell.state === "empty") return { state: "empty" };
+  // A cell the source holds back stays held back, whatever value its attempt has.
+  if (cell.state === "not-measured") return { state: "not-measured", reason: cell.reason };
   const attempt = status.attempts[cell.attemptIndex];
   const m = attempt?.measurements.find((x) => x.name === blocker);
-  if (!m) {
-    return { state: "not-measured", reason: cell.state === "not-measured" ? cell.reason : "not measured: no lab reported it" };
-  }
+  if (!m) return { state: "not-measured", reason: "not measured: no lab reported it" };
   const source = formatMeasurementSource(m);
   return source === null
     ? { state: "not-measured", reason: formatMeasurementValue(m) }
