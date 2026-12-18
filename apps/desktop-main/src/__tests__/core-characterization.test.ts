@@ -1531,7 +1531,7 @@ const EXPECTED: Record<string, unknown> = {
         "timestamp": "<iso-date>",
         "stage": "realworld",
         "status": "completed",
-        "message": "Real-world checks ran on stub labs. Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above. How much room \"folded oak bracket #2\" has before it breaks:\n  load on the beam: still \"safe\" at 4x, the end of the range searched \u2014 no flip found, which is not the same as no limit.\n  axial load on the column: no margin to measure \u2014 The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.\n  temperature difference across the wall: no margin to measure \u2014 This proposal has no conduction for the engineering labs to judge. Everything going wrong at once for \"folded oak bracket #2\":\n  beam bending (load on the beam at 4x):\n    worst case: no worse than as proposed (\"safe\"). Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed.\n    24 of 24 judged combinations came out no worse than as proposed (\"safe\") (100%, 95% interval 0.862019 to 1): share of sampled combinations within these ranges. Making it sturdier: not needed, no measured worst-case corner broke. Varied conditions for \"folded oak bracket #2\" \u2014 the same tools run again at 5 other operating points:\n  25% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 43.42033632295812 (-20%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.757670740744923 (+25%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.016440296475198776 (+25%) \u2014 no pass/fail line here.\n  50% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 36.1836136024651 (-33.3%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 6.909204888893908 (+50%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.019728355770238532 (+50%) \u2014 no pass/fail line here.\n  5% under on section height (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 48.98356691433713 (-9.8%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.103752457170015 (+10.8%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.015340122093785123 (+16.6%) \u2014 no pass/fail line here.\n  5% under on section width (beam bending) \u2014 holds.\n     safety factor (beam bending): 54.27542040369766 \u2192 51.56164938351277 (-5%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 4.848564834311514 (+5.3%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.013844460189641077 (+5.3%) \u2014 no pass/fail line here.\n  5% under on section height (column buckling) \u2014 holds.\n     Euler critical buckling load (column buckling): 10563.626126775884 \u2192 10035.444820437091 (-5%) \u2014 no pass/fail line here.\n  Survived every condition tried: safety factor (beam bending); maximum bending stress (beam bending); maximum deflection (beam bending); Euler critical buckling load (column buckling).\n  Not modelled by anything here, so untested rather than fine: temperature (the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab. [business] Redesign for \"fitting service plan #15\" \u2014 one design variable changed at a time, each version put back through the same real tools under the same conditions:\n  20% lower acquisition cost [business] \u2014 KEPT. unitEconomics.cac 58.32985577639192 \u2192 46.663885; breaking conditions 4 \u2192 2.\nThe change kept is the only one applied: unitEconomics.cac (business) moved to 46.663885. It is a computational prediction from the same tools, not a tested build, and the figures it did not fix are still open.\nEach change is bounded (dimensions within 15%, material to the next-stronger entry in the curated table, price within 10%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always \"survive\" and would mean nothing. [business] How much room \"fitting service plan #15\" has before it breaks:\n  cost of acquiring a customer: holds to 72.6563% over, then the lab calls it \"risky\" (at 80.568137).\n  monthly churn: holds to 72.6563% over, then the lab calls it \"risky\" (at 0.171425).\n  Several things going wrong at once:\n    cost of acquiring a customer and monthly churn together \u2014 FAILS. Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\". [business] Everything going wrong at once for \"fitting service plan #15\":\n  unit economics (cost of acquiring a customer at 1.726563x, monthly churn at 1.726563x):\n    worst case: FAILS. Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed.\n    10 of 24 judged combinations came out no worse than as proposed (\"healthy\") (42%, 95% interval 0.244673 to 0.611657): share of sampled combinations within these ranges. [business] Making it sturdier: no change was shown to help unit economics. A worst-case corner that still breaks is not a pass. [business] Varied conditions for \"fitting service plan #15\" \u2014 the same tools run again at 6 other operating points:\n  acquisition cost 50% higher \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 3.6462837668974144 (+50%) \u2014 no pass/fail line here.\n  acquisition cost doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 4.861711689196553 (+100%) \u2014 no pass/fail line here.\n  churn 50% worse \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 161.1195619741392 (-33.3%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  churn doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 120.8396714806044 (-50%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  10% price cut \u2014 degrades.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.728989310361404 (-10%).\n     lifetime value: 241.6793429612088 \u2192 217.51140866508788 (-10%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.700950938442529 (+11.1%) \u2014 no pass/fail line here.\n  gross margin 5 points lower \u2014 holds.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.8849920486298215 (-6.2%).\n     lifetime value: 241.6793429612088 \u2192 226.6110258890069 (-6.2%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.5924936399329246 (+6.6%) \u2014 no pass/fail line here.\n  Did not survive: lifetime value over acquisition cost (under acquisition cost 50% higher, acquisition cost doubled, churn 50% worse, churn doubled).\n  Survived every condition tried: lifetime value; payback period.\n  Not modelled by anything here, so untested rather than fine: temperature (a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.) mechanical load (nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab."
+        "message": "Real-world checks ran on stub labs. Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above. How much room \"folded oak bracket #2\" has before it breaks:\n  load on the beam: still \"safe\" at 4x, the end of the range searched \u2014 no flip found, which is not the same as no limit.\n  axial load on the column: no margin to measure \u2014 The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.\n  temperature difference across the wall: no margin to measure \u2014 The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip. Everything going wrong at once for \"folded oak bracket #2\":\n  beam bending (load on the beam at 4x):\n    worst case: no worse than as proposed (\"safe\"). Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed.\n    24 of 24 judged combinations came out no worse than as proposed (\"safe\") (100%, 95% interval 0.862019 to 1): share of sampled combinations within these ranges.\n  heat path: nothing to combine \u2014 The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip. Making it sturdier: not needed, no measured worst-case corner broke. Varied conditions for \"folded oak bracket #2\" \u2014 the same tools run again at 7 other operating points:\n  25% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 10.85508408073953 \u2192 8.684067264591626 (-20%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.757670740744923 (+25%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.21920395300265036 \u2192 0.27400494125331293 (+25%) \u2014 no pass/fail line here.\n  50% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 10.85508408073953 \u2192 7.236722720493021 (-33.3%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 6.909204888893908 (+50%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.21920395300265036 \u2192 0.3288059295039755 (+50%) \u2014 no pass/fail line here.\n  5% under on section height (beam bending) \u2014 degrades.\n     safety factor (beam bending): 10.85508408073953 \u2192 9.796713382867427 (-9.7%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.103752457170015 (+10.8%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.21920395300265036 \u2192 0.2556687015630854 (+16.6%) \u2014 no pass/fail line here.\n  5% under on section width (beam bending) \u2014 holds.\n     safety factor (beam bending): 10.85508408073953 \u2192 10.312329876702554 (-5%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 4.848564834311514 (+5.3%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.21920395300265036 \u2192 0.2307410031606846 (+5.3%) \u2014 no pass/fail line here.\n  5% under on section height (column buckling) \u2014 holds.\n     Euler critical buckling load (column buckling): 633.8175676065531 \u2192 602.1266892262255 (-5%) \u2014 no pass/fail line here.\n  50% larger temperature difference across the wall (heat path) \u2014 degrades.\n     conductive heat flow (heat path): 2.706702787066003 \u2192 4.060054180599004 (+50%) \u2014 no pass/fail line here.\n  half the temperature difference across the wall (heat path) \u2014 degrades.\n     conductive heat flow (heat path): 2.706702787066003 \u2192 1.3533513935330015 (-50%) \u2014 no pass/fail line here.\n  Survived every condition tried: safety factor (beam bending); maximum bending stress (beam bending); maximum deflection (beam bending); Euler critical buckling load (column buckling); conductive heat flow (heat path).\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab. [business] Redesign for \"fitting service plan #15\" \u2014 one design variable changed at a time, each version put back through the same real tools under the same conditions:\n  20% lower acquisition cost [business] \u2014 KEPT. unitEconomics.cac 58.32985577639192 \u2192 46.663885; breaking conditions 4 \u2192 2.\nThe change kept is the only one applied: unitEconomics.cac (business) moved to 46.663885. It is a computational prediction from the same tools, not a tested build, and the figures it did not fix are still open.\nEach change is bounded (dimensions within 15%, material to the next-stronger entry in the curated table, price within 10%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always \"survive\" and would mean nothing. [business] How much room \"fitting service plan #15\" has before it breaks:\n  cost of acquiring a customer: holds to 72.6563% over, then the lab calls it \"risky\" (at 80.568137).\n  monthly churn: holds to 72.6563% over, then the lab calls it \"risky\" (at 0.171425).\n  Several things going wrong at once:\n    cost of acquiring a customer and monthly churn together \u2014 FAILS. Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\". [business] Everything going wrong at once for \"fitting service plan #15\":\n  unit economics (cost of acquiring a customer at 1.726563x, monthly churn at 1.726563x):\n    worst case: FAILS. Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed.\n    10 of 24 judged combinations came out no worse than as proposed (\"healthy\") (42%, 95% interval 0.244673 to 0.611657): share of sampled combinations within these ranges. [business] Making it sturdier: no change was shown to help unit economics. A worst-case corner that still breaks is not a pass. [business] Varied conditions for \"fitting service plan #15\" \u2014 the same tools run again at 6 other operating points:\n  acquisition cost 50% higher \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 3.6462837668974144 (+50%) \u2014 no pass/fail line here.\n  acquisition cost doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 4.861711689196553 (+100%) \u2014 no pass/fail line here.\n  churn 50% worse \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 161.1195619741392 (-33.3%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  churn doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 120.8396714806044 (-50%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  10% price cut \u2014 degrades.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.728989310361404 (-10%).\n     lifetime value: 241.6793429612088 \u2192 217.51140866508788 (-10%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.700950938442529 (+11.1%) \u2014 no pass/fail line here.\n  gross margin 5 points lower \u2014 holds.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.8849920486298215 (-6.2%).\n     lifetime value: 241.6793429612088 \u2192 226.6110258890069 (-6.2%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.5924936399329246 (+6.6%) \u2014 no pass/fail line here.\n  Did not survive: lifetime value over acquisition cost (under acquisition cost 50% higher, acquisition cost doubled, churn 50% worse, churn doubled).\n  Survived every condition tried: lifetime value; payback period.\n  Not modelled by anything here, so untested rather than fine: temperature (a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.) mechanical load (nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab."
       },
       {
         "timestamp": "<iso-date>",
@@ -2056,18 +2056,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.5550569083075971,
                     "width_m": 0.050043769264593724,
                     "height_m": 0.11239344215020537,
-                    "load_N_per_m": 12601.797070121393
+                    "load_N_per_m": 12601.797070121393,
+                    "youngs_modulus_Pa": 12000000000,
+                    "yield_strength_Pa": 50000000
                   },
                   "column": {
                     "length_m": 0.5096073799068108,
                     "width_m": 0.05766255389899015,
                     "height_m": 0.08698699407279492,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 12000000000
                   },
                   "heat": {
                     "area_m2": 0.03509254048578441,
                     "thickness_m": 0.012661831829696895,
                     "delta_T_K": 6.103828446939588
+                  },
+                  "conduction": {
+                    "area_m2": 0.03509254048578441,
+                    "thickness_m": 0.012661831829696895,
+                    "delta_T_K": 6.103828446939588,
+                    "thermal_conductivity_W_per_mK": 0.16
                   }
                 },
                 "origin": "proposed",
@@ -2085,9 +2094,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 750,
-                  "safetyFactor": 10.85508408073953,
                   "deflectionMm": 0.21920395300265036,
                   "stressMPa": 4.606136592595939,
+                  "safetyFactor": 10.85508408073953,
                   "eulerCriticalLoadKN": 633.8175676065531,
                   "heatFlowW": 2.706702787066003
                 },
@@ -2115,18 +2124,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.5342402128968389,
                     "width_m": 0.0670128375897184,
                     "height_m": 0.09364027275703847,
-                    "load_N_per_m": 1515.3485771734267
+                    "load_N_per_m": 1515.3485771734267,
+                    "youngs_modulus_Pa": 69000000000,
+                    "yield_strength_Pa": 276000000
                   },
                   "column": {
                     "length_m": 0.9325130861252546,
                     "width_m": 0.08741505002602935,
                     "height_m": 0.05901919338852167,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 69000000000
                   },
                   "heat": {
                     "area_m2": 0.4064212620467879,
                     "thickness_m": 0.007750311422161759,
                     "delta_T_K": 20.746350501431152
+                  },
+                  "conduction": {
+                    "area_m2": 0.4064212620467879,
+                    "thickness_m": 0.007750311422161759,
+                    "delta_T_K": 20.746350501431152,
+                    "thermal_conductivity_W_per_mK": 167
                   }
                 },
                 "origin": "proposed",
@@ -2144,9 +2162,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 2700,
-                  "safetyFactor": 499.9717566236366,
                   "deflectionMm": 0.005080234526132099,
                   "stressMPa": 0.5520311824489004,
+                  "safetyFactor": 499.9717566236366,
                   "eulerCriticalLoadKN": 1172.7994121120346,
                   "heatFlowW": 181683.48361257286
                 },
@@ -2174,18 +2192,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 1.2018796027172356,
                     "width_m": 0.05580377076752484,
                     "height_m": 0.05942096083424985,
-                    "load_N_per_m": 13268.193687545136
+                    "load_N_per_m": 13268.193687545136,
+                    "youngs_modulus_Pa": 210000000000,
+                    "yield_strength_Pa": 275000000
                   },
                   "column": {
                     "length_m": 1.0237762216711417,
                     "width_m": 0.0442903707548976,
                     "height_m": 0.07908970981836319,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 210000000000
                   },
                   "heat": {
                     "area_m2": 0.4307683504442684,
                     "thickness_m": 0.011143933207262308,
                     "delta_T_K": 12.146653429372236
+                  },
+                  "conduction": {
+                    "area_m2": 0.4307683504442684,
+                    "thickness_m": 0.011143933207262308,
+                    "delta_T_K": 12.146653429372236,
+                    "thermal_conductivity_W_per_mK": 45
                   }
                 },
                 "origin": "proposed",
@@ -2203,9 +2230,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 7850,
-                  "safetyFactor": 3.769472544183887,
                   "deflectionMm": 1.7594374703913513,
                   "stressMPa": 72.95450405238039,
+                  "safetyFactor": 3.769472544183887,
                   "eulerCriticalLoadKN": 1132.336865304764,
                   "heatFlowW": 21128.780958598756
                 },
@@ -2233,18 +2260,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.3344503335654736,
                     "width_m": 0.059591587609611446,
                     "height_m": 0.11169227186590433,
-                    "load_N_per_m": 14168.674215208739
+                    "load_N_per_m": 14168.674215208739,
+                    "youngs_modulus_Pa": 69000000000,
+                    "yield_strength_Pa": 276000000
                   },
                   "column": {
                     "length_m": 2.819599750917405,
                     "width_m": 0.027037442047148943,
                     "height_m": 0.09549881974235178,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 69000000000
                   },
                   "heat": {
                     "area_m2": 0.22125737356487662,
                     "thickness_m": 0.01896130191488192,
                     "delta_T_K": 9.805444270605221
+                  },
+                  "conduction": {
+                    "area_m2": 0.22125737356487662,
+                    "thickness_m": 0.01896130191488192,
+                    "delta_T_K": 9.805444270605221,
+                    "thermal_conductivity_W_per_mK": 167
                   }
                 },
                 "origin": "proposed",
@@ -2262,9 +2298,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 2700,
-                  "safetyFactor": 172.61818369392796,
                   "deflectionMm": 0.004834731424324711,
                   "stressMPa": 1.5989045539337847,
+                  "safetyFactor": 172.61818369392796,
                   "eulerCriticalLoadKN": 13.473718572807133,
                   "heatFlowW": 19107.917003812607
                 },
@@ -2292,18 +2328,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.8488022346515209,
                     "width_m": 0.04890335105825215,
                     "height_m": 0.10343064229935407,
-                    "load_N_per_m": 18091.60149190575
+                    "load_N_per_m": 18091.60149190575,
+                    "youngs_modulus_Pa": 210000000000,
+                    "yield_strength_Pa": 275000000
                   },
                   "column": {
                     "length_m": 0.6939560141181573,
                     "width_m": 0.07756784120574593,
                     "height_m": 0.09478941855952144,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 210000000000
                   },
                   "heat": {
                     "area_m2": 0.14634322113124654,
                     "thickness_m": 0.014718537104316058,
                     "delta_T_K": 11.286795167252421
+                  },
+                  "conduction": {
+                    "area_m2": 0.14634322113124654,
+                    "thickness_m": 0.014718537104316058,
+                    "delta_T_K": 11.286795167252421,
+                    "thermal_conductivity_W_per_mK": 45
                   }
                 },
                 "origin": "proposed",
@@ -2321,9 +2366,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 7850,
-                  "safetyFactor": 14.716971610124984,
                   "deflectionMm": 0.12912713537546439,
                   "stressMPa": 18.685909525761772,
+                  "safetyFactor": 14.716971610124984,
                   "eulerCriticalLoadKN": 15866.417570459922,
                   "heatFlowW": 5049.997001692354
                 },
@@ -2351,18 +2396,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.41706663216464224,
                     "width_m": 0.07973831810057164,
                     "height_m": 0.0975360257551074,
-                    "load_N_per_m": 18406.2831311021
+                    "load_N_per_m": 18406.2831311021,
+                    "youngs_modulus_Pa": 70000000000,
+                    "yield_strength_Pa": 600000000
                   },
                   "column": {
                     "length_m": 1.584975924459286,
                     "width_m": 0.0662762419320643,
                     "height_m": 0.046956966575235126,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 70000000000
                   },
                   "heat": {
                     "area_m2": 0.3021571608143859,
                     "thickness_m": 0.007813240312039853,
                     "delta_T_K": 30.529489680193365
+                  },
+                  "conduction": {
+                    "area_m2": 0.3021571608143859,
+                    "thickness_m": 0.007813240312039853,
+                    "delta_T_K": 30.529489680193365,
+                    "thermal_conductivity_W_per_mK": 5
                   }
                 },
                 "origin": "refined",
@@ -2380,9 +2434,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 1600,
-                  "safetyFactor": 189.5440608981473,
                   "deflectionMm": 0.01680148337319069,
                   "stressMPa": 3.165490900410822,
+                  "safetyFactor": 189.5440608981473,
                   "eulerCriticalLoadKN": 157.26394850623382,
                   "heatFlowW": 5903.251118914431
                 },
@@ -2410,18 +2464,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 1.7176263828296214,
                     "width_m": 0.06170391232706607,
                     "height_m": 0.14928137853741646,
-                    "load_N_per_m": 17913.764477474615
+                    "load_N_per_m": 17913.764477474615,
+                    "youngs_modulus_Pa": 114000000000,
+                    "yield_strength_Pa": 880000000
                   },
                   "column": {
                     "length_m": 1.57972867495846,
                     "width_m": 0.0636170506104827,
                     "height_m": 0.04367436122149229,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 114000000000
                   },
                   "heat": {
                     "area_m2": 0.05942994540557266,
                     "thickness_m": 0.014540987222455443,
                     "delta_T_K": 15.965696125058457
+                  },
+                  "conduction": {
+                    "area_m2": 0.05942994540557266,
+                    "thickness_m": 0.014540987222455443,
+                    "delta_T_K": 15.965696125058457,
+                    "thermal_conductivity_W_per_mK": 6.7
                   }
                 },
                 "origin": "refined",
@@ -2439,9 +2502,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 4430,
-                  "safetyFactor": 30.528194453444957,
                   "deflectionMm": 1.0410874991694397,
                   "stressMPa": 28.82581219606639,
+                  "safetyFactor": 30.528194453444957,
                   "eulerCriticalLoadKN": 199.11847782477892,
                   "heatFlowW": 437.1939065443693
                 },
@@ -2469,18 +2532,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.3685544246342033,
                     "width_m": 0.04852350791916251,
                     "height_m": 0.12863409689627586,
-                    "load_N_per_m": 3469.6063564624637
+                    "load_N_per_m": 3469.6063564624637,
+                    "youngs_modulus_Pa": 12000000000,
+                    "yield_strength_Pa": 50000000
                   },
                   "column": {
                     "length_m": 2.9318660411518067,
                     "width_m": 0.034271587654948234,
                     "height_m": 0.07675437223166227,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 12000000000
                   },
                   "heat": {
                     "area_m2": 0.3528487025690265,
                     "thickness_m": 0.00601727834250778,
                     "delta_T_K": 19.450167288305238
+                  },
+                  "conduction": {
+                    "area_m2": 0.3528487025690265,
+                    "thickness_m": 0.00601727834250778,
+                    "delta_T_K": 19.450167288305238,
+                    "thermal_conductivity_W_per_mK": 0.16
                   }
                 },
                 "origin": "refined",
@@ -2498,9 +2570,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 750,
-                  "safetyFactor": 113.57681108265268,
                   "deflectionMm": 0.00807058483900478,
                   "stressMPa": 0.44023070839358,
+                  "safetyFactor": 113.57681108265268,
                   "eulerCriticalLoadKN": 3.547458263255432,
                   "heatFlowW": 182.48692253963554
                 },
@@ -2528,18 +2600,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.8046760792378336,
                     "width_m": 0.03241724737919867,
                     "height_m": 0.10546840670518577,
-                    "load_N_per_m": 17850.69845849648
+                    "load_N_per_m": 17850.69845849648,
+                    "youngs_modulus_Pa": 69000000000,
+                    "yield_strength_Pa": 276000000
                   },
                   "column": {
                     "length_m": 1.3159449097001925,
                     "width_m": 0.08339418463408947,
                     "height_m": 0.05143566297367215,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 69000000000
                   },
                   "heat": {
                     "area_m2": 0.07438247314887121,
                     "thickness_m": 0.0175466394093819,
                     "delta_T_K": 17.939863617066294
+                  },
+                  "conduction": {
+                    "area_m2": 0.07438247314887121,
+                    "thickness_m": 0.0175466394093819,
+                    "delta_T_K": 17.939863617066294,
+                    "thermal_conductivity_W_per_mK": 167
                   }
                 },
                 "origin": "refined",
@@ -2557,9 +2638,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 2700,
-                  "safetyFactor": 11.480778238222614,
                   "deflectionMm": 0.4456226149763159,
                   "stressMPa": 24.040182143848178,
+                  "safetyFactor": 11.480778238222614,
                   "eulerCriticalLoadKN": 371.89553643641693,
                   "heatFlowW": 12700.25003499637
                 },
@@ -2587,18 +2668,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 1.3434748738072813,
                     "width_m": 0.0725554013485089,
                     "height_m": 0.13897973751649262,
-                    "load_N_per_m": 4970.78684065491
+                    "load_N_per_m": 4970.78684065491,
+                    "youngs_modulus_Pa": 210000000000,
+                    "yield_strength_Pa": 275000000
                   },
                   "column": {
                     "length_m": 2.009831373114139,
                     "width_m": 0.0591393956169486,
                     "height_m": 0.03472187558189035,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 210000000000
                   },
                   "heat": {
                     "area_m2": 0.0332622915552929,
                     "thickness_m": 0.014699932204559446,
                     "delta_T_K": 29.792948708636686
+                  },
+                  "conduction": {
+                    "area_m2": 0.0332622915552929,
+                    "thickness_m": 0.014699932204559446,
+                    "delta_T_K": 29.792948708636686,
+                    "thermal_conductivity_W_per_mK": 45
                   }
                 },
                 "origin": "refined",
@@ -2616,9 +2706,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 7850,
-                  "safetyFactor": 57.27431668701786,
                   "deflectionMm": 0.06186141576484605,
                   "stressMPa": 4.801454053180056,
+                  "safetyFactor": 57.27431668701786,
                   "eulerCriticalLoadKN": 105.85343683738691,
                   "heatFlowW": 3033.631581437059
                 },
@@ -2646,18 +2736,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.805879776692018,
                     "width_m": 0.02174640781711787,
                     "height_m": 0.05650745093822479,
-                    "load_N_per_m": 19876.88442855142
+                    "load_N_per_m": 19876.88442855142,
+                    "youngs_modulus_Pa": 114000000000,
+                    "yield_strength_Pa": 880000000
                   },
                   "column": {
                     "length_m": 1.9308791630901396,
                     "width_m": 0.09908514149487019,
                     "height_m": 0.03310929298400879,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 114000000000
                   },
                   "heat": {
                     "area_m2": 0.0937086919392459,
                     "thickness_m": 0.01209735470218584,
                     "delta_T_K": 15.237629765179008
+                  },
+                  "conduction": {
+                    "area_m2": 0.0937086919392459,
+                    "thickness_m": 0.01209735470218584,
+                    "delta_T_K": 15.237629765179008,
+                    "thermal_conductivity_W_per_mK": 6.7
                   }
                 },
                 "origin": "refined",
@@ -2675,9 +2774,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 4430,
-                  "safetyFactor": 6.311484831940297,
                   "deflectionMm": 2.928463657821901,
                   "stressMPa": 139.428363282538,
+                  "safetyFactor": 6.311484831940297,
                   "eulerCriticalLoadKN": 90.44226154237587,
                   "heatFlowW": 790.8273506316758
                 },
@@ -2705,13 +2804,16 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.9530399923678488,
                     "width_m": 0.06116820741910488,
                     "height_m": 0.07782163015566766,
-                    "load_N_per_m": 7386.295197764412
+                    "load_N_per_m": 7386.295197764412,
+                    "youngs_modulus_Pa": 114000000000,
+                    "yield_strength_Pa": 880000000
                   },
                   "column": {
                     "length_m": 2.739103499450721,
                     "width_m": 0.04618533993139863,
                     "height_m": 0.059621003866195676,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 114000000000
                   },
                   "heat": {
                     "area_m2": 0.30932621750282124,
@@ -2719,7 +2821,13 @@ const EXPECTED: Record<string, unknown> = {
                     "delta_T_K": 25.625428039347753
                   },
                   "from_a": "the section",
-                  "from_b": "the material"
+                  "from_b": "the material",
+                  "conduction": {
+                    "area_m2": 0.30932621750282124,
+                    "thickness_m": 0.011834517346229406,
+                    "delta_T_K": 25.625428039347753,
+                    "thermal_conductivity_W_per_mK": 6.7
+                  }
                 },
                 "origin": "crossover",
                 "parentIds": [
@@ -2744,9 +2852,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 4430,
-                  "safetyFactor": 64.78864524250129,
                   "deflectionMm": 0.2897074152502624,
                   "stressMPa": 13.582626966595697,
+                  "safetyFactor": 64.78864524250129,
                   "eulerCriticalLoadKN": 73.4037390545043,
                   "heatFlowW": 4487.579046884022
                 },
@@ -2774,13 +2882,16 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 0.7378044162876904,
                     "width_m": 0.039233939028345044,
                     "height_m": 0.11031548294238745,
-                    "load_N_per_m": 5196.934304200113
+                    "load_N_per_m": 5196.934304200113,
+                    "youngs_modulus_Pa": 69000000000,
+                    "yield_strength_Pa": 276000000
                   },
                   "column": {
                     "length_m": 0.9232614842476323,
                     "width_m": 0.07559889569878578,
                     "height_m": 0.045137954875826836,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 69000000000
                   },
                   "heat": {
                     "area_m2": 0.071206960901618,
@@ -2788,7 +2899,13 @@ const EXPECTED: Record<string, unknown> = {
                     "delta_T_K": 6.484528871951625
                   },
                   "from_a": "the section",
-                  "from_b": "the material"
+                  "from_b": "the material",
+                  "conduction": {
+                    "area_m2": 0.071206960901618,
+                    "thickness_m": 0.007648306569084526,
+                    "delta_T_K": 6.484528871951625,
+                    "thermal_conductivity_W_per_mK": 167
+                  }
                 },
                 "origin": "crossover",
                 "parentIds": [
@@ -2813,9 +2930,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 2700,
-                  "safetyFactor": 62.10877234044157,
                   "deflectionMm": 0.06620820890991322,
                   "stressMPa": 4.443816704138669,
+                  "safetyFactor": 62.10877234044157,
                   "eulerCriticalLoadKN": 462.8702186867943,
                   "heatFlowW": 10082.12464766025
                 },
@@ -2843,18 +2960,27 @@ const EXPECTED: Record<string, unknown> = {
                     "length_m": 1.7344384282827376,
                     "width_m": 0.06018404248636215,
                     "height_m": 0.05097766784951091,
-                    "load_N_per_m": 11005.258301505819
+                    "load_N_per_m": 11005.258301505819,
+                    "youngs_modulus_Pa": 2300000000,
+                    "yield_strength_Pa": 44000000
                   },
                   "column": {
                     "length_m": 1.1830699858255684,
                     "width_m": 0.06997957231476903,
                     "height_m": 0.08923797186464072,
-                    "end_conditions": "pin-pin"
+                    "end_conditions": "pin-pin",
+                    "youngs_modulus_Pa": 2300000000
                   },
                   "heat": {
                     "area_m2": 0.24143535699928179,
                     "thickness_m": 0.006498627216089518,
                     "delta_T_K": 35.87205917225219
+                  },
+                  "conduction": {
+                    "area_m2": 0.24143535699928179,
+                    "thickness_m": 0.006498627216089518,
+                    "delta_T_K": 35.87205917225219,
+                    "thermal_conductivity_W_per_mK": 0.17
                   }
                 },
                 "origin": "proposed",
@@ -2872,9 +2998,9 @@ const EXPECTED: Record<string, unknown> = {
                     "provenance": "bench fixture"
                   },
                   "materialDensity": 1050,
-                  "safetyFactor": 0.2771498707597725,
                   "deflectionMm": 848.6072422290936,
                   "stressMPa": 158.75886890864996,
+                  "safetyFactor": 0.2771498707597725,
                   "eulerCriticalLoadKN": 41.33224598879409,
                   "heatFlowW": 226.56064599129493
                 },
@@ -3308,11 +3434,12 @@ const EXPECTED: Record<string, unknown> = {
               "candidateTitle": "folded oak bracket #2",
               "domain": "engineering",
               "baseline": {
-                "beam.safetyFactor": 54.27542040369766,
+                "beam.safetyFactor": 10.85508408073953,
                 "beam.stressMPa": 4.606136592595939,
-                "beam.deflectionMm": 0.01315223718015902,
+                "beam.deflectionMm": 0.21920395300265036,
                 "beam.safetyVerdict": "safe",
-                "column.eulerCriticalLoadKN": 10563.626126775884
+                "column.eulerCriticalLoadKN": 633.8175676065531,
+                "conduction.heatFlowW": 2.706702787066003
               },
               "outcomes": [
                 {
@@ -3323,17 +3450,17 @@ const EXPECTED: Record<string, unknown> = {
                     "basis": "a routine design margin: the load a structure actually sees is rarely the load it was sized for."
                   },
                   "measured": {
-                    "safetyFactor": 43.42033632295812,
+                    "safetyFactor": 8.684067264591626,
                     "stressMPa": 5.757670740744923,
-                    "deflectionMm": 0.016440296475198776,
+                    "deflectionMm": 0.27400494125331293,
                     "safetyVerdict": "safe"
                   },
                   "deltas": [
                     {
                       "key": "safetyFactor",
                       "label": "safety factor (beam bending)",
-                      "baseline": 54.27542040369766,
-                      "varied": 43.42033632295812,
+                      "baseline": 10.85508408073953,
+                      "varied": 8.684067264591626,
                       "changePct": -20,
                       "broke": false,
                       "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
@@ -3350,8 +3477,8 @@ const EXPECTED: Record<string, unknown> = {
                     {
                       "key": "deflectionMm",
                       "label": "maximum deflection (beam bending)",
-                      "baseline": 0.01315223718015902,
-                      "varied": 0.016440296475198776,
+                      "baseline": 0.21920395300265036,
+                      "varied": 0.27400494125331293,
                       "changePct": 25,
                       "broke": null,
                       "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
@@ -3369,17 +3496,17 @@ const EXPECTED: Record<string, unknown> = {
                     "basis": "an overload case, to find where the lab's own safety verdict turns over."
                   },
                   "measured": {
-                    "safetyFactor": 36.1836136024651,
+                    "safetyFactor": 7.236722720493021,
                     "stressMPa": 6.909204888893908,
-                    "deflectionMm": 0.019728355770238532,
+                    "deflectionMm": 0.3288059295039755,
                     "safetyVerdict": "safe"
                   },
                   "deltas": [
                     {
                       "key": "safetyFactor",
                       "label": "safety factor (beam bending)",
-                      "baseline": 54.27542040369766,
-                      "varied": 36.1836136024651,
+                      "baseline": 10.85508408073953,
+                      "varied": 7.236722720493021,
                       "changePct": -33.3,
                       "broke": false,
                       "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
@@ -3396,8 +3523,8 @@ const EXPECTED: Record<string, unknown> = {
                     {
                       "key": "deflectionMm",
                       "label": "maximum deflection (beam bending)",
-                      "baseline": 0.01315223718015902,
-                      "varied": 0.019728355770238532,
+                      "baseline": 0.21920395300265036,
+                      "varied": 0.3288059295039755,
                       "changePct": 50,
                       "broke": null,
                       "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
@@ -3415,18 +3542,18 @@ const EXPECTED: Record<string, unknown> = {
                     "basis": "ordinary manufacturing tolerance. Height enters the second moment of area cubed, so it is the dimension that matters most."
                   },
                   "measured": {
-                    "safetyFactor": 48.98356691433713,
+                    "safetyFactor": 9.796713382867427,
                     "stressMPa": 5.103752457170015,
-                    "deflectionMm": 0.015340122093785123,
+                    "deflectionMm": 0.2556687015630854,
                     "safetyVerdict": "safe"
                   },
                   "deltas": [
                     {
                       "key": "safetyFactor",
                       "label": "safety factor (beam bending)",
-                      "baseline": 54.27542040369766,
-                      "varied": 48.98356691433713,
-                      "changePct": -9.8,
+                      "baseline": 10.85508408073953,
+                      "varied": 9.796713382867427,
+                      "changePct": -9.7,
                       "broke": false,
                       "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
                     },
@@ -3442,8 +3569,8 @@ const EXPECTED: Record<string, unknown> = {
                     {
                       "key": "deflectionMm",
                       "label": "maximum deflection (beam bending)",
-                      "baseline": 0.01315223718015902,
-                      "varied": 0.015340122093785123,
+                      "baseline": 0.21920395300265036,
+                      "varied": 0.2556687015630854,
                       "changePct": 16.6,
                       "broke": null,
                       "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
@@ -3461,17 +3588,17 @@ const EXPECTED: Record<string, unknown> = {
                     "basis": "the same tolerance on the dimension that enters linearly, for comparison."
                   },
                   "measured": {
-                    "safetyFactor": 51.56164938351277,
+                    "safetyFactor": 10.312329876702554,
                     "stressMPa": 4.848564834311514,
-                    "deflectionMm": 0.013844460189641077,
+                    "deflectionMm": 0.2307410031606846,
                     "safetyVerdict": "safe"
                   },
                   "deltas": [
                     {
                       "key": "safetyFactor",
                       "label": "safety factor (beam bending)",
-                      "baseline": 54.27542040369766,
-                      "varied": 51.56164938351277,
+                      "baseline": 10.85508408073953,
+                      "varied": 10.312329876702554,
                       "changePct": -5,
                       "broke": false,
                       "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
@@ -3488,8 +3615,8 @@ const EXPECTED: Record<string, unknown> = {
                     {
                       "key": "deflectionMm",
                       "label": "maximum deflection (beam bending)",
-                      "baseline": 0.01315223718015902,
-                      "varied": 0.013844460189641077,
+                      "baseline": 0.21920395300265036,
+                      "varied": 0.2307410031606846,
                       "changePct": 5.3,
                       "broke": null,
                       "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
@@ -3507,14 +3634,14 @@ const EXPECTED: Record<string, unknown> = {
                     "basis": "ordinary manufacturing tolerance on the dimension that sets the minimum second moment of area."
                   },
                   "measured": {
-                    "eulerCriticalLoadKN": 10035.444820437091
+                    "eulerCriticalLoadKN": 602.1266892262255
                   },
                   "deltas": [
                     {
                       "key": "eulerCriticalLoadKN",
                       "label": "Euler critical buckling load (column buckling)",
-                      "baseline": 10563.626126775884,
-                      "varied": 10035.444820437091,
+                      "baseline": 633.8175676065531,
+                      "varied": 602.1266892262255,
                       "changePct": -5,
                       "broke": null,
                       "standard": "no pass/fail line: the lab is not told the actual axial load to compare it with"
@@ -3523,20 +3650,65 @@ const EXPECTED: Record<string, unknown> = {
                   "ruling": "held",
                   "verdict": "holds",
                   "subsystem": "column"
-                }
-              ],
-              "notModelled": [
+                },
                 {
-                  "key": "temperature",
-                  "label": "temperature",
-                  "why": "the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured."
+                  "condition": {
+                    "key": "conduction:temperature-hot",
+                    "label": "50% larger temperature difference across the wall (heat path)",
+                    "kind": "temperature",
+                    "basis": "Fourier's law takes the temperature difference directly, so this is a real input to the tool rather than a derating guess."
+                  },
+                  "measured": {
+                    "heatFlowW": 4.060054180599004
+                  },
+                  "deltas": [
+                    {
+                      "key": "heatFlowW",
+                      "label": "conductive heat flow (heat path)",
+                      "baseline": 2.706702787066003,
+                      "varied": 4.060054180599004,
+                      "changePct": 50,
+                      "broke": null,
+                      "standard": "no pass/fail line: Fourier's law returns a rate, not a limit"
+                    }
+                  ],
+                  "ruling": "degraded",
+                  "verdict": "degrades",
+                  "subsystem": "conduction"
+                },
+                {
+                  "condition": {
+                    "key": "conduction:temperature-cold",
+                    "label": "half the temperature difference across the wall (heat path)",
+                    "kind": "temperature",
+                    "basis": "Fourier's law takes the temperature difference directly, so this is a real input to the tool rather than a derating guess."
+                  },
+                  "measured": {
+                    "heatFlowW": 1.3533513935330015
+                  },
+                  "deltas": [
+                    {
+                      "key": "heatFlowW",
+                      "label": "conductive heat flow (heat path)",
+                      "baseline": 2.706702787066003,
+                      "varied": 1.3533513935330015,
+                      "changePct": -50,
+                      "broke": null,
+                      "standard": "no pass/fail line: Fourier's law returns a rate, not a limit"
+                    }
+                  ],
+                  "ruling": "degraded",
+                  "verdict": "degrades",
+                  "subsystem": "conduction"
                 }
               ],
+              "notModelled": [],
               "survived": [
                 "safety factor (beam bending)",
                 "maximum bending stress (beam bending)",
                 "maximum deflection (beam bending)",
-                "Euler critical buckling load (column buckling)"
+                "Euler critical buckling load (column buckling)",
+                "conductive heat flow (heat path)"
               ],
               "broke": [],
               "subsystems": [
@@ -3549,6 +3721,11 @@ const EXPECTED: Record<string, unknown> = {
                   "key": "column",
                   "label": "column buckling",
                   "measured": 1
+                },
+                {
+                  "key": "conduction",
+                  "label": "heat path",
+                  "measured": 2
                 }
               ]
             },
@@ -3590,7 +3767,7 @@ const EXPECTED: Record<string, unknown> = {
                   "basis": "Fourier's law takes the temperature difference directly, so this is a real input rather than a proxy.",
                   "nominalVerdict": "unknown",
                   "labCalls": 0,
-                  "noLine": "This proposal has no conduction for the engineering labs to judge."
+                  "noLine": "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip."
                 }
               ],
               "combined": [],
@@ -3636,6 +3813,14 @@ const EXPECTED: Record<string, unknown> = {
                     "wilsonHigh": 1,
                     "label": "share of sampled combinations within these ranges"
                   }
+                },
+                {
+                  "subsystem": "conduction",
+                  "label": "heat path",
+                  "nominalVerdict": "unknown",
+                  "axes": [],
+                  "labCalls": 0,
+                  "noLine": "The heat lab reports a heat flow and is told no limit to judge it against, so there is no verdict to flip."
                 }
               ],
               "stoppedBecause": "complete"
@@ -4378,1305 +4563,1858 @@ const EXPECTED: Record<string, unknown> = {
     killsAfterTimeoutFires: [["SIGKILL"], ["SIGKILL"]],
   },
   "d.explorer.baseline": {
-    report: {
-      message: "Autonomous exploration tried 6 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools.",
-      rounds: 2,
-      attempted: 6,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 6 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools.",
+      "rounds": 2,
+      "attempted": 6,
+      "candidates": [
         {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 10.85508408073953 (safe)"],
-          realNumbers: {
-            material: { key: "oak", name: "oak", provenance: "bench fixture" },
-            materialDensity: 750,
-            safetyFactor: 10.85508408073953,
-            deflectionMm: 0.21920395300265036,
-            stressMPa: 4.606136592595939,
-            eulerCriticalLoadKN: 633.8175676065531,
-            heatFlowW: 2.706702787066003,
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 10.85508408073953 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "oak",
+              "name": "oak",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 750,
+            "deflectionMm": 0.21920395300265036,
+            "stressMPa": 4.606136592595939,
+            "safetyFactor": 10.85508408073953,
+            "eulerCriticalLoadKN": 633.8175676065531,
+            "heatFlowW": 2.706702787066003
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393,
+              "youngs_modulus_Pa": 12000000000,
+              "yield_strength_Pa": 50000000
             },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 12000000000
             },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-          },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            },
+            "conduction": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588,
+              "thermal_conductivity_W_per_mK": 0.16
+            }
+          }
         },
         {
-          id: "r0c3",
-          round: 1,
-          origin: "proposed",
-          title: "gusset 6061-T6 aluminium bracket #3",
-          rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 499.9717566236366 (safe)"],
-          realNumbers: {
-            material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-            materialDensity: 2700,
-            safetyFactor: 499.9717566236366,
-            deflectionMm: 0.005080234526132099,
-            stressMPa: 0.5520311824489004,
-            eulerCriticalLoadKN: 1172.7994121120346,
-            heatFlowW: 181683.48361257286,
+          "id": "r0c3",
+          "round": 1,
+          "origin": "proposed",
+          "title": "gusset 6061-T6 aluminium bracket #3",
+          "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 499.9717566236366 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "6061-t6-aluminium",
+              "name": "6061-T6 aluminium",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 2700,
+            "deflectionMm": 0.005080234526132099,
+            "stressMPa": 0.5520311824489004,
+            "safetyFactor": 499.9717566236366,
+            "eulerCriticalLoadKN": 1172.7994121120346,
+            "heatFlowW": 181683.48361257286
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset 6061-T6 aluminium bracket #3",
-            rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.5342402128968389,
-              width_m: 0.0670128375897184,
-              height_m: 0.09364027275703847,
-              load_N_per_m: 1515.3485771734267,
+          "inputs": {
+            "title": "gusset 6061-T6 aluminium bracket #3",
+            "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.5342402128968389,
+              "width_m": 0.0670128375897184,
+              "height_m": 0.09364027275703847,
+              "load_N_per_m": 1515.3485771734267,
+              "youngs_modulus_Pa": 69000000000,
+              "yield_strength_Pa": 276000000
             },
-            column: {
-              length_m: 0.9325130861252546,
-              width_m: 0.08741505002602935,
-              height_m: 0.05901919338852167,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.9325130861252546,
+              "width_m": 0.08741505002602935,
+              "height_m": 0.05901919338852167,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 69000000000
             },
-            heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
-          },
+            "heat": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152
+            },
+            "conduction": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152,
+              "thermal_conductivity_W_per_mK": 167
+            }
+          }
         },
         {
-          id: "r1c1",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #4",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 3.769472544183887 (safe)"],
-          realNumbers: {
-            material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-            materialDensity: 7850,
-            safetyFactor: 3.769472544183887,
-            deflectionMm: 1.7594374703913513,
-            stressMPa: 72.95450405238039,
-            eulerCriticalLoadKN: 1132.336865304764,
-            heatFlowW: 21128.780958598756,
+          "id": "r1c1",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #4",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 3.769472544183887 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "s275-steel",
+              "name": "S275 steel",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 7850,
+            "deflectionMm": 1.7594374703913513,
+            "stressMPa": 72.95450405238039,
+            "safetyFactor": 3.769472544183887,
+            "eulerCriticalLoadKN": 1132.336865304764,
+            "heatFlowW": 21128.780958598756
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #4",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 1.2018796027172356,
-              width_m: 0.05580377076752484,
-              height_m: 0.05942096083424985,
-              load_N_per_m: 13268.193687545136,
+          "inputs": {
+            "title": "gusset S275 steel bracket #4",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 1.2018796027172356,
+              "width_m": 0.05580377076752484,
+              "height_m": 0.05942096083424985,
+              "load_N_per_m": 13268.193687545136,
+              "youngs_modulus_Pa": 210000000000,
+              "yield_strength_Pa": 275000000
             },
-            column: {
-              length_m: 1.0237762216711417,
-              width_m: 0.0442903707548976,
-              height_m: 0.07908970981836319,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.0237762216711417,
+              "width_m": 0.0442903707548976,
+              "height_m": 0.07908970981836319,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 210000000000
             },
-            heat: { area_m2: 0.4307683504442684, thickness_m: 0.011143933207262308, delta_T_K: 12.146653429372236 },
-          },
+            "heat": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236
+            },
+            "conduction": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236,
+              "thermal_conductivity_W_per_mK": 45
+            }
+          }
         },
         {
-          id: "r1c2",
-          round: 2,
-          origin: "refined",
-          title: "folded 6061-T6 aluminium bracket #5",
-          rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 172.61818369392796 (safe)"],
-          realNumbers: {
-            material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-            materialDensity: 2700,
-            safetyFactor: 172.61818369392796,
-            deflectionMm: 0.004834731424324711,
-            stressMPa: 1.5989045539337847,
-            eulerCriticalLoadKN: 13.473718572807133,
-            heatFlowW: 19107.917003812607,
+          "id": "r1c2",
+          "round": 2,
+          "origin": "refined",
+          "title": "folded 6061-T6 aluminium bracket #5",
+          "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 172.61818369392796 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "6061-t6-aluminium",
+              "name": "6061-T6 aluminium",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 2700,
+            "deflectionMm": 0.004834731424324711,
+            "stressMPa": 1.5989045539337847,
+            "safetyFactor": 172.61818369392796,
+            "eulerCriticalLoadKN": 13.473718572807133,
+            "heatFlowW": 19107.917003812607
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "folded 6061-T6 aluminium bracket #5",
-            rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.3344503335654736,
-              width_m: 0.059591587609611446,
-              height_m: 0.11169227186590433,
-              load_N_per_m: 14168.674215208739,
+          "inputs": {
+            "title": "folded 6061-T6 aluminium bracket #5",
+            "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.3344503335654736,
+              "width_m": 0.059591587609611446,
+              "height_m": 0.11169227186590433,
+              "load_N_per_m": 14168.674215208739,
+              "youngs_modulus_Pa": 69000000000,
+              "yield_strength_Pa": 276000000
             },
-            column: {
-              length_m: 2.819599750917405,
-              width_m: 0.027037442047148943,
-              height_m: 0.09549881974235178,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 2.819599750917405,
+              "width_m": 0.027037442047148943,
+              "height_m": 0.09549881974235178,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 69000000000
             },
-            heat: { area_m2: 0.22125737356487662, thickness_m: 0.01896130191488192, delta_T_K: 9.805444270605221 },
-          },
+            "heat": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221
+            },
+            "conduction": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221,
+              "thermal_conductivity_W_per_mK": 167
+            }
+          }
         },
         {
-          id: "r1c3",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #6",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 14.716971610124984 (safe)"],
-          realNumbers: {
-            material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-            materialDensity: 7850,
-            safetyFactor: 14.716971610124984,
-            deflectionMm: 0.12912713537546439,
-            stressMPa: 18.685909525761772,
-            eulerCriticalLoadKN: 15866.417570459922,
-            heatFlowW: 5049.997001692354,
+          "id": "r1c3",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #6",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 14.716971610124984 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "s275-steel",
+              "name": "S275 steel",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 7850,
+            "deflectionMm": 0.12912713537546439,
+            "stressMPa": 18.685909525761772,
+            "safetyFactor": 14.716971610124984,
+            "eulerCriticalLoadKN": 15866.417570459922,
+            "heatFlowW": 5049.997001692354
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #6",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 0.8488022346515209,
-              width_m: 0.04890335105825215,
-              height_m: 0.10343064229935407,
-              load_N_per_m: 18091.60149190575,
+          "inputs": {
+            "title": "gusset S275 steel bracket #6",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 0.8488022346515209,
+              "width_m": 0.04890335105825215,
+              "height_m": 0.10343064229935407,
+              "load_N_per_m": 18091.60149190575,
+              "youngs_modulus_Pa": 210000000000,
+              "yield_strength_Pa": 275000000
             },
-            column: {
-              length_m: 0.6939560141181573,
-              width_m: 0.07756784120574593,
-              height_m: 0.09478941855952144,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.6939560141181573,
+              "width_m": 0.07756784120574593,
+              "height_m": 0.09478941855952144,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 210000000000
             },
-            heat: { area_m2: 0.14634322113124654, thickness_m: 0.014718537104316058, delta_T_K: 11.286795167252421 },
-          },
+            "heat": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421
+            },
+            "conduction": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421,
+              "thermal_conductivity_W_per_mK": 45
+            }
+          }
         },
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 15,
-          outcomes: ["safety factor 0.2771498707597725 (fails)"],
-          realNumbers: {
-            material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-            materialDensity: 1050,
-            safetyFactor: 0.2771498707597725,
-            deflectionMm: 848.6072422290936,
-            stressMPa: 158.75886890864996,
-            eulerCriticalLoadKN: 41.33224598879409,
-            heatFlowW: 226.56064599129493,
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 15,
+          "outcomes": [
+            "safety factor 0.2771498707597725 (fails)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "abs-plastic",
+              "name": "ABS plastic",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 1050,
+            "deflectionMm": 848.6072422290936,
+            "stressMPa": 158.75886890864996,
+            "safetyFactor": 0.2771498707597725,
+            "eulerCriticalLoadKN": 41.33224598879409,
+            "heatFlowW": 226.56064599129493
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "youngs_modulus_Pa": 2300000000,
+              "yield_strength_Pa": 44000000
             },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 2300000000
             },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
-        },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "thermal_conductivity_W_per_mK": 0.17
+            }
+          }
+        }
       ],
-      topCandidate: {
-        id: "r0c2",
-        round: 1,
-        origin: "proposed",
-        title: "folded oak bracket #2",
-        rationale: "A folded section in oak to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 80,
-        outcomes: ["safety factor 10.85508408073953 (safe)"],
-        realNumbers: {
-          material: { key: "oak", name: "oak", provenance: "bench fixture" },
-          materialDensity: 750,
-          safetyFactor: 10.85508408073953,
-          deflectionMm: 0.21920395300265036,
-          stressMPa: 4.606136592595939,
-          eulerCriticalLoadKN: 633.8175676065531,
-          heatFlowW: 2.706702787066003,
+      "topCandidate": {
+        "id": "r0c2",
+        "round": 1,
+        "origin": "proposed",
+        "title": "folded oak bracket #2",
+        "rationale": "A folded section in oak to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 80,
+        "outcomes": [
+          "safety factor 10.85508408073953 (safe)"
+        ],
+        "realNumbers": {
+          "material": {
+            "key": "oak",
+            "name": "oak",
+            "provenance": "bench fixture"
+          },
+          "materialDensity": 750,
+          "deflectionMm": 0.21920395300265036,
+          "stressMPa": 4.606136592595939,
+          "safetyFactor": 10.85508408073953,
+          "eulerCriticalLoadKN": 633.8175676065531,
+          "heatFlowW": 2.706702787066003
         },
-        tested: {
-          measured: [
+        "tested": {
+          "measured": [
             "material properties resolved from the reference table",
             "structure sized (bending stress, deflection or buckling load)",
-            "conductive heat flow computed",
+            "conductive heat flow computed"
           ],
-          missing: [],
-          notApplicable: [],
-          completeness: 100,
-          depth: "thorough",
+          "missing": [],
+          "notApplicable": [],
+          "completeness": 100,
+          "depth": "thorough"
         },
-        inputs: {
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          material: "oak",
-          beam: {
-            length_m: 0.5550569083075971,
-            width_m: 0.050043769264593724,
-            height_m: 0.11239344215020537,
-            load_N_per_m: 12601.797070121393,
+        "inputs": {
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "material": "oak",
+          "beam": {
+            "length_m": 0.5550569083075971,
+            "width_m": 0.050043769264593724,
+            "height_m": 0.11239344215020537,
+            "load_N_per_m": 12601.797070121393,
+            "youngs_modulus_Pa": 12000000000,
+            "yield_strength_Pa": 50000000
           },
-          column: {
-            length_m: 0.5096073799068108,
-            width_m: 0.05766255389899015,
-            height_m: 0.08698699407279492,
-            end_conditions: "pin-pin",
+          "column": {
+            "length_m": 0.5096073799068108,
+            "width_m": 0.05766255389899015,
+            "height_m": 0.08698699407279492,
+            "end_conditions": "pin-pin",
+            "youngs_modulus_Pa": 12000000000
           },
-          heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-        },
-      },
+          "heat": {
+            "area_m2": 0.03509254048578441,
+            "thickness_m": 0.012661831829696895,
+            "delta_T_K": 6.103828446939588
+          },
+          "conduction": {
+            "area_m2": 0.03509254048578441,
+            "thickness_m": 0.012661831829696895,
+            "delta_T_K": 6.103828446939588,
+            "thermal_conductivity_W_per_mK": 0.16
+          }
+        }
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 15/100 (safety factor 0.2771498707597725 (fails))",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 80/100 (safety factor 10.85508408073953 (safe))",
-      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" → 80/100 (safety factor 499.9717566236366 (safe))",
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 15/100 (safety factor 0.2771498707597725 (fails))",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 80/100 (safety factor 10.85508408073953 (safe))",
+      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" \u2192 80/100 (safety factor 499.9717566236366 (safe))",
       "Round 2: asking AI for 3 diverse candidates.",
-      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" → 80/100 (safety factor 3.769472544183887 (safe))",
-      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" → 80/100 (safety factor 172.61818369392796 (safe))",
-      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" → 80/100 (safety factor 14.716971610124984 (safe))",
-    ],
+      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" \u2192 80/100 (safety factor 3.769472544183887 (safe))",
+      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" \u2192 80/100 (safety factor 172.61818369392796 (safe))",
+      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" \u2192 80/100 (safety factor 14.716971610124984 (safe))"
+    ]
   },
   "d.explorer.labThrows": {
-    report: {
-      message: "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 40/100 with real tools.",
-      rounds: 2,
-      attempted: 6,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 40/100 with real tools.",
+      "rounds": 2,
+      "attempted": 6,
+      "candidates": [
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-            materialDensity: 1050,
-            eulerCriticalLoadKN: 41.33224598879409,
-            heatFlowW: 226.56064599129493,
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "abs-plastic",
+              "name": "ABS plastic",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 1050,
+            "eulerCriticalLoadKN": 41.33224598879409,
+            "heatFlowW": 226.56064599129493
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "youngs_modulus_Pa": 2300000000,
+              "yield_strength_Pa": 44000000
             },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 2300000000
             },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "thermal_conductivity_W_per_mK": 0.17
+            }
+          }
         },
         {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "oak", name: "oak", provenance: "bench fixture" },
-            materialDensity: 750,
-            eulerCriticalLoadKN: 633.8175676065531,
-            heatFlowW: 2.706702787066003,
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "oak",
+              "name": "oak",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 750,
+            "eulerCriticalLoadKN": 633.8175676065531,
+            "heatFlowW": 2.706702787066003
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393,
+              "youngs_modulus_Pa": 12000000000,
+              "yield_strength_Pa": 50000000
             },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 12000000000
             },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-          },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            },
+            "conduction": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588,
+              "thermal_conductivity_W_per_mK": 0.16
+            }
+          }
         },
         {
-          id: "r0c3",
-          round: 1,
-          origin: "proposed",
-          title: "gusset 6061-T6 aluminium bracket #3",
-          rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-            materialDensity: 2700,
-            eulerCriticalLoadKN: 1172.7994121120346,
-            heatFlowW: 181683.48361257286,
+          "id": "r0c3",
+          "round": 1,
+          "origin": "proposed",
+          "title": "gusset 6061-T6 aluminium bracket #3",
+          "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "6061-t6-aluminium",
+              "name": "6061-T6 aluminium",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 2700,
+            "eulerCriticalLoadKN": 1172.7994121120346,
+            "heatFlowW": 181683.48361257286
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset 6061-T6 aluminium bracket #3",
-            rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.5342402128968389,
-              width_m: 0.0670128375897184,
-              height_m: 0.09364027275703847,
-              load_N_per_m: 1515.3485771734267,
+          "inputs": {
+            "title": "gusset 6061-T6 aluminium bracket #3",
+            "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.5342402128968389,
+              "width_m": 0.0670128375897184,
+              "height_m": 0.09364027275703847,
+              "load_N_per_m": 1515.3485771734267,
+              "youngs_modulus_Pa": 69000000000,
+              "yield_strength_Pa": 276000000
             },
-            column: {
-              length_m: 0.9325130861252546,
-              width_m: 0.08741505002602935,
-              height_m: 0.05901919338852167,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.9325130861252546,
+              "width_m": 0.08741505002602935,
+              "height_m": 0.05901919338852167,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 69000000000
             },
-            heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
-          },
+            "heat": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152
+            },
+            "conduction": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152,
+              "thermal_conductivity_W_per_mK": 167
+            }
+          }
         },
         {
-          id: "r1c1",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #4",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-            materialDensity: 7850,
-            eulerCriticalLoadKN: 1132.336865304764,
-            heatFlowW: 21128.780958598756,
+          "id": "r1c1",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #4",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "s275-steel",
+              "name": "S275 steel",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 7850,
+            "eulerCriticalLoadKN": 1132.336865304764,
+            "heatFlowW": 21128.780958598756
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #4",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 1.2018796027172356,
-              width_m: 0.05580377076752484,
-              height_m: 0.05942096083424985,
-              load_N_per_m: 13268.193687545136,
+          "inputs": {
+            "title": "gusset S275 steel bracket #4",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 1.2018796027172356,
+              "width_m": 0.05580377076752484,
+              "height_m": 0.05942096083424985,
+              "load_N_per_m": 13268.193687545136,
+              "youngs_modulus_Pa": 210000000000,
+              "yield_strength_Pa": 275000000
             },
-            column: {
-              length_m: 1.0237762216711417,
-              width_m: 0.0442903707548976,
-              height_m: 0.07908970981836319,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.0237762216711417,
+              "width_m": 0.0442903707548976,
+              "height_m": 0.07908970981836319,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 210000000000
             },
-            heat: { area_m2: 0.4307683504442684, thickness_m: 0.011143933207262308, delta_T_K: 12.146653429372236 },
-          },
+            "heat": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236
+            },
+            "conduction": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236,
+              "thermal_conductivity_W_per_mK": 45
+            }
+          }
         },
         {
-          id: "r1c2",
-          round: 2,
-          origin: "refined",
-          title: "folded 6061-T6 aluminium bracket #5",
-          rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-            materialDensity: 2700,
-            eulerCriticalLoadKN: 13.473718572807133,
-            heatFlowW: 19107.917003812607,
+          "id": "r1c2",
+          "round": 2,
+          "origin": "refined",
+          "title": "folded 6061-T6 aluminium bracket #5",
+          "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "6061-t6-aluminium",
+              "name": "6061-T6 aluminium",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 2700,
+            "eulerCriticalLoadKN": 13.473718572807133,
+            "heatFlowW": 19107.917003812607
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "folded 6061-T6 aluminium bracket #5",
-            rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.3344503335654736,
-              width_m: 0.059591587609611446,
-              height_m: 0.11169227186590433,
-              load_N_per_m: 14168.674215208739,
+          "inputs": {
+            "title": "folded 6061-T6 aluminium bracket #5",
+            "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.3344503335654736,
+              "width_m": 0.059591587609611446,
+              "height_m": 0.11169227186590433,
+              "load_N_per_m": 14168.674215208739,
+              "youngs_modulus_Pa": 69000000000,
+              "yield_strength_Pa": 276000000
             },
-            column: {
-              length_m: 2.819599750917405,
-              width_m: 0.027037442047148943,
-              height_m: 0.09549881974235178,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 2.819599750917405,
+              "width_m": 0.027037442047148943,
+              "height_m": 0.09549881974235178,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 69000000000
             },
-            heat: { area_m2: 0.22125737356487662, thickness_m: 0.01896130191488192, delta_T_K: 9.805444270605221 },
-          },
+            "heat": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221
+            },
+            "conduction": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221,
+              "thermal_conductivity_W_per_mK": 167
+            }
+          }
         },
         {
-          id: "r1c3",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #6",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {
-            material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-            materialDensity: 7850,
-            eulerCriticalLoadKN: 15866.417570459922,
-            heatFlowW: 5049.997001692354,
+          "id": "r1c3",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #6",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "s275-steel",
+              "name": "S275 steel",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 7850,
+            "eulerCriticalLoadKN": 15866.417570459922,
+            "heatFlowW": 5049.997001692354
           },
-          failures: ["beam: beam lab crashed: segmentation fault in solver"],
-          tested: {
-            measured: [
+          "failures": [
+            "beam: beam lab crashed: segmentation fault in solver"
+          ],
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #6",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 0.8488022346515209,
-              width_m: 0.04890335105825215,
-              height_m: 0.10343064229935407,
-              load_N_per_m: 18091.60149190575,
+          "inputs": {
+            "title": "gusset S275 steel bracket #6",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 0.8488022346515209,
+              "width_m": 0.04890335105825215,
+              "height_m": 0.10343064229935407,
+              "load_N_per_m": 18091.60149190575,
+              "youngs_modulus_Pa": 210000000000,
+              "yield_strength_Pa": 275000000
             },
-            column: {
-              length_m: 0.6939560141181573,
-              width_m: 0.07756784120574593,
-              height_m: 0.09478941855952144,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.6939560141181573,
+              "width_m": 0.07756784120574593,
+              "height_m": 0.09478941855952144,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 210000000000
             },
-            heat: { area_m2: 0.14634322113124654, thickness_m: 0.014718537104316058, delta_T_K: 11.286795167252421 },
-          },
-        },
+            "heat": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421
+            },
+            "conduction": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421,
+              "thermal_conductivity_W_per_mK": 45
+            }
+          }
+        }
       ],
-      topCandidate: {
-        id: "r0c1",
-        round: 1,
-        origin: "proposed",
-        title: "ribbed ABS plastic bracket #1",
-        rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 40,
-        outcomes: [],
-        realNumbers: {
-          material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-          materialDensity: 1050,
-          eulerCriticalLoadKN: 41.33224598879409,
-          heatFlowW: 226.56064599129493,
+      "topCandidate": {
+        "id": "r0c1",
+        "round": 1,
+        "origin": "proposed",
+        "title": "ribbed ABS plastic bracket #1",
+        "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 40,
+        "outcomes": [],
+        "realNumbers": {
+          "material": {
+            "key": "abs-plastic",
+            "name": "ABS plastic",
+            "provenance": "bench fixture"
+          },
+          "materialDensity": 1050,
+          "eulerCriticalLoadKN": 41.33224598879409,
+          "heatFlowW": 226.56064599129493
         },
-        failures: ["beam: beam lab crashed: segmentation fault in solver"],
-        tested: {
-          measured: [
+        "failures": [
+          "beam: beam lab crashed: segmentation fault in solver"
+        ],
+        "tested": {
+          "measured": [
             "material properties resolved from the reference table",
             "structure sized (bending stress, deflection or buckling load)",
-            "conductive heat flow computed",
+            "conductive heat flow computed"
           ],
-          missing: [],
-          notApplicable: [],
-          completeness: 100,
-          depth: "thorough",
+          "missing": [],
+          "notApplicable": [],
+          "completeness": 100,
+          "depth": "thorough"
         },
-        inputs: {
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          material: "ABS plastic",
-          beam: {
-            length_m: 1.7344384282827376,
-            width_m: 0.06018404248636215,
-            height_m: 0.05097766784951091,
-            load_N_per_m: 11005.258301505819,
+        "inputs": {
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "material": "ABS plastic",
+          "beam": {
+            "length_m": 1.7344384282827376,
+            "width_m": 0.06018404248636215,
+            "height_m": 0.05097766784951091,
+            "load_N_per_m": 11005.258301505819,
+            "youngs_modulus_Pa": 2300000000,
+            "yield_strength_Pa": 44000000
           },
-          column: {
-            length_m: 1.1830699858255684,
-            width_m: 0.06997957231476903,
-            height_m: 0.08923797186464072,
-            end_conditions: "pin-pin",
+          "column": {
+            "length_m": 1.1830699858255684,
+            "width_m": 0.06997957231476903,
+            "height_m": 0.08923797186464072,
+            "end_conditions": "pin-pin",
+            "youngs_modulus_Pa": 2300000000
           },
-          heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-        },
-      },
+          "heat": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219
+          },
+          "conduction": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219,
+            "thermal_conductivity_W_per_mK": 0.17
+          }
+        }
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 40/100 ",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 40/100 ",
-      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" → 40/100 ",
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 40/100 ",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 40/100 ",
+      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" \u2192 40/100 ",
       "Round 2: asking AI for 3 diverse candidates.",
-      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" → 40/100 ",
-      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" → 40/100 ",
-      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" → 40/100 ",
-    ],
+      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" \u2192 40/100 ",
+      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" \u2192 40/100 ",
+      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" \u2192 40/100 "
+    ]
   },
   "d.explorer.allLabsDown": {
-    report: {
-      message: "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 40/100 with real tools.",
-      rounds: 2,
-      attempted: 6,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 40/100 with real tools.",
+      "rounds": 2,
+      "attempted": 6,
+      "candidates": [
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
-            },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
-        },
-        {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
-            },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-          },
-        },
-        {
-          id: "r0c3",
-          round: 1,
-          origin: "proposed",
-          title: "gusset 6061-T6 aluminium bracket #3",
-          rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "gusset 6061-T6 aluminium bracket #3",
-            rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.5342402128968389,
-              width_m: 0.0670128375897184,
-              height_m: 0.09364027275703847,
-              load_N_per_m: 1515.3485771734267,
-            },
-            column: {
-              length_m: 0.9325130861252546,
-              width_m: 0.08741505002602935,
-              height_m: 0.05901919338852167,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
-          },
-        },
-        {
-          id: "r1c1",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #4",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "gusset S275 steel bracket #4",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 1.2018796027172356,
-              width_m: 0.05580377076752484,
-              height_m: 0.05942096083424985,
-              load_N_per_m: 13268.193687545136,
-            },
-            column: {
-              length_m: 1.0237762216711417,
-              width_m: 0.0442903707548976,
-              height_m: 0.07908970981836319,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.4307683504442684, thickness_m: 0.011143933207262308, delta_T_K: 12.146653429372236 },
-          },
-        },
-        {
-          id: "r1c2",
-          round: 2,
-          origin: "refined",
-          title: "folded 6061-T6 aluminium bracket #5",
-          rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "folded 6061-T6 aluminium bracket #5",
-            rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.3344503335654736,
-              width_m: 0.059591587609611446,
-              height_m: 0.11169227186590433,
-              load_N_per_m: 14168.674215208739,
-            },
-            column: {
-              length_m: 2.819599750917405,
-              width_m: 0.027037442047148943,
-              height_m: 0.09549881974235178,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.22125737356487662, thickness_m: 0.01896130191488192, delta_T_K: 9.805444270605221 },
-          },
-        },
-        {
-          id: "r1c3",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #6",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: {},
-          failures: ["material: not installed", "beam: not installed", "column: not installed"],
-          tested: {
-            measured: [],
-            missing: [
-              "material properties resolved from the reference table",
-              "structure sized (bending stress, deflection or buckling load)",
-            ],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 0,
-            depth: "thin",
-          },
-          inputs: {
-            title: "gusset S275 steel bracket #6",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 0.8488022346515209,
-              width_m: 0.04890335105825215,
-              height_m: 0.10343064229935407,
-              load_N_per_m: 18091.60149190575,
-            },
-            column: {
-              length_m: 0.6939560141181573,
-              width_m: 0.07756784120574593,
-              height_m: 0.09478941855952144,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.14634322113124654, thickness_m: 0.014718537104316058, delta_T_K: 11.286795167252421 },
-          },
-        },
-      ],
-      topCandidate: {
-        id: "r0c1",
-        round: 1,
-        origin: "proposed",
-        title: "ribbed ABS plastic bracket #1",
-        rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 40,
-        outcomes: [],
-        realNumbers: {},
-        failures: ["material: not installed", "beam: not installed", "column: not installed"],
-        tested: {
-          measured: [],
-          missing: [
-            "material properties resolved from the reference table",
-            "structure sized (bending stress, deflection or buckling load)",
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"ABS plastic\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"ABS plastic\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"ABS plastic\" could not be resolved (not installed), so the heat path was not evaluated."
           ],
-          notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-          completeness: 0,
-          depth: "thin",
-        },
-        inputs: {
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          material: "ABS plastic",
-          beam: {
-            length_m: 1.7344384282827376,
-            width_m: 0.06018404248636215,
-            height_m: 0.05097766784951091,
-            load_N_per_m: 11005.258301505819,
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          column: {
-            length_m: 1.1830699858255684,
-            width_m: 0.06997957231476903,
-            height_m: 0.08923797186464072,
-            end_conditions: "pin-pin",
-          },
-          heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
         },
-      },
+        {
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"oak\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"oak\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"oak\" could not be resolved (not installed), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
+          },
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393,
+              "materialUnresolved": "Material \"oak\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"oak\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            },
+            "conduction": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588,
+              "materialUnresolved": "Material \"oak\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
+        },
+        {
+          "id": "r0c3",
+          "round": 1,
+          "origin": "proposed",
+          "title": "gusset 6061-T6 aluminium bracket #3",
+          "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
+          },
+          "inputs": {
+            "title": "gusset 6061-T6 aluminium bracket #3",
+            "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.5342402128968389,
+              "width_m": 0.0670128375897184,
+              "height_m": 0.09364027275703847,
+              "load_N_per_m": 1515.3485771734267,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 0.9325130861252546,
+              "width_m": 0.08741505002602935,
+              "height_m": 0.05901919338852167,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152
+            },
+            "conduction": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
+        },
+        {
+          "id": "r1c1",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #4",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"S275 steel\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"S275 steel\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"S275 steel\" could not be resolved (not installed), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
+          },
+          "inputs": {
+            "title": "gusset S275 steel bracket #4",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 1.2018796027172356,
+              "width_m": 0.05580377076752484,
+              "height_m": 0.05942096083424985,
+              "load_N_per_m": 13268.193687545136,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 1.0237762216711417,
+              "width_m": 0.0442903707548976,
+              "height_m": 0.07908970981836319,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236
+            },
+            "conduction": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
+        },
+        {
+          "id": "r1c2",
+          "round": 2,
+          "origin": "refined",
+          "title": "folded 6061-T6 aluminium bracket #5",
+          "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"6061-T6 aluminium\" could not be resolved (not installed), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
+          },
+          "inputs": {
+            "title": "folded 6061-T6 aluminium bracket #5",
+            "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.3344503335654736,
+              "width_m": 0.059591587609611446,
+              "height_m": 0.11169227186590433,
+              "load_N_per_m": 14168.674215208739,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 2.819599750917405,
+              "width_m": 0.027037442047148943,
+              "height_m": 0.09549881974235178,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221
+            },
+            "conduction": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
+        },
+        {
+          "id": "r1c3",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #6",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: not installed",
+            "beam: Material \"S275 steel\" could not be resolved (not installed), so the beam was not evaluated.",
+            "column: Material \"S275 steel\" could not be resolved (not installed), so the column was not evaluated.",
+            "heat: Material \"S275 steel\" could not be resolved (not installed), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
+          },
+          "inputs": {
+            "title": "gusset S275 steel bracket #6",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 0.8488022346515209,
+              "width_m": 0.04890335105825215,
+              "height_m": 0.10343064229935407,
+              "load_N_per_m": 18091.60149190575,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the beam was not evaluated."
+            },
+            "column": {
+              "length_m": 0.6939560141181573,
+              "width_m": 0.07756784120574593,
+              "height_m": 0.09478941855952144,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the column was not evaluated."
+            },
+            "heat": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421
+            },
+            "conduction": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (not installed), so the heat path was not evaluated."
+            }
+          }
+        }
+      ],
+      "topCandidate": {
+        "id": "r0c1",
+        "round": 1,
+        "origin": "proposed",
+        "title": "ribbed ABS plastic bracket #1",
+        "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 40,
+        "outcomes": [],
+        "realNumbers": {},
+        "failures": [
+          "material: not installed",
+          "beam: Material \"ABS plastic\" could not be resolved (not installed), so the beam was not evaluated.",
+          "column: Material \"ABS plastic\" could not be resolved (not installed), so the column was not evaluated.",
+          "heat: Material \"ABS plastic\" could not be resolved (not installed), so the heat path was not evaluated."
+        ],
+        "tested": {
+          "measured": [],
+          "missing": [
+            "material properties resolved from the reference table",
+            "structure sized (bending stress, deflection or buckling load)"
+          ],
+          "notApplicable": [
+            "conductive heat flow \u2014 this candidate describes no thermal path"
+          ],
+          "completeness": 0,
+          "depth": "thin"
+        },
+        "inputs": {
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "material": "ABS plastic",
+          "beam": {
+            "length_m": 1.7344384282827376,
+            "width_m": 0.06018404248636215,
+            "height_m": 0.05097766784951091,
+            "load_N_per_m": 11005.258301505819,
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the beam was not evaluated."
+          },
+          "column": {
+            "length_m": 1.1830699858255684,
+            "width_m": 0.06997957231476903,
+            "height_m": 0.08923797186464072,
+            "end_conditions": "pin-pin",
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the column was not evaluated."
+          },
+          "heat": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219
+          },
+          "conduction": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219,
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (not installed), so the heat path was not evaluated."
+          }
+        }
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 40/100 ",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 40/100 ",
-      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" → 40/100 ",
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 40/100 ",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 40/100 ",
+      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" \u2192 40/100 ",
       "Round 2: asking AI for 3 diverse candidates.",
-      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" → 40/100 ",
-      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" → 40/100 ",
-      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" → 40/100 ",
-    ],
+      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" \u2192 40/100 ",
+      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" \u2192 40/100 ",
+      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" \u2192 40/100 "
+    ]
   },
   "d.explorer.malformedLabResult": {
-    report: {
-      message: "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 50/100 with real tools.",
-      rounds: 2,
-      attempted: 6,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 6 approaches across 2 round. Best: \"ribbed ABS plastic bracket #1\" at 40/100 with real tools.",
+      "rounds": 2,
+      "attempted": 6,
+      "candidates": [
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"ABS plastic\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"ABS plastic\"",
+            "beam: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the beam was not evaluated.",
+            "column: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the column was not evaluated.",
+            "heat: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the heat path was not evaluated."
+            }
+          }
         },
         {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"oak\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"oak\"",
+            "beam: Material \"oak\" could not be resolved (no match for \"oak\"), so the beam was not evaluated.",
+            "column: Material \"oak\" could not be resolved (no match for \"oak\"), so the column was not evaluated.",
+            "heat: Material \"oak\" could not be resolved (no match for \"oak\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393,
+              "materialUnresolved": "Material \"oak\" could not be resolved (no match for \"oak\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"oak\" could not be resolved (no match for \"oak\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-          },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            },
+            "conduction": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588,
+              "materialUnresolved": "Material \"oak\" could not be resolved (no match for \"oak\"), so the heat path was not evaluated."
+            }
+          }
         },
         {
-          id: "r0c3",
-          round: 1,
-          origin: "proposed",
-          title: "gusset 6061-T6 aluminium bracket #3",
-          rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"6061-T6 aluminium\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r0c3",
+          "round": 1,
+          "origin": "proposed",
+          "title": "gusset 6061-T6 aluminium bracket #3",
+          "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"6061-T6 aluminium\"",
+            "beam: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the beam was not evaluated.",
+            "column: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the column was not evaluated.",
+            "heat: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "gusset 6061-T6 aluminium bracket #3",
-            rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.5342402128968389,
-              width_m: 0.0670128375897184,
-              height_m: 0.09364027275703847,
-              load_N_per_m: 1515.3485771734267,
+          "inputs": {
+            "title": "gusset 6061-T6 aluminium bracket #3",
+            "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.5342402128968389,
+              "width_m": 0.0670128375897184,
+              "height_m": 0.09364027275703847,
+              "load_N_per_m": 1515.3485771734267,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 0.9325130861252546,
-              width_m: 0.08741505002602935,
-              height_m: 0.05901919338852167,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.9325130861252546,
+              "width_m": 0.08741505002602935,
+              "height_m": 0.05901919338852167,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
-          },
+            "heat": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152
+            },
+            "conduction": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the heat path was not evaluated."
+            }
+          }
         },
         {
-          id: "r1c1",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #4",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"S275 steel\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r1c1",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #4",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"S275 steel\"",
+            "beam: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the beam was not evaluated.",
+            "column: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the column was not evaluated.",
+            "heat: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #4",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 1.2018796027172356,
-              width_m: 0.05580377076752484,
-              height_m: 0.05942096083424985,
-              load_N_per_m: 13268.193687545136,
+          "inputs": {
+            "title": "gusset S275 steel bracket #4",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 1.2018796027172356,
+              "width_m": 0.05580377076752484,
+              "height_m": 0.05942096083424985,
+              "load_N_per_m": 13268.193687545136,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 1.0237762216711417,
-              width_m: 0.0442903707548976,
-              height_m: 0.07908970981836319,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.0237762216711417,
+              "width_m": 0.0442903707548976,
+              "height_m": 0.07908970981836319,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.4307683504442684, thickness_m: 0.011143933207262308, delta_T_K: 12.146653429372236 },
-          },
+            "heat": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236
+            },
+            "conduction": {
+              "area_m2": 0.4307683504442684,
+              "thickness_m": 0.011143933207262308,
+              "delta_T_K": 12.146653429372236,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the heat path was not evaluated."
+            }
+          }
         },
         {
-          id: "r1c2",
-          round: 2,
-          origin: "refined",
-          title: "folded 6061-T6 aluminium bracket #5",
-          rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"6061-T6 aluminium\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r1c2",
+          "round": 2,
+          "origin": "refined",
+          "title": "folded 6061-T6 aluminium bracket #5",
+          "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"6061-T6 aluminium\"",
+            "beam: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the beam was not evaluated.",
+            "column: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the column was not evaluated.",
+            "heat: Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "folded 6061-T6 aluminium bracket #5",
-            rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.3344503335654736,
-              width_m: 0.059591587609611446,
-              height_m: 0.11169227186590433,
-              load_N_per_m: 14168.674215208739,
+          "inputs": {
+            "title": "folded 6061-T6 aluminium bracket #5",
+            "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.3344503335654736,
+              "width_m": 0.059591587609611446,
+              "height_m": 0.11169227186590433,
+              "load_N_per_m": 14168.674215208739,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 2.819599750917405,
-              width_m: 0.027037442047148943,
-              height_m: 0.09549881974235178,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 2.819599750917405,
+              "width_m": 0.027037442047148943,
+              "height_m": 0.09549881974235178,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.22125737356487662, thickness_m: 0.01896130191488192, delta_T_K: 9.805444270605221 },
-          },
+            "heat": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221
+            },
+            "conduction": {
+              "area_m2": 0.22125737356487662,
+              "thickness_m": 0.01896130191488192,
+              "delta_T_K": 9.805444270605221,
+              "materialUnresolved": "Material \"6061-T6 aluminium\" could not be resolved (no match for \"6061-T6 aluminium\"), so the heat path was not evaluated."
+            }
+          }
         },
         {
-          id: "r1c3",
-          round: 2,
-          origin: "refined",
-          title: "gusset S275 steel bracket #6",
-          rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 50,
-          outcomes: [],
-          realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-          failures: ["material: no match for \"S275 steel\""],
-          tested: {
-            measured: ["structure sized (bending stress, deflection or buckling load)"],
-            missing: ["material properties resolved from the reference table"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
+          "id": "r1c3",
+          "round": 2,
+          "origin": "refined",
+          "title": "gusset S275 steel bracket #6",
+          "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {},
+          "failures": [
+            "material: no match for \"S275 steel\"",
+            "beam: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the beam was not evaluated.",
+            "column: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the column was not evaluated.",
+            "heat: Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the heat path was not evaluated."
+          ],
+          "tested": {
+            "measured": [],
+            "missing": [
+              "material properties resolved from the reference table",
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 0,
+            "depth": "thin"
           },
-          inputs: {
-            title: "gusset S275 steel bracket #6",
-            rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-            material: "S275 steel",
-            beam: {
-              length_m: 0.8488022346515209,
-              width_m: 0.04890335105825215,
-              height_m: 0.10343064229935407,
-              load_N_per_m: 18091.60149190575,
+          "inputs": {
+            "title": "gusset S275 steel bracket #6",
+            "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+            "material": "S275 steel",
+            "beam": {
+              "length_m": 0.8488022346515209,
+              "width_m": 0.04890335105825215,
+              "height_m": 0.10343064229935407,
+              "load_N_per_m": 18091.60149190575,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the beam was not evaluated."
             },
-            column: {
-              length_m: 0.6939560141181573,
-              width_m: 0.07756784120574593,
-              height_m: 0.09478941855952144,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.6939560141181573,
+              "width_m": 0.07756784120574593,
+              "height_m": 0.09478941855952144,
+              "end_conditions": "pin-pin",
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the column was not evaluated."
             },
-            heat: { area_m2: 0.14634322113124654, thickness_m: 0.014718537104316058, delta_T_K: 11.286795167252421 },
-          },
-        },
+            "heat": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421
+            },
+            "conduction": {
+              "area_m2": 0.14634322113124654,
+              "thickness_m": 0.014718537104316058,
+              "delta_T_K": 11.286795167252421,
+              "materialUnresolved": "Material \"S275 steel\" could not be resolved (no match for \"S275 steel\"), so the heat path was not evaluated."
+            }
+          }
+        }
       ],
-      topCandidate: {
-        id: "r0c1",
-        round: 1,
-        origin: "proposed",
-        title: "ribbed ABS plastic bracket #1",
-        rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 50,
-        outcomes: [],
-        realNumbers: { safetyFactor: "n/a", deflectionMm: null },
-        failures: ["material: no match for \"ABS plastic\""],
-        tested: {
-          measured: ["structure sized (bending stress, deflection or buckling load)"],
-          missing: ["material properties resolved from the reference table"],
-          notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-          completeness: 50,
-          depth: "partial",
+      "topCandidate": {
+        "id": "r0c1",
+        "round": 1,
+        "origin": "proposed",
+        "title": "ribbed ABS plastic bracket #1",
+        "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 40,
+        "outcomes": [],
+        "realNumbers": {},
+        "failures": [
+          "material: no match for \"ABS plastic\"",
+          "beam: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the beam was not evaluated.",
+          "column: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the column was not evaluated.",
+          "heat: Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the heat path was not evaluated."
+        ],
+        "tested": {
+          "measured": [],
+          "missing": [
+            "material properties resolved from the reference table",
+            "structure sized (bending stress, deflection or buckling load)"
+          ],
+          "notApplicable": [
+            "conductive heat flow \u2014 this candidate describes no thermal path"
+          ],
+          "completeness": 0,
+          "depth": "thin"
         },
-        inputs: {
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          material: "ABS plastic",
-          beam: {
-            length_m: 1.7344384282827376,
-            width_m: 0.06018404248636215,
-            height_m: 0.05097766784951091,
-            load_N_per_m: 11005.258301505819,
+        "inputs": {
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "material": "ABS plastic",
+          "beam": {
+            "length_m": 1.7344384282827376,
+            "width_m": 0.06018404248636215,
+            "height_m": 0.05097766784951091,
+            "load_N_per_m": 11005.258301505819,
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the beam was not evaluated."
           },
-          column: {
-            length_m: 1.1830699858255684,
-            width_m: 0.06997957231476903,
-            height_m: 0.08923797186464072,
-            end_conditions: "pin-pin",
+          "column": {
+            "length_m": 1.1830699858255684,
+            "width_m": 0.06997957231476903,
+            "height_m": 0.08923797186464072,
+            "end_conditions": "pin-pin",
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the column was not evaluated."
           },
-          heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-        },
-      },
+          "heat": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219
+          },
+          "conduction": {
+            "area_m2": 0.24143535699928179,
+            "thickness_m": 0.006498627216089518,
+            "delta_T_K": 35.87205917225219,
+            "materialUnresolved": "Material \"ABS plastic\" could not be resolved (no match for \"ABS plastic\"), so the heat path was not evaluated."
+          }
+        }
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 50/100 ",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 50/100 ",
-      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" → 50/100 ",
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 40/100 ",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 40/100 ",
+      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" \u2192 40/100 ",
       "Round 2: asking AI for 3 diverse candidates.",
-      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" → 50/100 ",
-      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" → 50/100 ",
-      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" → 50/100 ",
-    ],
+      "Round 2 candidate 1/3: \"gusset S275 steel bracket #4\" \u2192 40/100 ",
+      "Round 2 candidate 2/3: \"folded 6061-T6 aluminium bracket #5\" \u2192 40/100 ",
+      "Round 2 candidate 3/3: \"gusset S275 steel bracket #6\" \u2192 40/100 "
+    ]
   },
   "d.explorer.malformedModelReply": {
     report: { message: "Autonomous exploration did not produce any candidates.", rounds: 0, attempted: 0, candidates: [] },
@@ -5691,225 +6429,301 @@ const EXPECTED: Record<string, unknown> = {
     logs: ["Round 1: asking AI for 3 diverse candidates.", "Round 1 proposal failed: 429 rate limited"],
   },
   "d.explorer.budget": {
-    report: {
-      message: "Autonomous exploration tried 3 approaches across 1 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. Cut short after 1.2s at the 1.0s wall-clock budget; returning ranked partial results (1/2 rounds, 3 unmeasured).",
-      rounds: 1,
-      attempted: 3,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 3 approaches across 1 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. Cut short after 1.2s at the 1.0s wall-clock budget; returning ranked partial results (1/2 rounds, 3 unmeasured).",
+      "rounds": 1,
+      "attempted": 3,
+      "candidates": [
         {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 10.85508408073953 (safe)"],
-          realNumbers: {
-            material: { key: "oak", name: "oak", provenance: "bench fixture" },
-            materialDensity: 750,
-            safetyFactor: 10.85508408073953,
-            deflectionMm: 0.21920395300265036,
-            stressMPa: 4.606136592595939,
-            eulerCriticalLoadKN: 633.8175676065531,
-            heatFlowW: 2.706702787066003,
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 10.85508408073953 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "oak",
+              "name": "oak",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 750,
+            "deflectionMm": 0.21920395300265036,
+            "stressMPa": 4.606136592595939,
+            "safetyFactor": 10.85508408073953,
+            "eulerCriticalLoadKN": 633.8175676065531,
+            "heatFlowW": 2.706702787066003
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393,
+              "youngs_modulus_Pa": 12000000000,
+              "yield_strength_Pa": 50000000
             },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 12000000000
             },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-          },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            },
+            "conduction": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588,
+              "thermal_conductivity_W_per_mK": 0.16
+            }
+          }
         },
         {
-          id: "r0c3",
-          round: 1,
-          origin: "proposed",
-          title: "gusset 6061-T6 aluminium bracket #3",
-          rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 80,
-          outcomes: ["safety factor 499.9717566236366 (safe)"],
-          realNumbers: {
-            material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-            materialDensity: 2700,
-            safetyFactor: 499.9717566236366,
-            deflectionMm: 0.005080234526132099,
-            stressMPa: 0.5520311824489004,
-            eulerCriticalLoadKN: 1172.7994121120346,
-            heatFlowW: 181683.48361257286,
+          "id": "r0c3",
+          "round": 1,
+          "origin": "proposed",
+          "title": "gusset 6061-T6 aluminium bracket #3",
+          "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 80,
+          "outcomes": [
+            "safety factor 499.9717566236366 (safe)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "6061-t6-aluminium",
+              "name": "6061-T6 aluminium",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 2700,
+            "deflectionMm": 0.005080234526132099,
+            "stressMPa": 0.5520311824489004,
+            "safetyFactor": 499.9717566236366,
+            "eulerCriticalLoadKN": 1172.7994121120346,
+            "heatFlowW": 181683.48361257286
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "gusset 6061-T6 aluminium bracket #3",
-            rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-            material: "6061-T6 aluminium",
-            beam: {
-              length_m: 0.5342402128968389,
-              width_m: 0.0670128375897184,
-              height_m: 0.09364027275703847,
-              load_N_per_m: 1515.3485771734267,
+          "inputs": {
+            "title": "gusset 6061-T6 aluminium bracket #3",
+            "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+            "material": "6061-T6 aluminium",
+            "beam": {
+              "length_m": 0.5342402128968389,
+              "width_m": 0.0670128375897184,
+              "height_m": 0.09364027275703847,
+              "load_N_per_m": 1515.3485771734267,
+              "youngs_modulus_Pa": 69000000000,
+              "yield_strength_Pa": 276000000
             },
-            column: {
-              length_m: 0.9325130861252546,
-              width_m: 0.08741505002602935,
-              height_m: 0.05901919338852167,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 0.9325130861252546,
+              "width_m": 0.08741505002602935,
+              "height_m": 0.05901919338852167,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 69000000000
             },
-            heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
-          },
+            "heat": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152
+            },
+            "conduction": {
+              "area_m2": 0.4064212620467879,
+              "thickness_m": 0.007750311422161759,
+              "delta_T_K": 20.746350501431152,
+              "thermal_conductivity_W_per_mK": 167
+            }
+          }
         },
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 15,
-          outcomes: ["safety factor 0.2771498707597725 (fails)"],
-          realNumbers: {
-            material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-            materialDensity: 1050,
-            safetyFactor: 0.2771498707597725,
-            deflectionMm: 848.6072422290936,
-            stressMPa: 158.75886890864996,
-            eulerCriticalLoadKN: 41.33224598879409,
-            heatFlowW: 226.56064599129493,
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 15,
+          "outcomes": [
+            "safety factor 0.2771498707597725 (fails)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "abs-plastic",
+              "name": "ABS plastic",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 1050,
+            "deflectionMm": 848.6072422290936,
+            "stressMPa": 158.75886890864996,
+            "safetyFactor": 0.2771498707597725,
+            "eulerCriticalLoadKN": 41.33224598879409,
+            "heatFlowW": 226.56064599129493
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "youngs_modulus_Pa": 2300000000,
+              "yield_strength_Pa": 44000000
             },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 2300000000
             },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
-        },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "thermal_conductivity_W_per_mK": 0.17
+            }
+          }
+        }
       ],
-      topCandidate: {
-        id: "r0c2",
-        round: 1,
-        origin: "proposed",
-        title: "folded oak bracket #2",
-        rationale: "A folded section in oak to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 80,
-        outcomes: ["safety factor 10.85508408073953 (safe)"],
-        realNumbers: {
-          material: { key: "oak", name: "oak", provenance: "bench fixture" },
-          materialDensity: 750,
-          safetyFactor: 10.85508408073953,
-          deflectionMm: 0.21920395300265036,
-          stressMPa: 4.606136592595939,
-          eulerCriticalLoadKN: 633.8175676065531,
-          heatFlowW: 2.706702787066003,
+      "topCandidate": {
+        "id": "r0c2",
+        "round": 1,
+        "origin": "proposed",
+        "title": "folded oak bracket #2",
+        "rationale": "A folded section in oak to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 80,
+        "outcomes": [
+          "safety factor 10.85508408073953 (safe)"
+        ],
+        "realNumbers": {
+          "material": {
+            "key": "oak",
+            "name": "oak",
+            "provenance": "bench fixture"
+          },
+          "materialDensity": 750,
+          "deflectionMm": 0.21920395300265036,
+          "stressMPa": 4.606136592595939,
+          "safetyFactor": 10.85508408073953,
+          "eulerCriticalLoadKN": 633.8175676065531,
+          "heatFlowW": 2.706702787066003
         },
-        tested: {
-          measured: [
+        "tested": {
+          "measured": [
             "material properties resolved from the reference table",
             "structure sized (bending stress, deflection or buckling load)",
-            "conductive heat flow computed",
+            "conductive heat flow computed"
           ],
-          missing: [],
-          notApplicable: [],
-          completeness: 100,
-          depth: "thorough",
+          "missing": [],
+          "notApplicable": [],
+          "completeness": 100,
+          "depth": "thorough"
         },
-        inputs: {
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          material: "oak",
-          beam: {
-            length_m: 0.5550569083075971,
-            width_m: 0.050043769264593724,
-            height_m: 0.11239344215020537,
-            load_N_per_m: 12601.797070121393,
+        "inputs": {
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "material": "oak",
+          "beam": {
+            "length_m": 0.5550569083075971,
+            "width_m": 0.050043769264593724,
+            "height_m": 0.11239344215020537,
+            "load_N_per_m": 12601.797070121393,
+            "youngs_modulus_Pa": 12000000000,
+            "yield_strength_Pa": 50000000
           },
-          column: {
-            length_m: 0.5096073799068108,
-            width_m: 0.05766255389899015,
-            height_m: 0.08698699407279492,
-            end_conditions: "pin-pin",
+          "column": {
+            "length_m": 0.5096073799068108,
+            "width_m": 0.05766255389899015,
+            "height_m": 0.08698699407279492,
+            "end_conditions": "pin-pin",
+            "youngs_modulus_Pa": 12000000000
           },
-          heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
-        },
+          "heat": {
+            "area_m2": 0.03509254048578441,
+            "thickness_m": 0.012661831829696895,
+            "delta_T_K": 6.103828446939588
+          },
+          "conduction": {
+            "area_m2": 0.03509254048578441,
+            "thickness_m": 0.012661831829696895,
+            "delta_T_K": 6.103828446939588,
+            "thermal_conductivity_W_per_mK": 0.16
+          }
+        }
       },
-      truncated: {
-        reason: "budget",
-        elapsedMs: 1200,
-        budgetMs: 1000,
-        completedRounds: 1,
-        plannedRounds: 2,
-        skippedCandidates: 3,
-      },
+      "truncated": {
+        "reason": "budget",
+        "elapsedMs": 1200,
+        "budgetMs": 1000,
+        "completedRounds": 1,
+        "plannedRounds": 2,
+        "skippedCandidates": 3
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 15/100 (safety factor 0.2771498707597725 (fails))",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 80/100 (safety factor 10.85508408073953 (safe))",
-      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" → 80/100 (safety factor 499.9717566236366 (safe))",
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 15/100 (safety factor 0.2771498707597725 (fails))",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 80/100 (safety factor 10.85508408073953 (safe))",
+      "Round 1 candidate 3/3: \"gusset 6061-T6 aluminium bracket #3\" \u2192 80/100 (safety factor 499.9717566236366 (safe))",
       "Round 2: asking AI for 3 diverse candidates.",
-      "Round 2: wall-clock budget (1.0s) exhausted before measuring 3 proposals.",
-    ],
+      "Round 2: wall-clock budget (1.0s) exhausted before measuring 3 proposals."
+    ]
   },
   "d.explorer.cancelledBefore": {
     report: {
@@ -5929,149 +6743,202 @@ const EXPECTED: Record<string, unknown> = {
     logs: [],
   },
   "d.explorer.cancelledMidRun": {
-    report: {
-      message: "Autonomous exploration tried 2 approaches across 1 round. Best: \"folded oak bracket #2\" at 40/100 with real tools. Cut short after 0ms because the run was cancelled; returning partial results.",
-      rounds: 1,
-      attempted: 2,
-      candidates: [
+    "report": {
+      "message": "Autonomous exploration tried 2 approaches across 1 round. Best: \"folded oak bracket #2\" at 40/100 with real tools. Cut short after 0ms because the run was cancelled; returning partial results.",
+      "rounds": 1,
+      "attempted": 2,
+      "candidates": [
         {
-          id: "r0c2",
-          round: 1,
-          origin: "proposed",
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 40,
-          outcomes: [],
-          realNumbers: { material: { key: "oak", name: "oak", provenance: "bench fixture" }, materialDensity: 750 },
-          tested: {
-            measured: ["material properties resolved from the reference table"],
-            missing: ["structure sized (bending stress, deflection or buckling load)"],
-            notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-            completeness: 50,
-            depth: "partial",
-          },
-          inputs: {
-            title: "folded oak bracket #2",
-            rationale: "A folded section in oak to carry the shelf load with less mass.",
-            material: "oak",
-            beam: {
-              length_m: 0.5550569083075971,
-              width_m: 0.050043769264593724,
-              height_m: 0.11239344215020537,
-              load_N_per_m: 12601.797070121393,
+          "id": "r0c2",
+          "round": 1,
+          "origin": "proposed",
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 40,
+          "outcomes": [],
+          "realNumbers": {
+            "material": {
+              "key": "oak",
+              "name": "oak",
+              "provenance": "bench fixture"
             },
-            column: {
-              length_m: 0.5096073799068108,
-              width_m: 0.05766255389899015,
-              height_m: 0.08698699407279492,
-              end_conditions: "pin-pin",
-            },
-            heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
+            "materialDensity": 750
           },
+          "tested": {
+            "measured": [
+              "material properties resolved from the reference table"
+            ],
+            "missing": [
+              "structure sized (bending stress, deflection or buckling load)"
+            ],
+            "notApplicable": [
+              "conductive heat flow \u2014 this candidate describes no thermal path"
+            ],
+            "completeness": 50,
+            "depth": "partial"
+          },
+          "inputs": {
+            "title": "folded oak bracket #2",
+            "rationale": "A folded section in oak to carry the shelf load with less mass.",
+            "material": "oak",
+            "beam": {
+              "length_m": 0.5550569083075971,
+              "width_m": 0.050043769264593724,
+              "height_m": 0.11239344215020537,
+              "load_N_per_m": 12601.797070121393
+            },
+            "column": {
+              "length_m": 0.5096073799068108,
+              "width_m": 0.05766255389899015,
+              "height_m": 0.08698699407279492,
+              "end_conditions": "pin-pin"
+            },
+            "heat": {
+              "area_m2": 0.03509254048578441,
+              "thickness_m": 0.012661831829696895,
+              "delta_T_K": 6.103828446939588
+            }
+          }
         },
         {
-          id: "r0c1",
-          round: 1,
-          origin: "proposed",
-          title: "ribbed ABS plastic bracket #1",
-          rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-          novel: false,
-          domain: "engineering",
-          score: 15,
-          outcomes: ["safety factor 0.2771498707597725 (fails)"],
-          realNumbers: {
-            material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-            materialDensity: 1050,
-            safetyFactor: 0.2771498707597725,
-            deflectionMm: 848.6072422290936,
-            stressMPa: 158.75886890864996,
-            eulerCriticalLoadKN: 41.33224598879409,
-            heatFlowW: 226.56064599129493,
+          "id": "r0c1",
+          "round": 1,
+          "origin": "proposed",
+          "title": "ribbed ABS plastic bracket #1",
+          "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+          "novel": false,
+          "domain": "engineering",
+          "score": 15,
+          "outcomes": [
+            "safety factor 0.2771498707597725 (fails)"
+          ],
+          "realNumbers": {
+            "material": {
+              "key": "abs-plastic",
+              "name": "ABS plastic",
+              "provenance": "bench fixture"
+            },
+            "materialDensity": 1050,
+            "deflectionMm": 848.6072422290936,
+            "stressMPa": 158.75886890864996,
+            "safetyFactor": 0.2771498707597725,
+            "eulerCriticalLoadKN": 41.33224598879409,
+            "heatFlowW": 226.56064599129493
           },
-          tested: {
-            measured: [
+          "tested": {
+            "measured": [
               "material properties resolved from the reference table",
               "structure sized (bending stress, deflection or buckling load)",
-              "conductive heat flow computed",
+              "conductive heat flow computed"
             ],
-            missing: [],
-            notApplicable: [],
-            completeness: 100,
-            depth: "thorough",
+            "missing": [],
+            "notApplicable": [],
+            "completeness": 100,
+            "depth": "thorough"
           },
-          inputs: {
-            title: "ribbed ABS plastic bracket #1",
-            rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-            material: "ABS plastic",
-            beam: {
-              length_m: 1.7344384282827376,
-              width_m: 0.06018404248636215,
-              height_m: 0.05097766784951091,
-              load_N_per_m: 11005.258301505819,
+          "inputs": {
+            "title": "ribbed ABS plastic bracket #1",
+            "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+            "material": "ABS plastic",
+            "beam": {
+              "length_m": 1.7344384282827376,
+              "width_m": 0.06018404248636215,
+              "height_m": 0.05097766784951091,
+              "load_N_per_m": 11005.258301505819,
+              "youngs_modulus_Pa": 2300000000,
+              "yield_strength_Pa": 44000000
             },
-            column: {
-              length_m: 1.1830699858255684,
-              width_m: 0.06997957231476903,
-              height_m: 0.08923797186464072,
-              end_conditions: "pin-pin",
+            "column": {
+              "length_m": 1.1830699858255684,
+              "width_m": 0.06997957231476903,
+              "height_m": 0.08923797186464072,
+              "end_conditions": "pin-pin",
+              "youngs_modulus_Pa": 2300000000
             },
-            heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
-          },
-        },
+            "heat": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219
+            },
+            "conduction": {
+              "area_m2": 0.24143535699928179,
+              "thickness_m": 0.006498627216089518,
+              "delta_T_K": 35.87205917225219,
+              "thermal_conductivity_W_per_mK": 0.17
+            }
+          }
+        }
       ],
-      topCandidate: {
-        id: "r0c2",
-        round: 1,
-        origin: "proposed",
-        title: "folded oak bracket #2",
-        rationale: "A folded section in oak to carry the shelf load with less mass.",
-        novel: false,
-        domain: "engineering",
-        score: 40,
-        outcomes: [],
-        realNumbers: { material: { key: "oak", name: "oak", provenance: "bench fixture" }, materialDensity: 750 },
-        tested: {
-          measured: ["material properties resolved from the reference table"],
-          missing: ["structure sized (bending stress, deflection or buckling load)"],
-          notApplicable: ["conductive heat flow — this candidate describes no thermal path"],
-          completeness: 50,
-          depth: "partial",
-        },
-        inputs: {
-          title: "folded oak bracket #2",
-          rationale: "A folded section in oak to carry the shelf load with less mass.",
-          material: "oak",
-          beam: {
-            length_m: 0.5550569083075971,
-            width_m: 0.050043769264593724,
-            height_m: 0.11239344215020537,
-            load_N_per_m: 12601.797070121393,
+      "topCandidate": {
+        "id": "r0c2",
+        "round": 1,
+        "origin": "proposed",
+        "title": "folded oak bracket #2",
+        "rationale": "A folded section in oak to carry the shelf load with less mass.",
+        "novel": false,
+        "domain": "engineering",
+        "score": 40,
+        "outcomes": [],
+        "realNumbers": {
+          "material": {
+            "key": "oak",
+            "name": "oak",
+            "provenance": "bench fixture"
           },
-          column: {
-            length_m: 0.5096073799068108,
-            width_m: 0.05766255389899015,
-            height_m: 0.08698699407279492,
-            end_conditions: "pin-pin",
-          },
-          heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
+          "materialDensity": 750
         },
+        "tested": {
+          "measured": [
+            "material properties resolved from the reference table"
+          ],
+          "missing": [
+            "structure sized (bending stress, deflection or buckling load)"
+          ],
+          "notApplicable": [
+            "conductive heat flow \u2014 this candidate describes no thermal path"
+          ],
+          "completeness": 50,
+          "depth": "partial"
+        },
+        "inputs": {
+          "title": "folded oak bracket #2",
+          "rationale": "A folded section in oak to carry the shelf load with less mass.",
+          "material": "oak",
+          "beam": {
+            "length_m": 0.5550569083075971,
+            "width_m": 0.050043769264593724,
+            "height_m": 0.11239344215020537,
+            "load_N_per_m": 12601.797070121393
+          },
+          "column": {
+            "length_m": 0.5096073799068108,
+            "width_m": 0.05766255389899015,
+            "height_m": 0.08698699407279492,
+            "end_conditions": "pin-pin"
+          },
+          "heat": {
+            "area_m2": 0.03509254048578441,
+            "thickness_m": 0.012661831829696895,
+            "delta_T_K": 6.103828446939588
+          }
+        }
       },
-      truncated: {
-        reason: "cancelled",
-        elapsedMs: 0,
-        budgetMs: 1200000,
-        completedRounds: 1,
-        plannedRounds: 2,
-        skippedCandidates: 1,
-      },
+      "truncated": {
+        "reason": "cancelled",
+        "elapsedMs": 0,
+        "budgetMs": 1200000,
+        "completedRounds": 1,
+        "plannedRounds": 2,
+        "skippedCandidates": 1
+      }
     },
-    logs: [
+    "logs": [
       "Round 1: asking AI for 3 diverse candidates.",
-      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" → 15/100 (safety factor 0.2771498707597725 (fails))",
-      "Round 1 candidate 2/3: \"folded oak bracket #2\" → 40/100 ",
-    ],
+      "Round 1 candidate 1/3: \"ribbed ABS plastic bracket #1\" \u2192 15/100 (safety factor 0.2771498707597725 (fails))",
+      "Round 1 candidate 2/3: \"folded oak bracket #2\" \u2192 40/100 "
+    ]
   },
   "d.explorer.noClient": {
     report: { message: "Autonomous exploration needs an AI connection.", rounds: 0, attempted: 0, candidates: [] },

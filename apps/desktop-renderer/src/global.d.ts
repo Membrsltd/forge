@@ -1289,6 +1289,32 @@ declare global {
     timeEstimate?: ForgeBuildRouteTimeEstimate;
   }
 
+  /**
+   * Mirrors db.ts:LabResults["explorer"]["buildRoute"]["constraints"]. The five
+   * slots are written inline rather than as named aliases because
+   * renderer-contract.test.ts compares a union of object types by the name the
+   * checker prints for it, so an alias here would read as a mismatch against
+   * db.ts's inline declaration however identical its shape.
+   */
+  interface ForgeTypedConstraints {
+    money:
+      | { status: "unstated" }
+      | { status: "stated"; maxAmount: number; currency: "USD" | "GBP" | "EUR"; maxUsd: number; sources: string[] };
+    time: { status: "unstated" } | { status: "stated"; maxDays: number; display: string; sources: string[] };
+    equipment:
+      | { status: "unstated" }
+      | { status: "stated"; available: string[]; unavailable: string[]; restricted: boolean; sources: string[] };
+    skills:
+      | { status: "unstated" }
+      | { status: "stated"; available: string[]; lacking: string[]; restricted: boolean; sources: string[] };
+    jurisdiction:
+      | { status: "unstated" }
+      | { status: "stated"; regions: string[]; rules: string[]; restricted: boolean; sources: string[] };
+    /** Stated constraints that did not fit one of the five typed slots. */
+    other: string[];
+    stated: ("money" | "time" | "equipment" | "skills" | "jurisdiction")[];
+    unstated: ("money" | "time" | "equipment" | "skills" | "jurisdiction")[];
+  }
   interface ForgeBuildRoute {
     candidateId: string;
     candidateTitle: string;
@@ -1301,6 +1327,13 @@ declare global {
     designNote?: string;
     knownBreaks?: string[];
     verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+    /**
+     * The stated constraints the route was checked against. Mirrors
+     * labs/constraints.ts:TypedConstraints, as db.ts declares it; the
+     * Simulator Lab reads the money cap, and renderer-contract.test.ts keeps
+     * the two declarations in step.
+     */
+    constraints?: ForgeTypedConstraints;
     blockingConstraint?: string;
     constraintGaps?: string[];
     totalEstimatedCostUsd?: number | null;

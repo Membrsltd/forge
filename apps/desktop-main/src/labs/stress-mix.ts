@@ -14,6 +14,7 @@ import {
   type VerdictReader,
 } from "./margin.js";
 import { makeRandom, seedFromId, tidy } from "./util.js";
+import { materialUnresolvedReason, untestedForMaterial, untestedLine } from "./engineering-inputs.js";
 
 // Moved to util.ts; re-exported so stress-mix's importers stay unchanged.
 export { makeRandom, seedFromId };
@@ -266,8 +267,29 @@ export const runStressMix = async (args: {
       margin.error ??
       NO_AXES[String(domain)] ??
       NO_AXES.general;
+    /*
+     * A material that could not be resolved is a per-subsystem fact, and it is
+     * reported as one.
+     *
+     * Every axis of this design was refused for the same reason, so the sweep
+     * has nothing to combine -- but collapsing that into one domain-level
+     * sentence leaves the record with no entry for the beam or the column at
+     * all, and a reader cannot tell which parts went unmeasured. Each affected
+     * subsystem gets its own entry saying it is untested, carrying the
+     * resolver's own words. None of them gets a verdict: engineering.py would
+     * answer for mild steel, and that is a verdict on a different design.
+     */
+    const untested = untestedForMaterial(args.inputs);
     return {
       ...report,
+      subsystems: untested.map(({ subsystem, reason }) => ({
+        subsystem,
+        label: SUBSYSTEM_LABELS[subsystem] ?? subsystem,
+        nominalVerdict: "unknown",
+        axes: [],
+        labCalls: 0,
+        noLine: untestedLine(reason),
+      })),
       stoppedBecause: "no-axes",
       noAxes: { domain: String(domain ?? "unknown"), why },
       ...(margin.error ? { error: margin.error } : {}),
@@ -348,7 +370,22 @@ export const runStressMix = async (args: {
       byAxis.set(axis.key, axis);
     }
 
-    const noLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
+    const rawNoLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
+    /*
+     * One spelling for "untested", whichever path reaches it.
+     *
+     * A subsystem can arrive here with a material reason while another is
+     * still measurable -- a pine beam with a modulus and no yield strength
+     * beside a column the lab can judge -- and that read as a bare sentence
+     * while the all-refused path above said "Untested:". Only a material
+     * reason gets the prefix: the other reasons that come through here are
+     * about a missing limit or a lab that failed, which are not this.
+     */
+    const materialReason = materialUnresolvedReason(args.inputs[key]);
+    const noLineReason =
+      rawNoLineReason && materialReason && rawNoLineReason === materialReason
+        ? untestedLine(rawNoLineReason)
+        : rawNoLineReason;
     if (ranges.length === 0) {
       /*
        * Why there is nothing to combine, from what actually happened. A

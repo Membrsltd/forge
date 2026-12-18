@@ -246,7 +246,17 @@ describe("exploring the secondary domains", () => {
     // Engineering: 40 base, +30 for a safety factor at or over 2, +10 for a
     // deflection under 20 mm.
     expect(engineering.candidates[0].score).toBe(80);
-    expect(engineering.candidates[0].outcomes).toEqual(["safety factor 2.6 (safe)"]);
+    /*
+     * The second line is the steel default, said out loud. This candidate
+     * names no material, so engineering.py's 200 GPa / 250 MPa is what the
+     * beam was measured with; the figure is the same as it always was, and now
+     * the report says which material produced it instead of leaving a reader
+     * to assume the proposal's own.
+     */
+    expect(engineering.candidates[0].outcomes).toEqual([
+      "safety factor 2.6 (safe)",
+      "no material named — assumed mild steel defaults (200 GPa modulus, 250 MPa yield strength) for beam",
+    ]);
     expect(engineering.candidates[0].realNumbers).toMatchObject({ safetyFactor: 2.6, deflectionMm: 4.1 });
     // Business: 40 base, +30 for an LTV/CAC at or over 3, +15 for payback
     // inside a year.
