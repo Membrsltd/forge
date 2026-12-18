@@ -646,6 +646,62 @@ describe("Simulator Lab archive grid", () => {
   const measuredCount = (s: SimLabStatus) =>
     s.archive.blockers.flatMap((b) => s.archive.columns.map((c) => expectedCell(s, b, c))).filter((e) => e.state === "measured").length;
 
+  // Every status the mock run passes through, one tick at a time, until it ends.
+  const wholeRun = () => {
+    const { source, tick } = mockRun();
+    const steps: SimLabStatus[] = [source.getStatus()];
+    for (let i = 0; i < 200 && source.getStatus().state !== "stopped"; i++) {
+      tick();
+      steps.push(source.getStatus());
+    }
+    expect(source.getStatus().state).toBe("stopped");
+    return steps;
+  };
+  const filledOf = (section: El) => {
+    const m = /^Archive cells filled: (\d+) of (\d+)$/.exec(filled(section));
+    expect(m).not.toBeNull();
+    return { n: Number(m![1]), of: Number(m![2]) };
+  };
+
+  it("never lets the filled count drop over the whole run, and ends with more filled than it started", () => {
+    const counts = wholeRun().map((s) => {
+      const section = grid(s);
+      const c = filledOf(section);
+      expect(c.of).toBe(cellsOf(section).length);
+      return c;
+    });
+    expect(counts.length).toBeGreaterThan(10);
+    counts.forEach((c, i) => {
+      if (i === 0) return;
+      // Checked at every step, with the step named if it fails.
+      expect([i, c.n >= counts[i - 1]!.n, c.of]).toEqual([i, true, counts[0]!.of]);
+    });
+    expect(counts[0]!.n).toBe(0);
+    expect(counts[counts.length - 1]!.n).toBeGreaterThan(counts[0]!.n);
+  });
+
+  it("never shows a zero or a blank in a not-measured cell, and never counts one as filled, at any step of the run", () => {
+    const zero = /(^|[^\d.])0+(\.0+)?(?![\d.])/;
+    let seen = 0;
+    wholeRun().forEach((s, i) => {
+      const section = grid(s);
+      const cells = cellsOf(section);
+      const notMeasured = cells.filter((c) => c.attrs["data-state"] === "not-measured");
+      for (const c of notMeasured) {
+        const where = `step ${i}, ${c.attrs["data-blocker"]} x ${c.attrs["data-column"]}`;
+        expect([where, text(c)]).toEqual([where, expect.stringMatching(/^not measured: \S/)]);
+        expect([where, zero.test(text(c)), zero.test(c.attrs["aria-label"] ?? "")]).toEqual([where, false, false]);
+        expect([where, byClass(c, "simlab__value")]).toEqual([where, undefined]);
+        expect([where, hasClass(c, "simlab__cell--measured")]).toEqual([where, false]);
+      }
+      seen += notMeasured.length;
+      const measured = cells.filter((c) => c.attrs["data-state"] === "measured").length;
+      expect([i, filledOf(section).n]).toEqual([i, measured]);
+      expect([i, filledOf(section).n <= cells.length - notMeasured.length]).toEqual([i, true]);
+    });
+    expect(seen).toBeGreaterThan(0);
+  });
+
   it("is a table with a caption, a header per column and per blocker, and one cell for each pair", () => {
     const { source } = mockRun();
     const s = source.getStatus();
