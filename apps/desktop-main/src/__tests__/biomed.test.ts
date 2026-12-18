@@ -1,4 +1,10 @@
-import { fetchChemblBioactivity, fetchClinicalTrials, fetchDiseaseTargets } from "../labs/biomed.js";
+import {
+  fetchChemblBioactivity,
+  fetchChemblCandidates,
+  fetchChemblTarget,
+  fetchClinicalTrials,
+  fetchDiseaseTargets,
+} from "../labs/biomed.js";
 
 const reply = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
 
@@ -89,5 +95,79 @@ describe("biomedical APIs", () => {
     expect(await fetchChemblBioactivity("x", { fetchImpl: fetchImpl as any })).toBeNull();
     expect(await fetchClinicalTrials(["x"], { fetchImpl: fetchImpl as any })).toBeNull();
     expect(await fetchDiseaseTargets("x", { fetchImpl: fetchImpl as any })).toBeNull();
+  });
+});
+
+describe("finding molecules that have been measured against a target", () => {
+  const activity = (over: Record<string, unknown> = {}) => ({
+    molecule_chembl_id: "CHEMBL499069",
+    canonical_smiles: "COc1ccc(-c2c(-c3ccc(S(C)(=O)=O)cc3)[nH]c3ccccc23)cc1",
+    standard_value: 0.02,
+    standard_type: "IC50",
+    pchembl_value: 10.7,
+    ligand_efficiency: { le: 0.54 },
+    assay_description: "In vitro inhibitory activity against human COX-2",
+    document_journal: "Eur J Med Chem",
+    document_year: 2008,
+    document_chembl_id: "CHEMBL1234567",
+    ...over,
+  });
+
+  it("resolves a gene symbol to the human single-protein target", async () => {
+    const fetchImpl = async (url: string) => {
+      expect(url).toContain("target/search.json");
+      expect(url).toContain("SINGLE%20PROTEIN");
+      return reply({ targets: [{ target_chembl_id: "CHEMBL230", pref_name: "Prostaglandin G/H synthase 2" }] });
+    };
+    const target = await fetchChemblTarget("PTGS2", { fetchImpl: fetchImpl as any });
+    expect(target).toEqual({
+      targetChemblId: "CHEMBL230",
+      name: "Prostaglandin G/H synthase 2",
+      url: "https://www.ebi.ac.uk/chembl/target_report_card/CHEMBL230/",
+    });
+  });
+
+  it("asks for the most potent first, and carries the paper the number came from", async () => {
+    let seen = "";
+    const fetchImpl = async (url: string) => {
+      seen = url;
+      return reply({ activities: [activity()] });
+    };
+    const [candidate] = await fetchChemblCandidates("CHEMBL230", {
+      minPchembl: 8,
+      fetchImpl: fetchImpl as any,
+    });
+    // Without the sort the page returned is whichever rows come first, so a
+    // bar of 100 nM fills up with 100 nM compounds while nanomolar ones wait.
+    expect(seen).toContain("order_by=-pchembl_value");
+    expect(seen).toContain("pchembl_value__gte=8");
+    expect(candidate?.potencyNm).toBe(0.02);
+    expect(candidate?.ligandEfficiency).toBe(0.54);
+    expect(candidate?.paper).toEqual({ journal: "Eur J Med Chem", year: 2008, chemblId: "CHEMBL1234567" });
+  });
+
+  it("drops a row ChEMBL's own curators flagged, rather than reporting it as a find", async () => {
+    const fetchImpl = async () =>
+      reply({
+        activities: [
+          activity({ data_validity_comment: "Potential transcription error", molecule_chembl_id: "CHEMBL999" }),
+          activity(),
+        ],
+      });
+    const out = await fetchChemblCandidates("CHEMBL230", { fetchImpl: fetchImpl as any });
+    expect(out.map((c) => c.chemblId)).toEqual(["CHEMBL499069"]);
+  });
+
+  it("drops a measurement with no structure, which nothing downstream could use", async () => {
+    const fetchImpl = async () => reply({ activities: [activity({ canonical_smiles: null })] });
+    expect(await fetchChemblCandidates("CHEMBL230", { fetchImpl: fetchImpl as any })).toEqual([]);
+  });
+
+  it("returns nothing, rather than throwing, when the service cannot be reached", async () => {
+    const fetchImpl = async () => {
+      throw new Error("offline");
+    };
+    expect(await fetchChemblCandidates("CHEMBL230", { fetchImpl: fetchImpl as any })).toEqual([]);
+    expect(await fetchChemblTarget("PTGS2", { fetchImpl: fetchImpl as any })).toBeNull();
   });
 });

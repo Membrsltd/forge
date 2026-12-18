@@ -105,6 +105,144 @@ export const fetchChemblBioactivity = async (
   };
 };
 
+/**
+ * A molecule that has actually been measured against a target.
+ *
+ * Every field here was recorded in a laboratory and published; none of it is
+ * predicted. `paper` is what makes it checkable: the reader can go and read
+ * the measurement rather than take the app's word for it.
+ */
+export type ChemblCandidate = {
+  chemblId: string;
+  smiles: string;
+  /** The measurement, in nanomolar, as the assay reported it. */
+  potencyNm: number;
+  measurement: string;
+  /** -log10 of the molar potency. 9 is 1 nM; 7 is 100 nM. */
+  pchembl: number;
+  /** Activity per heavy atom. Above about 0.3 is worth carrying forward. */
+  ligandEfficiency: number | null;
+  assay: string;
+  paper: { journal: string; year: number | null; chemblId: string };
+  url: string;
+};
+
+/**
+ * Resolve a gene symbol to the ChEMBL target that bioactivity is filed under.
+ *
+ * Only single-protein human targets, because those are the ones whose
+ * measurements are filed against the protein itself rather than against a
+ * complex, a cell line or a whole organism.
+ */
+export const fetchChemblTarget = async (
+  geneSymbol: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
+): Promise<{ targetChemblId: string; name: string; url: string } | null> => {
+  const fetchImpl = labFetch(options?.fetchImpl);
+  return guardedRequest(
+    "ChEMBL",
+    async () => {
+      const url =
+        `https://www.ebi.ac.uk/chembl/api/data/target/search.json?q=${encodeURIComponent(geneSymbol)}` +
+        `&target_type=SINGLE%20PROTEIN&organism=Homo%20sapiens&limit=1`;
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) throw new HttpStatusError(response.status);
+      const body = (await response.json()) as {
+        targets?: { target_chembl_id?: string; pref_name?: string }[];
+      };
+      const hit = body.targets?.[0];
+      if (!hit?.target_chembl_id) return null;
+      const id = String(hit.target_chembl_id);
+      return {
+        targetChemblId: id,
+        name: String(hit.pref_name ?? geneSymbol),
+        url: `https://www.ebi.ac.uk/chembl/target_report_card/${id}/`,
+      };
+    },
+    null,
+    options
+  );
+};
+
+/**
+ * Molecules measured against a target at or above a potency bar.
+ *
+ * This is the direction a search needs and `fetchChemblBioactivity` cannot go:
+ * that one answers "what is known about this compound", which requires already
+ * having a compound. This asks "what has ever worked on this target", which is
+ * where a candidate comes from.
+ *
+ * Asking the API to sort by potency matters. Without it the page returned is
+ * whichever rows happen to come first, so a bar of 100 nM comes back filled
+ * with 100 nM compounds while nanomolar ones sit unseen further down.
+ */
+export const fetchChemblCandidates = async (
+  targetChemblId: string,
+  options?: {
+    /** Potency bar as pChEMBL. 7 is 100 nM, 8 is 10 nM, 9 is 1 nM. */
+    minPchembl?: number;
+    limit?: number;
+    fetchImpl?: FetchLike;
+    signal?: AbortSignal;
+    onFailure?: OnSourceFailure;
+  }
+): Promise<ChemblCandidate[]> => {
+  const fetchImpl = labFetch(options?.fetchImpl);
+  const minPchembl = options?.minPchembl ?? 7;
+  const limit = Math.min(Math.max(options?.limit ?? 25, 1), 100);
+  const rows = await guardedRequest(
+    "ChEMBL",
+    async () => {
+      const url =
+        `https://www.ebi.ac.uk/chembl/api/data/activity.json?target_chembl_id=${encodeURIComponent(targetChemblId)}` +
+        `&standard_type__in=IC50,Ki,Kd&pchembl_value__gte=${minPchembl}` +
+        `&order_by=-pchembl_value&limit=${limit}`;
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) throw new HttpStatusError(response.status);
+      const body = (await response.json()) as { activities?: Record<string, unknown>[] };
+      return body.activities ?? [];
+    },
+    [] as Record<string, unknown>[],
+    options
+  );
+
+  const candidates = rows
+    /*
+     * Rows flagged by ChEMBL's own curators go first, before anything is read
+     * off them. A transcription error of three orders of magnitude is exactly
+     * the kind of number that would otherwise look like a breakthrough.
+     */
+    .filter((row) => !row.data_validity_comment)
+    .map((row) => {
+      const efficiency = row.ligand_efficiency as { le?: unknown } | null | undefined;
+      const le = Number(efficiency?.le ?? NaN);
+      const year = Number(row.document_year ?? NaN);
+      return {
+        chemblId: String(row.molecule_chembl_id ?? ""),
+        smiles: String(row.canonical_smiles ?? ""),
+        potencyNm: Number(row.standard_value ?? NaN),
+        measurement: String(row.standard_type ?? ""),
+        pchembl: Number(row.pchembl_value ?? NaN),
+        ligandEfficiency: Number.isFinite(le) ? le : null,
+        assay: String(row.assay_description ?? ""),
+        paper: {
+          journal: String(row.document_journal ?? ""),
+          year: Number.isFinite(year) ? year : null,
+          chemblId: String(row.document_chembl_id ?? ""),
+        },
+        url: `https://www.ebi.ac.uk/chembl/compound_report_card/${String(row.molecule_chembl_id ?? "")}/`,
+      };
+    })
+    /*
+     * A row without a structure is no use to a search: nothing downstream can
+     * compute a property from it or draw it, so it would occupy a slot while
+     * being unmeasurable.
+     */
+    .filter((c) => c.chemblId && c.smiles && Number.isFinite(c.potencyNm) && Number.isFinite(c.pchembl));
+
+  return unique(candidates, (c) => c.chemblId);
+};
+
 // ------------------------------------------------------- ClinicalTrials.gov
 
 export type ClinicalTrial = {
