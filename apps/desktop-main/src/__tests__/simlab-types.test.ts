@@ -39,16 +39,22 @@ describe("SimLabMeasurement provenance", () => {
     expect(diagnosticsFor(FIXTURE)).toEqual([]);
   });
 
-  it("still holds all five rejected cases", () => {
+  it("still holds every rejected and accepted case", () => {
     // Guards against a case being deleted to make the first test pass.
     const source = readFileSync(FIXTURE, "utf8");
-    expect(source.match(/@ts-expect-error/g)?.length).toBeGreaterThanOrEqual(5);
+    expect(source.match(/@ts-expect-error/g)?.length).toBeGreaterThanOrEqual(7);
     for (const marker of [
       "blank provenance",
       "whitespace-only provenance",
       '"not measured" without',
       '"not measured: " gives no reason',
       "a number cannot be marked as not measured",
+      "a reason starting with whitespace",
+      "a missing lab must be a known lab or cascade stage",
+      "reasonStartsWithDigit",
+      "reasonStartsWithBracket",
+      "reasonStartsWithQuote",
+      "measuredByStage",
     ]) {
       expect(source).toContain(marker);
     }

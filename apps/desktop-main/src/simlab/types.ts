@@ -118,12 +118,11 @@ export type SimLabTargetDistance = {
 // ---------------------------------------------------------------------------
 
 /**
- * The labs a measurement can come from: the keys of LabResults["ran"] in
- * db.ts, copied here because this file imports nothing.
- * __tests__/fixtures/simlab-measurement-types.ts fails to compile if the two
- * lists drift apart. A closed union, so "" or "   " can never name a tool.
+ * The labs: the keys of LabResults["ran"] in db.ts, copied here because this
+ * file imports nothing. __tests__/fixtures/simlab-measurement-types.ts fails
+ * to compile if the two lists drift apart.
  */
-export type SimLabTool =
+export type SimLabLab =
   | "bioactivity"
   | "trials"
   | "targets"
@@ -145,18 +144,46 @@ export type SimLabTool =
   | "explorer"
   | "materials";
 
+/**
+ * The Simulator Lab's evaluation cascade, cheapest first. "docking" is also a
+ * lab above; the union keeps one copy.
+ */
+export type SimLabCascadeStage =
+  | "hard-constraints"
+  | "rdkit"
+  | "monte-carlo"
+  | "cached-online-db"
+  | "docking"
+  | "surrogate";
+
+/**
+ * Anything that can produce a measurement: a lab or a cascade stage. A closed
+ * union, so "" or "   " can never name a tool. Used for measurement
+ * provenance, attempt and in-flight tools, and labs available or missing.
+ */
+export type SimLabTool = SimLabLab | SimLabCascadeStage;
+
 /** Splits a string literal into a union of its characters. */
 type CharsOf<S extends string, Acc extends string = never> = S extends `${infer C}${infer Rest}`
   ? CharsOf<Rest, Acc | C>
   : Acc;
 
-/** What a not-measured reason may start with: a letter or a digit. */
-type ReasonStart = CharsOf<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789">;
+/**
+ * What a not-measured reason may start with: an ASCII letter, a digit, or
+ * common punctuation. Never whitespace. Types can only list characters, not
+ * exclude them, so a reason starting with any other character (a non-ASCII
+ * letter such as "Δ") is rejected too; put a word in front of it.
+ */
+type ReasonStart = CharsOf<
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789([{<\"'`#-+.?!*/_~%@=&^$:;|>"
+>;
 
 /**
- * A not-measured reason: at least one character, starting with a letter or
- * digit, so "" and "   " are not reasons. A reason held in a plain string
- * variable needs to be typed as this (or checked) before it can be used.
+ * A not-measured reason: at least one character, starting with a letter,
+ * digit or common punctuation, so "" and "   " are not reasons. A reason held
+ * in a plain string variable needs to be typed as this, or narrowed with a
+ * type guard written where it is built (e.g. a test on its first character),
+ * before it can be used.
  */
 export type SimLabNotMeasuredReason = `${ReasonStart}${string}`;
 
@@ -190,8 +217,8 @@ export type SimLabAttempt = {
   change: string;
   /** Why this change was expected to help. */
   why: string;
-  /** Tools (labs) the attempt ran. */
-  tools: string[];
+  /** Tools (labs and cascade stages) the attempt ran. */
+  tools: SimLabTool[];
   measurements: SimLabMeasurement[];
   decision: SimLabDecision;
   /** Why it was kept or rejected. */
@@ -210,7 +237,7 @@ export type SimLabAttemptInFlight = {
   index: number;
   round: number;
   change: string;
-  tools: string[];
+  tools: SimLabTool[];
   startedAt: string;
 };
 
@@ -370,7 +397,7 @@ export type SimLabStartRequest = {
 
 /** A lab the job wanted and could not use, and why. */
 export type SimLabMissingLab = {
-  lab: string;
+  lab: SimLabTool;
   reason: string;
 };
 
@@ -384,7 +411,7 @@ export type SimLabStatus = {
   runningAttempts: SimLabAttemptInFlight[];
   /** Best so far, with its distance to each target. */
   bestSoFar: SimLabBestSoFar;
-  labsAvailable: string[];
+  labsAvailable: SimLabTool[];
   labsMissing: SimLabMissingLab[];
   elapsedMs: number;
   /** Attempts finished so far. */
