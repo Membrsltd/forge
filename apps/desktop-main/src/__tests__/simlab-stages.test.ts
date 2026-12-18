@@ -210,6 +210,38 @@ describe("wiring the cascade stages to the real engines", () => {
     });
   });
 
+  describe("monte-carlo, when the attempt brought no model", () => {
+    it("records that nothing was measured, rather than staying silent", async () => {
+      // The stage stays injected: the stored report carries a model's content
+      // but nothing says how a change alters it, so building one is the
+      // proposer's decision. What it must not do is pass quietly, leaving no
+      // trace that the numbers were never run.
+      const run = createStageRun(bareEngines);
+      const outcome = await run("monte-carlo", context);
+
+      expect(outcome.verdict).toBe("unavailable");
+      expect(outcome.measurements).toEqual([
+        {
+          name: "Binding affinity",
+          value: null,
+          unit: "kcal/mol",
+          provenance: "not measured: no simulation model for this change",
+        },
+      ]);
+    });
+
+    it("carries that reading through the cascade", async () => {
+      const result = await runScreeningCascade({ ...context, run: createStageRun(bareEngines) });
+
+      expect(result.verdict).toBe("ready");
+      expect(result.measurements).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: null, provenance: "not measured: no simulation model for this change" }),
+        ])
+      );
+    });
+  });
+
   describe("the surrogate, when there is no surrogate", () => {
     it("reports it unavailable instead of inventing a margin", async () => {
       // Nothing in this repo predicts a margin yet. A stage that made one up

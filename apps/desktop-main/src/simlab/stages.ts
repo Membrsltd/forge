@@ -184,7 +184,26 @@ export const createStageRun = (engines: SimLabStageEngines): SimLabCascadeStageR
 
       case "monte-carlo": {
         if (!engines.simulate) {
-          return unavailable(stage, "the attempt supplied no numerical model to run");
+          // The stage stays injected, because the stored report carries a
+          // model's content but nothing saying how a change alters it. What it
+          // must not do is pass quietly: the run would then show no trace that
+          // the numbers were never run at all. A reading with no value and a
+          // stated reason is the honest record, and the frozen contract has a
+          // shape for exactly that.
+          const aimedAt = context.targets[0];
+          return {
+            stage,
+            verdict: "unavailable",
+            reason: "the attempt supplied no numerical model to run",
+            measurements: [
+              {
+                name: aimedAt?.metric ?? "the attempt's target",
+                value: null,
+                unit: aimedAt?.unit ?? "",
+                provenance: "not measured: no simulation model for this change",
+              },
+            ],
+          };
         }
         return attempt(stage, async () => {
           const measurements: SimLabMeasurement[] = engines.simulate!().map((reading) => ({
