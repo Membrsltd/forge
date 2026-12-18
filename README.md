@@ -9,6 +9,10 @@
 **An imagination studio for real-world inventions.**
 Any idea. Any human. Any domain. Tested with real tools against reality — locally, on your own machine.
 
+![Forge demo: typing a migraine-drug idea, starting the analysis, the 11 stages running live with real tools, then a Hold verdict of 24/100 with the top candidate from 6 approaches tried](docs/screenshots/demo.gif)
+
+*A real run of the idea "A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8", sped up (about 8 minutes shown in under 30 seconds).*
+
 Describe anything — a new drug, a boost converter, a solar sail, a SaaS product,
 a steel bridge, a maths claim — and Forge runs it through real simulations
 against real public databases, scores many candidate approaches autonomously,
