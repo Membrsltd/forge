@@ -246,6 +246,12 @@ export type SimLabEvent =
 /** A live Simulator Lab run, as the renderer drives it. */
 export interface SimLabSource {
   readonly job: SimLabJob;
+  /**
+   * True only for the built-in mock, which stands in until the labs' own
+   * channels are connected. The panel then says plainly that it is running
+   * on a mock source. A source backed by the labs leaves this out.
+   */
+  readonly mock?: true;
   caps(): SimLabCaps;
   getStatus(): SimLabStatus;
   /** Sends the current status at once, then every event. Returns unsubscribe. */

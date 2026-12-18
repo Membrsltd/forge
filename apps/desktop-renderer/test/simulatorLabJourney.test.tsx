@@ -5,7 +5,7 @@
 // offers no such button.
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import React from "react";
-import { drive, startApp } from "./appHarness";
+import { drive, startApp, walkAll } from "./appHarness";
 import { byClass, find, findAll, hasClass, render, text, type El } from "./html";
 import { report } from "./fixtures/result";
 import type { SimLabSource } from "../src/features/simulator-lab/simlabContract";
@@ -81,6 +81,8 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
   expect(status.inFlight).not.toBeNull();
   const tree = render(panel.tree() as React.ReactElement);
 
+  // The panel says plainly that it runs on the mock until the labs are connected.
+  expect(text(byClass(tree, "simlab__mock-note")!)).toMatch(/^Running on a mock source\./);
   const header = byClass(tree, "simlab__header")!;
   expect(header).toBeDefined();
   const flight = byClass(header, "simlab__flight")!;
@@ -90,6 +92,7 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
 
   const available = byClass(header, "simlab__labs--available")!;
   expect(text(available)).toContain("Labs available this run");
+  expect(status.labs.available.length).toBeGreaterThan(0);
   for (const l of status.labs.available) expect(text(available)).toContain(l.name);
   const missing = byClass(header, "simlab__labs--missing")!;
   expect(text(missing)).toContain("Labs not available this run");
@@ -109,7 +112,10 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
   const back = find(pageHtml, (n) => n.tag === "button" && hasClass(n, "back-link"))!;
   expect(text(back)).toBe("Back to result");
   expect(back.attrs["aria-label"]).toBe(`Back to the result for ${P.name}`);
-  await app.act(() => page.props.onBack());
+  // Click the real Back button the page rendered, not the page's prop.
+  const backButton = walkAll(shell).find((e) => e.type === "button" && e.props.className === "back-link");
+  expect(backButton).toBeDefined();
+  await app.act(() => backButton!.props.onClick());
   expect(nameOf(app.page())).toBe("ProjectResult");
   expect(app.page().props.project.id).toBe(P.id);
 };

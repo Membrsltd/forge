@@ -44,6 +44,7 @@ import {
   validateBudget,
   type BudgetDraft,
   type BudgetField,
+  readMargin,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
 
@@ -339,18 +340,19 @@ const Legend = () => (
  * "margin not logged: <reason>" with no number at all. Always a prediction.
  */
 const Margin = ({ r }: { r: SimLabScreeningRejection }) => {
-  const m = r.predictedMargin;
-  if (m.value === null) {
+  const m = readMargin(r.predictedMargin);
+  if (!m.logged) {
     return (
       <span className="simlab__margin" data-margin="not-logged">
-        {m.note}
+        {m.text}
         {m.predictedBy ? ` (${m.predictedBy})` : ""}
       </span>
     );
   }
   return (
     <span className="simlab__margin" data-margin="logged" data-value={m.value}>
-      predicted margin {m.value} {m.unit} on {m.target} (a prediction, not a measurement), predicted by {m.predictedBy}
+      predicted margin {m.value} {m.unit} on {m.target} (a prediction, not a measurement)
+      {m.predictedBy ? `, predicted by ${m.predictedBy}` : ""}
     </span>
   );
 };
@@ -668,13 +670,22 @@ export const SimulatorLabView = ({
   targets = [],
   history = [],
   controls,
+  mock = false,
 }: {
   status: SimLabStatus;
   targets?: SimLabTarget[];
   history?: SimLabRound[];
   controls?: ControlsModel;
+  /** True when the source is the built-in mock rather than the labs. */
+  mock?: boolean;
 }) => (
   <section className="simlab">
+    {mock && (
+      <p className="simlab__mock-note callout callout--hold" role="note">
+        Running on a mock source. The Simulator Lab is not connected to the labs yet, so every number here comes from a
+        built-in example run, not from a lab.
+      </p>
+    )}
     <Header status={status} />
     {controls && <Controls status={status} model={controls} />}
     <BestSoFar status={status} targets={targets} />
@@ -746,5 +757,5 @@ export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
       }
     },
   };
-  return <SimulatorLabView status={status} targets={source.job.targets} history={history} controls={controls} />;
+  return <SimulatorLabView status={status} targets={source.job.targets} history={history} controls={controls} mock={source.mock === true} />;
 };

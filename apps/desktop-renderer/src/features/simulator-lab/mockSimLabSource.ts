@@ -427,6 +427,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
 
   return {
     job,
+    mock: true,
     caps: (): SimLabCaps => ({
       canPause: true,
       canResume: true,

@@ -16,7 +16,7 @@ import type {
   SimLabScreeningRejection,
   SimLabTarget,
 } from "../src/features/simulator-lab/simlabContract";
-import type { SimLabRound } from "../src/features/simulator-lab/simlabFormat";
+import type { BudgetField, SimLabRound } from "../src/features/simulator-lab/simlabFormat";
 
 const DIR = join(__dirname, "../src/features/simulator-lab");
 
@@ -1130,6 +1130,65 @@ describe("Simulator Lab screening rejections", () => {
     const logged = s.screeningRejections.flatMap((r) => (r.predictedMargin.value === null ? [] : [r.predictedMargin.value]));
     expect(numbers).toEqual([s.screeningRejections.length, ...logged].sort((a, b) => a - b));
   });
+
+  // A source the panel does not control can send a margin that breaks the
+  // declared shape. Whatever arrives, the line reads "margin not logged:
+  // <reason>", is never empty, and never shows a number or a confident margin.
+  it("reads any margin it cannot trust as 'margin not logged: <reason>', never empty and never a confident margin", () => {
+    const { source, tick } = liveRun();
+    tick(30);
+    const base = source.getStatus();
+    expect(base.screeningRejections.length).toBeGreaterThan(0);
+    const logged = base.screeningRejections[0]!.predictedMargin;
+    const cases: Array<[string, unknown, string]> = [
+      ["value null, with its note", { ...logged, value: null, note: "margin not logged: the screen timed out" }, "margin not logged: the screen timed out"],
+      ["value null, no note", { ...logged, value: null }, "margin not logged: no margin recorded"],
+      ["value null, empty note", { ...logged, value: null, note: "" }, "margin not logged: no margin recorded"],
+      ["value undefined", { ...logged, value: undefined }, "margin not logged: no margin recorded"],
+      ["value missing", (({ value: _v, ...rest }) => rest)(logged as { value: unknown }), "margin not logged: no margin recorded"],
+      ["value NaN", { ...logged, value: Number.NaN }, "margin not logged: no margin recorded"],
+      ["value Infinity", { ...logged, value: Number.POSITIVE_INFINITY }, "margin not logged: no margin recorded"],
+      ["value a string", { ...logged, value: "4" }, "margin not logged: no margin recorded"],
+      ["no margin object", undefined, "margin not logged: no margin recorded"],
+      ["margin null", null, "margin not logged: no margin recorded"],
+      ["note a number", { ...logged, value: null, note: 42 }, "margin not logged: no margin recorded"],
+      ["note an object", { ...logged, value: null, note: { reason: "x" } }, "margin not logged: no margin recorded"],
+      ["note without the prefix", { ...logged, value: null, note: "the screen timed out" }, "margin not logged: the screen timed out"],
+      ["note only the prefix", { ...logged, value: null, note: "margin not logged: " }, "margin not logged: no margin recorded"],
+    ];
+    for (const [name, margin, reads] of cases) {
+      const s = structuredClone(base);
+      (s.screeningRejections[0] as unknown as { predictedMargin: unknown }).predictedMargin = margin;
+      const tree = render(<SimulatorLabView status={s} targets={source.job.targets} />);
+      const item = items(tree).find((li) => text(li).includes(s.screeningRejections[0]!.change))!;
+      const span = byClass(item, "simlab__margin")!;
+      const t = text(span);
+      expect([name, span.attrs["data-margin"]]).toEqual([name, "not-logged"]);
+      expect([name, span.attrs["data-value"]]).toEqual([name, undefined]);
+      expect([name, t.startsWith(reads)]).toEqual([name, true]);
+      expect([name, t.replace(/^margin not logged:/, "").trim().length > 0]).toEqual([name, true]);
+      expect([name, t]).not.toEqual([name, expect.stringMatching(/predicted margin|NaN|Infinity|undefined|null|\[object/)]);
+      // It stays a prediction that was never made.
+      expect([name, text(item)]).toEqual([name, expect.stringContaining("— predicted, never made")]);
+      expect([name, hasClass(span, "simlab__value") || findAll(item, (n) => hasClass(n, "simlab__value")).length > 0]).toEqual([name, false]);
+    }
+  });
+
+  it("names the predictor beside a margin not logged only when the source gave one as text", () => {
+    const { source, tick } = liveRun();
+    tick(30);
+    const base = source.getStatus();
+    const logged = base.screeningRejections[0]!.predictedMargin;
+    const read = (predictedBy: unknown) => {
+      const s = structuredClone(base);
+      (s.screeningRejections[0] as unknown as { predictedMargin: unknown }).predictedMargin = { ...logged, value: null, note: "margin not logged: the screen timed out", predictedBy };
+      return text(byClass(items(render(<SimulatorLabView status={s} />)).find((li) => text(li).includes(s.screeningRejections[0]!.change))!, "simlab__margin")!);
+    };
+    expect(read("stress surrogate model")).toBe("margin not logged: the screen timed out (stress surrogate model)");
+    expect(read(null)).toBe("margin not logged: the screen timed out");
+    expect(read(7)).toBe("margin not logged: the screen timed out");
+    expect(read("")).toBe("margin not logged: the screen timed out");
+  });
 });
 
 describe("Simulator Lab controls", () => {
@@ -1195,6 +1254,73 @@ describe("Simulator Lab controls", () => {
     expect(source.getStatus().state).toBe("stopped");
     check(false, false, false);
     expect(text(section(tree()))).toContain("This run has ended and cannot be resumed.");
+  });
+
+  // The panel's own elements, with every component expanded, so a test can
+  // call the onClick, onChange and onSubmit a person would trigger.
+  type HostEl = { type: unknown; props: Record<string, any> };
+  const hosts = (el: unknown, acc: HostEl[] = []): HostEl[] => {
+    if (Array.isArray(el)) el.forEach((e) => hosts(e, acc));
+    else if (el && typeof el === "object" && "props" in el) {
+      const e = el as HostEl;
+      if (typeof e.type === "function") hosts((e.type as (p: unknown) => unknown)(e.props), acc);
+      else {
+        acc.push(e);
+        hosts(e.props.children, acc);
+      }
+    }
+    return acc;
+  };
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it("calls the matching source method from Pause, Resume, Stop and each budget field, through the rendered controls", async () => {
+    const calls: string[] = [];
+    const budgets: Array<Partial<SimLabBudget>> = [];
+    // Spies that record each call, then pass it through to the mock.
+    const run = liveRun({
+      wrap: (s) =>
+        wrapWith({
+          pause: () => (calls.push("pause"), s.pause()),
+          resume: () => (calls.push("resume"), s.resume()),
+          stop: () => (calls.push("stop"), s.stop()),
+          setBudget: (b) => (calls.push("setBudget"), budgets.push(b), s.setBudget(b)),
+        })(s),
+    });
+    run.tick(1);
+    const els = () => hosts(run.lab.element());
+    const click = async (action: string) => {
+      const b = els().find((e) => e.type === "button" && e.props["data-action"] === action);
+      expect([action, b !== undefined]).toEqual([action, true]);
+      b!.props.onClick();
+      await flush();
+    };
+
+    await click("pause");
+    expect(calls).toEqual(["pause"]);
+    expect(run.source.getStatus().state).toBe("paused");
+    await click("resume");
+    expect(calls).toEqual(["pause", "resume"]);
+    expect(run.source.getStatus().state).toBe("running");
+
+    const fields: Array<[BudgetField, string, Partial<SimLabBudget>]> = [
+      ["wallClockS", "120", { wallClockMs: 120000 }],
+      ["modelCalls", "30", { modelCalls: 30 }],
+      ["maxAttempts", "9", { maxAttempts: 9 }],
+    ];
+    for (const [field, value, sent] of fields) {
+      const input = els().find((e) => e.type === "input" && e.props.name === field);
+      expect([field, input !== undefined]).toEqual([field, true]);
+      input!.props.onChange({ target: { value } });
+      const form = els().find((e) => e.type === "form")!;
+      form.props.onSubmit({ preventDefault: () => undefined });
+      await flush();
+      expect([field, budgets[budgets.length - 1]]).toEqual([field, sent]);
+    }
+    expect(run.source.getStatus().budget.limits).toMatchObject({ wallClockMs: 120000, modelCalls: 30, maxAttempts: 9 });
+
+    await click("stop");
+    expect(calls).toEqual(["pause", "resume", "setBudget", "setBudget", "setBudget", "stop"]);
+    expect(run.source.getStatus().state).toBe("stopped");
   });
 
   it("cannot resume a finished run, even if asked directly", async () => {
@@ -1336,5 +1462,43 @@ describe("Simulator Lab controls", () => {
     const { tick, tree } = liveRun();
     tick(30);
     expect(text(byClass(tree(), "simlab__screened")!)).toContain("— predicted, never made");
+  });
+});
+
+describe("Simulator Lab mock source note", () => {
+  const NOTE =
+    "Running on a mock source. The Simulator Lab is not connected to the labs yet, so every number here comes from a built-in example run, not from a lab.";
+
+  it("says plainly, at the top of the panel, that it is running on a mock source", () => {
+    const source = createMockSimLabSource({ scheduler: { set: () => 1, clear: () => undefined } });
+    expect(source.mock).toBe(true);
+    const lab = mount(source);
+    const tree = render(lab.element());
+    const note = byClass(tree, "simlab__mock-note");
+    expect(note).toBeDefined();
+    expect(text(note!)).toBe(NOTE);
+    expect(note!.attrs.role).toBe("note");
+    // First thing in the panel, before the header.
+    expect(kids(byClass(tree, "simlab")!)[0]).toBe(note);
+    lab.unmount();
+  });
+
+  it("does not show the note for a source that does not say it is a mock", () => {
+    const mock = createMockSimLabSource({ scheduler: { set: () => 1, clear: () => undefined } });
+    const plain: SimLabSource = {
+      job: mock.job,
+      caps: () => mock.caps(),
+      getStatus: () => mock.getStatus(),
+      subscribe: (l) => mock.subscribe(l),
+      pause: () => mock.pause(),
+      resume: () => mock.resume(),
+      stop: () => mock.stop(),
+      setBudget: (b) => mock.setBudget(b),
+    };
+    const lab = mount(plain);
+    const tree = render(lab.element());
+    expect(byClass(tree, "simlab__mock-note")).toBeUndefined();
+    expect(text(tree)).not.toContain("mock source");
+    lab.unmount();
   });
 });

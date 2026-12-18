@@ -260,3 +260,28 @@ export const validateBudget = (
   if (Object.keys(budget).length === 0) return { ok: false, fieldErrors, message: "Enter at least one new limit." };
   return { ok: true, budget };
 };
+
+/** What one screened-out candidate's margin line shows. */
+export type MarginView =
+  | { logged: true; value: number; unit: string; target: string; predictedBy: string | null }
+  | { logged: false; text: `margin not logged: ${string}`; predictedBy: string | null };
+
+const NOT_LOGGED = "margin not logged: ";
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+
+/**
+ * Reads a screen's logged margin without trusting its shape: a margin is
+ * logged only when its value is a finite number with a unit and a target.
+ * Anything else reads "margin not logged: <reason>", using the source's own
+ * note when it is text, and never an empty line.
+ */
+export const readMargin = (margin: unknown): MarginView => {
+  const m = (margin && typeof margin === "object" ? margin : {}) as Record<string, unknown>;
+  const predictedBy = nonEmpty(m.predictedBy) ? m.predictedBy.trim() : null;
+  if (typeof m.value === "number" && Number.isFinite(m.value) && nonEmpty(m.unit) && nonEmpty(m.target)) {
+    return { logged: true, value: m.value, unit: m.unit, target: m.target, predictedBy };
+  }
+  const note = nonEmpty(m.note) ? m.note.trim() : "";
+  const reason = note.startsWith(NOT_LOGGED.trim()) ? note.slice(NOT_LOGGED.trim().length).trim() : note;
+  return { logged: false, text: `${NOT_LOGGED}${reason || "no margin recorded"}`, predictedBy };
+};
