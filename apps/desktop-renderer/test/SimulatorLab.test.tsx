@@ -13,6 +13,7 @@ import type {
   SimLabEvent,
   SimLabSource,
   SimLabStatus,
+  SimLabTarget,
 } from "../src/features/simulator-lab/simlabContract";
 
 const DIR = join(__dirname, "../src/features/simulator-lab");
@@ -431,5 +432,146 @@ describe("Simulator Lab attempts", () => {
       expect(text(list)).not.toContain(r.change);
       expect(text(list)).not.toContain(String(r.predictedMargin.value));
     }
+  });
+});
+
+describe("Simulator Lab best-so-far", () => {
+  const run = (budget?: Partial<SimLabBudget>) => mockRun(budget);
+  const best = (status: SimLabStatus, targets: SimLabTarget[]) =>
+    byClass(render(<SimulatorLabView status={status} targets={targets} />), "simlab__best")!;
+  const rows = (section: El) => findAll(section, (n) => hasClass(n, "simlab__target"));
+  const cmp = (t: SimLabTarget) => `${t.comparator === "<=" ? "≤" : "≥"} ${t.value} ${t.unit}`;
+  // Worked out here from the measurement and the target, not read from the panel.
+  const expectedDistance = (v: number, t: SimLabTarget) => {
+    const short = t.comparator === "<=" ? v - t.value : t.value - v;
+    return short <= 0 ? "met" : `short by ${short} ${t.unit}`;
+  };
+
+  it("has an empty state before any attempt", () => {
+    const { source } = run();
+    const section = best(source.getStatus(), source.job.targets);
+    expect(text(section)).toMatch(/No attempts yet/);
+    expect(rows(section)).toEqual([]);
+    expect(text(section)).not.toMatch(/no way was found/i);
+  });
+
+  it("shows the source's best attempt with each target's best value, unit, provenance, target and distance", () => {
+    for (const ticks of [2, 6, 10, 30]) {
+      const { source, tick } = run();
+      tick(ticks);
+      const s = source.getStatus();
+      const section = best(s, source.job.targets);
+      const bestAttempt = s.attempts[s.bestSoFar!.attemptIndex]!;
+      expect(text(byClass(section, "simlab__best-attempt")!)).toBe(`Attempt ${s.bestSoFar!.attemptIndex + 1}: ${bestAttempt.change}`);
+      const shown = rows(section);
+      expect(shown.length).toBe(source.job.targets.length);
+      source.job.targets.forEach((t, i) => {
+        const row = shown[i]!;
+        expect(text(byClass(row, "simlab__target-name")!)).toBe(t.name);
+        expect(text(byClass(row, "simlab__target-value")!)).toBe(`target ${cmp(t)}`);
+        const m = bestAttempt.measurements.find((x) => x.name === t.name)!;
+        if (m.value === null) return;
+        expect(text(byClass(row, "simlab__value")!)).toBe(`${m.value} ${m.unit}`);
+        expect(text(byClass(row, "simlab__provenance")!)).toBe(`from ${m.provenance.lab}, run ${m.provenance.runId}`);
+        expect(text(byClass(row, "simlab__distance")!)).toBe(expectedDistance(m.value, t));
+        expect(hasClass(row, expectedDistance(m.value, t) === "met" ? "simlab__target--met" : "simlab__target--short")).toBe(true);
+      });
+    }
+  });
+
+  it("says when a target is met and how far short one still is", () => {
+    const { source, tick } = run();
+    tick(2); // attempt 1: 168 MPa against <= 120, 231 g against <= 250
+    const section = best(source.getStatus(), source.job.targets);
+    const [stress, mass] = rows(section);
+    expect(text(byClass(stress!, "simlab__distance")!)).toBe("short by 48 MPa");
+    expect(text(byClass(mass!, "simlab__distance")!)).toBe("met");
+  });
+
+  it("shows a target with no provenanced measurement as 'not measured: <reason>', never a distance or zero", () => {
+    const { source, tick } = run();
+    tick(30);
+    const s = source.getStatus();
+    const row = rows(best(s, source.job.targets)).find((r) => text(byClass(r, "simlab__target-name")!) === "unit cost")!;
+    expect(text(row)).toContain("not measured: cost lab not available: no supplier quotes configured");
+    expect(hasClass(row, "simlab__target--not-measured")).toBe(true);
+    expect(byClass(row, "simlab__distance")).toBeUndefined();
+    expect(byClass(row, "simlab__value")).toBeUndefined();
+    expect(text(row)).not.toMatch(/short by|\bmet\b|\b0 USD/);
+  });
+
+  it("takes a distance only from a measurement with provenance, whatever distance the source sends", () => {
+    const { source, tick } = run();
+    tick(2);
+    const s = source.getStatus();
+    // The source still claims a distance; the measurement behind it has lost its provenance.
+    expect(s.bestSoFar!.distances[0]!.distance).toBe(48);
+    (s.attempts[s.bestSoFar!.attemptIndex]!.measurements[0] as unknown as { provenance: unknown }).provenance = undefined;
+    const row = rows(best(s, source.job.targets))[0]!;
+    expect(text(row)).toContain("not measured: no provenance recorded");
+    expect(byClass(row, "simlab__distance")).toBeUndefined();
+    expect(text(row)).not.toMatch(/48|168|short by|\bmet\b/);
+  });
+
+  it("says plainly that no way was found when the run ends with no attempt meeting every target", () => {
+    const { source, tick } = run();
+    tick(5);
+    expect(text(best(source.getStatus(), source.job.targets))).not.toMatch(/no way was found/i);
+    tick(30);
+    const s = source.getStatus();
+    expect(s.state).toBe("stopped");
+    expect(text(best(s, source.job.targets))).toMatch(/No way was found to meet every target/);
+  });
+
+  it("says no way was found, with the empty state, when the run ends before any attempt", () => {
+    const { source, tick } = run({ modelCalls: 1 });
+    tick(3);
+    const s = source.getStatus();
+    expect(s.state).toBe("stopped");
+    expect(s.attempts).toEqual([]);
+    const t = text(best(s, source.job.targets));
+    expect(t).toMatch(/No attempts yet/);
+    expect(t).toMatch(/No way was found to meet every target/);
+  });
+
+  it("does not say no way was found when an attempt meets every target with measured results", () => {
+    const { source, tick } = run();
+    tick(30);
+    const s = source.getStatus();
+    const b = s.attempts[s.bestSoFar!.attemptIndex]!;
+    b.measurements[2] = { name: "unit cost", value: 3.5, unit: "USD", provenance: { lab: "cost-model", runId: "quote-7", at: "2026-12-18T10:00:00Z" } };
+    const t = text(best(s, source.job.targets));
+    expect(t).not.toMatch(/no way was found/i);
+    expect(t).toMatch(new RegExp(`Attempt ${s.bestSoFar!.attemptIndex + 1} meets every target`));
+  });
+
+  it("has a plain state when attempts exist but none has been kept", () => {
+    const { source, tick } = run();
+    tick(2);
+    const s = source.getStatus();
+    s.attempts[0]!.decision = "rejected";
+    s.bestSoFar = null;
+    const section = best(s, source.job.targets);
+    expect(text(section)).toMatch(/No attempt has been kept yet/);
+    expect(rows(section)).toEqual([]);
+  });
+
+  it("reads targets and status from the source through the container", () => {
+    const { source, tick } = run();
+    tick(2);
+    const section = byClass(render(<SimulatorLab source={source} />), "simlab__best")!;
+    expect(text(byClass(rows(section)[0]!, "simlab__target-value")!)).toBe(`target ${cmp(source.job.targets[0]!)}`);
+    expect(text(byClass(rows(section)[0]!, "simlab__distance")!)).toBe("short by 48 MPa");
+  });
+
+  it("never shows a screening prediction, and leaves 'predicted, never made' where it was", () => {
+    const { source, tick } = run();
+    tick(30);
+    const s = source.getStatus();
+    const t = text(best(s, source.job.targets));
+    for (const r of s.screeningRejections) expect(t).not.toContain(String(r.predictedMargin.value));
+    const tree = readFileSync(join(__dirname, "../src/features/projects/CandidateTree.tsx"), "utf8");
+    expect(tree).toContain("newly designed — predicted, never made");
+    expect(tree).toContain("combined — predicted, never made");
   });
 });

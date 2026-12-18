@@ -99,3 +99,17 @@
 .simlab__muted {
   color: var(--color-ink-lo);
 }
+
+.simlab__target--met { border-left: 4px solid var(--color-good); padding-left: var(--space-xs); }
+.simlab__target--short { border-left: 4px solid var(--color-warn); padding-left: var(--space-xs); }
+.simlab__target--not-measured {
+  border-left: 4px solid var(--color-stroke);
+  padding-left: var(--space-xs);
+  color: var(--color-ink-lo);
+  font-style: italic;
+}
+
+.simlab__no-way {
+  color: var(--color-warn);
+  font-weight: var(--weight-semi);
+}

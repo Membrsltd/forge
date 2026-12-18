@@ -1,6 +1,6 @@
 // The Simulator Lab panel. Its header says what the run is trying now, what
 // it has used against its budget, and which labs it can and cannot use; below
-// it, each attempt the run has made.
+// it, the best attempt so far against each target, then each attempt made.
 //
 // Copy rules:
 // 1. A measurement with no provenance reads "not measured: <reason>", never
@@ -12,13 +12,16 @@
 // It reads from a SimLabSource via subscribe and unsubscribes on unmount.
 // The source comes from the caller; no IPC is wired here yet.
 import { useEffect, useState } from "react";
-import type { SimLabAttempt, SimLabMeasurement, SimLabSource, SimLabStatus } from "./simlabContract.js";
+import type { SimLabAttempt, SimLabMeasurement, SimLabSource, SimLabStatus, SimLabTarget } from "./simlabContract.js";
 import {
   formatCap,
   formatDuration,
   formatMeasurementSource,
   formatMeasurementValue,
   formatRunState,
+  formatTargetValue,
+  meetsEveryTarget,
+  readTarget,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
 
@@ -175,10 +178,76 @@ const Attempts = ({ attempts }: { attempts: SimLabAttempt[] }) => (
   </section>
 );
 
+const TargetRow = ({ target, attempt }: { target: SimLabTarget; attempt: SimLabAttempt }) => {
+  const r = readTarget(target, attempt);
+  const name = <span className="simlab__target-name">{target.name}</span>;
+  const goal = <span className="simlab__target-value">target {formatTargetValue(target)}</span>;
+  if (r.kind === "not-measured") {
+    return (
+      <li className="simlab__target simlab__target--not-measured">
+        {name} {r.reason}; {goal}
+      </li>
+    );
+  }
+  return (
+    <li className={`simlab__target simlab__target--${r.met ? "met" : "short"}`}>
+      {name} <strong className="simlab__value">{r.value}</strong>{" "}
+      <span className="simlab__provenance">{r.source}</span>; {goal};{" "}
+      <span className="simlab__distance">{r.distance}</span>
+    </li>
+  );
+};
+
+/**
+ * The best attempt so far, against each target. Distances come only from
+ * measurements with provenance (see readTarget), never from the source's own
+ * distance figures.
+ */
+const BestSoFar = ({ status, targets }: { status: SimLabStatus; targets: SimLabTarget[] }) => {
+  const best = status.bestSoFar ? status.attempts[status.bestSoFar.attemptIndex] : undefined;
+  const bestNumber = status.bestSoFar ? status.bestSoFar.attemptIndex + 1 : 0;
+  const meeting = best && meetsEveryTarget(best, targets)
+    ? bestNumber
+    : status.attempts.map((a, i) => (meetsEveryTarget(a, targets) ? i + 1 : 0)).filter(Boolean).pop();
+  const noWay = status.state === "stopped" && targets.length > 0 && !meeting;
+  return (
+    <section className="simlab__best">
+      <h3>Best so far</h3>
+      {noWay && (
+        <p className="simlab__no-way">
+          No way was found to meet every target with measured results before the run ended.
+        </p>
+      )}
+      {meeting && <p className="simlab__found">Attempt {meeting} meets every target.</p>}
+      {status.attempts.length === 0 ? (
+        <p className="simlab__muted">No attempts yet, so there is no best so far.</p>
+      ) : !best ? (
+        <p className="simlab__muted">No attempt has been kept yet.</p>
+      ) : (
+        <>
+          <p className="simlab__best-attempt">
+            Attempt {bestNumber}: {best.change}
+          </p>
+          {targets.length > 0 ? (
+            <ul className="simlab__targets">
+              {targets.map((t) => (
+                <TargetRow key={t.name} target={t} attempt={best} />
+              ))}
+            </ul>
+          ) : (
+            <p className="simlab__muted">No targets were given, so no distance can be worked out.</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+};
+
 /** The panel for one status. Pure: renders what it is given. */
-export const SimulatorLabView = ({ status }: { status: SimLabStatus }) => (
+export const SimulatorLabView = ({ status, targets = [] }: { status: SimLabStatus; targets?: SimLabTarget[] }) => (
   <section className="simlab">
     <Header status={status} />
+    <BestSoFar status={status} targets={targets} />
     <Attempts attempts={status.attempts} />
   </section>
 );
@@ -193,5 +262,5 @@ export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
       }),
     [source],
   );
-  return <SimulatorLabView status={status} />;
+  return <SimulatorLabView status={status} targets={source.job.targets} />;
 };

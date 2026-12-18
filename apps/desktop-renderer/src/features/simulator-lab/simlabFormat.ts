@@ -3,7 +3,7 @@
 //
 // Copy rule: a number is shown only when a lab produced it and says which run
 // it came from. Anything else reads "not measured: <reason>".
-import type { SimLabMeasurement, SimLabRunState } from "./simlabContract.js";
+import type { SimLabAttempt, SimLabMeasurement, SimLabRunState, SimLabTarget } from "./simlabContract.js";
 
 /**
  * "0 s", "45 s", "3 min 20 s", "1 h 5 min". Under an hour it is shown to the
@@ -67,3 +67,47 @@ export const formatRunState = (state: SimLabRunState, stoppedBecause: string | n
       return `Run ended: ${stoppedBecause ?? "no reason given"}`;
   }
 };
+
+/** "≤ 120 MPa". */
+export const formatTargetValue = (t: SimLabTarget): string =>
+  `${t.comparator === "<=" ? "≤" : "≥"} ${t.value} ${t.unit}`;
+
+/** Drops float noise from a subtraction: 0.30000000000000004 reads 0.3. */
+const tidy = (x: number): number => Number(x.toPrecision(12));
+
+/**
+ * How one target stands against an attempt. A distance is worked out only
+ * from a measurement that has a provenance and the target's own unit;
+ * anything else is "not measured: <reason>" and has no distance at all.
+ */
+export type TargetReading =
+  | { kind: "measured"; value: string; source: string; met: boolean; distance: string }
+  | { kind: "not-measured"; reason: string };
+
+export const readTarget = (target: SimLabTarget, attempt: SimLabAttempt): TargetReading => {
+  const m = attempt.measurements.find((x) => x.name === target.name);
+  if (!m) return { kind: "not-measured", reason: "not measured: no lab reported it" };
+  const source = formatMeasurementSource(m);
+  if (source === null) return { kind: "not-measured", reason: formatMeasurementValue(m) };
+  const value = m.value as number;
+  if (m.unit !== target.unit) {
+    return { kind: "not-measured", reason: `not measured: in ${m.unit}, but the target is in ${target.unit}` };
+  }
+  const short = tidy(target.comparator === "<=" ? value - target.value : target.value - value);
+  const met = short <= 0;
+  return {
+    kind: "measured",
+    value: formatMeasurementValue(m),
+    source,
+    met,
+    distance: met ? "met" : `short by ${short} ${target.unit}`,
+  };
+};
+
+/** True only when every target has a measured, provenanced value that meets it. */
+export const meetsEveryTarget = (attempt: SimLabAttempt, targets: SimLabTarget[]): boolean =>
+  targets.length > 0 &&
+  targets.every((t) => {
+    const r = readTarget(t, attempt);
+    return r.kind === "measured" && r.met;
+  });
