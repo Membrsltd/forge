@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import React from "react";
 import { drive, startApp, walkAll } from "./appHarness";
-import { byClass, find, findAll, hasClass, render, text, type El } from "./html";
+import { byClass, find, findAll, hasClass, kids, render, text, type El } from "./html";
+import { formatCap, formatRunState } from "../src/features/simulator-lab/simlabFormat";
 import { report } from "./fixtures/result";
 import type { SimLabSource } from "../src/features/simulator-lab/simlabContract";
 
@@ -75,6 +76,26 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
   // The panel subscribes, and the run gets going: attempt 1 is made and
   // attempt 2 is in flight.
   const panel = await drive(lab);
+
+  // Before the first tick: the job is in a startable state, shown as it is.
+  const start = source.getStatus();
+  expect(["idle", "running"]).toContain(start.state);
+  expect(start.stoppedBecause).toBeNull();
+  expect(start.attempts).toEqual([]);
+  const startTree = render(panel.tree() as React.ReactElement);
+  expect(text(byClass(startTree, "simlab__state")!)).toBe(formatRunState(start.state, start.stoppedBecause));
+  expect(text(byClass(byClass(startTree, "simlab__header")!, "simlab__flight")!)).toBe("No attempt in flight");
+  // Its caps are reported: the controls follow them, and each limit is shown in full.
+  const caps = source.caps();
+  const controlsAt = (t: El) => byClass(t, "simlab__controls")!;
+  const control = (t: El, action: string) => find(controlsAt(t), (n) => n.tag === "button" && n.attrs["data-action"] === action)!;
+  expect("disabled" in control(startTree, "pause").attrs).toBe(!(caps.canPause && start.state === "running"));
+  expect("disabled" in control(startTree, "stop").attrs).toBe(!caps.canStop);
+  const limit = (t: El, f: string) => text(find(controlsAt(t), (n) => n.attrs["data-budget"] === f)!);
+  expect(limit(startTree, "wallClock").endsWith(` of ${formatCap(start.budget.limits.wallClockMs)}`)).toBe(true);
+  expect(limit(startTree, "modelCalls").endsWith(` of ${start.budget.limits.modelCalls}`)).toBe(true);
+  expect(limit(startTree, "maxAttempts").endsWith(` of ${start.budget.limits.maxAttempts}`)).toBe(true);
+
   jest.advanceTimersByTime(3 * TICK_MS);
   await panel.settle();
   const status = source.getStatus();
@@ -102,6 +123,18 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
   const archive = byClass(tree, "simlab__archive")!;
   const grid = find(archive, (n) => n.tag === "table" && hasClass(n, "simlab__grid"))!;
   expect(grid).toBeDefined();
+  // No fabricated measurement: every value shown has its lab and run, and
+  // the unit cost, whose lab is not available, has no number.
+  const shown = findAll(tree, (n) => kids(n).some((k) => hasClass(k, "simlab__value")));
+  expect(shown.length).toBeGreaterThan(0);
+  for (const h of shown) {
+    const from = kids(h).find((k) => hasClass(k, "simlab__provenance"));
+    expect(from && text(from)).toMatch(/^from \S+, run \S+$/);
+  }
+  const costRow = findAll(byClass(tree, "simlab__best")!, (n) => hasClass(n, "simlab__target")).find((r) => text(r).startsWith("unit cost"))!;
+  expect(hasClass(costRow, "simlab__target--not-measured")).toBe(true);
+  expect(text(costRow)).toMatch(/^unit cost not measured: \S/);
+
   const cells = findAll(grid, (n) => typeof n.attrs["data-state"] === "string");
   expect(cells.length).toBe(status.archive.blockers.length * status.archive.columns.length);
   expect(cells.some((c) => c.attrs["data-state"] === "measured")).toBe(true);

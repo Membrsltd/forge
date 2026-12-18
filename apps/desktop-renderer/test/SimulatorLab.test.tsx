@@ -542,6 +542,11 @@ describe("Simulator Lab best-so-far", () => {
     const s = source.getStatus();
     const b = s.attempts[s.bestSoFar!.attemptIndex]!;
     b.measurements[2] = { name: "unit cost", value: 3.5, unit: "USD", provenance: { lab: "cost-model", runId: "quote-7", at: "2026-12-18T10:00:00Z" } };
+    // For the cost lab to have measured it, it has to be available this run.
+    s.labs = {
+      available: [...s.labs.available, { id: "cost-model", name: "Unit cost" }],
+      notAvailable: s.labs.notAvailable.filter((l) => l.id !== "cost-model"),
+    };
     const t = text(best(s, source.job.targets));
     expect(t).not.toMatch(/no way was found/i);
     expect(t).toMatch(new RegExp(`Attempt ${s.bestSoFar!.attemptIndex + 1} meets every target`));

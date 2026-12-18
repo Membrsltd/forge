@@ -45,6 +45,7 @@ import {
   type BudgetDraft,
   type BudgetField,
   readMargin,
+  vetStatus,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
 
@@ -666,7 +667,7 @@ const Controls = ({ status, model }: { status: SimLabStatus; model: ControlsMode
 
 /** The panel for one status. Pure: renders what it is given. */
 export const SimulatorLabView = ({
-  status,
+  status: sourceStatus,
   targets = [],
   history = [],
   controls,
@@ -678,22 +679,27 @@ export const SimulatorLabView = ({
   controls?: ControlsModel;
   /** True when the source is the built-in mock rather than the labs. */
   mock?: boolean;
-}) => (
-  <section className="simlab">
-    {mock && (
-      <p className="simlab__mock-note callout callout--hold" role="note">
-        Running on a mock source. The Simulator Lab is not connected to the labs yet, so every number here comes from a
-        built-in example run, not from a lab.
-      </p>
-    )}
-    <Header status={status} />
-    {controls && <Controls status={status} model={controls} />}
-    <BestSoFar status={status} targets={targets} />
-    <Progress status={status} targets={targets} history={history} />
-    <ArchiveGrid status={status} />
-    <Attempts attempts={status.attempts} />
-  </section>
-);
+}) => {
+  // Every path below reads measurements from here: a value from a lab this
+  // run does not have is "not measured", never a number.
+  const status = vetStatus(sourceStatus);
+  return (
+    <section className="simlab">
+      {mock && (
+        <p className="simlab__mock-note callout callout--hold" role="note">
+          Running on a mock source. The Simulator Lab is not connected to the labs yet, so every number here comes from a
+          built-in example run, not from a lab.
+        </p>
+      )}
+      <Header status={status} />
+      {controls && <Controls status={status} model={controls} />}
+      <BestSoFar status={status} targets={targets} />
+      <Progress status={status} targets={targets} history={history} />
+      <ArchiveGrid status={status} />
+      <Attempts attempts={status.attempts} />
+    </section>
+  );
+};
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\.$/, "");
 

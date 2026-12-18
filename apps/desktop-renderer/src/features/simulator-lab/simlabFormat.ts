@@ -3,7 +3,7 @@
 //
 // Copy rule: a number is shown only when a lab produced it and says which run
 // it came from. Anything else reads "not measured: <reason>".
-import type { SimLabAttempt, SimLabBudget, SimLabMeasurement, SimLabRunState, SimLabTarget } from "./simlabContract.js";
+import { notMeasured, type SimLabAttempt, type SimLabBudget, type SimLabLabs, type SimLabMeasurement, type SimLabRunState, type SimLabStatus, type SimLabTarget } from "./simlabContract.js";
 
 /**
  * "0 s", "45 s", "3 min 20 s", "1 h 5 min". Under an hour it is shown to the
@@ -32,11 +32,9 @@ export const formatCap = (ms: number): string => formatDuration(ms, "up");
 
 const NO_PROVENANCE = "not measured: no provenance recorded";
 
+const filled = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const hasProvenance = (p: unknown): p is { lab: string; runId: string } =>
-  typeof p === "object" &&
-  p !== null &&
-  typeof (p as { lab?: unknown }).lab === "string" &&
-  typeof (p as { runId?: unknown }).runId === "string";
+  typeof p === "object" && p !== null && filled((p as { lab?: unknown }).lab) && filled((p as { runId?: unknown }).runId);
 
 /** The value part of a measurement line: "117 MPa" or "not measured: <reason>". */
 export const formatMeasurementValue = (m: SimLabMeasurement): string => {
@@ -285,3 +283,33 @@ export const readMargin = (margin: unknown): MarginView => {
   const reason = note.startsWith(NOT_LOGGED.trim()) ? note.slice(NOT_LOGGED.trim().length).trim() : note;
   return { logged: false, text: `${NOT_LOGGED}${reason || "no margin recorded"}`, predictedBy };
 };
+
+/**
+ * A measured value counts only when it came from a lab this run lists as
+ * available. A value credited to a lab the run lists as not available, or to
+ * a lab it does not list at all, is turned into "not measured: <reason>", so
+ * it is never shown, scored or counted.
+ */
+export const vetMeasurement = (m: SimLabMeasurement, labs: SimLabLabs | undefined): SimLabMeasurement => {
+  if (formatMeasurementSource(m) === null) return m;
+  const lab = (m.provenance as { lab: string }).lab.trim();
+  const named = (l: { id: string; name: string }) => l.id === lab || l.name === lab;
+  if (labs?.available?.some(named)) return m;
+  const missing = labs?.notAvailable?.find(named);
+  return {
+    name: m.name,
+    unit: m.unit,
+    value: null,
+    provenance: notMeasured(
+      missing
+        ? `the ${missing.name} lab is not available this run: ${missing.reason}`
+        : `${lab} is not one of the labs available this run`,
+    ),
+  };
+};
+
+/** The status with every attempt's measurements vetted against the run's labs. */
+export const vetStatus = (status: SimLabStatus): SimLabStatus => ({
+  ...status,
+  attempts: status.attempts.map((a) => ({ ...a, measurements: a.measurements.map((m) => vetMeasurement(m, status.labs)) })),
+});
