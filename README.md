@@ -239,14 +239,33 @@ happens under the bonnet.
 ### Optional lab packs (unlocks the classical tools)
 
 The classical labs — molecular docking, circuits, physics, materials, economics —
-are CPU-only and need no GPU. They do need a few scientific Python libraries:
+are CPU-only and need no GPU. They do need a few scientific Python libraries.
+
+Install them into the interpreter Forge itself uses: the one under
+**Settings → Python** (`pythonPath`), or whatever `python` means in your shell
+if you have left that setting empty. Writing the command as `python -m pip`
+rather than a bare `pip` is what makes it land in *that* interpreter, which
+matters on Windows and on any machine with more than one Python:
 
 ```sh
-pip install --user rdkit vina openbabel-wheel gemmi
-pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Meeko@develop"
+python -m pip install --user rdkit numpy sympy scipy
 ```
 
-SymPy, SciPy and NumPy usually come with miniconda / your system Python.
+On Windows, use the same line with `py -m pip install --user ...` if `python`
+is not on your PATH.
+
+Docking needs three more packages, and these are Linux and macOS only:
+
+```sh
+python -m pip install --user vina openbabel-wheel gemmi
+python -m pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Meeko@develop"
+```
+
+AutoDock Vina has no Windows build, so docking is Linux/macOS-only. On Windows
+everything else still works — RDKit descriptors, circuits, physics, materials,
+economics — and Forge says so under Lab packs in Settings rather than failing
+quietly. Keep these off the line above: a combined line fails partway through
+on Windows and leaves you without RDKit either.
 
 AC and transient circuit analysis need nothing extra — Forge has its own solver
 in NumPy, validated against closed-form answers. Install ngspice only if you

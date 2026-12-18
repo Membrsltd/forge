@@ -60,6 +60,12 @@ export type LabCapabilities = {
   canBoltz2: boolean;
   canRfdiffusion: boolean;
   canDynamics?: boolean;
+  /**
+   * The materials lab: runner.py's can_materials. Its curated table is
+   * bundled, so this is true whenever the runner answers; false when the
+   * runner was not found or the probe failed.
+   */
+  canMaterials?: boolean;
   /** Set when the GPU packs were found in Forge's own managed runtime. */
   managedRuntimePython?: string;
   /** How to get the missing bits, written for a non-developer. */
@@ -366,6 +372,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBoltz2: false,
       canRfdiffusion: false,
       canDynamics: false,
+      canMaterials: false,
       // Says where it looked, because "reinstall" is the wrong advice when the
       // files are present and only the path lookup missed them. That happens in
       // the browser adapter, whose working directory is apps/web rather than the
@@ -404,6 +411,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBoltz2: reply.can_boltz2 === true,
       canRfdiffusion: reply.can_rfdiffusion === true,
       canDynamics: reply.can_dynamics === true,
+      canMaterials: reply.can_materials === true,
     };
     // The GPU packs live in the managed runtime, not the user's Python, so the
     // probe above cannot see them. Ask that interpreter separately.
@@ -435,6 +443,7 @@ export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortS
       canBoltz2: false,
       canRfdiffusion: false,
       canDynamics: false,
+      canMaterials: false,
       installHint: `No Python with RDKit was found (${error instanceof Error ? error.message.slice(0, 120) : "unknown"}). ${INSTALL_HINT}`,
     };
   }
