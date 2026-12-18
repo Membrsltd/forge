@@ -102,6 +102,7 @@ import {
   fetchChemblTarget,
 } from "./labs/biomed.js";
 import {
+  installHint,
   runActivityModel,
   runCheminfo,
   runGenerateAnalogues,
@@ -2727,7 +2728,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ];
   const labsMissing = (c: { canCheminfo: boolean; canDock: boolean; chemblAsked?: boolean; chemblAnswered?: boolean }) =>
     [
-      ...(c.canCheminfo ? [] : [{ id: "cheminfo", name: "Cheminformatics (RDKit)", reason: "RDKit is not installed" }]),
+      ...(c.canCheminfo
+        ? []
+        : [
+            {
+              id: "cheminfo",
+              name: "Cheminformatics (RDKit)",
+              // The remedy, not just the diagnosis: the list that shipped with
+              // this build holds the versions it was tested against.
+              reason: `RDKit is not installed — ${installHint()}`,
+            },
+          ]),
       ...(c.chemblAsked && !c.chemblAnswered
         ? [
             {

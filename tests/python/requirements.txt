@@ -1,13 +1,8 @@
-# The interpreter the Python lab tests run against.
+# The Python the lab tests run against is the Python a release ships with.
 #
-# numpy is 2.x because RDKit's wheels are built against that ABI. Pinning
-# numpy 1.26.4 alongside rdkit 2026.9.3 resolves without complaint and then
-# fails at import, because pip checks version specifiers and not the ABI a
-# wheel was compiled for. rdkit itself only declares "numpy", so nothing warns.
-#
-# These four are the versions the whole suite was actually run against, rather
-# than the newest of each: 70 tests pass on them.
-numpy==2.5.5
-scipy==1.18.1
-sympy==1.14.0
-rdkit==2026.9.3
+# This used to be its own list, which is how the two drifted apart: the
+# chemistry packages were pinned here, where only CI sees them, while an
+# installed Forge shipped no list at all and reported "RDKit is not installed".
+# Referencing the shipped manifest means CI cannot pass against a set of
+# versions a user will not get.
+-r ../../tools/lab-runner/requirements.txt

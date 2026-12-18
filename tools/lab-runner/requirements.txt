@@ -1,0 +1,59 @@
+# What the science tools need, as one authoritative list.
+#
+# This is the file the lab is built and tested against, and it ships inside
+# every release: electron-builder already copies tools/lab-runner/** and
+# unpacks it from the asar, so an installed Forge carries this list on disk
+# where the app can read it and a person can pip-install from it directly.
+#
+# Before it existed the knowledge was scattered — the chemistry packages were
+# declared only in the test requirements, which end users never see, so a
+# release shipped a lab that reported "RDKit is not installed" with no list of
+# what to install. Pinning them in one place means the versions a release was
+# tested against are the versions a user installs.
+#
+# Every pin here has a cp312 manylinux wheel, which is what CI installs, and a
+# win_amd64 wheel. None needs a compiler.
+#
+#   python -m pip install -r requirements.txt
+#
+# What each is for:
+#   numpy, scipy  - the numerical labs: circuits, physics, dynamics, statistics
+#   sympy         - symbolic mathematics and unit checking
+#   rdkit         - cheminformatics: properties, alerts, fragments, scaffolds
+#   crem          - fragment swapping against measured chemical context
+#   scikit-learn  - calibration and model selection beside the hand-written
+#                   read-across predictor
+#
+# numpy must be 2.x: RDKit's wheels are compiled against that ABI. Pinning 1.x
+# alongside rdkit resolves without complaint, because rdkit declares only
+# "numpy" with no bound, and then fails at import — pip checks version
+# specifiers, not the ABI a wheel was built for.
+numpy==2.5.5
+scipy==1.18.1
+sympy==1.14.0
+rdkit==2026.9.3
+crem==0.3.2
+scikit-learn==1.10.0
+
+# Optional, and named here so nothing imports a package this list has never
+# heard of. The runner imports each of these inside the function that needs it
+# and degrades by name when it is absent, so a lab without them still runs and
+# says which tool was missing. They are not pinned above because docking
+# cannot be installed on every platform — see below.
+#
+# optional: vina
+# optional: meeko
+# optional: openbabel
+
+# Not installable from here, and deliberately so:
+#
+# CReM's fragment database is about a gigabyte of ChEMBL contexts and is a
+# download, not a package. Without it the lab falls back to BRICS on the seed
+# molecules themselves and says which generator produced each result, so its
+# absence is an ordinary case rather than a failure.
+#   http://www.qsar4u.com/pages/crem.php  (chembl22_sa2_hac12 is the smallest)
+#   place it at <userData>/lab-data/crem/chembl22_sa2_hac12.db
+#
+# AutoDock Vina publishes manylinux and musllinux wheels only; there is no
+# Windows build and the source needs Boost and a C++ toolchain. Docking
+# degrades honestly and names Vina as the missing tool.

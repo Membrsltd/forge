@@ -253,6 +253,35 @@ export const findLabRunner = (overrideRoot?: string) => {
   return null;
 };
 
+/**
+ * The dependency list that shipped with this build.
+ *
+ * electron-builder copies tools/lab-runner/** and unpacks it from the asar, so
+ * an installed Forge carries the list on disk beside the runner it describes.
+ * Returned so a missing tool can name the remedy: before this the app reported
+ * "RDKit is not installed" and left the person to work out which version of
+ * what, against a lab that had been tested against particular pins.
+ */
+export const labRequirementsPath = (overrideRoot?: string): string | null => {
+  const found = findLabRunner(overrideRoot);
+  if (!found) return null;
+  const requirements = join(found.root, "requirements.txt");
+  return existsSync(requirements) ? requirements : null;
+};
+
+/**
+ * What to tell someone whose lab is missing a tool.
+ *
+ * Names the file that lists the versions this build was tested against, and
+ * the command, rather than a bare package name.
+ */
+export const installHint = (overrideRoot?: string): string => {
+  const requirements = labRequirementsPath(overrideRoot);
+  return requirements
+    ? `install the science tools with: python -m pip install -r "${requirements}"`
+    : "install the science tools listed in tools/lab-runner/requirements.txt";
+};
+
 const runPython = async (
   python: string,
   runner: string,
