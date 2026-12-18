@@ -133,6 +133,8 @@ const ALL_TABLES = [
   "project_settings",
   "projects",
   "report_media",
+  "simlab_attempts",
+  "simlab_runs",
   "simulation_attempts",
   "simulation_providers",
 ];
@@ -891,6 +893,7 @@ describe("database persistence on disk", () => {
       projects: 1, idea_drafts: 1, analysis_runs: 1, parsed_ideas: 2, analysis_jobs: 3, evidence: 4,
       project_settings: 5, analysis_reports: 6, report_media: 7, patent_cache: 8, simulation_attempts: 9,
       export_bundles: 10, experiments: 11, decision_log: 11, simulation_providers: 12, analysis_usage: 13,
+      simlab_runs: 14, simlab_attempts: 14,
     };
 
     /** Rows an older build would have written, in the tables its version had. */
