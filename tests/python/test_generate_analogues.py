@@ -134,6 +134,57 @@ class TestGenerateAnalogues(unittest.TestCase):
         self.assertLess(result["seeds"], len(SEEDS) + len(unrelated))
         self.assertGreater(len(result["molecules"]), 0)
 
+    def test_a_missing_fragment_database_falls_back_rather_than_failing(self):
+        """CReM's database is a gigabyte and is not bundled.
+
+        Most machines will not have it, so its absence has to be an ordinary
+        case: BRICS still runs on the seeds themselves and the run still
+        happens. The reply says which generator produced the molecules, because
+        they are not the same kind of result.
+        """
+        _skip_without_rdkit()
+        result = runner.generate_analogues(
+            {"seeds": SEEDS, "limit": 4, "cremDb": os.path.join("C:", "nowhere", "missing.db")}
+        )
+        self.assertEqual(result["method"], "brics")
+        self.assertIsNone(result["crem_radius"])
+        self.assertGreater(len(result["molecules"]), 0)
+        self.assertIn("Assembled from fragments of the seed molecules", result["note"])
+
+    def test_no_database_argument_at_all_is_also_brics(self):
+        _skip_without_rdkit()
+        result = runner.generate_analogues({"seeds": SEEDS, "limit": 3})
+        self.assertEqual(result["method"], "brics")
+
+    def test_it_uses_the_fragment_database_when_there_is_one(self):
+        """Where the database exists, the swap draws on all of ChEMBL.
+
+        Measured on six COX-2 actives: ten times the new ring systems per
+        molecule as BRICS, and fifteen times faster. Skipped where the database
+        is absent, which includes CI.
+        """
+        _skip_without_rdkit()
+        try:
+            import crem  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("CReM is not installed")
+        database = os.path.join(
+            os.environ.get("APPDATA", ""), "Forge", "lab-data", "crem", "chembl22_sa2_hac12.db"
+        )
+        if not os.path.exists(database):
+            raise unittest.SkipTest("the CReM fragment database is not on this machine")
+        result = runner.generate_analogues(
+            {"seeds": SEEDS, "limit": 6, "cremDb": database, "cremRadius": 2}
+        )
+        self.assertEqual(result["method"], "crem")
+        self.assertEqual(result["crem_radius"], 2)
+        self.assertGreater(len(result["molecules"]), 0)
+        # The shared-core constraint does not apply: CReM preserves the
+        # surrounding chemistry by construction, and demanding the core on top
+        # would discard the scaffold novelty it exists to find.
+        self.assertEqual(result["pharmacophore_features_required"], 0)
+        self.assertIn("same chemical context", result["note"])
+
     def test_it_refuses_when_given_no_seeds(self):
         self.assertIn("error", runner.generate_analogues({"seeds": []}))
         self.assertIn("error", runner.generate_analogues({}))

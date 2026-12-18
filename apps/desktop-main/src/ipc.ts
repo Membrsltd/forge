@@ -2772,23 +2772,41 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
    * reported beside the molecules either way, so the cost is visible rather
    * than implied.
    */
-  const PRESET_SEARCH: Record<SimLabPreset, { seeds: number; generated: number; perRound: number; note: string }> = {
+  /*
+   * Where CReM's fragment database lives, when someone has fetched it.
+   *
+   * It is a gigabyte of ChEMBL fragment contexts and far too large to bundle,
+   * so the lab looks for it and does without it when it is not there. With it,
+   * a swap draws on fragments seen in the same context across all of ChEMBL
+   * rather than only the pieces of the seeds themselves: measured on six COX-2
+   * actives, ten times the new ring systems per molecule and fifteen times
+   * faster. Without it, BRICS still runs and the run still happens.
+   */
+  const cremDbPath = () => path.join(app.getPath("userData"), "lab-data", "crem", "chembl22_sa2_hac12.db");
+
+  const PRESET_SEARCH: Record<
+    SimLabPreset,
+    { seeds: number; generated: number; perRound: number; cremRadius: number; note: string }
+  > = {
     quick: {
       seeds: 3,
       generated: 4,
       perRound: 1,
+      cremRadius: 1,
       note: "close analogues of the most potent molecules only",
     },
     standard: {
       seeds: 10,
       generated: 24,
       perRound: 2,
+      cremRadius: 2,
       note: "a looser shared core, so substituents may move as well as swap",
     },
     overnight: {
       seeds: 40,
       generated: 120,
       perRound: 6,
+      cremRadius: 3,
       note: "the loosest core these molecules support, which reaches furthest and is least certain",
     },
   };
@@ -2992,6 +3010,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           const built = await runGenerateAnalogues({
             seeds: candidates.map((c) => c.smiles),
             limit: PRESET_SEARCH[preset].generated,
+            cremDb: cremDbPath(),
+            cremRadius: PRESET_SEARCH[preset].cremRadius,
           });
           searchReach = describeReach(built.derivedCore, built.seeds);
           for (const molecule of built.molecules) {

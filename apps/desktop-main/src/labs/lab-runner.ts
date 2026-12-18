@@ -569,6 +569,10 @@ export type GeneratedMolecules = {
   pharmacophoreFeaturesRequired: number;
   /** Null when the seeds shared too little to constrain a build at all. */
   derivedCore: DerivedCore | null;
+  /** Which generator ran: "crem" when its database was available, else "brics". */
+  method: "crem" | "brics";
+  /** The swap radius, when CReM ran. */
+  cremRadius: number | null;
   note: string;
 };
 
@@ -581,7 +585,16 @@ export type GeneratedMolecules = {
  * was a COX-2 inhibitor however well it scored for drug-likeness.
  */
 export const runGenerateAnalogues = async (
-  args: { seeds: string[]; pharmacophore?: string[]; limit?: number; minSimilarity?: number },
+  args: {
+    seeds: string[];
+    pharmacophore?: string[];
+    limit?: number;
+    minSimilarity?: number;
+    /** A CReM fragment database. Absent or missing, BRICS is used instead. */
+    cremDb?: string;
+    /** How far a swap may reach, 1 to 3. Larger is more novel and less certain. */
+    cremRadius?: number;
+  },
   options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
 ): Promise<GeneratedMolecules> => {
   const python = guessPython(options?.pythonPath);
@@ -609,6 +622,8 @@ export const runGenerateAnalogues = async (
     assembled: Number(reply.assembled ?? 0),
     seeds: Number(reply.seeds ?? 0),
     seedsDroppedAsFragments: Number(reply.seeds_dropped_as_fragments ?? 0),
+    method: reply.method === "crem" ? "crem" : "brics",
+    cremRadius: Number.isFinite(Number(reply.crem_radius)) ? Number(reply.crem_radius) : null,
     pharmacophoreFeaturesRequired: Number(reply.pharmacophore_features_required ?? 0),
     derivedCore: (() => {
       const core = reply.pharmacophore_derived as Record<string, unknown> | null | undefined;
