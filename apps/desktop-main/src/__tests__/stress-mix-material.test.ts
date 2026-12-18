@@ -1,5 +1,5 @@
 import { runStressMix } from "../labs/stress-mix.js";
-import { runHarden } from "../labs/harden.js";
+import { runHarden, withMaterialFollowedThrough } from "../labs/harden.js";
 import { resolveEngineeringInputs } from "../labs/engineering-inputs.js";
 import { realVariationLabs, type VariationLabs } from "../labs/variation.js";
 import type { MaterialRecord } from "../labs/lab-runner.js";
@@ -198,6 +198,8 @@ describe("an Al 6061 beam through the hardening re-runs", () => {
     const calls: Call[] = [];
     await runHarden({ candidate, inputs, stressMix, labs: recordingLabs(calls), trials: 6 });
 
+    // Guarded: a loop over no calls asserts nothing.
+    expect(columnCalls(calls).length).toBeGreaterThan(0);
     for (const call of columnCalls(calls)) {
       expect(call.inputs.youngs_modulus_Pa).toBe(68.9e9);
     }
@@ -256,7 +258,14 @@ describe("a material that cannot be resolved", () => {
       trials: 6,
     });
 
-    // Nothing measured broke, because nothing was measured; that is not a pass.
+    /*
+     * Nothing measured broke, because nothing was measured; that is not a pass.
+     * There is nothing to harden, so there are no subsystem entries at all --
+     * asserted outright, because `.some()` over an empty list is true of
+     * anything and would hold even if an entry appeared claiming a kept fix.
+     */
+    expect(hardening.attempted).toBe(false);
+    expect(hardening.subsystems).toEqual([]);
     expect(hardening.subsystems.some((entry) => entry.kept)).toBe(false);
     expect(beamCalls(calls)).toEqual([]);
     expect(columnCalls(calls)).toEqual([]);
@@ -273,9 +282,13 @@ describe("a material that cannot be resolved", () => {
  * material reaches every part made of it.
  */
 describe("the stronger-material lever through the hardening", () => {
-  const recordingReal = (calls: Call[]): VariationLabs =>
+  const recordingReal = (calls: Call[], lookups: string[] = []): VariationLabs =>
     ({
       ...realVariationLabs,
+      runMaterialLookup: async (args: { name: string }, options?: unknown) => {
+        lookups.push(args.name);
+        return realVariationLabs.runMaterialLookup(args, options as never);
+      },
       runBeamBending: async (inputs: Record<string, number>) => {
         calls.push({ lab: "beam", inputs: { ...inputs } });
         return realVariationLabs.runBeamBending(inputs);
@@ -355,8 +368,79 @@ describe("the stronger-material lever through the hardening", () => {
     const beamModuli = new Set(beamCalls(calls).map((call) => Number(call.inputs.youngs_modulus_Pa)));
     // The lever changes the material, so more than one may appear across the
     // run; what must never appear is a column modulus no beam call ever saw.
+    expect(columnCalls(calls).length).toBeGreaterThan(0);
     for (const modulus of moduli) {
       expect([...beamModuli]).toContain(modulus);
     }
   }, 120_000);
+
+  it.each([
+    ["the table knows its conductivity", 6.7, { thermal_conductivity_W_per_mK: 6.7 }],
+    ["the table does not", null, { materialUnresolved: /titanium/ }],
+  ])(
+    "never carries the old material's conductivity onto the new one, when %s",
+    async (_label, tableK, expected) => {
+      /*
+       * A conductivity belongs to one material. The lever picks by yield
+       * strength and the catalog it picks from carries no conductivity at all,
+       * so after a swap the heat path is either resolved from the table or it
+       * is untested. What it must never be is the figure already on the block:
+       * that is the material being replaced, and resolveEngineeringInputs
+       * prefers a figure on the block to the table's, so leaving it there
+       * relabels a36's 50 W/m.K as titanium's with nothing saying so.
+       */
+      const before = resolveEngineeringInputs(
+        { ...STEEL_PROPOSAL, heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30 } },
+        {
+          material: {
+            key: "steel_a36",
+            query: "steel_a36",
+            source: "curated",
+            youngsModulusPa: 200e9,
+            yieldStrengthPa: 250e6,
+            thermalConductivityWPerMK: 50,
+          },
+        }
+      ).inputs;
+      expect((before.conduction as Record<string, unknown>).thermal_conductivity_W_per_mK).toBe(50);
+
+      // What the stronger-material lever hands back: the beam, and the name.
+      const swapped = {
+        ...before,
+        material: "titanium ti-6al-4v",
+        beam: { ...(before.beam as Record<string, unknown>), youngs_modulus_Pa: 113.8e9, yield_strength_Pa: 880e6 },
+      };
+
+      const asked: string[] = [];
+      const followed = await withMaterialFollowedThrough(before, swapped, "engineering", {
+        runMaterialLookup: async ({ name }: { name: string }) => {
+          asked.push(name);
+          return {
+            key: "titanium ti-6al-4v",
+            query: name,
+            source: "curated",
+            youngsModulusPa: 113.8e9,
+            yieldStrengthPa: 880e6,
+            thermalConductivityWPerMK: tableK,
+          };
+        },
+      } as unknown as VariationLabs, {});
+
+      expect(asked).toEqual(["titanium ti-6al-4v"]);
+      const conduction = followed.conduction as Record<string, unknown>;
+      // Never the material it moved away from.
+      expect(conduction.thermal_conductivity_W_per_mK).not.toBe(50);
+      if ("thermal_conductivity_W_per_mK" in expected) {
+        expect(conduction.thermal_conductivity_W_per_mK).toBe(expected.thermal_conductivity_W_per_mK);
+        expect(conduction).not.toHaveProperty("materialUnresolved");
+      } else {
+        // Untested, with a reason, rather than a figure borrowed from a36.
+        expect(conduction).not.toHaveProperty("thermal_conductivity_W_per_mK");
+        expect(String(conduction.materialUnresolved)).toMatch(expected.materialUnresolved as RegExp);
+      }
+      // The beam and column still carry the material the lever chose.
+      expect((followed.beam as Record<string, unknown>).yield_strength_Pa).toBe(880e6);
+      expect((followed.column as Record<string, unknown>).youngs_modulus_Pa).toBe(113.8e9);
+    }
+  );
 });

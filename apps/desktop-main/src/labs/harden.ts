@@ -170,11 +170,13 @@ const brokeForReal = (entry: StressMixReport["subsystems"][number]): boolean =>
  * properties the proposal stated for itself. The lookup is the one the lever
  * already did, so nothing here asks a lab again.
  */
-const withMaterialFollowedThrough = (
+export const withMaterialFollowedThrough = async (
   original: Record<string, unknown>,
   changed: Record<string, unknown>,
-  domain: string | undefined
-): Record<string, unknown> => {
+  domain: string | undefined,
+  labs: VariationLabs,
+  options: { pythonPath?: string; signal?: AbortSignal }
+): Promise<Record<string, unknown>> => {
   if (domain !== "engineering") return changed;
   const before = typeof original.material === "string" ? original.material.trim() : "";
   const after = typeof changed.material === "string" ? changed.material.trim() : "";
@@ -183,14 +185,61 @@ const withMaterialFollowedThrough = (
   const beam = changed.beam;
   const youngsModulusPa = isBlock(beam) ? numberOrNull(beam.youngs_modulus_Pa) : null;
   const yieldStrengthPa = isBlock(beam) ? numberOrNull(beam.yield_strength_Pa) : null;
+
   /*
-   * Thermal conductivity is not part of what the lever chose, so none is
-   * claimed for the new material here: resolveEngineeringInputs leaves the
-   * heat path untested rather than keeping the old material's figure, which
-   * is the honest answer until the table is asked for this one.
+   * The lever chose a material by its yield strength, so the catalog it chose
+   * from carries a modulus and a yield strength and nothing else. The heat
+   * path needs a thermal conductivity, which is a different number about the
+   * same material, so the table is asked for it here.
+   *
+   * It cannot be carried over from the design as it stands. The conductivity
+   * sitting on `conduction` belongs to the material being replaced, and
+   * resolveEngineeringInputs prefers a figure already on the block to the
+   * table's, so leaving it there would relabel one material's conductivity as
+   * another's -- silently, since nothing marks it as carried over. It is
+   * dropped first, which leaves the heat path untested when the lookup cannot
+   * answer: untested is the honest state, and assuming is the thing this
+   * resolver exists to stop.
    */
-  return resolveEngineeringInputs(changed, {
-    material: { key: after, query: after, source: "curated", youngsModulusPa, yieldStrengthPa },
+  let thermalConductivityWPerMK: number | null = null;
+  try {
+    const record = await labs.runMaterialLookup({ name: after }, options);
+    thermalConductivityWPerMK = numberOrNull(record?.thermalConductivityWPerMK);
+  } catch {
+    thermalConductivityWPerMK = null;
+  }
+
+  const next: Record<string, unknown> = { ...changed };
+  /*
+   * The column's modulus goes the same way, and for the same reason.
+   *
+   * The lever revises the beam, so the beam's figures are already the new
+   * material's and are kept. The column's are the old material's, and an
+   * explicit figure beats the table, so re-resolving on its own left the
+   * column exactly where it was -- which is the thing this function exists to
+   * stop. Dropped here, it is resolved from the table with everything else.
+   */
+  if (isBlock(next.column)) {
+    const column = { ...next.column };
+    delete column.youngs_modulus_Pa;
+    delete column.youngsModulusPa;
+    next.column = column;
+  }
+  if (isBlock(next.conduction)) {
+    const conduction = { ...next.conduction };
+    delete conduction.thermal_conductivity_W_per_mK;
+    delete conduction.thermalConductivityWPerMK;
+    next.conduction = conduction;
+  }
+  if (isBlock(next.heat)) {
+    const heat = { ...next.heat };
+    delete heat.thermal_conductivity_W_per_mK;
+    delete heat.thermalConductivityWPerMK;
+    next.heat = heat;
+  }
+
+  return resolveEngineeringInputs(next, {
+    material: { key: after, query: after, source: "curated", youngsModulusPa, yieldStrengthPa, thermalConductivityWPerMK },
   }).inputs;
 };
 
@@ -414,7 +463,10 @@ export const runHarden = async (args: {
        * whose properties went missing, so the mismatch would read as a
        * measurement rather than as an error.
        */
-      changed = withMaterialFollowedThrough(args.inputs, changed, domain);
+      changed = await withMaterialFollowedThrough(args.inputs, changed, domain, labs, {
+        pythonPath: args.pythonPath,
+        signal: args.signal,
+      });
       const after = readLeverValue(changed, lever.variable);
 
       /*
