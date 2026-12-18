@@ -22,6 +22,35 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+/*
+ * npm and npx are batch files on Windows, and spawning one needs a shell.
+ *
+ * Without this, "npm run native:node" fails on every Windows machine — and it
+ * fails after the build directory has already been removed, so better-sqlite3
+ * is left built for neither runtime and the app will not start either. It is
+ * the step the README tells you to run before the tests, so the main test
+ * suite has never been runnable on Windows.
+ *
+ * Two attempts were needed: plain "npm" gives ENOENT because execFileSync does
+ * not resolve .cmd, and "npm.cmd" then gives EINVAL because Node refuses to
+ * spawn a batch file without a shell (the CVE-2024-27980 fix). A shell is what
+ * it takes, and only on Windows, where the arguments here contain nothing that
+ * needs quoting.
+ */
+/*
+ * The repository root as the operating system spells it.
+ *
+ * URL.pathname gives "/C:/Users/..." on Windows, which is not a path anything
+ * can change directory to, and the spawn then fails as "cmd.exe ENOENT" —
+ * which reads like a missing shell and is really a bad cwd. fileURLToPath is
+ * already imported above for the same reason.
+ */
+const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+const onWindows = process.platform === "win32";
+const npmBin = (name) => (onWindows ? `${name}.cmd` : name);
+const spawnOptions = (extra) => (onWindows ? { ...extra, shell: true } : extra);
+
 const target = process.argv[2];
 
 if (target !== "electron" && target !== "node") {
@@ -43,17 +72,17 @@ try {
     const version = require("../node_modules/electron/package.json").version;
     console.log(`Rebuilding native modules for Electron ${version}...`);
     execFileSync(
-      "npx",
+      npmBin("npx"),
       ["--yes", "@electron/rebuild", "-f", "-o", "better-sqlite3", "-v", version],
-      { stdio: "inherit", cwd: new URL("..", import.meta.url).pathname },
+      spawnOptions({ stdio: "inherit", cwd: repoRoot }),
     );
     console.log(`\nReady for the desktop app. Run "npm run native:node" before tests.`);
   } else {
     console.log(`Rebuilding native modules for Node ${process.version}...`);
-    execFileSync("npm", ["rebuild", "better-sqlite3"], {
+    execFileSync(npmBin("npm"), ["rebuild", "better-sqlite3"], spawnOptions({
       stdio: "inherit",
-      cwd: new URL("..", import.meta.url).pathname,
-    });
+      cwd: repoRoot,
+    }));
     console.log(`\nReady for tests and the web adapter. Run "npm run native:electron" before the desktop app.`);
   }
 } catch (error) {
