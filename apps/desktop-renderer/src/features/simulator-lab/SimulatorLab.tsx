@@ -707,17 +707,17 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).r
 export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
   const [status, setStatus] = useState<SimLabStatus>(() => source.getStatus());
   // One entry per completed round, kept here because the status is only a snapshot.
-  const [history, setHistory] = useState<SimLabRound[]>(() => recordRound([], source.getStatus(), source.job.targets));
+  const [history, setHistory] = useState<SimLabRound[]>(() => recordRound([], vetStatus(source.getStatus()), source.job.targets));
   const [caps] = useState<SimLabCaps>(() => source.caps());
   const [draft, setDraft] = useState<BudgetDraft>(EMPTY_BUDGET_DRAFT);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<BudgetField, string>>>({});
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    setHistory(recordRound([], source.getStatus(), source.job.targets));
+    setHistory(recordRound([], vetStatus(source.getStatus()), source.job.targets));
     return source.subscribe((event) => {
       if (event.type !== "status") return;
       setStatus(event.status);
-      setHistory((h) => recordRound(h, event.status, source.job.targets));
+      setHistory((h) => recordRound(h, vetStatus(event.status), source.job.targets));
     });
   }, [source]);
 

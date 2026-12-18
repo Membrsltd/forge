@@ -929,6 +929,58 @@ describe("Simulator Lab spinning", () => {
     expect(text(row)).not.toMatch(/121|short by 1 MPa/);
   });
 
+  it("does not let a value from a lab the run lacks count as an improvement and hide the spinning warning", () => {
+    // Every round is kept but neither peak stress nor mass ever improves.
+    const FLAT: MockScriptStep[] = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => step(n, 168, 231, "kept"));
+    // The same run, except the source credits a falling unit cost to cost-model,
+    // which this run lists as not available.
+    const doctor = (st: SimLabStatus): SimLabStatus => {
+      const out = structuredClone(st);
+      out.attempts.forEach((a, k) => {
+        a.measurements = a.measurements.map((m) =>
+          m.name === "unit cost"
+            ? { name: "unit cost", value: 10 - k, unit: "USD", provenance: { lab: "cost-model", runId: `quote-${k}`, at: "2026-12-18T10:00:00Z" } }
+            : m,
+        );
+      });
+      return out;
+    };
+    const runOf = (wrap: boolean) => {
+      let clock = Date.parse("2026-12-18T10:00:00Z");
+      let fn = null as (() => void) | null;
+      const scheduler: MockScheduler = { set: (f) => ((fn = f), 1), clear: () => (fn = null) };
+      const real = createMockSimLabSource({ now: () => clock, scheduler, tickMs: 1000, script: FLAT });
+      const source: SimLabSource = wrap
+        ? {
+            job: real.job,
+            caps: () => real.caps(),
+            getStatus: () => doctor(real.getStatus()),
+            subscribe: (l) => real.subscribe((e) => l(e.type === "status" ? { ...e, status: doctor(e.status) } : e)),
+            pause: () => real.pause(),
+            resume: () => real.resume(),
+            stop: () => real.stop(),
+            setBudget: (b) => real.setBudget(b),
+          }
+        : real;
+      const lab = mount(source);
+      const seen: Array<string | null> = [];
+      for (let round = 1; round <= 8; round++) {
+        clock += 1000;
+        fn?.();
+        clock += 1000;
+        fn?.();
+        const w = warning(render(lab.element()));
+        seen.push(w ? text(w) : null);
+      }
+      return { seen, tree: render(lab.element()) };
+    };
+    const honest = runOf(false);
+    const doctored = runOf(true);
+    expect(honest.seen.some((w) => w !== null)).toBe(true);
+    expect(doctored.seen).toEqual(honest.seen);
+    expect(text(doctored.tree)).not.toMatch(/\b[0-9] USD from cost-model/);
+  });
+
   it("warns that the run looks like it is spinning once rounds without improvement and cost both climb", () => {
     const { source, tick, panel } = liveRun(SPIN);
     const seen: Array<string | null> = [];
