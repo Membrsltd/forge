@@ -104,6 +104,7 @@ import {
 import {
   installHint,
   runActivityModel,
+  runMoleculeDrawings,
   runCheminfo,
   runGenerateAnalogues,
   runSimilarityBenchmark,
@@ -3076,6 +3077,49 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
 
       /*
+       * Every molecule this run will show, drawn once.
+       *
+       * The lab has had these structures as SMILES all along and never showed
+       * one, which asks a chemist to do in their head what the toolkit does in
+       * a millisecond and gives a non-chemist nothing at all. An assembled
+       * molecule is drawn against the measured one it came from, so the atoms
+       * that changed are picked out.
+       *
+       * Keyed by the change's own words, which is what the panel carries. A
+       * structure that cannot be drawn is simply absent: the attempt still
+       * reads, it just has no picture.
+       */
+      const drawings: Record<string, string> = {};
+      if (candidates.length > 0 && capabilities.canCheminfo) {
+        try {
+          const parent = candidates[0]?.smiles;
+          const wanted = [
+            ...candidates.map((c) => ({
+              change: `Use ${c.chemblId}, measured at ${c.potencyNm} nM against ${moleculeTargetName}`,
+              smiles: c.smiles,
+              parent: undefined as string | undefined,
+            })),
+            ...assessedGenerated.map((a) => ({
+              change: `Synthesise and test ${a.molecule.smiles}`,
+              smiles: a.molecule.smiles,
+              parent,
+            })),
+          ];
+          const drawn = await runMoleculeDrawings(
+            wanted.map((w) => ({ smiles: w.smiles, parent: w.parent })),
+            { width: 230, height: 140 }
+          );
+          drawn.forEach((drawing, index) => {
+            const target = wanted[index];
+            if (target && drawing.svg) drawings[target.change] = drawing.svg;
+          });
+        } catch {
+          // No pictures is a lesser result than no run: the attempts still
+          // carry their words, their measurements and their provenance.
+        }
+      }
+
+      /*
        * What the panel is told about its sources: the toolkits from the
        * capability check, and ChEMBL from whether it actually answered.
        */
@@ -3457,6 +3501,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
                   budgetsUsed: state.budgetsUsed,
                   elapsedMs: state.budgetsUsed.wallClockMs,
                   labsAvailable: labsAvailable(labState),
+                  drawings,
                   labsMissing: labsMissing(labState),
                 })
               ),
@@ -3480,6 +3525,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               budgetsUsed: result.budgetsUsed,
               elapsedMs: result.budgetsUsed.wallClockMs,
               labsAvailable: labsAvailable(labState),
+              drawings,
               labsMissing: labsMissing(labState),
             })
           );

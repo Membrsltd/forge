@@ -833,6 +833,53 @@ export const runActivityModel = async (
   };
 };
 
+/** A molecule drawn, with the atoms that differ from its parent picked out. */
+export type MoleculeDrawing = {
+  smiles: string;
+  svg: string | null;
+  atoms: number;
+  changedAtoms: number;
+  /** Why there is no drawing, when there is none. */
+  error?: string;
+};
+
+/**
+ * Draw molecules, in one call.
+ *
+ * A run has dozens and a subprocess apiece would cost more than the drawing
+ * itself, so the whole set goes in together. A structure that cannot be read
+ * comes back with its reason and no drawing, rather than taking the batch
+ * down with it.
+ */
+export const runMoleculeDrawings = async (
+  molecules: { smiles: string; parent?: string }[],
+  options?: { width?: number; height?: number; pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<MoleculeDrawing[]> => {
+  if (molecules.length === 0) return [];
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(
+    python,
+    runner.runner,
+    {
+      command: "molecule_svg",
+      args: { molecules, width: options?.width ?? 240, height: options?.height ?? 150 },
+    },
+    options?.signal,
+    120_000
+  )) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const rows = Array.isArray(reply.molecules) ? (reply.molecules as Record<string, unknown>[]) : [];
+  return rows.map((row) => ({
+    smiles: String(row.smiles ?? ""),
+    svg: typeof row.svg === "string" ? row.svg : null,
+    atoms: Number(row.atoms ?? 0),
+    changedAtoms: Number(row.changed_atoms ?? 0),
+    error: row.error === undefined ? undefined : String(row.error),
+  }));
+};
+
 export const runDock = async (
   smiles: string,
   receptorKey: string,

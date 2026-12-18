@@ -32,6 +32,8 @@ export type PanelMeasurement =
 
 export type PanelAttempt = {
   change: string;
+  /** The molecule drawn, when the attempt is about one. */
+  structure?: string;
   why: string;
   tools: string[];
   measurements: PanelMeasurement[];
@@ -172,12 +174,15 @@ export type PanelStatusInput = {
   elapsedMs: number;
   labsAvailable: { id: string; name: string }[];
   labsMissing: { id: string; name: string; reason: string }[];
+  /** Molecule drawings by the change they belong to, where there are any. */
+  drawings?: Record<string, string>;
 };
 
 export const toPanelStatus = (input: PanelStatusInput): PanelStatus => {
   const runId = input.jobId;
   const attempts: PanelAttempt[] = input.attempts.map((a) => ({
     change: a.change,
+    ...(input.drawings?.[a.change] ? { structure: input.drawings[a.change] } : {}),
     why: a.why,
     tools: [...a.tools],
     measurements: a.measurements.map((m) => toPanelMeasurement(m, runId, a.finishedAt)),

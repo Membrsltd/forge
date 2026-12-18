@@ -191,6 +191,22 @@ const ArchiveGrid = ({ archive }: { archive: SimLabArchive }) => {
   );
 };
 
+/**
+ * The molecule an attempt is about, drawn.
+ *
+ * The SVG comes from the chemistry toolkit in the app's own process, not from
+ * anything the page composed, and it is rendered as markup because that is
+ * what a drawing is. It carries no script and no external reference — RDKit
+ * emits paths and text — and nothing here interpolates into it.
+ */
+const Structure = ({ svg, label }: { svg: string; label: string }) => (
+  <figure
+    className="simlab-stage__structure"
+    aria-label={label}
+    dangerouslySetInnerHTML={{ __html: svg }}
+  />
+);
+
 export type SimLabStageProps = {
   attempts: readonly SimLabAttempt[];
   targets: readonly SimLabTarget[];
@@ -214,6 +230,15 @@ export const SimLabStage = ({ attempts, targets, archive, running, inFlight }: S
    * remounts the line, which replays the CSS, and that is both simpler than a
    * timer and correct when attempts arrive faster than one can be read.
    */
+  /*
+   * The most recent molecules, newest first.
+   *
+   * Only attempts that carry a drawing: a change to a cost or a tolerance has
+   * no structure, and an empty frame beside one that does would read as a
+   * molecule the lab failed to draw.
+   */
+  const drawn = [...attempts].reverse().filter((a) => typeof a.structure === "string").slice(0, 6);
+
   const newest = attempts[attempts.length - 1];
   const saying = inFlight ?? newest?.change ?? (running ? "Thinking" : "Nothing tried yet");
 
@@ -234,6 +259,30 @@ export const SimLabStage = ({ attempts, targets, archive, running, inFlight }: S
             </li>
           ))}
         </ul>
+      </div>
+
+      <div className="simlab-stage__panel">
+        <h3 className="simlab-stage__heading">
+          What it is trying
+          {drawn.length > 0 ? (
+            <span className="simlab-stage__count">{drawn.length} drawn</span>
+          ) : null}
+        </h3>
+        {drawn.length > 0 ? (
+          <div className="simlab-stage__structures">
+            {drawn.map((attempt) => (
+              <Structure
+                key={attempt.change}
+                svg={attempt.structure as string}
+                label={attempt.change}
+              />
+            ))}
+          </div>
+        ) : (
+          <p className="simlab-stage__empty">
+            Nothing it has tried so far is a molecule, so there is no structure to draw.
+          </p>
+        )}
       </div>
 
       <div className="simlab-stage__panel">

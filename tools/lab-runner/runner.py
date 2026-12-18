@@ -1054,11 +1054,106 @@ def activity_model(args):
         "predictions": predictions,
     }
 
+def molecule_svg(args):
+    """Draw a molecule, and the part of it that changed.
+
+    The lab has had every structure it works on as a SMILES string all along
+    and never showed one. A chemist reading "COc1ccc(-c2[nH]c3ccccc3c2..." is
+    doing in their head what RDKit does in a millisecond, and a reader who is
+    not a chemist gets nothing from it at all.
+
+    Given a parent, the atoms that differ are highlighted: the maximum common
+    substructure is what the two share, so anything outside it is what the
+    swap actually did. That turns a wall of text into a picture of the change.
+    """
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem import rdFMCS
+    from rdkit.Chem.Draw import rdMolDraw2D
+    RDLogger.DisableLog("rdApp.*")
+
+    # A batch, because a run has dozens of molecules and a subprocess apiece
+    # would cost more than the drawing. One call, one interpreter start.
+    batch = args.get("molecules")
+    if isinstance(batch, list):
+        out = []
+        for entry in batch[:200]:
+            if not isinstance(entry, dict):
+                continue
+            one = molecule_svg(
+                {
+                    "smiles": entry.get("smiles"),
+                    "parent": entry.get("parent"),
+                    "width": args.get("width"),
+                    "height": args.get("height"),
+                }
+            )
+            out.append({"smiles": entry.get("smiles"), **one})
+        return {"molecules": out}
+
+    smiles = args.get("smiles")
+    if not isinstance(smiles, str) or not smiles.strip():
+        return {"error": "No SMILES provided."}
+    mol = Chem.MolFromSmiles(smiles.strip()[:300])
+    if mol is None:
+        return {"error": "That SMILES could not be read."}
+
+    width = args.get("width")
+    height = args.get("height")
+    width = width if isinstance(width, int) and 80 <= width <= 900 else 260
+    height = height if isinstance(height, int) and 60 <= height <= 900 else 170
+
+    highlight = []
+    parent_smiles = args.get("parent")
+    if isinstance(parent_smiles, str) and parent_smiles.strip():
+        parent = Chem.MolFromSmiles(parent_smiles.strip()[:300])
+        if parent is not None:
+            shared = rdFMCS.FindMCS([mol, parent], timeout=5, ringMatchesRingOnly=True)
+            if shared.smartsString and not shared.canceled:
+                pattern = Chem.MolFromSmarts(shared.smartsString)
+                match = mol.GetSubstructMatch(pattern) if pattern is not None else ()
+                # What is not shared is what changed.
+                highlight = [a.GetIdx() for a in mol.GetAtoms() if a.GetIdx() not in set(match)]
+
+    drawer = rdMolDraw2D.MolDraw2DSVG(width, height)
+    options = drawer.drawOptions()
+    # Drawn for a dark panel, here rather than in CSS: the toolkit writes its
+    # colours into inline style attributes, which a stylesheet cannot
+    # sensibly override, and black bonds on a dark background were all but
+    # invisible. Carbon goes near-white and the heteroatoms are lifted to
+    # match, keeping the convention a chemist reads by — nitrogen blue,
+    # oxygen red, sulfur yellow — at a brightness that survives the dark.
+    options.setBackgroundColour((0, 0, 0, 0))
+    options.clearBackground = False
+    options.setAtomPalette(
+        {
+            -1: (0.88, 0.90, 0.94),   # carbon and anything unlisted
+            7: (0.45, 0.65, 1.00),    # nitrogen
+            8: (1.00, 0.45, 0.45),    # oxygen
+            16: (1.00, 0.82, 0.35),   # sulfur
+            9: (0.55, 0.95, 0.65),    # fluorine
+            17: (0.55, 0.95, 0.65),   # chlorine
+        }
+    )
+    options.bondLineWidth = 1
+    rdMolDraw2D.PrepareAndDrawMolecule(
+        drawer,
+        mol,
+        highlightAtoms=highlight,
+        highlightAtomColors={i: (0.17, 0.45, 0.50) for i in highlight} if highlight else None,
+    )
+    drawer.FinishDrawing()
+    return {
+        "svg": drawer.GetDrawingText(),
+        "atoms": mol.GetNumHeavyAtoms(),
+        "changed_atoms": len(highlight),
+    }
+
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
     "generate_analogues": generate_analogues,
     "similarity_benchmark": similarity_benchmark,
     "activity_model": activity_model,
+    "molecule_svg": molecule_svg,
     "circuit": _circuit, "physics_check": _physics,
     "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture, "math_discover": _math_discover,
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,

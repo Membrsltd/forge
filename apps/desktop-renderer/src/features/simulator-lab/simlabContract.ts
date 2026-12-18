@@ -55,6 +55,15 @@ export type SimLabDecision = "kept" | "rejected";
 /** One completed attempt: what changed, why, how it was checked, and the call. */
 export interface SimLabAttempt {
   change: string;
+  /**
+   * The molecule this attempt is about, drawn, when it is about one.
+   *
+   * An SVG from the chemistry toolkit with the atoms that differ from the
+   * parent picked out. Absent for an attempt that is not about a molecule —
+   * a change to a cost or a tolerance has no structure to draw — which is why
+   * it is optional rather than empty.
+   */
+  structure?: string;
   why: string;
   /** The labs and tools the attempt ran through. */
   tools: string[];

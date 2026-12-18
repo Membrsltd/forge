@@ -563,3 +563,49 @@
     animation: none !important;
   }
 }
+
+/* ---- the molecules themselves
+ *
+ * The one view here that is specific to chemistry. Drawn by the toolkit from
+ * the structure the attempt is actually about, with the atoms that differ
+ * from the parent picked out, so a swap reads as a picture rather than as
+ * sixty characters of SMILES.
+ */
+.simlab-stage__structures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.simlab-stage__structure {
+  margin: 0;
+  padding: 0.3rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--color-ink-hi) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 12%, transparent);
+  min-width: 0;
+  animation: simlab-stage-draw 420ms ease-out backwards;
+}
+
+.simlab-stage__structure svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* No colour rules here on purpose: the toolkit writes its colours into inline
+ * style attributes, which these selectors never matched, and the palette is
+ * set where the drawing is made instead. */
+
+@keyframes simlab-stage-draw {
+  from { opacity: 0; transform: scale(0.94); }
+  to   { opacity: 1; transform: none; }
+}
+
+.simlab-stage[data-running="false"] .simlab-stage__structure {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .simlab-stage__structure { animation: none !important; }
+}
