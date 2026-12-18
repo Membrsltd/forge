@@ -2865,24 +2865,24 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
        * real chemistry, unknown means nobody has tested it and its activity
        * is unknown rather than low or promising.
        *
-       * The pharmacophore is the part that cannot be guessed from the report,
-       * so it is derived from the family the target belongs to. Where there is
-       * no entry, nothing is generated — a build with no feature to preserve
-       * returns drug-like rubbish that has dropped whatever made the parents
-       * work, and offering that would be worse than offering nothing.
+       * The part to preserve is not named here and is not a table of families
+       * to be kept by hand. It is whatever every measured molecule shares,
+       * which the generator works out for itself — on these seeds that
+       * recovers the indole, the aryl sulfone and the phenyl, and on a target
+       * from another family it recovers that family's own scaffold instead.
+       * This is what lets the lab generate for any protein a report names
+       * rather than only the one somebody thought to write down.
+       *
+       * It needs at least two measured molecules to have anything in common,
+       * so a target with one known inhibitor generates nothing. That is the
+       * right answer: with no shared part to keep, a build returns drug-like
+       * rubbish that has dropped whatever made the parent work.
        */
-      const PHARMACOPHORE_OF: Record<string, string[]> = {
-        // An aryl sulfone or sulfonamide, and the five-membered N-heterocycle
-        // the two aryl rings hang from: the coxib arrangement.
-        PTGS2: ["c1ccc(cc1)[SX4](=O)(=O)[CH3,NX3H2]", "c1cc[nX3H1]c1"],
-      };
       const assessedGenerated: AssessedMolecule[] = [];
-      const pharmacophore = gene ? PHARMACOPHORE_OF[gene.toUpperCase()] : undefined;
-      if (pharmacophore && candidates.length > 0) {
+      if (candidates.length > 1) {
         try {
           const built = await runGenerateAnalogues({
             seeds: candidates.slice(0, 4).map((c) => c.smiles),
-            pharmacophore,
             limit: 6,
           });
           for (const molecule of built.molecules) {

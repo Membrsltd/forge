@@ -485,7 +485,39 @@ def generate_analogues(args):
     # pattern is not enough. Asking only for the coxib aryl sulfone returned
     # terphenyls: the sulfone was there, the central heterocycle the two rings
     # hang from was gone, and not one of them was a COX-2 inhibitor.
+    #
+    # With none given, it is derived from what the seeds share. Whatever every
+    # measured molecule has in common is the best available guess at the part
+    # that matters, and it needs no table of families to be written by hand:
+    # on three COX-2 inhibitors this recovers the indole, the aryl sulfone and
+    # the phenyl, and on a pair of kinase inhibitors their own scaffold.
     patterns = args.get("pharmacophore")
+    derived = None
+    if not patterns and len(parents) > 1:
+        from rdkit.Chem import rdFMCS
+        found = rdFMCS.FindMCS(
+            parents,
+            timeout=20,
+            ringMatchesRingOnly=True,
+            completeRingsOnly=True,
+            atomCompare=rdFMCS.AtomCompare.CompareElements,
+            bondCompare=rdFMCS.BondCompare.CompareOrderExact,
+        )
+        if found.smartsString and not found.canceled:
+            patterns = [found.smartsString]
+            derived = {
+                "atoms": found.numAtoms,
+                "bonds": found.numBonds,
+                "smarts": found.smartsString,
+                # How much freedom the generator had, said plainly. A core
+                # nearly as large as the seeds themselves means the products
+                # are close analogues and little else was possible; a small
+                # one means the scaffold itself was open to change. Either is
+                # legitimate and they are not the same result.
+                "share_of_smallest_seed": round(
+                    found.numAtoms / min(m.GetNumHeavyAtoms() for m in parents), 3
+                ),
+            }
     if isinstance(patterns, str):
         patterns = [patterns]
     required = []
@@ -568,9 +600,16 @@ def generate_analogues(args):
         "assembled": examined,
         "seeds": len(parents),
         "pharmacophore_features_required": len(required),
+        "pharmacophore_derived": derived,
         "note": (
             "Assembled from fragments of the seed molecules. None has been synthesised or "
             "assayed, and the similarity figure compares shape, not activity."
+            + (
+                ""
+                if derived is None
+                else " The part every seed shares was kept: %d atoms, %d%% of the smallest seed."
+                % (derived["atoms"], round(derived["share_of_smallest_seed"] * 100))
+            )
         ),
     }
 
