@@ -2839,17 +2839,11 @@ export const listExperiments = (
     updated_at: string;
   }[];
   return rows.flatMap((row) => {
-    const parsed = parseRowJson(row.data_json) as (Omit<
+    const parsed = parseRowJson(row.data_json) as Omit<
       ExperimentEntry,
       "id" | "projectId" | "jobId" | "createdAt" | "updatedAt"
-    > & { kind?: string }) | null;
+    > | null;
     if (!parsed) return [];
-    /*
-     * The table also holds Simulator Lab jobs (labs/simlab-store.ts), which
-     * have a "kind" and none of the fields below. Without this they came back
-     * as experiments whose every field was undefined.
-     */
-    if (parsed.kind) return [];
     return {
       id: row.id,
       projectId: row.project_id,

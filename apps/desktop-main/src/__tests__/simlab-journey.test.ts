@@ -3,19 +3,43 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * The whole Simulator Lab journey against a real database file: create a lab
- * job, record attempts, shut the app down, start it again, and read
- * everything back.
+ * The whole Simulator Lab journey across a real app restart, on member A's
+ * tables (simlab_runs and simlab_attempts, schema version 14, adopted here
+ * from A's 557613b).
  *
- * Only Electron's `app.getPath` is replaced, as db-persistence.test.ts does,
- * so the database is opened through createDatabase exactly as the app opens
- * it at startup. The restart is a real one: the connection is closed, the
- * module registry is reset, and the modules are loaded again from scratch
- * before the same file is reopened.
+ * A's own simlab-db.test.ts already covers the tables themselves: the
+ * migration and its columns, the cascades and the indexes, the 13-to-14
+ * upgrade, creating a run, listing runs, status, checkpoints, completing,
+ * attempt ordering and isolation, refusals for runs that do not exist, and a
+ * close-and-reopen that reads a run, its checkpoint and its attempts back.
+ * None of that is repeated here.
  *
- * Nothing here adds a table or a migration. A Simulator Lab job is stored in
- * the existing `experiments` table, which already has a project, a job and a
- * JSON column, under a `kind` of "simlab-job".
+ * What this test adds is what the honesty work needs and A's test does not
+ * assert: that across a restart every measured figure keeps its value, its
+ * unit and the lab behind it; that a "not measured: ..." reason comes back
+ * word for word with no value and no unit; that nothing unmeasured turns into
+ * a number; that an invented compound keeps its "predicted, never made" label
+ * and the rejected inflation attempt keeps its reason; that the stop reason
+ * the real stuckStop produced is unchanged; that the capability report is
+ * unchanged, Vina's Windows line included; that a restored unmeasured entry
+ * is still refused by the scorer; and that a run left running is not reported
+ * as running when the app comes back.
+ *
+ * On the capability report: A's simlab_runs has no column for it, and
+ * SimLabCheckpoint has no free-text field, so there is nowhere to store one
+ * without inventing a column. That is the right shape -- which labs work is a
+ * fact about the machine now, not about a run recorded last night -- so the
+ * test asserts what a restarted app actually relies on: rebuilding the report
+ * from the same probe after the restart gives the identical report, the
+ * Windows reason included, and the Vina wording the run did persist, inside
+ * its attempts, is unchanged.
+ *
+ * The restart is real: the connection is closed, the module registry is
+ * reset, and the modules are loaded again before the same file is reopened.
+ * Only electron's app.getPath is mocked, so createDatabase opens a real file
+ * in a temp directory, as db-persistence.test.ts does. The database, its
+ * schema, A's accessors, the capability report, the stop module and the
+ * scorer are all real.
  */
 let mockUserDataDir = "";
 jest.mock("electron", () => ({
@@ -27,47 +51,52 @@ jest.mock("electron", () => ({
   },
 }));
 
+import type { LabCapabilities } from "../labs/lab-runner.js";
+import { DOCKING_NO_WINDOWS_BUILD, simLabLabsFromProbe } from "../labs/simlab-caps.js";
 import { stuckStop } from "../labs/simlab-stop.js";
-import type { SimLabAttempt, SimLabJob } from "../simlab/types.js";
-import type { SimLabStoredJob } from "../labs/simlab-store.js";
+import type { SimLabAttempt, SimLabCheckpoint, SimLabMeasurement, SimLabMetrics, SimLabTarget } from "../simlab/types.js";
+import type { SimLabRunRecord } from "../db.js";
 
-/** Loads db.ts and simlab-store.ts fresh, as a newly started app would. */
+/** Loads db.ts and the lab modules fresh, as a newly started app would. */
 const loadModules = async () => {
   jest.resetModules();
   const db = await import("../db.js");
-  const store = await import("../labs/simlab-store.js");
   const honesty = await import("../labs/simlab-honesty.js");
-  return { ...db, ...store, ...honesty };
+  return { ...db, ...honesty };
 };
 
-const measuredLE = {
-  measured: true as const,
+// --- The figures an attempt records ---------------------------------------
+
+const measuredLE: SimLabMeasurement = {
+  measured: true,
   name: "ligand efficiency",
   value: 0.7377,
   unit: "kcal/mol per heavy atom",
-  provenance: "cheminfo" as const,
+  provenance: "cheminfo",
 };
-const measuredLLE = {
-  measured: true as const,
+const measuredLLE: SimLabMeasurement = {
+  measured: true,
   name: "lipophilic efficiency",
   value: 5.69,
   unit: "log units",
-  provenance: "cheminfo" as const,
+  provenance: "cheminfo",
 };
-const notDocked = {
-  measured: false as const,
+/** The item 8 wording: one sentence for every docking-dependent figure. */
+const notDocked: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
-  provenance: "not measured: AutoDock Vina not installed" as const,
+  provenance: "not measured: AutoDock Vina not installed",
 };
-const notPotent = {
-  measured: false as const,
+const notPotent: SimLabMeasurement = {
+  measured: false,
   name: "ligand efficiency",
-  provenance: 'not measured: the compound "fluoro-analogue" is predicted, never made, so no laboratory has measured its potency' as const,
+  provenance:
+    'not measured: the compound "fluoro-analogue" is predicted, never made, so no laboratory has measured its potency',
 };
 
-const attempt = (overrides: Partial<SimLabAttempt>): SimLabAttempt => ({
+const attempt = (runId: string, overrides: Partial<SimLabAttempt> = {}): SimLabAttempt => ({
   id: "att-1",
-  jobId: "simjob-1",
+  jobId: runId,
   index: 1,
   round: 1,
   change: "swap the methyl for a fluorine",
@@ -82,30 +111,32 @@ const attempt = (overrides: Partial<SimLabAttempt>): SimLabAttempt => ({
   ...overrides,
 });
 
-/** The three attempts the journey records, in order. */
-const attempts = (): SimLabAttempt[] => [
-  attempt({}),
-  attempt({
+/** The rejected inflation attempt's reason, in full. */
+const INFLATION_REASON =
+  "Rejected: heavy atoms rose from 13 to 20 against att-1 in the same matched series, and neither " +
+  "efficiency improved: ligand efficiency did not (0.7377 to 0.4795), and lipophilic efficiency did " +
+  "not (5.69 to 4.19). Extra heavy atoms has to be paid for in both efficiencies.";
+
+const attempts = (runId: string): SimLabAttempt[] => [
+  attempt(runId),
+  attempt(runId, {
     id: "att-2",
     index: 2,
+    round: 2,
     change: "add a phenyl ring at the 4-position",
-    why: "more contact area with the hydrophobic shelf",
     decision: "reject",
-    reason:
-      "Rejected: heavy atoms rose from 13 to 20 against att-1 in the same matched series, and neither efficiency improved: " +
-      "ligand efficiency did not (0.7377 to 0.4795), and lipophilic efficiency did not (5.69 to 4.19). " +
-      "Extra heavy atoms has to be paid for in both efficiencies.",
+    reason: INFLATION_REASON,
     measurements: [
       { measured: true, name: "ligand efficiency", value: 0.4795, unit: "kcal/mol per heavy atom", provenance: "cheminfo" },
       { measured: true, name: "lipophilic efficiency", value: 4.19, unit: "log units", provenance: "cheminfo" },
       notDocked,
     ],
   }),
-  attempt({
+  attempt(runId, {
     id: "att-3",
     index: 3,
+    round: 3,
     change: "design a fluorinated analogue that has never been made",
-    why: "the measured series has run out of room; a new scaffold may not have",
     decision: "reject",
     reason: "held: nobody has measured this compound, so no gain can be claimed",
     measurements: [notPotent, { ...notPotent, name: "lipophilic efficiency" }, notDocked],
@@ -113,56 +144,98 @@ const attempts = (): SimLabAttempt[] => [
   }),
 ];
 
-const job = (): SimLabJob["status"] extends never ? never : SimLabStoredJob["job"] => ({
-  id: "simjob-1",
-  projectId: "",
-  source: { jobId: "", reportId: "report-1" },
-  status: "paused",
-  preset: "overnight",
-  caps: { wallClockMs: 3_600_000, modelCalls: 200, maxAttempts: 40, roundsWithoutImprovement: 5 },
-  targets: [
-    { id: "t-le", metric: "ligand efficiency", comparator: ">=", value: 0.3, unit: "kcal/mol per heavy atom", seededFrom: "poor efficiency" },
-  ],
-  budgetsUsed: { wallClockMs: 180_000, modelCalls: 12, attempts: 3, expensiveEvaluations: 2 },
-  metrics: {
-    attempts: 3,
-    expensiveEvaluationsSavedByScreening: 1,
-    archiveCellsFilled: 1,
-    bestSoFarHistory: [],
-    roundsSinceLastImprovement: 2,
-  },
-  checkpoint: null,
-  stopReason: null,
-  createdAt: "2026-12-18T09:59:00.000Z",
-  updatedAt: "2026-12-18T10:03:00.000Z",
-});
+// --- The machine the run saw ----------------------------------------------
 
-/**
- * The stop a second job carries. Produced by the real stuckStop() from a run
- * that got nowhere, never written by hand, so what is stored is whatever the
- * module actually says and the test cannot pass by construction.
- */
+/** A Windows probe: no Vina build, every other package present. */
+const windowsProbe: LabCapabilities = {
+  python: "C:\\Python312\\python.exe",
+  pythonVersion: "3.12.3",
+  rdkit: "2026.09.3",
+  numpy: "2.5.5",
+  sympy: "1.14.0",
+  scipy: "1.18.1",
+  canCheminfo: true,
+  canDock: false,
+  canCircuit: true,
+  canPhysics: true,
+  canMath: true,
+  canStats: true,
+  canBusiness: true,
+  canEngineering: true,
+  canAlphaFold: false,
+  canNgspice: false,
+  canBoltz2: false,
+  canRfdiffusion: false,
+  canDynamics: true,
+  canMaterials: true,
+};
+
+const target: SimLabTarget = {
+  id: "t-le",
+  metric: "ligand efficiency",
+  comparator: ">=",
+  value: 0.3,
+  unit: "kcal/mol per heavy atom",
+  seededFrom: "poor efficiency",
+};
+
+const checkpoint: SimLabCheckpoint = {
+  savedAt: "2026-12-18T10:02:00.000Z",
+  round: 3,
+  lastAttemptIndex: 3,
+  archive: [
+    {
+      blocker: "weak binding",
+      mechanism: "halogen swap",
+      costBand: "low",
+      eliteAttemptId: "att-1",
+      distances: [{ targetId: "t-le", distance: 0, unit: "kcal/mol per heavy atom", met: true }],
+      visits: 3,
+      filledAt: "2026-12-18T10:01:00.000Z",
+      updatedAt: "2026-12-18T10:02:00.000Z",
+    },
+  ],
+  bestSoFar: {
+    attemptId: "att-1",
+    distances: [{ targetId: "t-le", distance: 0, unit: "kcal/mol per heavy atom", met: true }],
+  },
+  budgetsUsed: { wallClockMs: 180_000, modelCalls: 12, attempts: 3, expensiveEvaluations: 2 },
+  pendingAttemptIds: [],
+};
+
+const metrics: SimLabMetrics = {
+  attempts: 3,
+  expensiveEvaluationsSavedByScreening: 1,
+  archiveCellsFilled: 1,
+  bestSoFarHistory: [{ elapsedMs: 180_000, attempts: 3, distances: checkpoint.bestSoFar.distances }],
+  roundsSinceLastImprovement: 3,
+};
+
+/** The stop a stuck run carries, produced by the real stuckStop. */
 const realStop = () =>
   stuckStop({
     attempts: [
-      { attemptId: "s1", kind: "not-measured" },
-      { attemptId: "s2", kind: "not-measured" },
-      { attemptId: "s3", kind: "not-measured" },
+      { attemptId: "att-1", kind: "not-measured" },
+      { attemptId: "att-2", kind: "inflated" },
+      { attemptId: "att-3", kind: "not-measured" },
     ],
     notMeasured: ["not measured: AutoDock Vina not installed"],
-    labs: { labsMissing: [{ lab: "docking", reason: "vina not installed (No module named 'vina')" }] },
-    budgetsUsed: { wallClockMs: 60_000, modelCalls: 10, attempts: 3, expensiveEvaluations: 0 },
+    labs: { labsMissing: [{ lab: "docking", reason: DOCKING_NO_WINDOWS_BUILD }] },
+    budgetsUsed: checkpoint.budgetsUsed,
     caps: { wallClockMs: 3_600_000, modelCalls: 200, maxAttempts: 40, roundsWithoutImprovement: 5 },
-  });
+  })!;
 
-describe("the Simulator Lab journey survives a restart", () => {
-  let dbFile = "";
-  let before: SimLabStoredJob | null = null;
-  let after: SimLabStoredJob | null = null;
-  let experimentsAfter: unknown[] = [];
+describe("the Simulator Lab journey survives a restart, on A's tables", () => {
+  let runId = "";
+  let interruptedId = "";
+  let before: SimLabRunRecord | null = null;
+  let after: SimLabRunRecord | null = null;
+  let attemptsAfter: SimLabAttempt[] = [];
+  let interruptedAfter: SimLabRunRecord | null = null;
+  let markedResumable = -1;
+  let labsBefore = "";
+  let labsAfter = "";
   let scoreMeasurements: typeof import("../labs/simlab-honesty.js").scoreMeasurements;
-  let stoppedBefore: SimLabStoredJob | null = null;
-  let stoppedAfter: SimLabStoredJob | null = null;
 
   beforeAll(async () => {
     mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-simlab-journey-"));
@@ -170,65 +243,61 @@ describe("the Simulator Lab journey survives a restart", () => {
     // --- First run of the app -------------------------------------------
     const first = await loadModules();
     const db1 = first.createDatabase();
-    dbFile = path.join(mockUserDataDir, "forge.db");
     const project = first.createProject(db1, "Aspirin analogues");
-    const analysisJob = first.createJob(db1, project.id, ["parse", "research", "simulate"]);
+    const job = first.createJob(db1, project.id, ["parse", "research", "simulate"]);
+    first.completeJob(db1, job.id, "completed");
+    // A minimal report payload, the way A's simlab-db.test.ts builds one: the
+    // run only names its report by id, so nothing here reads the rest of it.
+    const saved = first.saveReport(db1, project.id, job.id, {
+      reportVersion: 1,
+      generatedAt: "2026-12-18T09:59:00.000Z",
+      summary: "Binding is weak and the efficiency is poor.",
+    } as unknown as import("../db.js").ReportPayload);
 
-    const stored: SimLabStoredJob = {
-      job: { ...job(), projectId: project.id, source: { jobId: analysisJob.id, reportId: "report-1" } },
-      attempts: attempts(),
-    };
-    first.saveSimLabJob(db1, stored);
-    before = first.getSimLabJob(db1, project.id, stored.job.id);
-
-    // Also save a real experiment, to prove the two kinds do not mix.
-    first.saveExperiment(db1, {
-      id: "exp-1",
+    const run = first.createSimLabRun(db1, {
       projectId: project.id,
-      jobId: analysisJob.id,
-      title: "bench synthesis",
-      status: "planned",
-      hypothesis: "the fluorination works at room temperature",
-      approach: "one-pot",
-      successCriteria: "yield over 40%",
-      costEstimate: 200,
+      source: { jobId: job.id, reportId: saved.id },
+      preset: "overnight",
+      caps: { wallClockMs: 3_600_000, modelCalls: 200, maxAttempts: 40, roundsWithoutImprovement: 5 },
+      targets: [target],
     });
+    runId = run.id;
 
-    // A second job, which stopped. Its stop reason is whatever stuckStop
-    // actually returned, stored as-is.
-    const stop = realStop()!;
-    const stoppedJob: SimLabStoredJob = {
-      job: {
-        ...job(),
-        id: "simjob-2",
-        projectId: project.id,
-        source: { jobId: analysisJob.id, reportId: "report-1" },
-        status: "stopped",
-        stopReason: stop.stopReason,
-      },
-      attempts: [
-        attempt({
-          id: "att-s1",
-          jobId: "simjob-2",
-          decision: "reject",
-          reason: stop.reason,
-          measurements: [notDocked],
-        }),
-      ],
-    };
-    first.saveSimLabJob(db1, stoppedJob);
-    stoppedBefore = first.getSimLabJob(db1, project.id, "simjob-2");
+    first.updateSimLabStatus(db1, runId, "running");
+    for (const a of attempts(runId)) first.appendSimLabAttempt(db1, a);
+    first.saveSimLabCheckpoint(db1, runId, checkpoint, metrics);
+
+    // The capability report this run saw, from the real reporter.
+    labsBefore = JSON.stringify(simLabLabsFromProbe(windowsProbe, "win32"));
+
+    before = first.completeSimLabRun(db1, runId, { stopReason: realStop().stopReason });
+
+    // A second run, still "running" when the app dies.
+    const interrupted = first.createSimLabRun(db1, {
+      projectId: project.id,
+      source: { jobId: job.id, reportId: saved.id },
+      preset: "overnight",
+      caps: { wallClockMs: 3_600_000, modelCalls: 200, maxAttempts: 40, roundsWithoutImprovement: 5 },
+      targets: [],
+    });
+    interruptedId = interrupted.id;
+    first.updateSimLabStatus(db1, interruptedId, "running");
 
     db1.close();
 
     // --- The app starts again -------------------------------------------
     const second = await loadModules();
-    expect(fs.existsSync(dbFile)).toBe(true);
+    expect(fs.existsSync(path.join(mockUserDataDir, "forge.db"))).toBe(true);
     const db2 = second.createDatabase();
-    after = second.getSimLabJob(db2, project.id, "simjob-1");
-    stoppedAfter = second.getSimLabJob(db2, project.id, "simjob-2");
-    experimentsAfter = second.listExperiments(db2, project.id);
+    // What a real startup does before showing anything.
+    markedResumable = second.markInterruptedSimLabRunsResumable(db2);
+    after = second.getSimLabRun(db2, runId);
+    attemptsAfter = second.listSimLabAttempts(db2, runId);
+    interruptedAfter = second.getSimLabRun(db2, interruptedId);
     scoreMeasurements = second.scoreMeasurements;
+    // Rebuilt after the restart, by the freshly loaded module.
+    const caps = await import("../labs/simlab-caps.js");
+    labsAfter = JSON.stringify(caps.simLabLabsFromProbe(windowsProbe, "win32"));
     db2.close();
   });
 
@@ -236,108 +305,91 @@ describe("the Simulator Lab journey survives a restart", () => {
     if (mockUserDataDir) fs.rmSync(mockUserDataDir, { recursive: true, force: true });
   });
 
-  it("stored the job on the first run", () => {
-    expect(before).not.toBeNull();
-    expect(before!.job.id).toBe("simjob-1");
-    expect(before!.attempts).toHaveLength(3);
-  });
-
-  it("brings the job and its status back unchanged", () => {
-    expect(after).not.toBeNull();
-    expect(after!.job.status).toBe("paused");
-    expect(after!.job.preset).toBe("overnight");
-    expect(after!.job).toEqual(before!.job);
-  });
-
-  it("brings every attempt back unchanged, in order", () => {
-    expect(after!.attempts.map((a) => a.id)).toEqual(["att-1", "att-2", "att-3"]);
-    expect(after!.attempts).toEqual(before!.attempts);
-  });
-
-  it("keeps each measured figure with its value, unit and provenance", () => {
-    const first = after!.attempts[0];
-    expect(first.measurements[0]).toEqual(measuredLE);
-    expect(first.measurements[1]).toEqual(measuredLLE);
-    for (const m of first.measurements) {
-      if (m.measured) expect(m.provenance).toBe("cheminfo");
+  it("keeps each measured figure with its value, unit and the lab behind it", () => {
+    const one = attemptsAfter.find((a) => a.id === "att-1")!;
+    expect(one.measurements[0]).toEqual(measuredLE);
+    expect(one.measurements[1]).toEqual(measuredLLE);
+    for (const m of one.measurements) {
+      if (m.measured) {
+        expect(typeof m.value).toBe("number");
+        expect(m.unit).not.toBe("");
+        expect(m.provenance).toBe("cheminfo");
+      }
     }
   });
 
-  it("keeps the not-measured reasons word for word, with no value", () => {
-    const docking = after!.attempts[0].measurements.find((m) => m.name === "binding affinity")!;
-    expect(docking).toEqual({
-      measured: false,
-      name: "binding affinity",
-      provenance: "not measured: AutoDock Vina not installed",
-    });
-    expect("value" in docking).toBe(false);
-
-    const invented = after!.attempts[2].measurements.find((m) => m.name === "ligand efficiency")!;
-    expect(invented.measured).toBe(false);
+  it("keeps every not-measured reason word for word, with no value and no unit", () => {
+    const docking = attemptsAfter.flatMap((a) => a.measurements).filter((m) => m.name === "binding affinity");
+    expect(docking).toHaveLength(3);
+    for (const m of docking) {
+      expect(m).toEqual(notDocked);
+      expect("value" in m).toBe(false);
+      expect("unit" in m).toBe(false);
+    }
+    const invented = attemptsAfter
+      .find((a) => a.id === "att-3")!
+      .measurements.find((m) => m.name === "ligand efficiency")!;
     expect(invented.measured === false && invented.provenance).toBe(notPotent.provenance);
   });
 
+  it("turns nothing unmeasured into a number", () => {
+    const unmeasured = attemptsAfter.flatMap((a) => a.measurements).filter((m) => !m.measured);
+    expect(unmeasured.length).toBeGreaterThan(0);
+    for (const m of unmeasured) {
+      expect(m.measured).toBe(false);
+      expect(m.value).toBeUndefined();
+      expect(String(m.provenance)).toMatch(/^not measured: /);
+    }
+  });
+
   it("keeps the invented compound labelled 'predicted, never made'", () => {
-    expect(after!.attempts[2].inventedCompounds).toEqual([
+    expect(attemptsAfter.find((a) => a.id === "att-3")!.inventedCompounds).toEqual([
       { name: "fluoro-analogue", smiles: "FC1=CC=CC=C1", label: "predicted, never made" },
     ]);
   });
 
   it("keeps the rejected inflation attempt's reason in full", () => {
-    const rejected = after!.attempts[1];
+    const rejected = attemptsAfter.find((a) => a.id === "att-2")!;
     expect(rejected.decision).toBe("reject");
-    expect(rejected.reason).toContain("heavy atoms rose from 13 to 20");
+    expect(rejected.reason).toBe(INFLATION_REASON);
     expect(rejected.reason).toContain("matched series");
-    expect(rejected.reason).toContain("0.7377 to 0.4795");
-    expect(rejected.reason).toBe(attempts()[1].reason);
   });
 
-  it("still refuses to score the unmeasured entries after the restart", () => {
-    const restored = after!.attempts[0].measurements;
-    const target = after!.job.targets[0];
+  it("keeps the stop reason the stop module itself produced", () => {
+    expect(after).not.toBeNull();
+    expect(after!.stopReason).toEqual(before!.stopReason);
+    expect(after!.stopReason).toEqual(realStop().stopReason);
+    expect(after!.stopReason).toEqual({ kind: "no-measurable-progress", rounds: 3 });
+  });
+
+  it("gives the same capability report after the restart, Vina's Windows line included", () => {
+    expect(labsAfter).toBe(labsBefore);
+    const labs = JSON.parse(labsAfter) as ReturnType<typeof simLabLabsFromProbe>;
+    expect(labs.labsMissing.find((m) => m.lab === "docking")?.reason).toBe(DOCKING_NO_WINDOWS_BUILD);
+    expect(labs.labsMissing.find((m) => m.lab === "docking")?.reason).toMatch(/AutoDock Vina has no Windows build/);
+    expect(labs.labsAvailable).toContain("cheminfo");
+    expect(labs.labsAvailable).not.toContain("docking");
+  });
+
+  it("does not report a run that was left running as still running", () => {
+    expect(markedResumable).toBe(1);
+    expect(interruptedAfter!.status).not.toBe("running");
+    expect(interruptedAfter!.status).toBe("resumable");
+    // The finished run is untouched by that sweep, and keeps its checkpoint.
+    expect(after!.status).toBe("completed");
+    expect(after!.checkpoint).toEqual(checkpoint);
+  });
+
+  it("still refuses to score the restored unmeasured entries", () => {
+    const restored = attemptsAfter.find((a) => a.id === "att-1")!.measurements;
     expect(() => scoreMeasurements(restored, [target])).toThrow(/never scored as zero/);
-    const measuredOnly = restored.filter((m) => m.measured);
-    expect(scoreMeasurements(measuredOnly, [target])).toEqual([
+    expect(scoreMeasurements(restored.filter((m) => m.measured), [target])).toEqual([
       { targetId: "t-le", distance: 0, unit: "kcal/mol per heavy atom", met: true },
     ]);
   });
 
-  it("brings a stopped job's stop reason back identical, field for field", () => {
-    const stop = realStop()!;
-    expect(stoppedBefore).not.toBeNull();
-    expect(stoppedAfter).not.toBeNull();
-    expect(stoppedAfter!.job.status).toBe("stopped");
-    // Identical to what was stored, and to what the module itself produces.
-    expect(stoppedAfter!.job.stopReason).toEqual(stoppedBefore!.job.stopReason);
-    expect(stoppedAfter!.job.stopReason).toEqual(stop.stopReason);
-    expect(stoppedAfter!.job.stopReason).toEqual({ kind: "no-measurable-progress", rounds: 3 });
-  });
-
-  it("keeps the stop's plain-words reason, with what would have to change", () => {
-    const reason = stoppedAfter!.attempts[0].reason;
-    expect(reason).toBe(realStop()!.reason);
-    expect(reason).toContain("would have to");
-    expect(reason).toContain("AutoDock Vina not installed");
-  });
-
-  it("keeps the stopped job's own unmeasured entry unmeasured", () => {
-    const m = stoppedAfter!.attempts[0].measurements[0];
-    expect(m).toEqual({
-      measured: false,
-      name: "binding affinity",
-      provenance: "not measured: AutoDock Vina not installed",
-    });
-    expect("value" in m).toBe(false);
-  });
-
-  it("does not show up as an experiment: the two kinds share a table but never mix", () => {
-    expect(experimentsAfter).toHaveLength(1);
-    expect((experimentsAfter[0] as { id: string }).id).toBe("exp-1");
-    expect((experimentsAfter[0] as { title: string }).title).toBe("bench synthesis");
-  });
-
-  it("needed no migration: the schema version is untouched", async () => {
+  it("is on A's schema: version 14", async () => {
     const { CURRENT_SCHEMA_VERSION } = await import("../db.js");
-    expect(CURRENT_SCHEMA_VERSION).toBe(13);
+    expect(CURRENT_SCHEMA_VERSION).toBe(14);
   });
 });

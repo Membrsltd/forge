@@ -120,8 +120,11 @@ const attemptFor = (runId: string, index: number, round: number, decision: "keep
   why: "Higher conductivity moves heat to the wall plate",
   tools: ["hard-constraints", "physics", "surrogate"],
   measurements: [
-    { name: "peak temperature", value: 56.1, unit: "C", provenance: "physics" },
-    { name: "binding affinity", value: null, unit: "kcal/mol", provenance: "not measured: no compound in this change" },
+    // This branch's measurement is a union discriminated on `measured`, so an
+    // unmeasured figure carries no value and no unit at all, rather than a
+    // null value beside a unit. The two figures are otherwise A's.
+    { measured: true, name: "peak temperature", value: 56.1, unit: "C", provenance: "physics" },
+    { measured: false, name: "binding affinity", provenance: "not measured: no compound in this change" },
   ],
   decision,
   reason: decision === "keep" ? "Closer to the temperature target" : "Heavier with no gain",

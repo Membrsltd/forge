@@ -94,13 +94,14 @@ before the code existed. The exception is named where it applies.
 - **Graceful degradation** (`labs/simlab-degradation.ts`): with docking gone
   the run still reports measured descriptors and efficiencies, and reports the
   docking figures as not measured, never as zero and never dropped.
-- **Persistence** (`labs/simlab-store.ts`): a job, its attempts, their
+- **Persistence** (member A's `simlab_runs` and `simlab_attempts`, adopted
+  from `557613b`): a run, its attempts, their
   provenance strings, not-measured reasons, rejection reasons and stop reason
-  all survive an app restart, with no new table and no migration. The three
-  stop-reason tests were green the first time they ran, because the store
-  already handled it — the gap was coverage, not behaviour. Their teeth come
-  from mutation checks: forcing the stored `stopReason` to null fails 1 test,
-  resetting the status on read fails 2, dropping the attempts fails 9.
+  all survive an app restart, and a run left running comes back resumable
+  rather than running. The journey test covers the honesty half only; A's
+  simlab-db.test.ts covers the tables. Mutation-checked: dropping
+  `stop_reason` on read fails 1 test, letting a running run stay running
+  fails 1, returning attempts without measurements fails 4.
 - **The README lab-pack lines**: one command installs RDKit, NumPy, SymPy and
   SciPy into the interpreter Forge uses; Vina, OpenBabel and meeko sit on a
   separate Linux/macOS-only line with the reason.
@@ -110,8 +111,6 @@ before the code existed. The exception is named where it applies.
 - **Nothing is wired up.** No IPC handler is registered for any `simlab:`
   channel on this branch, and no job runner calls these modules. They are a
   contract and a set of guards, not a running feature.
-- **Two persistence layers now exist for the same data** (see below). That is
-  the largest open item, and it needs a decision rather than more code.
 - **Measurements from stats, dynamics, ngspice and Boltz-2** cannot use the
   shared measurement type: `SimLabTool` has no names for them, so they appear
   in this report only, and reach A's `SimLabStatus` through `notInStatus`.
@@ -159,8 +158,10 @@ current. A's tip has since moved to `80b0e40`.
 independently. It still differs in wording: B's decision is
 `"kept" | "rejected"` where A's is `"keep" | "reject"`. B's tip is `308c76f`.
 
-**The persistence overlap, which does need a decision.** A has added dedicated
-tables in a new migration at **schema version 14**:
+**The persistence overlap: resolved by adopting A's schema.** A added
+dedicated tables in `557613b`, "Store Simulator Lab runs and attempts (schema
+version 14)". That commit is now on this branch, brought in with
+`git cherry-pick -x 557613b` rather than a merge:
 
 ```
 simlab_runs      (id, project_id, job_id, report_id, status, preset, caps_json,
@@ -169,25 +170,50 @@ simlab_runs      (id, project_id, job_id, report_id, status, preset, caps_json,
 simlab_attempts  (id, run_id, round, attempt_json, decision, created_at)
 ```
 
-with `getSimLabRun`, `listSimLabRuns`, `listSimLabAttempts` and
-`saveSimLabCheckpoint`. This branch stores a job in the existing `experiments`
-table under a `kind` of `"simlab-job"` at **schema version 13**, which was the
-explicit instruction here: prefer an existing table or a JSON column over a
-new migration.
+with `createSimLabRun`, `getSimLabRun`, `listSimLabRuns`, `appendSimLabAttempt`,
+`listSimLabAttempts`, `saveSimLabCheckpoint`, `updateSimLabStatus`,
+`completeSimLabRun` and `markInterruptedSimLabRunsResumable`.
+`CURRENT_SCHEMA_VERSION` is now **14**.
 
-Both work and both are tested. They cannot both survive a merge. A's is the
-better long-term shape — real columns, its own cascade, indexed by project —
-while this branch's needed no migration and keeps `listExperiments` honest
-with a `kind` filter. **The recommendation is to take A's tables and drop
-`labs/simlab-store.ts`,** moving the journey test onto A's functions: the test
-is the part worth keeping, since it covers the restart, the provenance
-strings, the not-measured reasons and the stop reason, which A's own
-`simlab-db.test.ts` may not. Doing that here was out of scope and would have
-meant guessing A's direction, so it is recorded instead of attempted.
+This branch's own store is gone: `labs/simlab-store.ts` is deleted, and the
+`kind` filter that had been added to `listExperiments` is removed, so that
+function is byte-identical to its form before this work. Nothing is left
+half-done, and lab data no longer touches the `experiments` table at all.
 
-Expect a conflict in `db.ts` either way: A bumps `CURRENT_SCHEMA_VERSION` to
-14 and adds migration 14, while this branch adds the `kind` filter to
-`listExperiments` at 13.
+A's cherry-picked `simlab-db.test.ts` needed one change to compile here: its
+attempt fixture used A's older measurement shape, a `value: null` beside a
+unit, which this branch's discriminated union does not allow. The two figures
+are otherwise A's, now written as `{ measured: true, ... }` and
+`{ measured: false, name, provenance }`. All 19 of A's tests pass unchanged
+in substance.
+
+`simlab-journey.test.ts` is ported onto A's accessors and asserts only what
+A's test does not. A already covers the migration and its columns, the
+cascades and indexes, the 13-to-14 upgrade, create, list, status, checkpoint,
+complete, attempt order and isolation, and a close-and-reopen that reads a
+run, its checkpoint and its attempts back; those duplicates were dropped. What
+remains is the honesty half: across a real restart, every measured figure
+keeps its value, unit and lab; every `not measured: ...` reason comes back
+word for word with no value and no unit; nothing unmeasured becomes a number;
+the invented compound keeps "predicted, never made"; the inflation rejection
+keeps its reason; the stop reason the real `stuckStop` produced is unchanged;
+the capability report is unchanged with Vina's Windows line; a restored
+unmeasured entry is still refused by the scorer; and a run left running comes
+back `resumable` rather than running, via
+`markInterruptedSimLabRunsResumable`.
+
+Mutation-checked, each reverted after: dropping `stop_reason` when a run is
+read fails 1 test, narrowing the startup sweep so a running run stays running
+fails 1, and returning attempts without their measurements fails 4.
+
+**One gap worth naming:** `simlab_runs` has no column for the capability
+report, and `SimLabCheckpoint` has no free-text field, so a run cannot store
+which labs it saw. That is arguably the right shape — which labs work is a
+fact about the machine now, not about last night's run — so the journey test
+asserts what a restarted app actually relies on: rebuilding the report from
+the same probe after the restart gives an identical report, Windows reason
+included. If a run ever needs to record the machine it ran on, that is a
+column A would have to add.
 
 ## Hand-off to member A: four labs must go through simLabStatusSlots()
 
@@ -221,12 +247,12 @@ call, and this branch is not blocking on it.
 
 ## The gate at the close
 
-Run on Node 22.22.2 (the repo's `.nvmrc`), at `bacc430`:
+Run on Node 22.22.2 (the repo's `.nvmrc`), after adopting A's schema:
 
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` | exit 0 |
-| `npm test` | exit 0 — 135 suites, 3274 tests |
+| `npm test` | exit 0 — 136 suites, 3291 tests |
 | `npm run build` | exit 0 |
 | `npm run check:placeholders` | exit 0 — "No unset placeholders outside the test fixtures." |
 
