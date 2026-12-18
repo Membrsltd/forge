@@ -61,7 +61,8 @@ mac:
   artifactName: Forge-${version}-mac-${arch}.${ext}
   # Signing and notarisation are driven by environment variables
   # (CSC_LINK, CSC_KEY_PASSWORD, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD,
-  # APPLE_TEAM_ID). See docs/LAUNCH-CHECKLIST.md section F.
+  # APPLE_TEAM_ID), set as repository secrets for the release workflow.
+  # Without them the build is ad-hoc signed; see the README's macOS notes.
 linux:
   # AppImage runs anywhere without installing; deb is what Debian and Ubuntu
   # users expect and integrates with the system package manager.

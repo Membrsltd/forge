@@ -4,6 +4,8 @@
 
 # Forge
 
+[![CI](https://github.com/Membrsltd/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Membrsltd/forge/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/Membrsltd/forge)](https://github.com/Membrsltd/forge/releases/latest) [![Licence: FSL-1.1-MIT](https://img.shields.io/badge/licence-FSL--1.1--MIT-blue)](LICENSE)
+
 **An imagination studio for real-world inventions.**
 Any idea. Any human. Any domain. Tested with real tools against reality — locally, on your own machine.
 
@@ -15,6 +17,8 @@ produced along the way.
 
 ![Forge home screen](docs/screenshots/home.png)
 
+> **What you need:** the installer for your platform, and an AI to talk to: Claude or ChatGPT sign-in, an API key, or a local model through Ollama or LM Studio. The science labs (docking, RDKit, symbolic maths) also need Python 3.10+ and one pip install line, [shown below](#optional-lab-packs-unlocks-the-classical-tools). Everything else works without Python.
+
 [Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [What it costs](#what-it-costs) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
 
 > Forge is decision support. It is not legal, patent, freedom-to-operate
@@ -24,9 +28,7 @@ produced along the way.
 
 ## What makes it different
 
-Every other "AI idea validator" tool (IdeaProof, Validator AI, WorthBuild,
-SimpleFeasibility, 10+ others) is pure AI opinion. Forge is the only one that
-runs **real scientific tools locally on your laptop** against your idea:
+Most "AI idea validator" tools return a model's opinion. Forge has the model propose, then runs **real scientific tools locally on your laptop** against each proposal, and scores on what those tools measure:
 
 | Domain | Real tool Forge runs |
 | --- | --- |
@@ -41,7 +43,7 @@ runs **real scientific tools locally on your laptop** against your idea:
 
 ### Autonomous candidate exploration
 
-On top of the single-pass labs, Forge does what nothing else on the market does:
+On top of the single-pass labs, Forge explores candidates on its own:
 once it has classified your idea's domain, it **asks the AI for 6 genuinely
 different concrete approaches**, runs **every real lab tool against each
 candidate**, scores them on actual numbers (not opinion), picks the top two,
@@ -283,18 +285,17 @@ ESM module, and `require(ESM)` needs 22.12. `package.json` enforces this.)
 ```sh
 git clone https://github.com/Membrsltd/forge.git
 cd forge
-nvm use 20
+nvm use 22                 # .nvmrc pins 22; Node 22.12+ is required
 npm install
-npm test                   # 84 tests
+npm test
 npm run typecheck          # TypeScript across all workspaces
 npm run build              # Compile main process + renderer
-npm start                  # Launch the Electron app in dev mode
+npm run dev                # Launch the Electron app in dev mode
 ```
 
 To package a signed desktop build:
 
 ```sh
-nvm use 22                 # electron-builder needs Node 22
 npm run dist -- --linux dir --publish never   # or --mac / --win
 ```
 
@@ -372,6 +373,8 @@ from day one** — it works without Forge and is free for any use.
   provider's terms.
 
 ## Support and contributing
+
+If Forge was useful, a star on GitHub helps other people find it.
 
 Open an [issue on GitHub](https://github.com/Membrsltd/forge/issues), or email
 isla@membrs.ai. For security issues see [SECURITY.md](SECURITY.md).
