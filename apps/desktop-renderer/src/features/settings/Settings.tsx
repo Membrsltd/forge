@@ -384,7 +384,7 @@ const LabPacksCard = () => {
           {!caps.canDock && (
             <div className="tests__model" style={{ marginTop: 14 }}>
               <p className="tests__fine" style={{ marginBottom: 6 }}>
-                Install the lab packs once in a terminal (all free, open-source):
+                Install the lab packs once in a terminal (all free to install):
               </p>
               <pre className="tests__formulas" style={{ overflowX: "auto", margin: 0 }}>
                 <code>{copyCmd}</code>

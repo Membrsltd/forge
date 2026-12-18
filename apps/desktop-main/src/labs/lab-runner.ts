@@ -344,7 +344,7 @@ const runPython = async (
 };
 
 const INSTALL_HINT =
-  "Install the lab packs by running this once in a terminal (both the free, open-source libraries): " +
+  "Install the lab packs by running this once in a terminal (all free to install): " +
   "`pip install --user rdkit vina openbabel-wheel meeko gemmi`";
 
 export const probeLabs = async (options?: { pythonPath?: string; signal?: AbortSignal; root?: string }): Promise<LabCapabilities> => {

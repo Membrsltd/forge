@@ -4,7 +4,7 @@
 
 # Forge
 
-[![CI](https://github.com/Membrsltd/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Membrsltd/forge/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/Membrsltd/forge)](https://github.com/Membrsltd/forge/releases/latest) [![Licence: FSL-1.1-MIT](https://img.shields.io/badge/licence-FSL--1.1--MIT-blue)](LICENSE)
+[![CI](https://github.com/Membrsltd/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/Membrsltd/forge/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/Membrsltd/forge)](https://github.com/Membrsltd/forge/releases/latest) [![Licence: source-available (FSL-1.1, converts to MIT after two years)](https://img.shields.io/badge/licence-source--available%20(FSL--1.1%2C%20converts%20to%20MIT%20after%20two%20years)-blue)](LICENSE)
 
 **An imagination studio for real-world inventions.**
 Any idea. Any human. Any domain. Tested with real tools against reality — locally, on your own machine.
@@ -366,9 +366,9 @@ We welcome lab packs, receptors, API integrations, and UI improvements. See
 
 ## Licence
 
-**FSL-1.1-MIT**. Source-available: use it, modify it, run it, learn from it,
-and after 2 years every version becomes MIT. The only restriction: don't resell
-it as a hosted service against the maintainers. See [LICENSE](LICENSE) for details.
+Forge is **source-available (FSL-1.1, converts to MIT after two years)**: use it, modify it, run it, learn from it.
+The only restriction: don't resell it as a hosted service against the
+maintainers. See [LICENSE](LICENSE) for details.
 
 The `skills/feasibility-rnd` folder is a standalone agent skill, **MIT-licensed
 from day one** — it works without Forge and is free for any use.
