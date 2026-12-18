@@ -1,0 +1,73 @@
+/* Simulator Lab: the run's header, its labs, and its attempts. */
+
+.simlab {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.simlab__header {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  border: 1px solid var(--color-stroke);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-1);
+}
+
+.simlab__title {
+  margin: 0;
+  font-size: var(--type-heading-size);
+  font-weight: var(--weight-semi);
+  color: var(--color-ink-hi);
+}
+
+.simlab__state--paused,
+.simlab__state--stopped {
+  color: var(--color-warn);
+}
+
+.simlab__flight p {
+  margin: 0;
+}
+
+.simlab__flight-label {
+  font-weight: var(--weight-semi);
+}
+
+.simlab__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
+  margin: 0;
+}
+
+.simlab__figures dt {
+  color: var(--color-ink-lo);
+}
+
+.simlab__figures dd {
+  margin: 0;
+  color: var(--color-ink-hi);
+}
+
+.simlab__labs-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
+}
+
+.simlab__labs {
+  flex: 1 1 16rem;
+}
+
+.simlab__attempt {
+  margin-bottom: var(--space-sm);
+}
+
+.simlab__measurements {
+  margin: var(--space-xs) 0 0;
+}
+
+.simlab__muted {
+  color: var(--color-ink-lo);
+}
