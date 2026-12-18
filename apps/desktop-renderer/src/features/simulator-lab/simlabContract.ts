@@ -1,13 +1,17 @@
 /*
  * The Simulator Lab contract, as the renderer sees it.
  *
- * STAND-IN. Member A owns the shared contract; when that file lands, replace
- * the body of this module with a re-export of it, e.g.
+ * STAND-IN. Member A owns the shared contract, and it does not exist yet.
+ * Every consumer, the mock included, imports these names from
+ * "./simlabContract.js" only, so this module is the one place to change when
+ * A's file lands.
  *
- *     export * from "<path to A's contract>";
- *
- * and nothing else in the renderer has to change: every consumer imports
- * these names from "./simlabContract.js" and never from the mock.
+ * A bare `export * from "<A's file>"` here is enough only if A's file exports
+ * every name below under the same name and shape. That includes the
+ * `notMeasured` function and the renderer-side types beyond the four shared
+ * ones (SimLabSource, SimLabEvent, SimLabArchive and the rest). Anything A
+ * leaves out or shapes differently has to stay defined here, or be adapted
+ * here, next to the re-export.
  *
  * One rule runs through every type here: a number is only ever a measurement
  * when a lab produced it and says so. Anything a lab did not produce carries

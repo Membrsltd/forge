@@ -23,7 +23,10 @@ function harness(budget?: Partial<SimLabBudget>) {
       fn?.();
     }
   };
-  return { source, events, tick, unsubscribe, timerRunning: () => fn !== null };
+  const advance = (ms: number) => {
+    clock += ms;
+  };
+  return { source, events, tick, advance, unsubscribe, timerRunning: () => fn !== null };
 }
 
 function assertHonest(status: SimLabStatus) {
@@ -135,5 +138,67 @@ describe("mock Simulator Lab source", () => {
     const s = source.getStatus();
     s.attempts.length = 0;
     expect(source.getStatus().attempts.length).toBe(1);
+  });
+});
+
+describe("mock Simulator Lab source: review fixes", () => {
+  it("holds the run's clock while nobody is subscribed, and replays the current state to the next subscriber", () => {
+    const { source, tick, advance, unsubscribe, timerRunning } = harness({ wallClockMs: 5000 });
+    tick(3); // attempt 1 done, attempt 2 in flight
+    const before = source.getStatus();
+    expect(before.inFlight).not.toBeNull();
+    unsubscribe();
+    expect(timerRunning()).toBe(false);
+    advance(10 * 60 * 1000); // panel closed for ten minutes
+    expect(source.getStatus().elapsedMs).toBe(before.elapsedMs);
+
+    const replayed: SimLabEvent[] = [];
+    source.subscribe((e) => replayed.push(e));
+    expect(replayed.length).toBeGreaterThan(0);
+    const first = replayed[0]!;
+    expect(first.type).toBe("status");
+    if (first.type !== "status") return;
+    expect(first.status.state).toBe("running");
+    expect(first.status.elapsedMs).toBe(before.elapsedMs);
+    expect(first.status.attempts).toEqual(before.attempts);
+    expect(first.status.inFlight).toEqual(before.inFlight);
+
+    tick(1);
+    const after = source.getStatus();
+    expect(after.state).toBe("running");
+    expect(after.attempts.length).toBe(before.attempts.length + 1);
+  });
+
+  it("keeps source.job.budget in step with setBudget", () => {
+    const { source } = harness();
+    source.setBudget({ maxAttempts: 5 });
+    expect(source.job.budget.maxAttempts).toBe(5);
+    source.setBudget({ modelCalls: 30, wallClockMs: 120000 });
+    expect(source.job.budget).toEqual(source.getStatus().budget.limits);
+    expect(source.job.budget).toEqual({ wallClockMs: 120000, modelCalls: 30, maxAttempts: 5 });
+  });
+
+  it("records an attempt cut off by the wall-clock limit as rejected instead of dropping it", () => {
+    const { source, events, tick } = harness({ wallClockMs: 1500 });
+    tick(1); // attempt 1 starts
+    const started = source.getStatus().inFlight;
+    expect(started).not.toBeNull();
+    tick(1); // the limit passes before the lab reports
+    const status = source.getStatus();
+    expect(status.stoppedBecause).toBe("budget: wall-clock time used up");
+    expect(status.inFlight).toBeNull();
+    expect(status.attempts.length).toBe(1);
+    const cut = status.attempts[0]!;
+    expect(cut.change).toBe(started!.change);
+    expect(cut.decision).toBe("rejected");
+    expect(cut.reason).toMatch(/wall-clock/);
+    for (const m of cut.measurements) {
+      expect(m.value).toBeNull();
+      expect(m.provenance).toMatch(NOT_MEASURED);
+    }
+    const kinds = events.map((e) => e.type);
+    expect(kinds).toContain("attempt");
+    expect(kinds.lastIndexOf("attempt")).toBeLessThan(kinds.indexOf("stopped"));
+    expect(status.progress.rejected).toBe(1);
   });
 });

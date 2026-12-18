@@ -50,6 +50,7 @@ export interface MockSimLabOptions {
 
 const MODEL_CALLS_PER_ATTEMPT = 2;
 const MODEL_CALLS_PER_SCREENING = 1;
+const WALL_CLOCK_USED_UP = "budget: wall-clock time used up";
 
 const TARGETS: SimLabTarget[] = [
   { name: "peak stress", comparator: "<=", value: 120, unit: "MPa" },
@@ -321,10 +322,40 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
     timer = null;
   };
 
-  const finish = (reason: string) => {
-    if (state === "stopped") return;
+  /** Stops the run's clock, keeping the time it has used. */
+  const holdClock = () => {
     if (runningSince !== null) elapsedMs += now() - runningSince;
     runningSince = null;
+  };
+  /** Starts the clock again, but only while running and someone is watching. */
+  const runClock = () => {
+    if (runningSince === null && state === "running" && listeners.size > 0) runningSince = now();
+  };
+
+  /** An attempt the wall-clock limit cut off: kept on the record as rejected, with nothing measured. */
+  const recordCutOff = (flight: NonNullable<typeof inFlight>) => {
+    const cutOff = notMeasured("the run hit its wall-clock limit before the lab reported");
+    const attempt: SimLabAttempt = {
+      change: flight.change,
+      why: flight.why,
+      tools: [...flight.tools],
+      measurements: [
+        { name: "peak stress", value: null, unit: "MPa", provenance: cutOff },
+        { name: "mass", value: null, unit: "g", provenance: cutOff },
+        { name: "unit cost", value: null, unit: "USD", provenance: COST_NOT_MEASURED },
+      ],
+      decision: "rejected",
+      reason: "Stopped by the wall-clock limit before the lab reported; nothing was measured",
+    };
+    attempts.push(attempt);
+    placed.push({ blocker: flight.step.blocker, mechanism: flight.step.mechanism });
+    emit({ type: "attempt", index: flight.index, attempt: structuredClone(attempt) });
+  };
+
+  const finish = (reason: string) => {
+    if (state === "stopped") return;
+    holdClock();
+    if (inFlight && reason === WALL_CLOCK_USED_UP) recordCutOff(inFlight);
     inFlight = null;
     state = "stopped";
     stoppedBecause = reason;
@@ -334,7 +365,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
   };
 
   const overBudget = (nextCalls: number, startsAttempt: boolean): string | null => {
-    if (elapsed() >= budget.wallClockMs) return "budget: wall-clock time used up";
+    if (elapsed() >= budget.wallClockMs) return WALL_CLOCK_USED_UP;
     if (startsAttempt && attempts.length >= budget.maxAttempts) return "budget: max attempts reached";
     if (modelCalls + nextCalls > budget.modelCalls) return "budget: model calls used up";
     return null;
@@ -342,7 +373,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
 
   function tick() {
     if (state !== "running") return;
-    if (elapsed() >= budget.wallClockMs) return finish("budget: wall-clock time used up");
+    if (elapsed() >= budget.wallClockMs) return finish(WALL_CLOCK_USED_UP);
 
     if (inFlight) {
       const { step, index } = inFlight;
@@ -404,19 +435,22 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
       listener({ type: "status", status: snapshot() });
       if (state === "idle") {
         state = "running";
-        runningSince = now();
+        runClock();
         emitStatus();
       }
+      runClock();
       startTimer();
       return () => {
         listeners.delete(listener);
-        if (listeners.size === 0) stopTimer();
+        if (listeners.size > 0) return;
+        // Nobody is watching: hold the run where it is until someone is.
+        stopTimer();
+        holdClock();
       };
     },
     pause() {
       if (state !== "running") return;
-      if (runningSince !== null) elapsedMs += now() - runningSince;
-      runningSince = null;
+      holdClock();
       state = "paused";
       stopTimer();
       emitStatus();
@@ -424,7 +458,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
     resume() {
       if (state !== "paused") return;
       state = "running";
-      runningSince = now();
+      runClock();
       startTimer();
       emitStatus();
     },
@@ -436,6 +470,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
       const merged = { ...budget, ...next };
       if (!isBudget(merged)) throw new RangeError("mock Simulator Lab: budget out of range");
       Object.assign(budget, merged);
+      Object.assign(job.budget, merged);
       emitStatus();
     },
   };
