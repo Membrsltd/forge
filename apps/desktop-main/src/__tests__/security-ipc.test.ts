@@ -188,11 +188,12 @@ const protoPayload = (extra: Record<string, unknown> = {}) =>
   Object.assign(JSON.parse('{"__proto__": {"polluted": "yes"}}'), extra);
 
 describe("every channel goes through the shared input rule", () => {
-  it("ipc.ts registers 83 channels, each with a rule, and each handler is the checked one", () => {
+  it("ipc.ts registers 85 channels, each with a rule, and each handler is the checked one", () => {
     const channels = Object.keys(handlers).sort();
     // 78 before the five real-world CAD exports (glTF, blueprint SVG and PDF,
-    // animation, source) landed; each of those has a rule like the rest.
-    expect(channels).toHaveLength(83);
+    // animation, source) landed, and 83 before Grok Imagine added grok:status
+    // and media:generate-video; each of those has a rule like the rest.
+    expect(channels).toHaveLength(85);
     for (const channel of channels) {
       expect(Object.prototype.hasOwnProperty.call(validate.IPC_INPUT_RULES, channel)).toBe(true);
       expect((handlers[channel] as any)[validate.IPC_CHECKED]).toBe(channel);

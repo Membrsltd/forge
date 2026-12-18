@@ -40,7 +40,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -120,7 +123,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -161,7 +167,10 @@ declare global {
         codexModel?: string;
         openaiImageModel?: string;
         useCheapestImageModel?: boolean;
-        imageProvider?: "openai" | "local-sd-webui" | "mock";
+        imageProvider?: "openai" | "local-sd-webui" | "grok" | "mock";
+        grokAuth?: "cli" | "api-key";
+        grokApiKey?: string;
+        grokBin?: string;
         imageBaseUrl?: string;
         autoExportOnComplete?: boolean;
         checkForUpdates?: boolean;
@@ -1041,6 +1050,32 @@ declare global {
         mime: string;
         filePath: string;
         createdAt: string;
+      }>;
+      generateReportVideo: (payload: {
+        projectId: string;
+        jobId: string;
+        prompt?: string;
+        label?: string;
+        durationS?: number;
+      }) => Promise<{
+        id: string;
+        projectId: string;
+        jobId: string;
+        kind: "image" | "video";
+        label: string;
+        mime: string;
+        filePath: string;
+        createdAt: string;
+      }>;
+      getGrokStatus: () => Promise<{
+        auth: "cli" | "api-key";
+        cliFound: boolean;
+        cliWhere?: "windows" | "wsl" | "system";
+        cliVersion?: string;
+        signedInAs?: string;
+        apiKeySaved: boolean;
+        ready: boolean;
+        problem?: string;
       }>;
       loadModel: (payload: { filePath: string }) => Promise<{
         format: string;

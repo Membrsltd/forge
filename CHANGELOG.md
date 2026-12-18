@@ -9,8 +9,29 @@ years after its release date (see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+**In plain words:** Forge no longer stops at "the best idea it found". It now
+tests the winner under changing real-world conditions, finds how much room it
+has before it breaks, tries every stressor at once, and tries to make it
+sturdier, then tells you honestly what held and what did not. A multi-part
+invention is judged part by part, so a strong frame can't hide an untested
+motor. You can export the design as a 3D model (glTF/GLB), a dimensioned
+blueprint (SVG or PDF) and animations, and make concept images and short
+concept videos with Grok. Many fixes make the app steadier and safer.
+
 ### Added
 
+- **Concept images and videos with Grok Imagine.** Settings → AI → *Images and
+  video (Grok)* connects Grok in one of two ways: the person's own signed-in
+  Grok CLI ("Grok Build", run headless with only the Imagine tools; on Windows
+  it is also found inside WSL), or an xAI API key against the xAI API. Grok can
+  be the concept-image provider, and the report's Media tab gains *Generate
+  concept video (Grok)*, saved as report media. The xAI key is stored encrypted
+  and scrubbed from errors; Forge reads only the CLI's sign-in email, never its
+  tokens. The CLI route is marked experimental: it depends on xAI continuing to
+  allow its sign-in to be used this way. New IPC channels: `grok:status`,
+  `media:generate-video`.
 - **Make the winner sturdier (Milestone 10).**
   - **Hardening pass (`labs/harden.ts`):**
     - *What it does:* Runs when a measured subsystem's worst-case corner breaks (`corner.held` is `false` with a real lab). Tries one controllable design lever at a time on the repaired winning candidate and re-runs the stress-mix corner and a paired-seed sample over the same operating ranges. Keeps a change only if it passes the keep rule — either flipping the worst-case corner to held or producing non-overlapping Wilson 95% confidence intervals in the right direction — and persists the result as `hardening`, shown in the app and exports.
@@ -519,3 +540,4 @@ Initial hackathon build. Not publicly released, so there is no download for it.
 - Standalone `feasibility-rnd` skill.
 
 [0.2.0]: https://github.com/Membrsltd/forge/releases/tag/v0.2.0
+[0.4.0]: https://github.com/Membrsltd/forge/releases/tag/v0.4.0

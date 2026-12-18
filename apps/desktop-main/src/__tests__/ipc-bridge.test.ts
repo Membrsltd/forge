@@ -125,7 +125,10 @@ const ALLOWED_INVOKE = [
   "codex:logout", "codex:status", "config:get", "config:save", "decisions:add", "decisions:list",
   "dialog:pick-export-destination", "draft:get", "draft:save", "evidence:list", "experiments:list",
   "experiments:save", "gpu:cancel", "gpu:detect", "gpu:download-weights", "gpu:install", "gpu:remove",
-  "gpu:weights-status", "labs:probe", "local:list-models", "media:generate-image", "media:list",
+  "gpu:weights-status",
+  // Grok Imagine: the connection status in Settings and concept videos in the Media tab.
+  "grok:status",
+  "labs:probe", "local:list-models", "media:generate-image", "media:generate-video", "media:list",
   "media:list-by-project", "media:load-model", "media:save-video", "openai:list-models", "parsed:get",
   "parsed:save", "project:create", "project:delete", "project:list", "project:rename", "report:by-job",
   "report:export-bundle", "report:export-compliance-pack", "report:export-exec-pdf",
@@ -630,10 +633,10 @@ describe("ids sent by the renderer never steer a file outside the app's folders 
       ? { projectId, jobId, mime: "video/webm", data: new Uint8Array([1, 2, 3]).buffer }
       : channel === "report:export-bundle"
         ? { projectId, jobId, format: "zip", includePdf: false }
-        // Only media:generate-image takes a prompt. Sending one to a CAD
+        // Only media:generate-image and media:generate-video take a prompt. Sending one to a CAD
         // channel is refused as an unexpected field, which would have passed
         // this test for the wrong reason: the hostile id is what it checks.
-        : channel === "media:generate-image"
+        : channel === "media:generate-image" || channel === "media:generate-video"
           ? { projectId, jobId, prompt: "p", label: "l" }
           : channel === "cad:export-stl"
             ? { projectId, jobId }
@@ -650,6 +653,7 @@ describe("ids sent by the renderer never steer a file outside the app's folders 
   it.each([
     "media:save-video",
     "media:generate-image",
+    "media:generate-video",
     "cad:export-stl",
     "cad:generate-blueprint",
     "cad:generate-preview",

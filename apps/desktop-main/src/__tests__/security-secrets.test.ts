@@ -100,6 +100,7 @@ const KEYS = {
   omnirouteApiKey: "SECRETS-omniroute-0003",
   searchApiKey: "tvly-SECRETS-search-0004",
   geminiApiKey: "AIzaSECRETS-gemini-0005",
+  grokApiKey: "xai-SECRETS-grok-0011",
   patentApiKey: "SECRETS-patent-0006",
   simulationApiKey: "SECRETS-simulation-0007",
   trellisApiKey: "SECRETS-trellis-0008",
@@ -211,7 +212,7 @@ const secretFieldsInSource = () => {
 };
 
 describe("the key fields, read from env.ts", () => {
-  it("SECRET_FIELDS is exactly the nine fields this file covers", () => {
+  it("SECRET_FIELDS is exactly the ten fields this file covers", () => {
     expect(secretFieldsInSource()).toEqual(Object.keys(KEYS).sort());
   });
 });

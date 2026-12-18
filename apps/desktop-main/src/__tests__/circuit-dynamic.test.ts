@@ -11,7 +11,14 @@ const LAB_RUNNER = resolve(__dirname, "..", "..", "..", "..", "tools", "lab-runn
 const RUNNER = join(LAB_RUNNER, "runner.py");
 
 const findPython = (): string => {
-  const candidates = [`${process.env.HOME}/miniconda3/bin/python3`, "/usr/bin/python3", "python3"];
+  // FORGE_PYTHON first, as guessPython() does: CI installs numpy into the
+  // interpreter it names, and /usr/bin/python3 there has none.
+  const candidates = [
+    ...(process.env.FORGE_PYTHON ? [process.env.FORGE_PYTHON] : []),
+    `${process.env.HOME}/miniconda3/bin/python3`,
+    "/usr/bin/python3",
+    "python3",
+  ];
   return candidates.find((candidate) => candidate === "python3" || existsSync(candidate)) ?? "python3";
 };
 

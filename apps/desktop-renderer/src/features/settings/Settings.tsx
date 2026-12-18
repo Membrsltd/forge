@@ -38,6 +38,17 @@ type ConfigShape = Record<string, unknown> & {
 
 const api = () => window.forge as any;
 
+type GrokStatus = {
+  auth: "cli" | "api-key";
+  cliFound: boolean;
+  cliWhere?: "windows" | "wsl" | "system";
+  cliVersion?: string;
+  signedInAs?: string;
+  apiKeySaved: boolean;
+  ready: boolean;
+  problem?: string;
+};
+
 const SECTIONS: { id: SettingsSection; label: string; icon: string }[] = [
   { id: "ai", label: "AI connection", icon: "cpu" },
   { id: "privacy", label: "Privacy & data", icon: "lock" },
@@ -493,6 +504,9 @@ export const Settings = ({
    */
   const [localModels, setLocalModels] = useState<string[] | null>(null);
   const [localProbe, setLocalProbe] = useState<"idle" | "checking" | "failed">("idle");
+  const [grok, setGrok] = useState<GrokStatus | null>(null);
+  const [grokChecking, setGrokChecking] = useState(false);
+  const [grokKey, setGrokKey] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -542,10 +556,29 @@ export const Settings = ({
     }
   }, []);
 
+  const loadGrok = useCallback(async () => {
+    if (!api()?.getGrokStatus) {
+      setGrok(null);
+      return;
+    }
+    setGrokChecking(true);
+    try {
+      setGrok(((await api().getGrokStatus()) as GrokStatus) ?? null);
+    } catch {
+      setGrok(null);
+    } finally {
+      setGrokChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadConfig();
     void loadCodex();
   }, [loadConfig, loadCodex]);
+
+  useEffect(() => {
+    if (section === "ai") void loadGrok();
+  }, [section, loadGrok]);
 
   const save = async (patch: ConfigShape, done: string) => {
     const current = ((await api()?.getConfig?.()) ?? {}) as ConfigShape;
@@ -1315,6 +1348,152 @@ export const Settings = ({
                 </label>
               ))}
             </div>
+          </div>
+
+          <h2 className="settings__subhead">Images and video (Grok)</h2>
+          <div className="card prose research">
+            <p>
+              Grok Imagine makes concept images of your idea and short concept videos you can share. Connect your own
+              Grok account through the Grok CLI, or use an xAI API key.
+            </p>
+            <p className="tests__fine" role="status">
+              {grokChecking
+                ? "Checking Grok…"
+                : !grok
+                  ? "Grok is not available in this build."
+                  : grok.auth === "api-key"
+                    ? grok.apiKeySaved
+                      ? "Using your xAI API key."
+                      : "No xAI API key saved yet."
+                    : grok.signedInAs
+                      ? `Grok CLI ${grok.cliVersion ?? ""} signed in as ${grok.signedInAs}${grok.cliWhere === "wsl" ? " (inside WSL)" : ""}.`
+                      : grok.problem}
+            </p>
+            <div className="research__options" role="radiogroup" aria-label="How to connect Grok">
+              {(
+                [
+                  [
+                    "cli",
+                    "Grok CLI sign-in (experimental)",
+                    "Uses the Grok CLI already signed in on this computer, with your SuperGrok or xAI account. Forge runs it in the background with only the image and video tools switched on, and never reads its tokens. xAI may change whether its sign-in can be used this way.",
+                  ],
+                  [
+                    "api-key",
+                    "xAI API key",
+                    "Pay xAI per image or video. The supported route; the key is stored encrypted on this computer.",
+                  ],
+                ] as const
+              ).map(([value, label, detail]) => (
+                <label
+                  key={value}
+                  className={`setup-option ${(grok?.auth ?? config.grokAuth ?? "cli") === value ? "is-selected" : ""}`}
+                >
+                  <input
+                    type="radio"
+                    name="grok-auth"
+                    checked={(grok?.auth ?? config.grokAuth ?? "cli") === value}
+                    onChange={() =>
+                      void run(
+                        "grok-auth",
+                        async () => {
+                          await save({ grokAuth: value }, `Grok will use the ${label.toLowerCase()}.`);
+                          await loadGrok();
+                        },
+                        "That setting could not be saved. Try again."
+                      )
+                    }
+                  />
+                  <span className="setup-option__text">
+                    <strong>{label}</strong>
+                    <small>{detail}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {(grok?.auth ?? config.grokAuth) === "api-key" && (
+              <form
+                className="provider__form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const key = grokKey.trim();
+                  if (!/^xai-[A-Za-z0-9]{20,}$/.test(key)) {
+                    setFormError("An xAI API key starts with xai- . Copy it from console.x.ai.");
+                    return;
+                  }
+                  setFormError(null);
+                  void run(
+                    "grok-key",
+                    async () => {
+                      await save({ grokApiKey: key, grokAuth: "api-key" }, "xAI key saved.");
+                      setGrokKey("");
+                      await loadGrok();
+                    },
+                    "The key could not be saved. Try again."
+                  );
+                }}
+              >
+                <div className="field">
+                  <label htmlFor="settings-grok-key">xAI API key</label>
+                  <p className="field__hint" id="settings-grok-key-hint">
+                    Create one at{" "}
+                    <a href="https://console.x.ai" target="_blank" rel="noreferrer">
+                      console.x.ai
+                    </a>
+                    . It is stored encrypted on this computer and never shown again.
+                  </p>
+                  <input
+                    id="settings-grok-key"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={grok?.apiKeySaved ? "A key is saved. Paste a new one to replace it." : "xai-…"}
+                    aria-describedby={`settings-grok-key-hint${formError ? " settings-grok-key-error" : ""}`}
+                    aria-invalid={formError ? true : undefined}
+                    value={grokKey}
+                    onChange={(event) => {
+                      setGrokKey(event.target.value);
+                      setFormError(null);
+                    }}
+                  />
+                  {formError && (
+                    <p id="settings-grok-key-error" className="field__error" role="alert">
+                      <Icon name="alert" size={14} />
+                      {formError}
+                    </p>
+                  )}
+                </div>
+                <button type="submit" className="primary" disabled={busy === "grok-key" || !grokKey.trim()}>
+                  Save key
+                </button>
+              </form>
+            )}
+            <label className="consent">
+              <input
+                type="checkbox"
+                checked={config.imageProvider === "grok"}
+                onChange={(event) =>
+                  void run(
+                    "grok-images",
+                    () =>
+                      save(
+                        { imageProvider: event.target.checked ? "grok" : "openai" },
+                        event.target.checked
+                          ? "Concept images will be made with Grok."
+                          : "Concept images will be made with OpenAI when a key is saved."
+                      ),
+                    "That setting could not be saved. Try again."
+                  )
+                }
+              />
+              <span>
+                <strong>Use Grok for concept images.</strong> Concept videos always use Grok. The text of your idea
+                summary is sent to xAI to make them.
+              </span>
+            </label>
+            <button type="button" className="ghost" onClick={() => void loadGrok()} disabled={grokChecking}>
+              {grokChecking ? "Checking…" : "Check again"}
+            </button>
           </div>
 
           <h2 className="settings__subhead">GPU acceleration (experimental)</h2>

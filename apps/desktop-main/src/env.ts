@@ -17,12 +17,20 @@ export type AppConfig = {
   omnirouteApiKey?: string;
   openaiImageModel?: string;
   useCheapestImageModel?: boolean;
-  imageProvider?: "nano-banana" | "openai" | "local-sd-webui" | "mock";
+  imageProvider?: "nano-banana" | "openai" | "local-sd-webui" | "grok" | "mock";
   imageBaseUrl?: string;
   nanoBananaBin?: string;
   nanoBananaModel?: string;
   nanoBananaSize?: "512" | "1K" | "2K" | "4K";
   geminiApiKey?: string;
+  /**
+   * Grok Imagine (images and concept videos): "cli" runs the person's own
+   * signed-in Grok CLI headless; "api-key" uses grokApiKey against the xAI API.
+   */
+  grokAuth?: "cli" | "api-key";
+  grokApiKey?: string;
+  /** Where the Grok CLI is, when it is not on the PATH (or inside WSL on Windows). */
+  grokBin?: string;
   autoExportOnComplete?: boolean;
   /** Ask GitHub once per launch whether a newer version exists. Default on. */
   checkForUpdates?: boolean;
@@ -88,6 +96,7 @@ const SECRET_FIELDS = [
   "omnirouteApiKey",
   "searchApiKey",
   "geminiApiKey",
+  "grokApiKey",
   "patentApiKey",
   "simulationApiKey",
   "trellisApiKey",

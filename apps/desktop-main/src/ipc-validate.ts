@@ -333,6 +333,14 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
   "media:list-by-project": positional(projectId),
   "media:load-model": payload({ filePath: text(IPC_LIMITS.path, { required: true }) }),
   "media:generate-image": payload({ ...projectJob, prompt: optional(text(IPC_LIMITS.prompt)), label }),
+  // durationS is clamped to 2–15 s where it is used (grokImagine.ts).
+  "media:generate-video": payload({
+    ...projectJob,
+    prompt: optional(text(IPC_LIMITS.prompt)),
+    label,
+    durationS: optional(finiteNumber),
+  }),
+  "grok:status": none,
   // No size cap on `data` yet: the largest real timelapse is a product decision (SR-28).
   "media:save-video": payload({ ...projectJob, label, mime: optional(text(100)), data: bytes }),
   "simulation:generate-infographic": payload({ ...projectJob, label }),
