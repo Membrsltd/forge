@@ -80,6 +80,10 @@ describe("ties in autonomous exploration", () => {
     // The badge itself must be behind that flag, not merely near it.
     expect(tree).toMatch(/\{isTop && \(/);
     expect(tree).toMatch(/filter\(\(c\) => c\.score === best\.score\)\.length === 1/);
+    // The rule only holds on the page if the page draws the candidates
+    // through that component, and does not crown one itself as it once did.
+    expect(ui).toMatch(/<CandidateTree explorer=\{labs\.explorer/);
+    expect(ui).not.toMatch(/>top</);
   });
 
   /**
