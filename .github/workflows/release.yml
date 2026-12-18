@@ -183,10 +183,16 @@ jobs:
             exit 1
           fi
 
-      # Windows runs the same three steps directly. scripts/package.mjs calls
-      # npm.cmd and the .cmd shims with spawnSync without `shell: true`, which
-      # current Node releases reject on Windows (EINVAL). Once the script is
-      # fixed, replace these steps with `npm run dist -- --publish never`.
+      # Windows runs the same three steps directly.
+      #
+      # The reason given here was that scripts/package.mjs spawned the .cmd
+      # shims without `shell: true`, which Node rejects on Windows (EINVAL).
+      # That is no longer true and appears never to have been: the script
+      # passes `shell: process.platform === "win32"` and resolves the root with
+      # fileURLToPath, and both arrived in the same commit as this note. So the
+      # steps below are not waiting on a fix. Unifying them with the other
+      # platforms is a change to the release path itself and wants a release to
+      # test it, which is why it has not simply been done here.
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -199,6 +205,27 @@ jobs:
           electron_version="$(node -p "require('./node_modules/electron/package.json').version")"
           npx --no-install electron-rebuild --version "$electron_version" --module-dir . --only better-sqlite3 --force --sequential
           npx --no-install electron-builder --config electron-builder.yml --publish never
+
+      # A release that cannot tell a person which versions of the science tools
+      # to install ships a lab reporting "RDKit is not installed" and nothing
+      # else. The list is only useful if it is actually inside the package, so
+      # this checks rather than trusts the glob in electron-builder.yml.
+      - name: Check the science tool list shipped
+        shell: bash
+        run: |
+          found="$(find release -path '*app.asar.unpacked*' -name 'requirements.txt' -path '*lab-runner*' | head -1)"
+          [ -n "$found" ] || {
+            echo "::error::tools/lab-runner/requirements.txt is not in the package; the app cannot tell anyone what to install"
+            exit 1
+          }
+          echo "shipped: $found"
+          for pin in numpy scipy sympy rdkit crem scikit-learn; do
+            grep -qE "^${pin}==" "$found" || {
+              echo "::error::${pin} is not pinned in the shipped requirements"
+              exit 1
+            }
+          done
+          echo "every science tool is pinned in the shipped list"
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
