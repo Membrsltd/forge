@@ -31,6 +31,7 @@ export const formatDuration = (ms: number, round: "down" | "up" = "down"): strin
 export const formatCap = (ms: number): string => formatDuration(ms, "up");
 
 const NO_PROVENANCE = "not measured: no provenance recorded";
+const NOT_FINITE = "not measured: value not a finite number";
 
 const filled = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const hasProvenance = (p: unknown): p is { lab: string; runId: string } =>
@@ -44,6 +45,8 @@ export const formatMeasurementValue = (m: SimLabMeasurement): string => {
   if (m.value === null && typeof m.provenance === "string" && /^not measured: \S/.test(m.provenance)) {
     return m.provenance;
   }
+  // A lab and run, but the number itself is NaN or infinite.
+  if (typeof m.value === "number" && hasProvenance(m.provenance)) return NOT_FINITE;
   return NO_PROVENANCE;
 };
 

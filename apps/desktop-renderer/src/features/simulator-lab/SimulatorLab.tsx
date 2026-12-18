@@ -227,22 +227,43 @@ const TargetRow = ({ target, attempt }: { target: SimLabTarget; attempt: SimLabA
  * measurements with provenance (see readTarget), never from the source's own
  * distance figures.
  */
+const reasonText = (reason: unknown) =>
+  typeof reason === "string" && reason.trim() ? reason.trim().replace(/\.$/, "") : "no reason given";
+
 const BestSoFar = ({ status, targets }: { status: SimLabStatus; targets: SimLabTarget[] }) => {
   const best = status.bestSoFar ? status.attempts[status.bestSoFar.attemptIndex] : undefined;
   const bestNumber = status.bestSoFar ? status.bestSoFar.attemptIndex + 1 : 0;
-  const meeting = best && meetsEveryTarget(best, targets)
+  // Only a kept attempt is announced as meeting every target. One that met
+  // them all and was still rejected is named as such, with the reason.
+  const keptAndMeets = (a: SimLabAttempt) => a.decision === "kept" && meetsEveryTarget(a, targets);
+  const meeting = best && keptAndMeets(best)
     ? bestNumber
-    : status.attempts.map((a, i) => (meetsEveryTarget(a, targets) ? i + 1 : 0)).filter(Boolean).pop();
-  const noWay = status.state === "stopped" && targets.length > 0 && !meeting;
+    : status.attempts.map((a, i) => (keptAndMeets(a) ? i + 1 : 0)).filter(Boolean).pop();
+  const metButRejected = status.attempts
+    .map((a, i) => ({ a, n: i + 1 }))
+    .filter(({ a }) => a.decision === "rejected" && meetsEveryTarget(a, targets));
+  const ended = status.state === "stopped";
+  const noWay = ended && targets.length > 0 && !meeting;
+  const noTargets = ended && targets.length === 0;
   return (
     <section className="simlab__best">
       <h3>Best so far</h3>
+      {noTargets && (
+        <p className="simlab__no-targets">The run ended with no targets set, so nothing could be judged.</p>
+      )}
       {noWay && (
         <p className="simlab__no-way">
-          No way was found to meet every target with measured results before the run ended.
+          {metButRejected.length > 0
+            ? "The run ended with no kept attempt meeting every target."
+            : "No way was found to meet every target with measured results before the run ended."}
         </p>
       )}
       {meeting && <p className="simlab__found">Attempt {meeting} meets every target.</p>}
+      {metButRejected.map(({ a, n }) => (
+        <p key={n} className="simlab__met-rejected">
+          Attempt {n} met every target but was rejected: {reasonText(a.reason)}.
+        </p>
+      ))}
       {status.attempts.length === 0 ? (
         <p className="simlab__muted">No attempts yet, so there is no best so far.</p>
       ) : !best ? (

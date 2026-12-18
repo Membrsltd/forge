@@ -223,3 +223,87 @@ describe("Simulator Lab honesty sweep", () => {
     }
   });
 });
+
+describe("Simulator Lab review gaps", () => {
+  const bestSection = (tree: El) => byClass(tree, "simlab__best")!;
+
+  // (1) A rejected attempt is never announced as meeting every target.
+  it("never announces a rejected attempt as meeting every target; says it met them but was rejected, and why", () => {
+    const { s: base, targets } = runTo();
+    const s = structuredClone(base);
+    // The cost lab is available in this run, so a measured cost can count.
+    s.labs = {
+      available: [...s.labs.available, { id: "cost-model", name: "Unit cost" }],
+      notAvailable: s.labs.notAvailable.filter((l) => l.id !== "cost-model"),
+    };
+    const i = base.bestSoFar!.attemptIndex;
+    const met = s.attempts[i]!;
+    met.measurements = met.measurements.map((m) =>
+      m.name === "unit cost" ? { name: "unit cost", value: 3.5, unit: "USD", provenance: { lab: "cost-model", runId: "quote-7", at: AT } } : m,
+    );
+    met.decision = "rejected";
+    met.reason = "Needs a new mould, so it was set aside";
+    // The best kept attempt is now an earlier one that misses peak stress.
+    const keptBefore = s.attempts.map((a, k) => (a.decision === "kept" && k < i ? k : -1)).filter((k) => k >= 0).pop()!;
+    s.bestSoFar = { ...s.bestSoFar!, attemptIndex: keptBefore };
+    const best = bestSection(view(s, targets));
+    expect(text(best)).not.toMatch(/meets every target/);
+    expect(byClass(best, "simlab__found")).toBeUndefined();
+    const note = byClass(best, "simlab__met-rejected");
+    expect(note).toBeDefined();
+    expect(text(note!)).toBe(`Attempt ${i + 1} met every target but was rejected: Needs a new mould, so it was set aside.`);
+    // The run ended and no kept attempt meets every target, and it says so.
+    expect(text(byClass(best, "simlab__no-way")!)).toBe("The run ended with no kept attempt meeting every target.");
+  });
+
+  it("still announces a kept attempt that meets every target", () => {
+    const { s: base, targets } = runTo();
+    const s = structuredClone(base);
+    s.labs = {
+      available: [...s.labs.available, { id: "cost-model", name: "Unit cost" }],
+      notAvailable: s.labs.notAvailable.filter((l) => l.id !== "cost-model"),
+    };
+    const i = base.bestSoFar!.attemptIndex;
+    s.attempts[i]!.measurements = s.attempts[i]!.measurements.map((m) =>
+      m.name === "unit cost" ? { name: "unit cost", value: 3.5, unit: "USD", provenance: { lab: "cost-model", runId: "quote-7", at: AT } } : m,
+    );
+    expect(s.attempts[i]!.decision).toBe("kept");
+    const best = bestSection(view(s, targets));
+    expect(text(byClass(best, "simlab__found")!)).toBe(`Attempt ${i + 1} meets every target.`);
+    expect(byClass(best, "simlab__met-rejected")).toBeUndefined();
+    expect(byClass(best, "simlab__no-way")).toBeUndefined();
+  });
+
+  // (2) A non-finite number with a valid lab and run says so.
+  it("renders NaN or Infinity with a valid lab and run as 'not measured: value not a finite number' on every path", () => {
+    const { s: base, targets } = runTo();
+    const i = base.bestSoFar!.attemptIndex;
+    for (const [name, value] of [["NaN", Number.NaN], ["Infinity", Number.POSITIVE_INFINITY], ["-Infinity", Number.NEGATIVE_INFINITY]] as const) {
+      const s = structuredClone(base);
+      s.attempts[i]!.measurements = s.attempts[i]!.measurements.map((m) =>
+        m.name === "peak stress" ? { name: "peak stress", value, unit: "MPa", provenance: { lab: "fea-static", runId: "probe-run", at: AT } } : m,
+      );
+      const tree = view(s, targets);
+      const attempt = findAll(byClass(tree, "simlab__attempts")!, (n) => hasClass(n, "simlab__attempt"))[s.attempts.length - 1 - i]!;
+      const row = findAll(attempt, (n) => hasClass(n, "simlab__measurement")).find((r) => text(r).startsWith("peak stress"))!;
+      expect([name, text(row)]).toEqual([name, "peak stress not measured: value not a finite number"]);
+      const target = findAll(bestSection(tree), (n) => hasClass(n, "simlab__target")).find((r) => text(r).startsWith("peak stress"))!;
+      expect([name, text(target)]).toEqual([name, expect.stringMatching(/^peak stress not measured: value not a finite number/)]);
+      expect([name, /no provenance recorded/.test(text(row) + text(target))]).toEqual([name, false]);
+      expect([name, /\bNaN\b|Infinity/.test(text(tree))]).toEqual([name, false]);
+    }
+  });
+
+  // (3) An ended run with no targets says plainly that nothing could be judged.
+  it("says plainly that no targets were set when a run ends without any, so nothing could be judged", () => {
+    const { s } = runTo();
+    expect(s.state).toBe("stopped");
+    const best = bestSection(view(s, []));
+    expect(text(byClass(best, "simlab__no-targets")!)).toBe("The run ended with no targets set, so nothing could be judged.");
+    expect(text(best)).not.toMatch(/meets every target|No way was found/);
+    // While a run is still going it does not say the run ended.
+    const running = runTo(3);
+    expect(running.s.state).toBe("running");
+    expect(byClass(bestSection(view(running.s, [])), "simlab__no-targets")).toBeUndefined();
+  });
+});
