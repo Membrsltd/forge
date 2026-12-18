@@ -32,6 +32,38 @@ const bridge = (): Bridge | null => {
   return forge as Bridge;
 };
 
+/**
+ * A run that has just started and reported nothing yet: no attempts, no
+ * archive, nothing measured. Shown until the first push arrives, so the panel
+ * never fills the gap with figures nobody produced.
+ */
+export const emptySimLabStatus = (jobId: string): SimLabStatus => ({
+  jobId,
+  state: "running",
+  stoppedBecause: null,
+  inFlight: null,
+  elapsedMs: 0,
+  attempts: [],
+  budget: {
+    limits: { wallClockMs: 0, modelCalls: 0, maxAttempts: 0 },
+    used: { wallClockMs: 0, modelCalls: 0, attempts: 0 },
+  },
+  bestSoFar: null,
+  archive: { columnAxis: "mechanism", blockers: [], columns: [], cells: [] },
+  labs: { available: [], notAvailable: [] },
+  progress: {
+    attemptsTried: 0,
+    kept: 0,
+    rejected: 0,
+    screenedOut: 0,
+    targetsMet: 0,
+    targetsNotMet: 0,
+    targetsNotMeasured: 0,
+    archive: { measured: 0, notMeasured: 0, empty: 0 },
+  },
+  screeningRejections: [],
+});
+
 /** True when the app's Simulator Lab channels are present. */
 export const simLabChannelsAvailable = (): boolean => bridge() !== null;
 

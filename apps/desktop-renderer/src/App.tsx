@@ -22,6 +22,11 @@ import { Toaster } from "./features/shell/Toaster";
 import { GuidedSetup } from "./features/setup/GuidedSetup";
 import { SimulatorLabPage } from "./features/simulator-lab/SimulatorLabPage";
 import { createMockSimLabSource } from "./features/simulator-lab/mockSimLabSource";
+import {
+  createIpcSimLabSource,
+  emptySimLabStatus,
+  simLabChannelsAvailable,
+} from "./features/simulator-lab/ipcSimLabSource";
 import type { SimLabSource } from "./features/simulator-lab/simlabContract";
 import { Icon } from "./features/common/Icon";
 import { createDemoProject } from "./features/projects/demoProject";
@@ -101,6 +106,7 @@ export const App = () => {
   const [summaries, setSummaries] = useState<Record<string, ProjectSummary>>({});
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
+  const [simlabError, setSimlabError] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [view, setView] = useState<View>("home");
   // The Simulator Lab's source: the built-in mock until member A's channels land.
@@ -610,22 +616,74 @@ export const App = () => {
                 });
               }}
               onOpenWorkshop={() => navigate(() => setView("workshop"))}
-              onOpenSimulatorLab={() =>
+              onOpenSimulatorLab={(jobId) =>
                 navigate(() => {
-                  setSimlabSource(createMockSimLabSource());
+                  // The app runs the real lab; the browser build has no
+                  // channels, so it falls back to the mock, which says so.
+                  if (!simLabChannelsAvailable()) {
+                    setSimlabSource(createMockSimLabSource());
+                    setView("simlab");
+                    return;
+                  }
+                  setSimlabSource(null);
+                  setSimlabError(null);
                   setView("simlab");
+                  void (async () => {
+                    try {
+                      const api = window.forge as unknown as {
+                        startSimLab: (p: { projectId: string; jobId: string }) => Promise<{ id: string }>;
+                        getSimLab: (id: string) => Promise<unknown>;
+                      };
+                      const run = await api.startSimLab({ projectId: activeProject.id, jobId });
+                      if (!run?.id) {
+                        // The channel answered without a run. Nothing real to
+                        // show, so fall back to the sample, which says on the
+                        // page that it is one.
+                        setSimlabSource(createMockSimLabSource());
+                        return;
+                      }
+                      setSimlabSource(
+                        createIpcSimLabSource({
+                          job: {
+                            id: run.id,
+                            projectId: activeProject.id,
+                            startedAt: new Date().toISOString(),
+                          } as never,
+                          initialStatus: emptySimLabStatus(run.id),
+                        })
+                      );
+                    } catch (error) {
+                      // Starting can refuse for a good reason — a verdict with
+                      // no number to aim at — so the reason is shown, not swallowed.
+                      setSimlabError(
+                        error instanceof Error ? error.message : "The Simulator Lab could not be started."
+                      );
+                      setView("details");
+                    }
+                  })();
                 })
               }
               onOpenSettings={() => openSettings("ai")}
             />
-          ) : view === "simlab" && simlabSource ? (
-            <SimulatorLabPage
-              key={activeProject.id}
-              projectName={activeProject.name}
-              source={simlabSource}
-              sample
-              onBack={() => navigate(() => setView("details"))}
-            />
+          ) : view === "simlab" ? (
+            simlabSource ? (
+              <SimulatorLabPage
+                key={activeProject.id}
+                projectName={activeProject.name}
+                source={simlabSource}
+                sample
+                onBack={() => navigate(() => setView("details"))}
+              />
+            ) : (
+              <section className="simlab">
+                <p className={simlabError ? "callout callout--nogo" : "simlab__muted"} role="status">
+                  {simlabError ?? "Starting the Simulator Lab…"}
+                </p>
+                <button type="button" className="btn btn--secondary" onClick={() => navigate(() => setView("details"))}>
+                  Back to the result
+                </button>
+              </section>
+            )
           ) : view === "workshop" ? (
             <ProjectDetails
               key={activeProject.id}

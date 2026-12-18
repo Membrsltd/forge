@@ -23,7 +23,8 @@ type ProjectResultProps = {
   onOpenWorkshop: () => void;
   onOpenSettings: () => void;
   /** Opens the Simulator Lab; offered on Hold and No-go verdicts only. */
-  onOpenSimulatorLab?: () => void;
+  /** The job whose result the lab works from. */
+  onOpenSimulatorLab?: (jobId: string) => void;
   /** A saved result to show instead of loading one: for previews and tests. */
   initialReport?: ResultReport;
   /** When the run behind initialReport finished: for previews and tests. */
@@ -329,7 +330,7 @@ export const ProjectResult = ({
         type="button"
         className="btn btn--secondary"
         aria-label={`Open the Simulator Lab to look for a way past this ${verdict.label} for ${project.name}`}
-        onClick={onOpenSimulatorLab}
+        onClick={() => onOpenSimulatorLab(report.jobId)}
       >
         Open the Simulator Lab
       </button>
