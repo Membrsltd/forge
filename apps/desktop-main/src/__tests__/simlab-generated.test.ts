@@ -98,4 +98,18 @@ describe("a molecule the lab assembled itself", () => {
       expect(input.map((a) => a.verdict.kind)).toEqual(before);
     });
   });
+
+  describe("the case that reads as novel and is not", () => {
+    it("names a shape score of 1.00 on an unknown structure as a likely isomer", () => {
+      // Morgan at radius 2 cannot tell a positional swap from the original,
+      // while flexmatch correctly says the structure is not in ChEMBL. Both
+      // are true and together they read as new matter.
+      const words = describeGenerated(untested({ similarityToNearestSeed: 1 }));
+      expect(words).toContain("most likely means it is a positional isomer");
+    });
+
+    it("says nothing of the sort when the molecule is genuinely distinct", () => {
+      expect(describeGenerated(untested({ similarityToNearestSeed: 0.8 }))).not.toContain("positional isomer");
+    });
+  });
 });

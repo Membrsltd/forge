@@ -52,7 +52,20 @@ export const describeGenerated = ({ molecule, verdict }: AssessedMolecule): stri
       `. The lab proposed a molecule somebody had already made. ${shape}.`
     );
   }
-  return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.`;
+  /*
+   * A shape score of 1.00 against something measured, on a structure ChEMBL
+   * does not hold, almost always means a positional isomer: Morgan
+   * fingerprints at radius 2 see the same local environments when two
+   * substituents swap places, while a flexmatch correctly says it is a
+   * different molecule. Both facts are true and together they read as new
+   * matter, which it is not quite. Said here so a chemist is not left to
+   * infer it from two numbers that appear to disagree.
+   */
+  const isomer =
+    molecule.similarityToNearestSeed >= 0.99
+      ? " Its shape score of 1.00 against a measured molecule most likely means it is a positional isomer of one, rather than new matter."
+      : "";
+  return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.${isomer}`;
 };
 
 /**

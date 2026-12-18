@@ -94,11 +94,19 @@ import {
 import type { InputCommitment, ModelProposal } from "./simlab/model-search.js";
 import { measureMolecule, proposeMolecules } from "./simlab/molecule-search.js";
 import type { OffTarget } from "./simlab/molecule-search.js";
-import { fetchChemblCandidates, fetchChemblPotencyAgainst, fetchChemblTarget } from "./labs/biomed.js";
-import { runCheminfo } from "./labs/lab-runner.js";
+import {
+  fetchChemblByStructure,
+  fetchChemblCandidates,
+  fetchChemblPotencyAgainst,
+  fetchChemblTarget,
+} from "./labs/biomed.js";
+import { runCheminfo, runGenerateAnalogues } from "./labs/lab-runner.js";
+import { describeGenerated } from "./simlab/generated.js";
+import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import type { SimLabProposal, SimLabProposer } from "./simlab/runner.js";
+import type { SimLabNotMeasured } from "./simlab/types.js";
 import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
@@ -2803,6 +2811,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       // Keyed by the change's own words, which is all the cascade passes through.
       const proposals = new Map<string, ModelProposal>();
       const molecules = new Map<string, ChemblCandidate>();
+      const generated = new Map<string, AssessedMolecule>();
 
       /*
        * The second axis: real chemistry.
@@ -2829,12 +2838,66 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         const resolved = await fetchChemblTarget(gene);
         if (resolved) {
           moleculeTargetName = resolved.name;
-          candidates = await fetchChemblCandidates(resolved.targetChemblId, { minPchembl: 8, limit: 12 });
+          /*
+           * Six, not twelve. The proposer offers one molecule a round and
+           * takes the measured ones first, so the count is also how many
+           * rounds pass before an assembled molecule is ever proposed. At
+           * twelve the run hit its no-improvement stop first and never
+           * reached them at all: 72 attempts, not one assembled structure.
+           * Measured still come first; they just no longer fill the budget.
+           */
+          candidates = await fetchChemblCandidates(resolved.targetChemblId, { minPchembl: 8, limit: 6 });
           const off = OFF_TARGET_OF[gene.toUpperCase()];
           if (off) {
             const offResolved = await fetchChemblTarget(off.gene);
             offTargetGene = offResolved ? { ...off, chemblId: offResolved.targetChemblId } : off;
           }
+        }
+      }
+
+      /*
+       * Molecules the lab builds itself, from the fragments of the ones that
+       * were measured.
+       *
+       * Generated once, before the run, because a BRICS build walks thousands
+       * of assemblies and is not something to repeat per attempt. Each is
+       * looked up in ChEMBL by structure: known means the lab rediscovered
+       * real chemistry, unknown means nobody has tested it and its activity
+       * is unknown rather than low or promising.
+       *
+       * The pharmacophore is the part that cannot be guessed from the report,
+       * so it is derived from the family the target belongs to. Where there is
+       * no entry, nothing is generated — a build with no feature to preserve
+       * returns drug-like rubbish that has dropped whatever made the parents
+       * work, and offering that would be worse than offering nothing.
+       */
+      const PHARMACOPHORE_OF: Record<string, string[]> = {
+        // An aryl sulfone or sulfonamide, and the five-membered N-heterocycle
+        // the two aryl rings hang from: the coxib arrangement.
+        PTGS2: ["c1ccc(cc1)[SX4](=O)(=O)[CH3,NX3H2]", "c1cc[nX3H1]c1"],
+      };
+      const assessedGenerated: AssessedMolecule[] = [];
+      const pharmacophore = gene ? PHARMACOPHORE_OF[gene.toUpperCase()] : undefined;
+      if (pharmacophore && candidates.length > 0) {
+        try {
+          const built = await runGenerateAnalogues({
+            seeds: candidates.slice(0, 4).map((c) => c.smiles),
+            pharmacophore,
+            limit: 6,
+          });
+          for (const molecule of built.molecules) {
+            const known = await fetchChemblByStructure(molecule.smiles);
+            assessedGenerated.push({
+              molecule,
+              verdict: known
+                ? { kind: "rediscovered", chemblId: known.chemblId, url: known.url, maxPhase: known.maxPhase }
+                : { kind: "untested" },
+            });
+          }
+        } catch {
+          // A generator that cannot run leaves the measured molecules and the
+          // model search exactly as they were. It is an addition, not a
+          // dependency, and a run without it is still a run.
         }
       }
 
@@ -2939,6 +3002,32 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         const molecularUnmet = unmetTargets.some((t) => t.id.startsWith("mol-"));
         if (molecularUnmet && moleculeTargetName) {
           const candidate = candidates[round];
+          /*
+           * Measured molecules first, every one of them, before a single
+           * assembled one. A molecule somebody ran an assay on is worth more
+           * than a molecule nobody has made, whatever the second computes, and
+           * offering them in the other order would invite a reader to pick on
+           * properties rather than on evidence.
+           */
+          if (!candidate) {
+            const assembled = assessedGenerated[round - candidates.length];
+            if (assembled) {
+              const change = `Synthesise and test ${assembled.molecule.smiles}`;
+              generated.set(change, assembled);
+              out.push({
+                change,
+                why: describeGenerated(assembled),
+                cell: {
+                  blocker: `${moleculeTargetName} potency`,
+                  mechanism:
+                    assembled.verdict.kind === "rediscovered"
+                      ? `assembled, already known as ${assembled.verdict.chemblId}`
+                      : "assembled, untested",
+                  costBand: "high" as const,
+                },
+              });
+            }
+          }
           if (candidate) {
             const [proposal] = proposeMolecules([candidate], moleculeTargetName);
             if (proposal) {
@@ -3001,6 +3090,73 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       };
 
       const labStageRun: SimLabCascadeStageRun = async (stage, context) => {
+        const assembled = generated.get(context.change);
+        if (assembled) {
+          if (stage !== "rdkit") {
+            return { stage, verdict: "unavailable", reason: `${stage} is not used for a molecule`, measurements: [] };
+          }
+          let chem;
+          try {
+            chem = await runCheminfo(assembled.molecule.smiles);
+          } catch (error) {
+            return {
+              stage,
+              verdict: "unavailable",
+              reason: `the chemistry toolkit could not read the assembled structure: ${String(
+                error instanceof Error ? error.message : error
+              )}`,
+              measurements: [],
+            };
+          }
+          /*
+           * The computed properties are real and are reported. Potency is not
+           * among them and must not be: nobody has run an assay on this
+           * molecule, and a similarity figure is a comparison of shape. Every
+           * target that depends on a measurement therefore arrives unmeasured,
+           * which is the truth about a structure that has never been made.
+           */
+          const breaks = chem.lipinskiBreaks.length + chem.veberBreaks.length;
+          return {
+            stage,
+            verdict: "pass",
+            measurements: [
+              {
+                measured: true as const,
+                name: "Drug-likeness (QED)",
+                value: chem.qedDrugLikeness,
+                unit: "",
+                provenance: "cheminfo" as const,
+              },
+              {
+                measured: true as const,
+                name: "Oral absorption rule breaks",
+                value: breaks,
+                unit: "",
+                provenance: "cheminfo" as const,
+              },
+              {
+                measured: true as const,
+                name: "Structural alerts",
+                value: chem.structuralAlerts.length,
+                unit: "",
+                provenance: "cheminfo" as const,
+              },
+              ...(offTargetGene
+                ? [
+                    {
+                      measured: false as const,
+                      name: `Selectivity over ${offTargetGene.name}`,
+                      value: null,
+                      unit: "fold",
+                      provenance:
+                        `not measured: nothing has been assayed on this structure, against ${offTargetGene.name} or anything else` as SimLabNotMeasured,
+                    },
+                  ]
+                : []),
+            ],
+          };
+        }
+
         const molecule = molecules.get(context.change);
         if (molecule) {
           if (stage !== "rdkit") {
