@@ -640,6 +640,97 @@ export const runSimilarityBenchmark = async (
   };
 };
 
+/**
+ * A potency prediction, or an honest refusal to make one.
+ *
+ * A molecule with nothing measured near it gets `predictedPchembl: null` and
+ * a reason, never a number: arithmetic will always produce one, and a figure
+ * with no evidence behind it is the most expensive kind of answer.
+ */
+export type ActivityPrediction = {
+  smiles: string;
+  predictedPchembl: number | null;
+  nearestNeighbour: number | null;
+  reason?: string;
+};
+
+export type ActivityModel = {
+  usable: boolean;
+  /** Present when not usable: why it predicts nothing. */
+  reason?: string;
+  method?: string;
+  neighbours?: number;
+  molecules: number;
+  /** Leave-one-out error, in log units. Optimistic on analogue series. */
+  rmse: number;
+  baselineRmse: number;
+  betterThanMeanPercent?: number;
+  mae?: number;
+  pearson?: number | null;
+  potencyRange?: [number, number];
+  /** The nearest-neighbour similarity a query must clear to be answered. */
+  applicabilityFloor?: number;
+  accuracyInWords?: string;
+  predictions: ActivityPrediction[];
+};
+
+/**
+ * Predict potency from a target's own measurements, with its error measured.
+ *
+ * Read-across over fingerprints: standard, and the only prediction defensible
+ * here because its error can be measured rather than assumed. It returns
+ * `usable: false` when it cannot beat predicting the average of the training
+ * set, which is the only sense in which a model can be said to work at all.
+ */
+export const runActivityModel = async (
+  args: { measured: { smiles: string; pchembl: number }[]; queries?: string[] },
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<ActivityModel> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(
+    python,
+    runner.runner,
+    { command: "activity_model", args },
+    options?.signal,
+    180_000
+  )) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const rows = Array.isArray(reply.predictions) ? (reply.predictions as Record<string, unknown>[]) : [];
+  const range = Array.isArray(reply.potency_range) ? (reply.potency_range as number[]) : undefined;
+  const pearson = Number(reply.pearson);
+  return {
+    usable: reply.usable === true,
+    reason: reply.reason === undefined ? undefined : String(reply.reason),
+    method: reply.method === undefined ? undefined : String(reply.method),
+    neighbours: Number.isFinite(Number(reply.neighbours)) ? Number(reply.neighbours) : undefined,
+    molecules: Number(reply.molecules ?? 0),
+    rmse: Number(reply.rmse ?? Number.NaN),
+    baselineRmse: Number(reply.baseline_rmse ?? Number.NaN),
+    betterThanMeanPercent: Number.isFinite(Number(reply.better_than_mean_percent))
+      ? Number(reply.better_than_mean_percent)
+      : undefined,
+    mae: Number.isFinite(Number(reply.mae)) ? Number(reply.mae) : undefined,
+    pearson: Number.isFinite(pearson) ? pearson : null,
+    potencyRange: range ? [Number(range[0]), Number(range[1])] : undefined,
+    applicabilityFloor: Number.isFinite(Number(reply.applicability_floor))
+      ? Number(reply.applicability_floor)
+      : undefined,
+    accuracyInWords: reply.accuracy_in_words === undefined ? undefined : String(reply.accuracy_in_words),
+    predictions: rows.map((row) => {
+      const predicted = Number(row.predicted_pchembl);
+      const nearest = Number(row.nearest_neighbour);
+      return {
+        smiles: String(row.smiles ?? ""),
+        predictedPchembl: Number.isFinite(predicted) ? predicted : null,
+        nearestNeighbour: Number.isFinite(nearest) ? nearest : null,
+        reason: row.reason === undefined ? undefined : String(row.reason),
+      };
+    }),
+  };
+};
+
 export const runDock = async (
   smiles: string,
   receptorKey: string,

@@ -694,10 +694,150 @@ def similarity_benchmark(args):
         ),
     }
 
+def activity_model(args):
+    """Predict potency from the target's own measurements, and say how badly.
+
+    Read-across: a molecule is predicted as the similarity-weighted mean of
+    its nearest measured neighbours. Standard practice, and the only kind of
+    prediction defensible here, because its error can be measured rather than
+    assumed.
+
+    Every figure it reports about itself comes from leave-one-out validation
+    against the measurements, including the comparison that decides whether
+    the model is worth anything at all: a model that cannot beat predicting
+    the average of the training set is not a model. On 210 measured COX-2
+    inhibitors spanning pChEMBL 5.96 to 10.70 the average scores RMSE 1.391
+    and five neighbours scores 1.094, a fifth better. One neighbour scores
+    1.373, which is barely better than the average and is why k is chosen here
+    rather than assumed.
+
+    Two honesty obligations this carries.
+
+    An RMSE of 1.09 in log units is a factor of twelve in IC50. That is triage,
+    not precision, and the reply says so in words rather than leaving a reader
+    to convert.
+
+    And a prediction outside the applicability domain is refused, not
+    extrapolated. A molecule whose nearest measured neighbour is remote has no
+    evidence behind its number, however confidently the arithmetic produces
+    one.
+    """
+    import numpy as np
+    from rdkit import Chem, RDLogger, DataStructs
+    from rdkit.Chem import rdFingerprintGenerator
+    RDLogger.DisableLog("rdApp.*")
+
+    measured = args.get("measured")
+    if not isinstance(measured, list) or len(measured) < 20:
+        return {"error": "At least twenty measured molecules are needed to validate a prediction."}
+
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    fps, potency = [], []
+    seen = set()
+    for row in measured[:600]:
+        if not isinstance(row, dict): continue
+        smiles, value = row.get("smiles"), row.get("pchembl")
+        if not isinstance(smiles, str) or not isinstance(value, (int, float)): continue
+        smiles = smiles.strip()[:300]
+        if smiles in seen: continue
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None: continue
+        seen.add(smiles); fps.append(gen.GetFingerprint(mol)); potency.append(float(value))
+    if len(fps) < 20:
+        return {"error": "Fewer than twenty of the molecules could be read."}
+
+    y = np.array(potency)
+    n = len(fps)
+    similarity = np.zeros((n, n))
+    for i in range(n):
+        similarity[i] = DataStructs.BulkTanimotoSimilarity(fps[i], fps)
+
+    def _predict_from(weights, values, k):
+        order = np.argsort(weights)[-k:]
+        w = np.clip(weights[order], 1e-9, None)
+        return float(np.sum(w * values[order]) / np.sum(w))
+
+    def _leave_one_out(k):
+        out = np.zeros(n)
+        for i in range(n):
+            w = similarity[i].copy(); w[i] = -1.0
+            out[i] = _predict_from(w, y, k)
+        return out
+
+    rmse = lambda pred: float(np.sqrt(np.mean((pred - y) ** 2)))
+    baseline = rmse(np.full(n, y.mean()))
+
+    # Chosen, not assumed: one neighbour barely beat the average on real data.
+    scored = []
+    for k in (1, 3, 5, 10):
+        if k >= n: continue
+        pred = _leave_one_out(k)
+        scored.append((rmse(pred), k, pred))
+    scored.sort()
+    best_rmse, best_k, best_pred = scored[0]
+    if baseline <= 0 or best_rmse >= baseline:
+        return {
+            "usable": False,
+            "reason": "no better than predicting the average of the measurements, so it predicts nothing",
+            "rmse": round(best_rmse, 3),
+            "baseline_rmse": round(baseline, 3),
+            "molecules": n,
+        }
+
+    mae = float(np.mean(np.abs(best_pred - y)))
+    pearson = float(np.corrcoef(best_pred, y)[0, 1]) if n > 2 else float("nan")
+    # Where the evidence runs out: the weakest neighbour distance the training
+    # set itself tolerates, taken as the floor a query must clear.
+    nearest = np.array([np.max(np.delete(similarity[i], i)) for i in range(n)])
+    floor = float(np.percentile(nearest, 5))
+
+    predictions = []
+    for raw in (args.get("queries") or [])[:50]:
+        if not isinstance(raw, str) or not raw.strip(): continue
+        mol = Chem.MolFromSmiles(raw.strip()[:300])
+        if mol is None:
+            predictions.append({"smiles": raw, "predicted": None,
+                                "reason": "not measured: the structure could not be read"})
+            continue
+        w = np.array(DataStructs.BulkTanimotoSimilarity(gen.GetFingerprint(mol), fps))
+        closest = float(np.max(w))
+        if closest < floor:
+            predictions.append({
+                "smiles": raw, "predicted": None, "nearest_neighbour": round(closest, 3),
+                "reason": ("not measured: nothing measured for this target is close enough to it "
+                           "(nearest %.2f, below the %.2f this model's own evidence supports)" % (closest, floor)),
+            })
+            continue
+        predictions.append({
+            "smiles": raw,
+            "predicted_pchembl": round(_predict_from(w, y, best_k), 2),
+            "nearest_neighbour": round(closest, 3),
+        })
+
+    return {
+        "usable": True,
+        "method": "similarity-weighted read-across over Morgan fingerprints, radius 2",
+        "neighbours": best_k,
+        "molecules": n,
+        "rmse": round(best_rmse, 3),
+        "mae": round(mae, 3),
+        "pearson": round(pearson, 3) if pearson == pearson else None,
+        "baseline_rmse": round(baseline, 3),
+        "better_than_mean_percent": round(100 * (1 - best_rmse / baseline), 1),
+        "potency_range": [round(float(y.min()), 2), round(float(y.max()), 2)],
+        "applicability_floor": round(floor, 3),
+        "accuracy_in_words": (
+            "predictions land within about a factor of %d on IC50, which is triage rather than precision"
+            % round(10 ** best_rmse)
+        ),
+        "predictions": predictions,
+    }
+
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
     "generate_analogues": generate_analogues,
     "similarity_benchmark": similarity_benchmark,
+    "activity_model": activity_model,
     "circuit": _circuit, "physics_check": _physics,
     "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture, "math_discover": _math_discover,
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,

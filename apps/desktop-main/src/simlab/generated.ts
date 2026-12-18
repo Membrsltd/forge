@@ -16,7 +16,8 @@
  * The rule this file exists to enforce: a molecule with no measurement must
  * never outrank one with a measurement, however well it computes.
  */
-import type { GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
+import type { ActivityModel, ActivityPrediction, GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
+import type { AuditSummary } from "./self-audit.js";
 
 export type GeneratedVerdict =
   | {
@@ -119,3 +120,45 @@ export const rankGenerated = (assessed: readonly AssessedMolecule[]): AssessedMo
     if (known(a) !== known(b)) return known(a) - known(b);
     return b.molecule.similarityToNearestSeed - a.molecule.similarityToNearestSeed;
   });
+
+/**
+ * A predicted potency, with everything a reader needs to discount it.
+ *
+ * Three things travel with the number and none is optional. What the model's
+ * own validation says, what the world said the last time its predictions were
+ * checked against a measurement, and that it is a prediction at all. A bare
+ * "pIC50 9.9" beside a molecule nobody has made is the most misleading thing
+ * this lab could print, and it would look like its most impressive.
+ *
+ * A refusal is reported in full rather than omitted. "Nothing measured is
+ * close enough to it" is a finding about the molecule, not a gap in the
+ * output.
+ */
+export const describePrediction = (
+  prediction: ActivityPrediction | undefined,
+  model: ActivityModel | undefined,
+  audit?: AuditSummary
+): string => {
+  if (!prediction || !model || !model.usable) return "";
+  if (prediction.predictedPchembl === null) {
+    return prediction.reason ? ` Potency ${prediction.reason}.` : "";
+  }
+  const nanomolar = 10 ** (9 - prediction.predictedPchembl);
+  const rounded = nanomolar >= 10 ? Math.round(nanomolar) : Number(nanomolar.toPrecision(2));
+  /*
+   * The model's own error first, because it bounds the figure, and the graded
+   * error after it, because that is the one measured against molecules the
+   * model never saw and is usually the larger of the two.
+   */
+  const bounds =
+    model.accuracyInWords !== undefined
+      ? ` Its ${model.molecules}-molecule model ${model.accuracyInWords}`
+      : ` Its model's error is ${model.rmse.toFixed(2)} log units`;
+  const graded =
+    audit && audit.checked > 0 && audit.medianFold !== null
+      ? `, and where it has been checked against molecules it never saw it was out by a median factor of ${Math.round(
+          audit.medianFold
+        )}`
+      : ", and it has never yet been checked against a molecule it did not see";
+  return ` Predicted potency about ${rounded} nM — a prediction, not a measurement.${bounds}${graded}.`;
+};

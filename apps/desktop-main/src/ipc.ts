@@ -101,9 +101,16 @@ import {
   fetchChemblPotencyAgainst,
   fetchChemblTarget,
 } from "./labs/biomed.js";
-import { runCheminfo, runGenerateAnalogues, runSimilarityBenchmark } from "./labs/lab-runner.js";
-import type { SimilarityRanking } from "./labs/lab-runner.js";
-import { describeGenerated } from "./simlab/generated.js";
+import {
+  runActivityModel,
+  runCheminfo,
+  runGenerateAnalogues,
+  runSimilarityBenchmark,
+} from "./labs/lab-runner.js";
+import type { ActivityModel, SimilarityRanking } from "./labs/lab-runner.js";
+import { auditPoint, summariseAudit } from "./simlab/self-audit.js";
+import type { AuditPoint } from "./simlab/self-audit.js";
+import { describeGenerated, describePrediction } from "./simlab/generated.js";
 import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
@@ -2912,6 +2919,25 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         }
       }
 
+      /*
+       * A potency model built from the target's own measurements, used to
+       * predict the molecules the lab assembles, and then graded on the ones
+       * that turn out to exist.
+       *
+       * The grading is the part that matters. Leave-one-out validation on
+       * these measurements reports an RMSE near 1.1 log units, which is
+       * optimistic for an obvious reason: the set is dense with analogue
+       * series, so a molecule left out still has its near-twin in the training
+       * data. On the first genuinely held-out molecule — CHEMBL499347, which
+       * the generator proposed without being shown it — the model said pChEMBL
+       * 9.95 against a measured 8.29: wrong by a factor of 46, and wrong in
+       * the direction that wastes a synthesis. Every rediscovery is another
+       * such test, free, so the lab keeps score against the world rather than
+       * only against itself.
+       */
+      let activityModel: ActivityModel | undefined;
+      const auditPoints: AuditPoint[] = [];
+
       const assessedGenerated: AssessedMolecule[] = [];
       if (candidates.length > 1) {
         try {
@@ -2927,6 +2953,40 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
                 ? { kind: "rediscovered", chemblId: known.chemblId, url: known.url, maxPhase: known.maxPhase }
                 : { kind: "untested" },
             });
+          }
+
+          // Trained on the wide span, not on the run's candidates, which are
+          // all potent and so leave the model nothing to learn from.
+          const spread = resolvedTargetChemblId ? await fetchChemblPotencySpread(resolvedTargetChemblId) : [];
+          if (spread.length >= 20) {
+            activityModel = await runActivityModel({
+              measured: spread,
+              queries: assessedGenerated.map((a) => a.molecule.smiles),
+            });
+
+            /*
+             * Grade it where the answer is already known. A rediscovered
+             * molecule the model was not trained on is a held-out test that
+             * cost nothing to obtain.
+             */
+            if (activityModel.usable && resolvedTargetChemblId) {
+              const trained = new Set(spread.map((m) => m.smiles));
+              for (const assessed of assessedGenerated) {
+                if (assessed.verdict.kind !== "rediscovered") continue;
+                if (trained.has(assessed.molecule.smiles)) continue;
+                const predicted = activityModel.predictions.find(
+                  (q) => q.smiles === assessed.molecule.smiles
+                )?.predictedPchembl;
+                if (predicted === null || predicted === undefined) continue;
+                const measured = await fetchChemblPotencyAgainst(
+                  assessed.verdict.chemblId,
+                  resolvedTargetChemblId
+                );
+                if (!measured) continue;
+                const point = auditPoint(assessed.verdict.chemblId, predicted, measured.potencyNm);
+                if (point) auditPoints.push(point);
+              }
+            }
           }
         } catch {
           // A generator that cannot run leaves the measured molecules and the
@@ -3050,7 +3110,13 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               generated.set(change, assembled);
               out.push({
                 change,
-                why: describeGenerated(assembled, similarityRanking),
+                why:
+                  describeGenerated(assembled, similarityRanking) +
+                  describePrediction(
+                    activityModel?.predictions.find((q) => q.smiles === assembled.molecule.smiles),
+                    activityModel,
+                    summariseAudit(auditPoints)
+                  ),
                 cell: {
                   blocker: `${moleculeTargetName} potency`,
                   mechanism:
