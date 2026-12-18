@@ -16,15 +16,19 @@ the test suites as the only evidence, because they are.
 
 | Check | Result |
 |---|---|
-| `npm test` (full, 132 suites) | 3248 passed, 0 failed — **as of commit `9abf5d3` (keep/reject)** |
-| `npm run typecheck` (renderer + main) | exit 0, including the final commit |
+| `npm test` (full, 133 suites) | 3264 passed, 0 failed, 0 skipped — covers every commit incl. `bcf20be` |
+| `npm run typecheck` (renderer + main) | exit 0 |
 | `npm run check:placeholders` | exit 0 |
-| `npm --workspace apps/desktop-main test -- simlab-stop` | 16 passed |
 
-**The final commit `bcf20be` (stop conditions) has not had a full-suite run complete.**
-A `npm test` was in flight when the handover arrived and I stopped before it finished, so
-its result is unknown. That commit passed its own suite (16), the full `typecheck`, and a
-mutation check, but **repo-wide green is unconfirmed for it.** Run `npm test` first.
+An earlier revision of this file said the final commit `bcf20be` (stop conditions) had no
+completed full-suite run. That was true when written: the run was still in flight. It
+finished green afterwards and the table above is that run, so the caveat is withdrawn. The
+run began immediately after `simlab/stop.ts` was restored byte-identically from a mutation
+check and no source file changed between then and the commit, so it covers exactly the
+committed content.
+
+Still worth running `npm test` yourself before integrating — this is my word for it, not
+your own CI's.
 
 Jest needs Node 22 here (`source ~/.nvm/nvm.sh && nvm use 22.22.2`); better-sqlite3 is
 built for ABI 127 and the shell starts on Node 20. I never ran `npm run native:*`, as
