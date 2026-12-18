@@ -1,9 +1,9 @@
 cask "forge" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.3.1"
-  sha256 arm:   "ced86cba2aae9d87bfdaefe2cbb6b14e468c5d1e39e529fa771014f46a4e391e",
-         intel: "a1b7a4684b2d6d4a42e40f05be9151184bcdb793b4110f7c9059df136b63353e"
+  version "0.4.0"
+  sha256 arm:   "1ccc6bb3eba8b2a1692dc1dd9bdc2ec53f264d1301c6faf31a2816fec09d4c8c",
+         intel: "81c450c7b7c220b960f65a34abc479ff6a3095bac1c442780849e50ea8f42fde"
 
   url "https://github.com/Membrsltd/forge/releases/download/v#{version}/Forge-#{version}-mac-#{arch}.dmg"
   name "Forge"
