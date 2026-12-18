@@ -516,6 +516,7 @@ export const ReportViewer = ({
   const [voiceStyle, setVoiceStyle] = useState<"jarvis" | "neutral" | "fast">("jarvis");
   const [activeTab, setActiveTab] = useState<ReportTab>(initialTab ?? "overview");
   const [generatingImage, setGeneratingImage] = useState(false);
+  const [generatingVideo, setGeneratingVideo] = useState(false);
   const [refreshingMedia, setRefreshingMedia] = useState(false);
   const [generatingBlueprint, setGeneratingBlueprint] = useState(false);
   const [generatingPreview, setGeneratingPreview] = useState(false);
@@ -884,6 +885,32 @@ export const ReportViewer = ({
       setMediaMessage("Unable to generate image. Check API configuration.");
     } finally {
       setGeneratingImage(false);
+    }
+  };
+
+  const handleGenerateVideo = async () => {
+    if (!report || !window.forge?.generateReportVideo) {
+      setMediaMessage("Video generation is not available in this build.");
+      return;
+    }
+    setMediaMessage("Grok is making a short concept video. This usually takes a few minutes.");
+    setGeneratingVideo(true);
+    try {
+      const record = await window.forge.generateReportVideo({
+        projectId: report.projectId,
+        jobId: report.jobId,
+        label: "Concept video (Grok)",
+      });
+      setMedia((prev) => [record, ...prev]);
+      setMediaMessage(null);
+      setActiveTab("media");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "";
+      setMediaMessage(
+        `The video could not be made${reason ? `: ${reason}` : "."} Check Grok under Settings → AI.`
+      );
+    } finally {
+      setGeneratingVideo(false);
     }
   };
 
@@ -2954,6 +2981,16 @@ export const ReportViewer = ({
                     >
                       {generatingImage ? "Generating..." : "Generate concept image"}
                     </button>
+                    {window.forge?.generateReportVideo && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={handleGenerateVideo}
+                        disabled={generatingVideo}
+                      >
+                        {generatingVideo ? "Making video..." : "Generate concept video (Grok)"}
+                      </button>
+                    )}
                   </div>
                 </div>
                 {mediaMessage && <div className="report__note">{mediaMessage}</div>}

@@ -422,7 +422,7 @@ export type ApiConfig = {
   openaiModel: string;
   openaiImageModel: string;
   useCheapestImageModel: boolean;
-  imageProvider: "openai" | "local-sd-webui" | "mock";
+  imageProvider: "openai" | "local-sd-webui" | "grok" | "mock";
   imageBaseUrl: string;
   autoExportOnComplete: boolean;
   autoExportFormat: "zip" | "folder";
@@ -2052,7 +2052,7 @@ export const ProjectDetails = ({
     setConfigError(null);
     setConfigSaved(null);
     try {
-      const imageProvider = ["openai", "local-sd-webui", "mock"].includes(config.imageProvider)
+      const imageProvider = ["openai", "local-sd-webui", "grok", "mock"].includes(config.imageProvider)
         ? config.imageProvider
         : "openai";
       if (imageProvider === "local-sd-webui") {

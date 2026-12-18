@@ -178,10 +178,12 @@ export const SettingsPanel = ({
               >
                 <option value="openai">OpenAI (paid)</option>
                 <option value="local-sd-webui">Local GPU (Stable Diffusion WebUI)</option>
+                <option value="grok">Grok Imagine (xAI)</option>
                 <option value="mock">Mock (placeholder)</option>
               </select>
               <span className="details__muted">
-                Local GPU uses Automatic1111/Forge with the API enabled.
+                Local GPU uses Automatic1111/Forge with the API enabled. Grok uses your Grok sign-in or xAI key
+                from Settings → AI.
               </span>
             </label>
             <label className="details__toggle">

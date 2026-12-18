@@ -73,6 +73,7 @@ import { createLLMClient, resolveLlm } from "./integrations/llm.js";
 import { getCodexAppServer } from "./integrations/codex.js";
 import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
+import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
 import {
@@ -1501,6 +1502,27 @@ Keep code short and parametric. Use mm units.`;
         );
         writeFallback();
       }
+    } else if (imageProvider === "grok") {
+      try {
+        const image = await generateGrokImage(prompt, {
+          auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+          apiKey: config.grokApiKey,
+          binPath: config.grokBin,
+          aspectRatio: "16:9",
+          signal: options?.signal,
+        });
+        const extension = image.mime.includes("jpeg") ? "jpg" : image.mime.includes("webp") ? "webp" : "png";
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+        fs.writeFileSync(filePath, image.buffer);
+        mime = image.mime;
+      } catch (error) {
+        console.warn(
+          "[grok] image generation failed, falling back to SVG:",
+          scrubSecrets(error instanceof Error ? error.message : String(error))
+        );
+        writeFallback();
+      }
     } else if (imageProvider === "local-sd-webui") {
       const client = createLocalImageClient({
         baseUrl: config.imageBaseUrl,
@@ -1758,9 +1780,12 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const patentApiKey = normalizeText(config?.patentApiKey);
     const imageProvider =
       config?.imageProvider &&
-      ["nano-banana", "openai", "local-sd-webui", "mock"].includes(config.imageProvider)
+      ["nano-banana", "openai", "local-sd-webui", "grok", "mock"].includes(config.imageProvider)
         ? config.imageProvider
         : "nano-banana";
+    const grokAuth = config?.grokAuth === "api-key" ? "api-key" : "cli";
+    const grokApiKey = normalizeText(config?.grokApiKey);
+    const grokBin = normalizeText(config?.grokBin);
     const nanoBananaBin = normalizeText(config?.nanoBananaBin);
     const nanoBananaModel = normalizeText(config?.nanoBananaModel);
     const nanoBananaSize =
@@ -1863,6 +1888,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       nanoBananaModel,
       nanoBananaSize,
       geminiApiKey,
+      grokAuth,
+      grokApiKey,
+      grokBin,
       autoExportOnComplete: Boolean(config?.autoExportOnComplete),
       checkForUpdates: config?.checkForUpdates !== false,
       researchMode: effectiveResearchMode(config ?? {}),
@@ -2114,6 +2142,13 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     // chosen in Settings, so a changed value must be a real Python program;
     // an unchanged one (including one set by hand in config.json) is kept.
     normalized.nanoBananaBin = current.nanoBananaBin;
+    // The same for the Grok CLI's location: config.json only.
+    normalized.grokBin = current.grokBin;
+    // The project panel saves only the fields it shows; a save that does not
+    // mention the Grok route keeps the one chosen in Settings.
+    if ((config as AppConfig).grokAuth === undefined && current.grokAuth) {
+      normalized.grokAuth = current.grokAuth;
+    }
     if (normalized.pythonPath !== undefined && normalized.pythonPath !== current.pythonPath) {
       normalized.pythonPath = checkPythonPath(normalized.pythonPath);
     }
@@ -2595,6 +2630,57 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         mime,
         filePath,
       });
+    }
+  );
+
+  ipcMain.handle("grok:status", async () => {
+    const config = loadConfig();
+    return grokStatus({
+      auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+      apiKey: config.grokApiKey,
+      binPath: config.grokBin,
+    });
+  });
+
+  ipcMain.handle(
+    "media:generate-video",
+    async (
+      _event,
+      payload: { projectId: string; jobId: string; prompt?: string; label?: string; durationS?: number }
+    ) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      requireProjectJob(projectId, jobId);
+      const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+      const subject = report?.payload.summary ?? "the invention";
+      const prompt =
+        typeof payload?.prompt === "string" && payload.prompt.trim()
+          ? payload.prompt.trim()
+          : `A short cinematic concept clip of: ${subject}. The product shown working in a realistic setting, slow camera move, studio-quality lighting, real-world materials, no text or labels.`;
+      const config = loadConfig();
+      try {
+        const video = await generateGrokVideo(prompt, {
+          auth: config.grokAuth === "api-key" ? "api-key" : "cli",
+          apiKey: config.grokApiKey,
+          binPath: config.grokBin,
+          durationS: typeof payload?.durationS === "number" ? payload.durationS : 8,
+        });
+        const extension = video.mime === "video/webm" ? "webm" : video.mime === "video/quicktime" ? "mov" : "mp4";
+        const fileName = `concept-video-${fileToken(jobId, "job id")}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+        const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+        fs.writeFileSync(filePath, video.buffer, { flag: "wx" });
+        return saveReportMedia(db, {
+          projectId,
+          jobId,
+          kind: "video",
+          label: payload?.label ?? "Concept video (Grok)",
+          mime: video.mime,
+          filePath,
+        });
+      } catch (error) {
+        // SR-65: an error from xAI or the CLI can repeat the key it was given.
+        throw new Error(scrubSecrets(error instanceof Error ? error.message : String(error)));
+      }
     }
   );
 
