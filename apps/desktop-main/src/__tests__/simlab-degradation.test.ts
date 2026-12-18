@@ -133,10 +133,14 @@ describe("a run with no docking", () => {
 // ---------------------------------------------------------------------------
 
 describe("the docking figures", () => {
-  it("come back as 'not measured: vina not installed', naming the package that is missing", () => {
+  it("come back as exactly 'not measured: AutoDock Vina not installed', naming the tool a reader would go and get", () => {
     const { unmeasured } = run();
     const affinity = unmeasured.find((m) => m.name === "binding affinity");
-    expect(affinity).toEqual({ measured: false, name: "binding affinity", provenance: "not measured: vina not installed" });
+    expect(affinity).toEqual({
+      measured: false,
+      name: "binding affinity",
+      provenance: "not measured: AutoDock Vina not installed",
+    });
     expect(affinity?.measured).toBe(false);
     expect("value" in affinity!).toBe(false);
   });
@@ -145,7 +149,9 @@ describe("the docking figures", () => {
     const { distances, scoredTargets, unscoredTargets } = run();
     expect(scoredTargets).toEqual(["t-le"]);
     expect(distances).toEqual([{ targetId: "t-le", distance: 0, unit: "kcal/mol per heavy atom", met: true }]);
-    expect(unscoredTargets).toEqual([{ targetId: "t-affinity", reason: "not measured: vina not installed" }]);
+    expect(unscoredTargets).toEqual([
+      { targetId: "t-affinity", reason: "not measured: AutoDock Vina not installed" },
+    ]);
     expect(distances.map((d) => d.targetId)).not.toContain("t-affinity");
   });
 
@@ -154,6 +160,35 @@ describe("the docking figures", () => {
     expect(measured.map((m) => m.name)).not.toContain("binding affinity");
     expect(unmeasured.map((m) => m.name)).toContain("binding affinity");
     for (const m of unmeasured) expect(m.measured === true ? m.value : undefined).not.toBe(0);
+  });
+
+  it("reads the same on the Windows shape, where the reason is the missing build rather than a missing package", () => {
+    const { unmeasured } = run({ probe: windowsNoDocking, platform: "win32" });
+    const affinity = unmeasured.find((m) => m.name === "binding affinity");
+    expect(affinity?.measured === false && affinity.provenance).toBe("not measured: AutoDock Vina not installed");
+  });
+
+  it("says it of every docking-dependent figure, not just the first", () => {
+    const { measured, unmeasured } = run({
+      dockingMeasurements: [
+        { name: "binding affinity", unit: "kcal/mol" },
+        { name: "docking pose RMSD", unit: "angstrom" },
+        { name: "buried surface area", unit: "angstrom^2" },
+      ],
+    });
+    const docking = unmeasured.filter((m) =>
+      ["binding affinity", "docking pose RMSD", "buried surface area"].includes(m.name)
+    );
+    expect(docking).toHaveLength(3);
+    for (const m of docking) {
+      expect(m.measured).toBe(false);
+      expect(m.measured === false && m.provenance).toBe("not measured: AutoDock Vina not installed");
+      expect("value" in m).toBe(false);
+    }
+    // None of the three reached the measured list, so none can reach the scorer.
+    for (const name of ["binding affinity", "docking pose RMSD", "buried surface area"]) {
+      expect(measured.map((x) => x.name)).not.toContain(name);
+    }
   });
 
   it("would still be refused by the scorer if handed in directly: degradation partitions, it does not soften the rule", () => {

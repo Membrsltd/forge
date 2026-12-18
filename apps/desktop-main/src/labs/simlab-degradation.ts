@@ -42,6 +42,13 @@ import type {
 /** The packages docking needs, in the order a reader should install them. */
 const DOCKING_PACKAGES = ["vina", "openbabel", "meeko"] as const;
 
+/**
+ * What a docking-dependent figure says when docking could not run. One
+ * wording for every such figure, so a reader is never left to work out
+ * whether "vina" and "docking" are the same gap.
+ */
+export const DOCKING_NOT_MEASURED = "not measured: AutoDock Vina not installed" as const;
+
 /** A docking figure this run wanted, with the value if docking actually ran. */
 export type DockingRequest = { name: string; unit: string; value?: number };
 
@@ -79,6 +86,13 @@ export type DegradedRun = {
  * Windows that reason is the missing Vina build).
  */
 const dockingNotMeasured = (probe: LabCapabilities, labs: SimLabLabReport): string => {
+  // Docking rests on AutoDock Vina whichever way it is unavailable: the pip
+  // package is missing, or the machine is Windows, where there is no build to
+  // install. A figure says the same either way, naming the tool a reader would
+  // go and get rather than the pip name or the platform. The lab's own reason
+  // in the capability report still names the package and the probe's error,
+  // for someone fixing the install; this is the wording on a figure.
+  if (!probe.vina) return DOCKING_NOT_MEASURED;
   const missingPackage = DOCKING_PACKAGES.find((pack) => !probe[pack as keyof LabCapabilities]);
   if (missingPackage) return `not measured: ${missingPackage} not installed`;
   const reported = labs.labsMissing.find((m) => m.lab === "docking")?.reason;

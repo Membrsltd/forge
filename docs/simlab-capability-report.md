@@ -100,10 +100,13 @@ is on this branch.
   shared measurement type: `SimLabTool` has no names for them, so they appear
   in the capability report only, and reach A's `SimLabStatus` only as the
   `notInStatus` list described in the hand-off below.
-- **Two wordings for one situation.** `measurementOrNotInstalled` in
-  `simlab-caps.ts` says `not measured: docking not installed` (the lab), while
-  `simlab-degradation.ts` says `not measured: vina not installed` (the
-  package, which tells a reader what to install). One of the two should win.
+- **Two wordings, now deliberate rather than accidental.** A docking-dependent
+  *figure* reads `not measured: AutoDock Vina not installed`, one wording
+  whichever way docking is unavailable, naming the tool a reader would go and
+  get. The *lab's* own reason in the capability report still names the pip
+  package and the probe's error text, which is what someone fixing an install
+  needs. The split is between a figure and a diagnosis, and both are pinned by
+  tests.
 - **Not checked:** a figure written into an attempt's prose (`change`, `why`,
   `reason`), a measurement's tool against the attempt's own `tools` list, and
   whether a measured number is real rather than merely well-provenanced. A
@@ -180,8 +183,7 @@ and this branch is not blocking on it.
 
 ## The gate at the close
 
-Run on Node 22.22.2 (the repo's `.nvmrc`; the default shell Node 20 cannot run
-the suite, because `better-sqlite3` is built for 22):
+Run on Node 22.22.2 (the repo's `.nvmrc`):
 
 | Command | Result |
 | --- | --- |
@@ -201,11 +203,31 @@ step of this work.
 
 Two things did get in the way, and neither was a safety control:
 
-- **Jest could not run at first.** The shell's default Node is 20, and
-  `better-sqlite3` in this checkout is built for Node 22, so Jest's preflight
-  stopped every suite. Fixed by selecting Node 22 in the shell with `nvm use
-  22.22.2`; no repo config was changed and no native module was rebuilt,
-  because `node_modules` is shared with the other worktrees.
+- **Jest cannot run on Node 20, anywhere in this repo.** The shell's default
+  Node is 20; `better-sqlite3` is built for Node 22, and
+  `apps/desktop-main/jest.config.cjs` runs `src/__tests__/preflight.ts` as its
+  `globalSetup`, which loads the native module once and stops the run with
+  `NativeModuleAbiError` when the ABI does not match. So **every** suite fails
+  on Node 20, including ones that touch no database at all: the README test
+  only reads Markdown and still dies, and `env.test.ts`, which is on `main`,
+  fails identically. The gate landed in `c74aea2` on 2026-12-16, before any of
+  this Simulator Lab work, and none of it touches `.nvmrc`, `engines`,
+  `jest.config.cjs`, `preflight.ts`, `native-db.ts` or `native-for.mjs`.
+
+  **This is a repo-wide Node 20 problem and a board configuration issue, not
+  something this branch introduced, and there is nothing here to fix.** The
+  repo already declares the right runtime: `.nvmrc` is `22` and `engines` is
+  `>=22.12`. Any runner must honour it, with `nvm use` (or `fnm use`) from the
+  repo root, exactly as the error message instructs. Every check in this work
+  was run that way.
+
+  Two things were deliberately not done. The binary was **not** rebuilt with
+  `npm run native:node`: `node_modules` lives at
+  `/home/rahul/FeasibilityAI/node_modules` and is shared by every worktree on
+  this machine, so rebuilding it for Node 20 would break every other session,
+  members A and B included. And no `pretest` guard was added, because it would
+  change the exit path without changing the outcome: the suites genuinely
+  cannot run on Node 20.
 - **`mission/announce.py` was excluded from every commit,** as instructed. It
   is not present in this worktree in any case.
 
