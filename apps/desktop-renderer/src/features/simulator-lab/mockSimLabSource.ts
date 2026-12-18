@@ -46,6 +46,8 @@ export interface MockSimLabOptions {
   /** Repeating timer; defaults to setInterval. Tests pass their own. */
   scheduler?: MockScheduler;
   budget?: Partial<SimLabBudget>;
+  /** Steps to play instead of the built-in script, e.g. a run that stalls. */
+  script?: MockScriptStep[];
 }
 
 const MODEL_CALLS_PER_ATTEMPT = 2;
@@ -78,6 +80,9 @@ const CEILING: SimLabBudget = { wallClockMs: 4 * 60 * 60 * 1000, modelCalls: 200
 const DEFAULT_BUDGET: SimLabBudget = { wallClockMs: 10 * 60 * 1000, modelCalls: 40, maxAttempts: 12 };
 
 type Reading = { stress: number | string; mass: number | string };
+
+/** One step of a mock run: an attempt with its readings, or a screening. */
+export type MockScriptStep = ScriptStep;
 
 type ScriptStep =
   | {
@@ -203,6 +208,7 @@ const isBudget = (b: SimLabBudget): boolean =>
 
 export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabSource {
   const tickMs = options.tickMs ?? 1500;
+  const script = options.script ?? SCRIPT;
   const now = options.now ?? (() => Date.now());
   const scheduler: MockScheduler = options.scheduler ?? {
     set: (fn, ms) => setInterval(fn, ms),
@@ -394,7 +400,7 @@ export function createMockSimLabSource(options: MockSimLabOptions = {}): SimLabS
       return;
     }
 
-    const step = SCRIPT[cursor];
+    const step = script[cursor];
     if (!step) return finish("no more candidates to try");
 
     const calls = step.kind === "attempt" ? MODEL_CALLS_PER_ATTEMPT : MODEL_CALLS_PER_SCREENING;

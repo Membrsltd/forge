@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { byClass, find, findAll, hasClass, render, text, type El } from "./html";
 import { SimulatorLab, SimulatorLabView } from "../src/features/simulator-lab/SimulatorLab";
-import { createMockSimLabSource, type MockScheduler } from "../src/features/simulator-lab/mockSimLabSource";
+import { createMockSimLabSource, type MockScheduler, type MockScriptStep } from "../src/features/simulator-lab/mockSimLabSource";
 import type {
   SimLabBudget,
   SimLabEvent,
@@ -15,6 +15,7 @@ import type {
   SimLabStatus,
   SimLabTarget,
 } from "../src/features/simulator-lab/simlabContract";
+import type { SimLabRound } from "../src/features/simulator-lab/simlabFormat";
 
 const DIR = join(__dirname, "../src/features/simulator-lab");
 
@@ -198,7 +199,7 @@ function mount(source: SimLabSource) {
   };
   settle();
   const shown = () => (run().props as { status: SimLabStatus }).status;
-  return { shown, unmount: () => cleanups.splice(0).forEach((c) => c()) };
+  return { shown, element: run, unmount: () => cleanups.splice(0).forEach((c) => c()) };
 }
 
 describe("Simulator Lab container", () => {
@@ -759,5 +760,203 @@ describe("Simulator Lab archive grid", () => {
     const measured = cellsOf(section).filter((c) => c.attrs["data-state"] === "measured").length;
     expect(filled(section)).toBe(`Archive cells filled: ${measured} of 12`);
     expect(measured).toBe(s.progress.archive.measured - 1);
+  });
+});
+
+describe("Simulator Lab spinning", () => {
+  // A run that improves once and then keeps trying worse changes.
+  const step = (n: number, stress: number, mass: number, decision: "kept" | "rejected"): MockScriptStep => ({
+    kind: "attempt",
+    blocker: "peak stress",
+    mechanism: "rib",
+    change: `Change ${n}`,
+    why: `Reason ${n}`,
+    reading: { stress, mass },
+    decision,
+    reason: decision === "kept" ? "Better" : "Worse",
+  });
+  const SPIN: MockScriptStep[] = [step(1, 168, 231, "kept"), ...[2, 3, 4, 5, 6].map((n) => step(n, 170 + n, 232, "rejected"))];
+
+  function liveRun(script?: MockScriptStep[]) {
+    let clock = Date.parse("2026-12-18T10:00:00Z");
+    let fn: (() => void) | null = null;
+    const scheduler: MockScheduler = { set: (f) => ((fn = f), 1), clear: () => (fn = null) };
+    const source = createMockSimLabSource({ now: () => clock, scheduler, tickMs: 1000, script });
+    const lab = mount(source);
+    const tick = (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        clock += 1000;
+        fn?.();
+      }
+    };
+    const panel = () => render(lab.element());
+    return { source, lab, tick, panel };
+  }
+  const metrics = (tree: El) => byClass(tree, "simlab__metrics")!;
+  const warning = (tree: El) => byClass(tree, "simlab__spinning");
+  const metric = (tree: El, name: string) =>
+    text(findAll(metrics(tree), (n) => n.tag === "div" && hasClass(n, "simlab__metric")).find((d) => text(d).startsWith(name))!);
+
+  // Worked out here from getStatus(): best distance per target over kept attempts with provenance.
+  const series = (s: SimLabStatus, targets: SimLabTarget[]) =>
+    targets.map((t) => {
+      const points: Array<{ round: number; distance: number }> = [];
+      let best: number | null = null;
+      s.attempts.forEach((a, i) => {
+        if (a.decision !== "kept") return;
+        const m = a.measurements.find((x) => x.name === t.name);
+        if (!m || m.value === null || typeof m.provenance !== "object" || !m.provenance || m.unit !== t.unit) return;
+        const d = Math.max(0, t.comparator === "<=" ? m.value - t.value : t.value - m.value);
+        if (best === null || d < best) {
+          best = d;
+          points.push({ round: i + 1, distance: d });
+        }
+      });
+      return { name: t.name, points };
+    });
+  const roundsSince = (s: SimLabStatus, targets: SimLabTarget[]) => {
+    const last = Math.max(0, ...series(s, targets).flatMap((x) => x.points.map((p) => p.round)));
+    return s.attempts.length - last;
+  };
+
+  it("has an empty state before any attempt, and no warning", () => {
+    const { panel } = liveRun();
+    const tree = panel();
+    expect(text(metrics(tree))).toMatch(/No attempts yet, so there is no progress to show/);
+    expect(findAll(metrics(tree), (n) => hasClass(n, "simlab__series-target"))).toEqual([]);
+    expect(warning(tree)).toBeUndefined();
+  });
+
+  it("shows attempts, evaluations saved by screening, cells filled and rounds since improvement, as getStatus() has them", () => {
+    const { source, tick, panel } = liveRun();
+    tick(2);
+    for (let i = 0; i < 14; i++) {
+      const s = source.getStatus();
+      const tree = panel();
+      expect(metric(tree, "Attempts")).toBe(`Attempts ${s.attempts.length}`);
+      expect(metric(tree, "Expensive evaluations saved by screening")).toBe(
+        `Expensive evaluations saved by screening ${s.screeningRejections.length}`,
+      );
+      expect(metric(tree, "Archive cells filled")).toBe(text(byClass(tree, "simlab__archive-filled")!).replace("filled:", "filled"));
+      expect(metric(tree, "Rounds since last improvement")).toBe(`Rounds since last improvement ${roundsSince(s, source.job.targets)}`);
+      tick(1);
+    }
+  });
+
+  it("counts archive cells filled as the grid does, measured cells only", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const tree = panel();
+    expect(metric(tree, "Archive cells filled")).toBe(`Archive cells filled ${s.progress.archive.measured} of ${s.archive.cells.length}`);
+    expect(s.progress.archive.notMeasured).toBeGreaterThan(0);
+  });
+
+  it("draws each target's best-so-far distance over time from provenanced measurements only", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const tree = panel();
+    const rows = findAll(metrics(tree), (n) => hasClass(n, "simlab__series-target"));
+    const expected = series(s, source.job.targets);
+    expect(rows.map((r) => r.attrs["data-target"])).toEqual(expected.map((e) => e.name));
+    expected.forEach((e, i) => {
+      const points = findAll(rows[i]!, (n) => hasClass(n, "simlab__point"));
+      expect(points.map((p) => [Number(p.attrs["data-round"]), Number(p.attrs["data-distance"])])).toEqual(
+        e.points.map((p) => [p.round, p.distance]),
+      );
+    });
+    // In this script: peak stress short by 48, then 1, then met; mass met from round 1.
+    expect(expected[0]!.points).toEqual([{ round: 1, distance: 48 }, { round: 3, distance: 1 }, { round: 5, distance: 0 }]);
+    expect(text(rows[0]!)).toContain("round 1: short by 48 MPa");
+    expect(text(rows[0]!)).toContain("round 5: met");
+  });
+
+  it("shows a target with no provenanced measurement as 'not measured: <reason>', never zero", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const row = findAll(metrics(panel()), (n) => hasClass(n, "simlab__series-target")).find((r) => r.attrs["data-target"] === "unit cost")!;
+    expect(text(row)).toBe("unit cost not measured: cost lab not available: no supplier quotes configured");
+    expect(hasClass(row, "simlab__series-target--not-measured")).toBe(true);
+    expect(findAll(row, (n) => hasClass(n, "simlab__point"))).toEqual([]);
+    expect(text(row)).not.toMatch(/\b0\b|met\b/);
+  });
+
+  it("leaves a measurement without provenance out of the series", () => {
+    const { source, tick } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    (s.attempts[2]!.measurements[0] as unknown as { provenance: unknown }).provenance = undefined;
+    const tree = render(<SimulatorLabView status={s} targets={source.job.targets} />);
+    const row = findAll(metrics(tree), (n) => hasClass(n, "simlab__series-target"))[0]!;
+    expect(findAll(row, (n) => hasClass(n, "simlab__point")).map((p) => p.attrs["data-round"])).toEqual(["1", "5"]);
+    expect(text(row)).not.toMatch(/121|short by 1 MPa/);
+  });
+
+  it("warns that the run looks like it is spinning once rounds without improvement and cost both climb", () => {
+    const { source, tick, panel } = liveRun(SPIN);
+    const seen: Array<string | null> = [];
+    for (let round = 1; round <= 6; round++) {
+      tick(2);
+      const s = source.getStatus();
+      expect(s.attempts.length).toBe(round);
+      const w = warning(panel());
+      seen.push(w ? text(w) : null);
+      if (w) {
+        expect(text(w)).toMatch(
+          new RegExp(`^This looks like it is spinning: ${roundsSince(s, source.job.targets)} rounds without improvement while cost keeps climbing`),
+        );
+        expect(text(w)).toContain(`model calls ${s.budget.used.modelCalls - 2} → ${s.budget.used.modelCalls}`);
+      }
+    }
+    // Round 1 improved; rounds 2 and 3 are still recent; from round 4 it spins.
+    expect(seen.map((x) => x !== null)).toEqual([false, false, false, true, true, true]);
+  });
+
+  it("does not warn when the run improved recently", () => {
+    const { tick, panel } = liveRun();
+    for (let i = 0; i < 30; i++) {
+      tick(1);
+      expect(warning(panel())).toBeUndefined();
+    }
+  });
+
+  it("does not warn when cost is flat, or when rounds without improvement are flat", () => {
+    const { source, tick } = liveRun(SPIN);
+    tick(10);
+    const s = source.getStatus();
+    const targets = source.job.targets;
+    const flatCost: SimLabRound[] = [
+      { round: 4, roundsSinceImprovement: 3, modelCalls: 10, wallClockMs: 10000 },
+      { round: 5, roundsSinceImprovement: 4, modelCalls: 10, wallClockMs: 10000 },
+    ];
+    expect(warning(render(<SimulatorLabView status={s} targets={targets} history={flatCost} />))).toBeUndefined();
+    const flatRounds: SimLabRound[] = [
+      { round: 4, roundsSinceImprovement: 4, modelCalls: 8, wallClockMs: 8000 },
+      { round: 5, roundsSinceImprovement: 4, modelCalls: 10, wallClockMs: 10000 },
+    ];
+    expect(warning(render(<SimulatorLabView status={s} targets={targets} history={flatRounds} />))).toBeUndefined();
+    const climbing: SimLabRound[] = [
+      { round: 4, roundsSinceImprovement: 3, modelCalls: 8, wallClockMs: 8000 },
+      { round: 5, roundsSinceImprovement: 4, modelCalls: 10, wallClockMs: 10000 },
+    ];
+    expect(warning(render(<SimulatorLabView status={s} targets={targets} history={climbing} />))).toBeDefined();
+  });
+
+  it("does not warn with no attempts, whatever the history says", () => {
+    const { source } = liveRun(SPIN);
+    const climbing: SimLabRound[] = [
+      { round: 4, roundsSinceImprovement: 3, modelCalls: 8, wallClockMs: 8000 },
+      { round: 5, roundsSinceImprovement: 4, modelCalls: 10, wallClockMs: 10000 },
+    ];
+    expect(warning(render(<SimulatorLabView status={source.getStatus()} targets={source.job.targets} history={climbing} />))).toBeUndefined();
+  });
+
+  it("keeps 'predicted, never made' for screened-out candidates", () => {
+    const { tick, panel } = liveRun();
+    tick(30);
+    const screened = text(byClass(panel(), "simlab__screened")!);
+    expect(screened).toContain("Switch the housing to glass-filled nylon — predicted, never made");
+    expect(readFileSync(join(__dirname, "../src/features/projects/CandidateTree.tsx"), "utf8")).toContain("newly designed — predicted, never made");
   });
 });

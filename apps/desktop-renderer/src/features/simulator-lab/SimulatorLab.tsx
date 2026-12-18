@@ -1,7 +1,8 @@
 // The Simulator Lab panel. Its header says what the run is trying now, what
 // it has used against its budget, and which labs it can and cannot use; below
-// it, the best attempt so far against each target, the archive grid, then
-// each attempt made.
+// it, the best attempt so far against each target, progress (with a warning
+// when the run looks like it is spinning), the archive grid, then each
+// attempt made.
 //
 // Copy rules:
 // 1. A measurement with no provenance reads "not measured: <reason>", never
@@ -31,6 +32,11 @@ import {
   formatTargetValue,
   meetsEveryTarget,
   readTarget,
+  recordRound,
+  roundsSinceImprovement,
+  spinningWarning,
+  targetSeries,
+  type SimLabRound,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
 
@@ -343,10 +349,17 @@ const Screened = ({ rejections }: { rejections: SimLabScreeningRejection[] }) =>
  * The archive as a grid: a row per blocker, a column per mechanism or cost
  * band. "Filled" counts measured cells only.
  */
+/** Measured cells only, out of every blocker x column cell: the grid's own count. */
+const filledCells = (status: SimLabStatus) => {
+  const { blockers, columns } = status.archive;
+  const measured = blockers.flatMap((b) => columns.map((c) => readCell(status, b, c))).filter((v) => v.state === "measured").length;
+  return { measured, total: blockers.length * columns.length };
+};
+
 const ArchiveGrid = ({ status }: { status: SimLabStatus }) => {
   const { blockers, columns, columnAxis } = status.archive;
   const views = blockers.map((b) => columns.map((c) => readCell(status, b, c)));
-  const measured = views.flat().filter((v) => v.state === "measured").length;
+  const { measured } = filledCells(status);
   const [one, many] = AXIS[columnAxis];
   return (
     <section className="simlab__archive">
@@ -391,11 +404,104 @@ const ArchiveGrid = ({ status }: { status: SimLabStatus }) => {
   );
 };
 
+/**
+ * Progress: counts of what the run has done, each target's best-so-far
+ * distance by round, and a warning when the run looks like it is spinning.
+ * Counts are tallies of attempts, screenings and measured cells; nothing
+ * that was not measured is counted or drawn.
+ */
+const Progress = ({
+  status,
+  targets,
+  history,
+}: {
+  status: SimLabStatus;
+  targets: SimLabTarget[];
+  history: SimLabRound[];
+}) => {
+  const warning = spinningWarning(history, status.attempts.length);
+  const filled = filledCells(status);
+  return (
+    <section className="simlab__metrics">
+      <h3>Progress</h3>
+      {warning && (
+        <p className="simlab__spinning" role="alert">
+          {warning}
+        </p>
+      )}
+      {status.attempts.length === 0 ? (
+        <p className="simlab__muted">No attempts yet, so there is no progress to show.</p>
+      ) : (
+        <>
+          <dl className="simlab__figures">
+            <div className="simlab__metric">
+              <dt>Attempts</dt>
+              <dd>{status.attempts.length}</dd>
+            </div>
+            <div className="simlab__metric">
+              <dt>Expensive evaluations saved by screening</dt>
+              <dd>{status.screeningRejections.length}</dd>
+            </div>
+            <div className="simlab__metric">
+              <dt>Archive cells filled</dt>
+              <dd>
+                {filled.measured} of {filled.total}
+              </dd>
+            </div>
+            <div className="simlab__metric">
+              <dt>Rounds since last improvement</dt>
+              <dd>{targets.length > 0 ? roundsSinceImprovement(status.attempts, targets) : "not worked out: no targets given"}</dd>
+            </div>
+          </dl>
+          <h4>Best-so-far distance to each target, by round</h4>
+          {targets.length > 0 ? (
+            <ul className="simlab__series">
+              {targetSeries(status.attempts, targets).map((s) =>
+                s.notMeasured !== null ? (
+                  <li
+                    key={s.target.name}
+                    className="simlab__series-target simlab__series-target--not-measured"
+                    data-target={s.target.name}
+                  >
+                    {s.target.name} {s.notMeasured}
+                  </li>
+                ) : (
+                  <li key={s.target.name} className="simlab__series-target" data-target={s.target.name}>
+                    <span className="simlab__target-name">{s.target.name}</span>
+                    <ol className="simlab__points">
+                      {s.points.map((p) => (
+                        <li key={p.round} className="simlab__point" data-round={p.round} data-distance={p.distance}>
+                          {p.text}
+                        </li>
+                      ))}
+                    </ol>
+                  </li>
+                ),
+              )}
+            </ul>
+          ) : (
+            <p className="simlab__muted">No targets were given, so no distance can be drawn.</p>
+          )}
+        </>
+      )}
+    </section>
+  );
+};
+
 /** The panel for one status. Pure: renders what it is given. */
-export const SimulatorLabView = ({ status, targets = [] }: { status: SimLabStatus; targets?: SimLabTarget[] }) => (
+export const SimulatorLabView = ({
+  status,
+  targets = [],
+  history = [],
+}: {
+  status: SimLabStatus;
+  targets?: SimLabTarget[];
+  history?: SimLabRound[];
+}) => (
   <section className="simlab">
     <Header status={status} />
     <BestSoFar status={status} targets={targets} />
+    <Progress status={status} targets={targets} history={history} />
     <ArchiveGrid status={status} />
     <Attempts attempts={status.attempts} />
   </section>
@@ -404,12 +510,15 @@ export const SimulatorLabView = ({ status, targets = [] }: { status: SimLabStatu
 /** Subscribes to a Simulator Lab source and shows its latest status. */
 export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
   const [status, setStatus] = useState<SimLabStatus>(() => source.getStatus());
-  useEffect(
-    () =>
-      source.subscribe((event) => {
-        if (event.type === "status") setStatus(event.status);
-      }),
-    [source],
-  );
-  return <SimulatorLabView status={status} targets={source.job.targets} />;
+  // One entry per completed round, kept here because the status is only a snapshot.
+  const [history, setHistory] = useState<SimLabRound[]>(() => recordRound([], source.getStatus(), source.job.targets));
+  useEffect(() => {
+    setHistory(recordRound([], source.getStatus(), source.job.targets));
+    return source.subscribe((event) => {
+      if (event.type !== "status") return;
+      setStatus(event.status);
+      setHistory((h) => recordRound(h, event.status, source.job.targets));
+    });
+  }, [source]);
+  return <SimulatorLabView status={status} targets={source.job.targets} history={history} />;
 };

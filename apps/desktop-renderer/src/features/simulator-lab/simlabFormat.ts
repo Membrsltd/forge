@@ -81,7 +81,7 @@ const tidy = (x: number): number => Number(x.toPrecision(12));
  * anything else is "not measured: <reason>" and has no distance at all.
  */
 export type TargetReading =
-  | { kind: "measured"; value: string; source: string; met: boolean; distance: string }
+  | { kind: "measured"; value: string; source: string; met: boolean; distance: string; shortBy: number }
   | { kind: "not-measured"; reason: string };
 
 export const readTarget = (target: SimLabTarget, attempt: SimLabAttempt): TargetReading => {
@@ -101,6 +101,7 @@ export const readTarget = (target: SimLabTarget, attempt: SimLabAttempt): Target
     source,
     met,
     distance: met ? "met" : `short by ${short} ${target.unit}`,
+    shortBy: met ? 0 : short,
   };
 };
 
@@ -111,3 +112,101 @@ export const meetsEveryTarget = (attempt: SimLabAttempt, targets: SimLabTarget[]
     const r = readTarget(t, attempt);
     return r.kind === "measured" && r.met;
   });
+
+/** One completed round as the panel saw it: what the run had used by then. */
+export interface SimLabRound {
+  round: number;
+  roundsSinceImprovement: number;
+  modelCalls: number;
+  wallClockMs: number;
+}
+
+export interface SeriesPoint {
+  round: number;
+  /** 0 when met; otherwise how far short, in the target's unit. */
+  distance: number;
+  text: string;
+}
+
+export type TargetSeries =
+  | { target: SimLabTarget; points: SeriesPoint[]; notMeasured: null }
+  | { target: SimLabTarget; points: []; notMeasured: string };
+
+/**
+ * Each target's best-so-far distance over the run: a point for every round
+ * in which a kept attempt with a provenanced measurement beat the best so
+ * far. A target that never had one is "not measured: <reason>", with no
+ * points and no zero.
+ */
+export const targetSeries = (attempts: SimLabAttempt[], targets: SimLabTarget[]): TargetSeries[] =>
+  targets.map((target) => {
+    const points: SeriesPoint[] = [];
+    let best: number | null = null;
+    attempts.forEach((a, i) => {
+      if (a.decision !== "kept") return;
+      const r = readTarget(target, a);
+      if (r.kind !== "measured") return;
+      if (best === null || r.shortBy < best) {
+        best = r.shortBy;
+        points.push({ round: i + 1, distance: r.shortBy, text: `round ${i + 1}: ${r.distance}` });
+      }
+    });
+    if (points.length > 0) return { target, points, notMeasured: null };
+    let reason = "not measured: no lab reported it";
+    for (let i = attempts.length - 1; i >= 0; i--) {
+      const r = readTarget(target, attempts[i]!);
+      reason = r.kind === "not-measured" ? r.reason : "not measured: no kept attempt has a measured value yet";
+      break;
+    }
+    return { target, points: [], notMeasured: reason };
+  });
+
+/** Rounds since any target's best-so-far distance last improved; all of them if it never has. */
+export const roundsSinceImprovement = (attempts: SimLabAttempt[], targets: SimLabTarget[]): number => {
+  const last = Math.max(0, ...targetSeries(attempts, targets).flatMap((s) => s.points.map((p) => p.round)));
+  return attempts.length - last;
+};
+
+/** Adds a round to the history when the status has one more attempt than the history has seen. */
+export const recordRound = (
+  history: SimLabRound[],
+  status: { attempts: SimLabAttempt[]; budget: { used: { modelCalls: number; wallClockMs: number } } },
+  targets: SimLabTarget[],
+): SimLabRound[] => {
+  const round = status.attempts.length;
+  const last = history[history.length - 1];
+  if (last && last.round === round) return history;
+  const entry: SimLabRound = {
+    round,
+    roundsSinceImprovement: roundsSinceImprovement(status.attempts, targets),
+    modelCalls: status.budget.used.modelCalls,
+    wallClockMs: status.budget.used.wallClockMs,
+  };
+  // A history that runs backwards belongs to another run: start again.
+  return last && round < last.round ? [entry] : [...history.slice(-49), entry];
+};
+
+/** How many rounds without improvement before a climbing run is called spinning. */
+export const SPIN_AFTER_ROUNDS = 3;
+
+/**
+ * The spinning warning, or null. Only when there are attempts, the last two
+ * rounds show rounds-without-improvement climbing to at least
+ * SPIN_AFTER_ROUNDS, and cost (model calls or wall-clock used) climbing too.
+ */
+export const spinningWarning = (history: SimLabRound[], attempts: number): string | null => {
+  if (attempts === 0 || history.length < 2) return null;
+  const prev = history[history.length - 2]!;
+  const last = history[history.length - 1]!;
+  if (last.round <= prev.round) return null;
+  if (last.roundsSinceImprovement <= prev.roundsSinceImprovement) return null;
+  if (last.roundsSinceImprovement < SPIN_AFTER_ROUNDS) return null;
+  const calls = last.modelCalls > prev.modelCalls;
+  const clock = last.wallClockMs > prev.wallClockMs;
+  if (!calls && !clock) return null;
+  const climbed = [
+    calls ? `model calls ${prev.modelCalls} → ${last.modelCalls}` : null,
+    clock ? `wall-clock ${formatDuration(prev.wallClockMs)} → ${formatDuration(last.wallClockMs)}` : null,
+  ].filter(Boolean);
+  return `This looks like it is spinning: ${last.roundsSinceImprovement} rounds without improvement while cost keeps climbing (${climbed.join(", ")}).`;
+};

@@ -162,3 +162,20 @@
   display: grid;
   gap: var(--space-xs);
 }
+
+.simlab__spinning {
+  padding: var(--space-sm);
+  border: 2px solid var(--color-warn);
+  border-radius: var(--radius-lg);
+  font-weight: var(--weight-semi);
+}
+.simlab__points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: 0;
+}
+.simlab__series-target--not-measured {
+  color: var(--color-ink-lo);
+  font-style: italic;
+}
