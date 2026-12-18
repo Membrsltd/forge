@@ -5,16 +5,30 @@
 // it came from. Anything else reads "not measured: <reason>".
 import type { SimLabMeasurement, SimLabRunState } from "./simlabContract.js";
 
-/** "0 s", "45 s", "3 min 20 s", "1 h 5 min". */
-export const formatDuration = (ms: number): string => {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  if (total < 60) return `${total} s`;
-  const h = Math.floor(total / 3600);
-  const min = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) return min > 0 ? `${h} h ${min} min` : `${h} h`;
-  return s > 0 ? `${min} min ${s} s` : `${min} min`;
+/**
+ * "0 s", "45 s", "3 min 20 s", "1 h 5 min". Under an hour it is shown to the
+ * second; from an hour up, in hours and minutes.
+ *
+ * `round` says which way a part-unit goes. Elapsed time rounds down, so it
+ * never claims time not yet used. A cap rounds up, so it is never shown lower
+ * than it really is: a 1.5 s cap reads "2 s", never "1 s".
+ */
+export const formatDuration = (ms: number, round: "down" | "up" = "down"): string => {
+  const to = round === "up" ? Math.ceil : Math.floor;
+  const clamped = Math.max(0, ms);
+  const seconds = to(clamped / 1000);
+  if (seconds < 3600) {
+    if (seconds < 60) return `${seconds} s`;
+    const min = Math.floor(seconds / 60);
+    const s = seconds % 60;
+    return s > 0 ? `${min} min ${s} s` : `${min} min`;
+  }
+  const minutes = to(clamped / 60000);
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 };
+
+/** A budget cap: rounded up, so it is never shown lower than it is. */
+export const formatCap = (ms: number): string => formatDuration(ms, "up");
 
 const NO_PROVENANCE = "not measured: no provenance recorded";
 

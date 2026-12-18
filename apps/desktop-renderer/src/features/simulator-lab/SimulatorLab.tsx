@@ -1,6 +1,6 @@
-// The Simulator Lab panel: what the run is trying now, what it has used
-// against its budget, which labs it can and cannot use, and each attempt it
-// has made.
+// The Simulator Lab panel. Its header says what the run is trying now, what
+// it has used against its budget, and which labs it can and cannot use; below
+// it, each attempt the run has made.
 //
 // Copy rules:
 // 1. A measurement with no provenance reads "not measured: <reason>", never
@@ -13,12 +13,44 @@
 import { useEffect, useState } from "react";
 import type { SimLabAttempt, SimLabSource, SimLabStatus } from "./simlabContract.js";
 import {
+  formatCap,
   formatDuration,
   formatMeasurementSource,
   formatMeasurementValue,
   formatRunState,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
+
+const Labs = ({ status }: { status: SimLabStatus }) => (
+  <div className="simlab__labs-row">
+    <section className="simlab__labs simlab__labs--available">
+      <h3>Labs available this run</h3>
+      {status.labs.available.length > 0 ? (
+        <ul>
+          {status.labs.available.map((lab) => (
+            <li key={lab.id}>{lab.name}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="simlab__muted">No labs are available this run, so nothing can be measured.</p>
+      )}
+    </section>
+    <section className="simlab__labs simlab__labs--missing">
+      <h3>Labs not available this run</h3>
+      {status.labs.notAvailable.length > 0 ? (
+        <ul>
+          {status.labs.notAvailable.map((lab) => (
+            <li key={lab.id}>
+              {lab.name} - {lab.reason}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="simlab__muted">Every lab this run asks for is available.</p>
+      )}
+    </section>
+  </div>
+);
 
 const Header = ({ status }: { status: SimLabStatus }) => {
   const { inFlight, budget } = status;
@@ -55,7 +87,7 @@ const Header = ({ status }: { status: SimLabStatus }) => {
         <div>
           <dt>Wall-clock</dt>
           <dd>
-            {formatDuration(budget.used.wallClockMs)} of {formatDuration(budget.limits.wallClockMs)}
+            {formatDuration(budget.used.wallClockMs)} of {formatCap(budget.limits.wallClockMs)}
           </dd>
         </div>
         <div>
@@ -71,40 +103,10 @@ const Header = ({ status }: { status: SimLabStatus }) => {
           </dd>
         </div>
       </dl>
+      <Labs status={status} />
     </header>
   );
 };
-
-const Labs = ({ status }: { status: SimLabStatus }) => (
-  <div className="simlab__labs-row">
-    <section className="simlab__labs simlab__labs--available">
-      <h3>Labs available this run</h3>
-      {status.labs.available.length > 0 ? (
-        <ul>
-          {status.labs.available.map((lab) => (
-            <li key={lab.id}>{lab.name}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="simlab__muted">No labs are available this run, so nothing can be measured.</p>
-      )}
-    </section>
-    <section className="simlab__labs simlab__labs--missing">
-      <h3>Labs not available this run</h3>
-      {status.labs.notAvailable.length > 0 ? (
-        <ul>
-          {status.labs.notAvailable.map((lab) => (
-            <li key={lab.id}>
-              {lab.name} - {lab.reason}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="simlab__muted">Every lab this run asks for is available.</p>
-      )}
-    </section>
-  </div>
-);
 
 const Attempt = ({ attempt, index }: { attempt: SimLabAttempt; index: number }) => (
   <li className={`simlab__attempt simlab__attempt--${attempt.decision}`}>
@@ -149,7 +151,6 @@ const Attempts = ({ attempts }: { attempts: SimLabAttempt[] }) => (
 export const SimulatorLabView = ({ status }: { status: SimLabStatus }) => (
   <section className="simlab">
     <Header status={status} />
-    <Labs status={status} />
     <Attempts attempts={status.attempts} />
   </section>
 );

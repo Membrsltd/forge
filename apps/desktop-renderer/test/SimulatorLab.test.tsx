@@ -253,3 +253,48 @@ describe("Simulator Lab source rules", () => {
     expect(used.filter((n) => !defined.has(n))).toEqual([]);
   });
 });
+
+describe("Simulator Lab review fixes", () => {
+  it("puts both lab lists inside the header", () => {
+    const { source } = mockRun();
+    const head = byClass(view(source.getStatus()), "simlab__header")!;
+    expect(byClass(head, "simlab__labs--available")).toBeDefined();
+    expect(byClass(head, "simlab__labs--missing")).toBeDefined();
+    expect(text(head)).toContain("Labs not available this run Unit cost - no supplier quotes configured");
+  });
+
+  // Read a shown duration back: "1 h 3 min", "1 min 30 s", "2 s".
+  const shownMs = (s: string) =>
+    [...s.matchAll(/(\d+(?:\.\d+)?) (h|min|s)\b/g)].reduce(
+      (sum, [, n, u]) => sum + Number(n) * (u === "h" ? 3600000 : u === "min" ? 60000 : 1000),
+      0,
+    );
+  const capShown = (wallClockMs: number) => {
+    const { source } = mockRun();
+    const s = source.getStatus();
+    s.budget.limits.wallClockMs = wallClockMs;
+    return header(s).match(/Wall-clock .*? of (.+?) Model calls/)![1]!;
+  };
+
+  it("never shows a wall-clock cap lower than it really is", () => {
+    expect(capShown(1500)).not.toBe("1 s");
+    for (const cap of [1500, 2001, 59500, 90500, 119999, 3725000, 3599001, 14399000, 4 * 3600000 - 1]) {
+      expect(shownMs(capShown(cap))).toBeGreaterThanOrEqual(cap);
+    }
+  });
+
+  it("keeps whole caps exact and shows hours with minutes", () => {
+    expect(capShown(600000)).toBe("10 min");
+    expect(capShown(90000)).toBe("1 min 30 s");
+    expect(capShown(3725000)).toBe("1 h 3 min");
+    expect(capShown(7200000)).toBe("2 h 0 min");
+    expect(capShown(3599001)).toBe("1 h 0 min");
+  });
+
+  it("shows elapsed time over an hour in hours and minutes", () => {
+    const { source } = mockRun();
+    const s = source.getStatus();
+    s.elapsedMs = 2 * 3600000 + 5000;
+    expect(header(s)).toMatch(/Elapsed 2 h 0 min/);
+  });
+});
