@@ -1036,7 +1036,25 @@ export type LabResults = {
        * a reader needs. A stated cap carries maxUsd alongside its own
        * currency, converted where it was parsed, so reading it invents no rate.
        */
-      constraints?: import("./labs/constraints.js").TypedConstraints;
+      constraints?: {
+        money:
+          | { status: "unstated" }
+          | { status: "stated"; maxAmount: number; currency: "USD" | "GBP" | "EUR"; maxUsd: number; sources: string[] };
+        time: { status: "unstated" } | { status: "stated"; maxDays: number; display: string; sources: string[] };
+        equipment:
+          | { status: "unstated" }
+          | { status: "stated"; available: string[]; unavailable: string[]; restricted: boolean; sources: string[] };
+        skills:
+          | { status: "unstated" }
+          | { status: "stated"; available: string[]; lacking: string[]; restricted: boolean; sources: string[] };
+        jurisdiction:
+          | { status: "unstated" }
+          | { status: "stated"; regions: string[]; rules: string[]; restricted: boolean; sources: string[] };
+        /** Stated constraints that did not fit one of the five typed slots. */
+        other: string[];
+        stated: ("money" | "time" | "equipment" | "skills" | "jurisdiction")[];
+        unstated: ("money" | "time" | "equipment" | "skills" | "jurisdiction")[];
+      };
       blockingConstraint?: string;
       constraintGaps?: string[];
       totalEstimatedCostUsd?: number | null;
