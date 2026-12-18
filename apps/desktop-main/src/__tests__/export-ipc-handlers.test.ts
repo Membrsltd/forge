@@ -148,7 +148,15 @@ describe("cad:export-* handlers record every exported file as report media", () 
 
   it("saves no media when the ids are missing", async () => {
     for (const { channel } of CASES) {
-      await expect(invoke(channel, { projectId: "p1" })).rejects.toThrow(/Project and job id are required/);
+      /*
+       * The shared input rule now refuses a missing job id before the handler
+       * body runs, and does so synchronously, so the refusal arrives as a
+       * throw rather than a rejected promise. Either is correct, and the
+       * validator's is the earlier one, so this accepts both shapes.
+       */
+      await expect(
+        (async () => invoke(channel, { projectId: "p1" }))()
+      ).rejects.toThrow(/Project and job id are required|payload\.jobId is not a valid id/);
     }
     expect(mocked.saveReportMedia).not.toHaveBeenCalled();
   });

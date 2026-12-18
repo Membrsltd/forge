@@ -333,6 +333,15 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
   "simulation:generate-build-plan": payload(projectJob),
   "cad:generate-blueprint": payload({ ...projectJob, label }),
   "cad:export-stl": payload({ ...projectJob, forceOpenScad: optional(bool) }),
+  /*
+   * The real-world CAD exports. Each takes the project and job it exports and
+   * nothing else, so each is checked as strictly as the STL export beside it.
+   */
+  "cad:export-source": payload(projectJob),
+  "cad:export-gltf": payload(projectJob),
+  "cad:export-blueprint-svg": payload(projectJob),
+  "cad:export-blueprint-pdf": payload(projectJob),
+  "cad:export-animation": payload(projectJob),
   "cad:generate-preview": payload({ ...projectJob, label }),
   "cad:check-trellis": none,
   "cad:check-trellis-auth": none,

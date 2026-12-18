@@ -676,8 +676,20 @@ describe("forge-app: and forge-media: path resolution (safe-paths.ts)", () => {
   it("main.ts serves both schemes through these resolvers, not its own copy of the check", () => {
     const source = fs.readFileSync(path.join(__dirname, "..", "main.ts"), "utf8");
     expect(source).toMatch(/resolveForgeAppPath\(rendererRoot, request\.url\)/);
-    expect(source).toMatch(/resolveForgeMediaPath\(mediaRoot, request\.url\)/);
+    /*
+     * forge-media: goes through media-roots.ts, not safe-paths.ts, because the
+     * CAD exports are written to userData/exports and recorded as report media
+     * (ipc.ts saveExportFiles -> saveReportMedia), and resolveForgeMediaPath
+     * takes a single root. That resolver checks containment before and after
+     * following symlinks for both roots, refuses a URL without the scheme and
+     * refuses a NUL byte, and the web adapter serves /media-abs through the
+     * same module so the desktop and the web build cannot drift.
+     */
+    expect(source).toMatch(/resolveForgeMediaUrl\(request\.url, app\.getPath\("userData"\)\)/);
     expect(source).not.toMatch(/const isPathWithin =/);
+    // Whichever resolver it is, main.ts must not reimplement the check.
+    expect(source).not.toMatch(/path\.relative\(/);
+    expect(source).not.toMatch(/realpathSync/);
   });
 });
 
