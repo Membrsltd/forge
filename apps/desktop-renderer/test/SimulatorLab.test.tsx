@@ -5,7 +5,7 @@ import { describe, expect, it } from "@jest/globals";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { byClass, render, text } from "./html";
+import { byClass, findAll, hasClass, render, text, type El } from "./html";
 import { SimulatorLab, SimulatorLabView } from "../src/features/simulator-lab/SimulatorLab";
 import { createMockSimLabSource, type MockScheduler } from "../src/features/simulator-lab/mockSimLabSource";
 import type {
@@ -296,5 +296,140 @@ describe("Simulator Lab review fixes", () => {
     const s = source.getStatus();
     s.elapsedMs = 2 * 3600000 + 5000;
     expect(header(s)).toMatch(/Elapsed 2 h 0 min/);
+  });
+});
+
+describe("Simulator Lab attempts", () => {
+  const items = (status: SimLabStatus) => findAll(byClass(view(status), "simlab__attempts")!, (n) => hasClass(n, "simlab__attempt"));
+  const measurementRows = (item: El) => findAll(item, (n) => hasClass(n, "simlab__measurement"));
+  const finished = () => {
+    const { source, tick } = mockRun();
+    tick(30);
+    return source.getStatus();
+  };
+
+  it("says 'No attempts yet' before the first attempt, even with one in flight", () => {
+    const { source, tick } = mockRun();
+    tick(1);
+    const s = source.getStatus();
+    expect(s.inFlight).not.toBeNull();
+    expect(items(s)).toEqual([]);
+    expect(text(byClass(view(s), "simlab__attempts")!)).toMatch(/No attempts yet/);
+  });
+
+  it("lists attempts newest first, as the source has them", () => {
+    const s = finished();
+    const shown = items(s).map((li) => text(byClass(li, "simlab__change")!));
+    const expected = [...s.attempts].reverse().map((a, i) => `${s.attempts.length - i}. ${a.change}`);
+    expect(shown).toEqual(expected);
+  });
+
+  it("follows the source through subscribe, newest first as each attempt lands", () => {
+    const { source, tick } = mockRun();
+    const lab = mount(source);
+    tick(2);
+    expect(items(lab.shown()).length).toBe(1);
+    tick(2);
+    const s = lab.shown();
+    expect(s).toEqual(source.getStatus());
+    expect(text(byClass(items(s)[0]!, "simlab__change")!)).toContain(source.getStatus().attempts[1]!.change);
+    lab.unmount();
+  });
+
+  it("shows each attempt's why, tools, and decision with its reason", () => {
+    const s = finished();
+    const newest = [...s.attempts].reverse();
+    items(s).forEach((li, i) => {
+      const a = newest[i]!;
+      expect(text(byClass(li, "simlab__why")!)).toBe(`Why: ${a.why}`);
+      expect(text(byClass(li, "simlab__tools")!)).toBe(`Tools: ${a.tools.join(", ")}`);
+      const decision = text(byClass(li, "simlab__decision")!);
+      expect(decision).toBe(a.decision === "kept" ? "Kept" : "Rejected");
+      expect(text(byClass(li, "simlab__reason")!)).toBe(`${a.decision === "kept" ? "Kept" : "Rejected"} because: ${a.reason}`);
+    });
+  });
+
+  it("makes kept and rejected attempts visibly distinct", () => {
+    const s = finished();
+    const newest = [...s.attempts].reverse();
+    const li = items(s);
+    expect(newest.some((a) => a.decision === "kept")).toBe(true);
+    expect(newest.some((a) => a.decision === "rejected")).toBe(true);
+    newest.forEach((a, i) => {
+      expect(hasClass(li[i]!, `simlab__attempt--${a.decision}`)).toBe(true);
+      expect(hasClass(li[i]!, `simlab__attempt--${a.decision === "kept" ? "rejected" : "kept"}`)).toBe(false);
+      expect(hasClass(byClass(li[i]!, "simlab__decision")!, `simlab__decision--${a.decision}`)).toBe(true);
+    });
+    const css = readFileSync(join(DIR, "simulator-lab.css"), "utf8");
+    expect(css).toMatch(/\.simlab__attempt--kept\s*\{[^}]*border-left-color/);
+    expect(css).toMatch(/\.simlab__attempt--rejected\s*\{[^}]*border-left-color/);
+  });
+
+  it("shows every measurement with name, value, unit and the lab and run that produced it", () => {
+    const s = finished();
+    const newest = [...s.attempts].reverse();
+    items(s).forEach((li, i) => {
+      const rows = measurementRows(li);
+      const ms = newest[i]!.measurements;
+      expect(rows.length).toBe(ms.length);
+      ms.forEach((m, j) => {
+        const row = rows[j]!;
+        if (m.value === null) return;
+        expect(hasClass(row, "simlab__measurement--result")).toBe(true);
+        expect(text(byClass(row, "simlab__value")!)).toBe(`${m.value} ${m.unit}`);
+        expect(text(row)).toContain(`${m.name} ${m.value} ${m.unit}`);
+        expect(text(byClass(row, "simlab__provenance")!)).toBe(`from ${m.provenance.lab}, run ${m.provenance.runId}`);
+      });
+    });
+  });
+
+  it("renders a measurement with no provenance as 'not measured: ...', never styled as a result", () => {
+    const s = finished();
+    const newest = [...s.attempts].reverse();
+    let seen = 0;
+    items(s).forEach((li, i) => {
+      const rows = measurementRows(li);
+      newest[i]!.measurements.forEach((m, j) => {
+        if (m.value !== null) return;
+        seen++;
+        const row = rows[j]!;
+        expect(text(row)).toBe(`${m.name} ${m.provenance}`);
+        expect(text(row)).toMatch(/ not measured: \S/);
+        expect(hasClass(row, "simlab__measurement--not-measured")).toBe(true);
+        expect(hasClass(row, "simlab__measurement--result")).toBe(false);
+        expect(byClass(row, "simlab__value")).toBeUndefined();
+        expect(byClass(row, "simlab__provenance")).toBeUndefined();
+      });
+    });
+    expect(seen).toBeGreaterThanOrEqual(7);
+  });
+
+  it("counts and totals nothing that was not measured: every number shown comes from the source", () => {
+    const s = finished();
+    // Turn every stress and mass reading into "not measured" too.
+    for (const a of s.attempts) {
+      a.measurements = a.measurements.map((m) => ({ name: m.name, value: null, unit: m.unit, provenance: "not measured: lab offline" }));
+    }
+    const tree = view(s);
+    const list = byClass(tree, "simlab__attempts")!;
+    expect(findAll(list, (n) => hasClass(n, "simlab__value") || hasClass(n, "simlab__measurement--result"))).toEqual([]);
+    // Take out every string the source gave; what is left may hold only the attempt numbers.
+    let rest = text(list);
+    const given = s.attempts.flatMap((a) => [a.change, a.why, a.reason, ...a.tools, ...a.measurements.map((m) => String(m.provenance))]);
+    for (const g of given.sort((x, y) => y.length - x.length)) rest = rest.split(g).join(" ");
+    const numbers = (rest.match(/\d+(?:\.\d+)?/g) ?? []).map(Number).sort((x, y) => x - y);
+    expect(numbers).toEqual(s.attempts.map((_, i) => i + 1));
+    // The header counts attempts, never measurements.
+    expect(text(byClass(tree, "simlab__header")!)).not.toMatch(/measure/i);
+  });
+
+  it("never shows a screening prediction as a measured result", () => {
+    const s = finished();
+    expect(s.screeningRejections.length).toBeGreaterThan(0);
+    const list = byClass(view(s), "simlab__attempts")!;
+    for (const r of s.screeningRejections) {
+      expect(text(list)).not.toContain(r.change);
+      expect(text(list)).not.toContain(String(r.predictedMargin.value));
+    }
   });
 });

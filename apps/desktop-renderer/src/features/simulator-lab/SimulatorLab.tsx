@@ -4,14 +4,15 @@
 //
 // Copy rules:
 // 1. A measurement with no provenance reads "not measured: <reason>", never
-//    a number (see simlabFormat.ts).
+//    a number (see simlabFormat.ts). It is never styled as a result, and
+//    nothing on the panel counts or totals measurements.
 // 2. Labs the run cannot use are listed under "Labs not available this run",
 //    each with its reason.
 //
 // It reads from a SimLabSource via subscribe and unsubscribes on unmount.
 // The source comes from the caller; no IPC is wired here yet.
 import { useEffect, useState } from "react";
-import type { SimLabAttempt, SimLabSource, SimLabStatus } from "./simlabContract.js";
+import type { SimLabAttempt, SimLabMeasurement, SimLabSource, SimLabStatus } from "./simlabContract.js";
 import {
   formatCap,
   formatDuration,
@@ -108,38 +109,65 @@ const Header = ({ status }: { status: SimLabStatus }) => {
   );
 };
 
-const Attempt = ({ attempt, index }: { attempt: SimLabAttempt; index: number }) => (
+const decisionLabel = (d: SimLabAttempt["decision"]) => (d === "kept" ? "Kept" : "Rejected");
+
+/**
+ * One measurement. A value with its lab and run is a result; anything else is
+ * "not measured: <reason>", shown muted and with no value or source, so it can
+ * never be read, styled or added up as a result.
+ */
+const Measurement = ({ m }: { m: SimLabMeasurement }) => {
+  const source = formatMeasurementSource(m);
+  if (source === null) {
+    return (
+      <li className="simlab__measurement simlab__measurement--not-measured">
+        {m.name} {formatMeasurementValue(m)}
+      </li>
+    );
+  }
+  return (
+    <li className="simlab__measurement simlab__measurement--result">
+      {m.name} <strong className="simlab__value">{formatMeasurementValue(m)}</strong>{" "}
+      <span className="simlab__provenance">{source}</span>
+    </li>
+  );
+};
+
+const Attempt = ({ attempt, number }: { attempt: SimLabAttempt; number: number }) => (
   <li className={`simlab__attempt simlab__attempt--${attempt.decision}`}>
     <p>
-      <strong>
-        {index + 1}. {attempt.change}
+      <strong className="simlab__change">
+        {number}. {attempt.change}
       </strong>{" "}
-      <span className="simlab__decision">{attempt.decision}</span>
+      <span className={`simlab__decision simlab__decision--${attempt.decision}`}>{decisionLabel(attempt.decision)}</span>
     </p>
-    <p className="simlab__muted">Why: {attempt.why}</p>
-    <p className="simlab__muted">Decision: {attempt.reason}</p>
+    <p className="simlab__why">Why: {attempt.why}</p>
+    <p className="simlab__tools">
+      Tools: {attempt.tools.length > 0 ? attempt.tools.join(", ") : "none recorded"}
+    </p>
     <ul className="simlab__measurements">
-      {attempt.measurements.map((m) => {
-        const source = formatMeasurementSource(m);
-        return (
-          <li key={m.name}>
-            {m.name} {formatMeasurementValue(m)}
-            {source && <span className="simlab__muted"> ({source})</span>}
-          </li>
-        );
-      })}
+      {attempt.measurements.map((m, i) => (
+        <Measurement key={`${m.name}-${i}`} m={m} />
+      ))}
     </ul>
+    <p className="simlab__reason">
+      {decisionLabel(attempt.decision)} because: {attempt.reason}
+    </p>
   </li>
 );
 
+/** Every attempt the run has made, newest first. Nothing here is summed. */
 const Attempts = ({ attempts }: { attempts: SimLabAttempt[] }) => (
   <section className="simlab__attempts">
-    <h3>Attempts</h3>
+    <h3>Attempts, newest first</h3>
     {attempts.length > 0 ? (
-      <ol>
-        {attempts.map((a, i) => (
-          <Attempt key={i} attempt={a} index={i} />
-        ))}
+      <ol reversed>
+        {attempts
+          .map((a, i) => ({ a, number: i + 1 }))
+          .reverse()
+          .map(({ a, number }) => (
+            <Attempt key={number} attempt={a} number={number} />
+          ))}
       </ol>
     ) : (
       <p className="simlab__muted">No attempts yet.</p>

@@ -52,7 +52,7 @@ export const formatMeasurementValue = (m: SimLabMeasurement): string => {
 /** Where a measured value came from, or null when it is not a measurement. */
 export const formatMeasurementSource = (m: SimLabMeasurement): string | null =>
   typeof m.value === "number" && Number.isFinite(m.value) && hasProvenance(m.provenance)
-    ? `${m.provenance.lab}, run ${m.provenance.runId}`
+    ? `from ${m.provenance.lab}, run ${m.provenance.runId}`
     : null;
 
 export const formatRunState = (state: SimLabRunState, stoppedBecause: string | null): string => {

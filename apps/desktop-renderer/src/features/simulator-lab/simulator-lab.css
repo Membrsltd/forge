@@ -62,6 +62,34 @@
 
 .simlab__attempt {
   margin-bottom: var(--space-sm);
+  padding-left: var(--space-sm);
+  border-left: 4px solid var(--color-stroke);
+}
+.simlab__attempt p {
+  margin: 0;
+}
+.simlab__attempt--kept { border-left-color: var(--color-good); }
+.simlab__attempt--rejected { border-left-color: var(--color-bad); }
+
+.simlab__decision {
+  font-weight: var(--weight-semi);
+}
+.simlab__decision--kept { color: var(--color-good); }
+.simlab__decision--rejected { color: var(--color-bad); }
+
+.simlab__why,
+.simlab__tools,
+.simlab__provenance,
+.simlab__measurement--not-measured {
+  color: var(--color-ink-lo);
+}
+
+.simlab__measurement--not-measured {
+  font-style: italic;
+}
+
+.simlab__value {
+  color: var(--color-ink-hi);
 }
 
 .simlab__measurements {
