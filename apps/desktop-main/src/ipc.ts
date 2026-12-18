@@ -3143,14 +3143,22 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (molecularUnmet && moleculeTargetName) {
           const candidate = candidates[round];
           /*
-           * Measured molecules first, every one of them, before a single
-           * assembled one. A molecule somebody ran an assay on is worth more
-           * than a molecule nobody has made, whatever the second computes, and
-           * offering them in the other order would invite a reader to pick on
-           * properties rather than on evidence.
+           * Both kinds in the same round, measured named first.
+           *
+           * Queueing every measured molecule ahead of the first assembled one
+           * starved the assembled entirely, twice: the proposer offers one
+           * molecule a round, so the gate was as many rounds deep as there
+           * were candidates, and the run reached its no-improvement stop
+           * first. Six candidates meant 72 attempts with not one assembled
+           * structure among them.
+           *
+           * Precedence belongs in how they are ranked and read, which
+           * rankGenerated and the archive already handle, not in whether they
+           * are tried at all. A molecule nobody has made still has to be
+           * measured before anyone can see it is worth nothing.
            */
-          if (!candidate) {
-            const assembled = assessedGenerated[round - candidates.length];
+          {
+            const assembled = assessedGenerated[round];
             if (assembled) {
               const change = `Synthesise and test ${assembled.molecule.smiles}`;
               generated.set(change, assembled);
