@@ -4,8 +4,8 @@ All notable changes to Forge are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-Each released version is licensed under FSL-1.1-MIT and converts to MIT two
-years after its release date (see [LICENSE](LICENSE)).
+Each released version is source-available (FSL-1.1, converts to MIT after two years), counted from its release date
+(see [LICENSE](LICENSE)).
 
 ## [Unreleased]
 
@@ -354,8 +354,8 @@ ordinary word, in scores and prose, is unchanged.
   prompt. The limit was enforced on the user's own machine, so it could be
   reset by deleting rows in a local table before the source was public and by
   a one-line edit after. It also protected no cost: every analysis runs on the
-  user's own AI account. Forge is free to use without limit. The FSL-1.1-MIT
-  licence on the code is unchanged.
+  user's own AI account. Forge is free to use without limit. The code stays
+  source-available (FSL-1.1, converts to MIT after two years).
 - `docs/PRIVACY.md` and `docs/TERMS.md`. Both were templates with unfilled
   legal fields, and the landing page footer linked to them as though they were
   settled policies. A privacy notice naming no one is worse than none at all.
@@ -445,7 +445,7 @@ ordinary word, in scores and prose, is unchanged.
 
 ## [0.2.0] - Unreleased
 
-First public, source-available release of FeasibilityAI (pre-rebrand).
+First public release of FeasibilityAI (pre-rebrand), source-available (FSL-1.1, converts to MIT after two years).
 
 ### Added
 
@@ -499,7 +499,7 @@ First public, source-available release of FeasibilityAI (pre-rebrand).
 - The prototype workshop and full report are restyled to match the rest of the app, with their many actions grouped.
 - Minimum supported Node.js for development is 20.18.
 - Bundled IBM Plex fonts; visible keyboard focus and reduced-motion support throughout the new screens.
-- Licence changed to FSL-1.1-MIT (source-available; converts to MIT after two years).
+- Licence changed to source-available (FSL-1.1, converts to MIT after two years).
 - `npm run lint` now runs the TypeScript checks instead of a placeholder.
 
 ### Fixed
