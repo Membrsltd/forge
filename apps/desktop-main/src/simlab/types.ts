@@ -145,8 +145,16 @@ export type SimLabLab =
   | "materials";
 
 /**
- * The Simulator Lab's evaluation cascade, cheapest first. "docking" is also a
- * lab above; the union keeps one copy.
+ * The Simulator Lab's evaluation cascade. "docking" is also a lab above; the
+ * union keeps one copy.
+ *
+ * These are listed, not ordered: the order the stages actually run in is
+ * SCREENING_ORDER in simlab/cascade.ts, which is cheapest first and puts the
+ * surrogate immediately before docking, since predicting whether the expensive
+ * stage is worth running is the only reason to consult one. An earlier version
+ * of this comment called this listing "cheapest first", which was wrong in two
+ * places and is corrected here; a union's member order means nothing to
+ * TypeScript in any case.
  */
 export type SimLabCascadeStage =
   | "hard-constraints"

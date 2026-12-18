@@ -65,11 +65,10 @@ describe("the screening cascade", () => {
       );
     });
 
-    it("knowingly diverges from the order types.ts lists, and says so", () => {
-      // types.ts calls its listing "cheapest first" but puts surrogate last
-      // and monte-carlo before cached-online-db. That comment is wrong; this
-      // order governs. Pinned so that neither can drift silently into the
-      // other: changing either one has to be a decision, not an accident.
+    it("runs in its own order, which differs from the types.ts listing in two places", () => {
+      // types.ts lists the stages without ordering them and points here for
+      // the order that governs. The two differ in two places, so both are
+      // pinned: changing either has to be a decision, not an accident.
       const asTypesLists: SimLabCascadeStage[] = [
         "hard-constraints",
         "rdkit",

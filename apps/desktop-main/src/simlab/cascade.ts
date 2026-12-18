@@ -31,15 +31,11 @@ import type {
  *   expensive stage below is worth running. It therefore has to come before it.
  * - docking: the expensive one.
  *
- * This DIVERGES from the order the stages are listed in in types.ts, whose
- * comment calls that listing "cheapest first". That comment is wrong, and it
- * is mine: it puts surrogate last, i.e. dearest of all, when a surrogate
- * prediction is cheap by construction — being cheap is the only reason to
- * consult one. It also puts monte-carlo (seconds of local compute) ahead of
- * cached-online-db (a cache hit, or one lookup). types.ts is frozen, so the
- * order that governs is the one here, and a union's member order means
- * nothing to TypeScript in any case. If the listed order is ever made to
- * govern instead, this constant is the single place to change.
+ * This is the order that governs, and types.ts says so: the stages are only
+ * listed there, not ordered. It differs from that listing in two places, both
+ * deliberate — the surrogate runs immediately before docking rather than last,
+ * and cached-online-db (a cache hit, or one lookup) comes before monte-carlo
+ * (seconds of local compute). This constant is the single place to change it.
  */
 export const SCREENING_ORDER = [
   "hard-constraints",
