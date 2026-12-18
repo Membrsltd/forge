@@ -1201,8 +1201,11 @@ defect instead (then restored):
 - **Severity:** low. It only reads, the file must be a model the app can
   parse, and the renderer cannot create links: someone would need to place
   the link on disk first.
-- **Status:** open.
-- **Description:** `media:load-model` checks that the path it is given is
+- **Status:** fixed. `media:load-model` now calls `isRealPathInside` after the
+  check by name, so a link inside the folder is judged by where it really
+  leads, as `shell:show-export` already did. The `it.failing` pin was removed
+  when the test started passing.
+- **Description:** `media:load-model` checked that the path it is given is
   inside the app's data folder by name (QA-017), but not where the file
   really is. A symbolic link inside the folder that points to a file outside
   it is read and returned. `shell:show-export` checks the real path since the
@@ -1214,10 +1217,8 @@ defect instead (then restored):
   refused, as `shell:show-export` already does.
 - **Actual:** a link inside the app's folder that points outside it is
   followed, and the outside file is read and returned.
-- **Regression test:** the open finding is pinned by the `it.failing` test
-  below, with a comment naming QA-028 above it. It fails while the finding is
-  open; once it is fixed the test passes, `it.failing` reports that as a
-  failure, and this entry must be updated.
+- **Regression test:** the test below, named for QA-028, now guards the fix: it
+  plants the link and expects the read to be refused.
   - Exact names, as `file` › "describe › test":
     - `apps/desktop-main/src/__tests__/ipc-bridge.test.ts` › "QA-028: refuses a model whose link inside the app's folder leads to a file outside it"
 
@@ -1236,7 +1237,7 @@ defect instead (then restored):
   Neither changes anything it should not, which the tests check.
   `project:rename` no longer coerces (QA-021).
 - **`media:load-model` follows a link inside the app's folder that leads
-  out.** Now QA-028, open, pinned with `it.failing`.
+  out.** Was QA-028; now fixed, and guarded by the test named for it.
 - **The three later channels' other file names still use the time in
   milliseconds** (BOM, infographic, Trellis). Now QA-075, open, pinned with
   `it.failing`.

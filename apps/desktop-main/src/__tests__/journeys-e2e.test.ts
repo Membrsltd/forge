@@ -85,6 +85,7 @@ jest.mock("electron", () => {
 });
 
 import * as agentsModule from "../analysis-agents.js";
+import * as mediaRoots from "../media-roots.js";
 import { exploreCandidates } from "../analysis-agents.js";
 import { registerIpcHandlers } from "../ipc.js";
 import { completeJob, createDatabase, createJob, getJob, getLatestReport, getReportByJob, listJobs } from "../db.js";
@@ -770,6 +771,31 @@ const loadWebServer = async () => {
     "../../desktop-main/src/ipc.js": {
       registerIpcHandlers: () => mockHandlers.forEach((handler, name) => registrar!(name, handler)),
     },
+    /*
+     * The real module, not a stub: the web adapter serves /media-abs through
+     * the same resolver as the desktop forge-media: protocol so the two cannot
+     * drift, and it imports nothing from Electron.
+     */
+    "../../desktop-main/src/media-roots.js": mediaRoots,
+    /*
+     * Also the real module: it hands out one-shot download grants, holds no
+     * state the test needs to steer, and imports nothing from Electron.
+     */
+    /*
+     * Transpiled from the real file rather than imported: importing across the
+     * workspace would put apps/web under desktop-main's rootDir and break the
+     * typecheck and the build. It hands out one-shot download grants, holds no
+     * state the test steers, and imports nothing from Electron.
+     */
+    "./download-grants.js": (() => {
+      const grantsSource = fs.readFileSync(path.join(webSrc, "download-grants.ts"), "utf8");
+      const js = ts.transpileModule(grantsSource, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+      }).outputText;
+      const grantsModule = { exports: {} as Record<string, unknown> };
+      new Function("exports", "module", "require", js)(grantsModule.exports, grantsModule, require);
+      return grantsModule.exports;
+    })(),
   };
   const fakeRequire = (name: string) => {
     if (name in modules) return modules[name];

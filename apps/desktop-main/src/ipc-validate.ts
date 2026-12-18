@@ -170,8 +170,15 @@ export const recordOf =
 
 /** Raw bytes: an ArrayBuffer or a typed-array view of one. */
 export const bytes: FieldRule = (value, label) => {
-  if (!(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value)) {
-    fail(`${label} must be binary data, not ${describe(value)}.`);
+  /*
+   * Base64 text counts as bytes: the renderer sends a recorded video either as
+   * an ArrayBuffer or as base64 text, and readVideoBytes in ipc.ts reads both.
+   * The text is only let past the shape check here -- that it decodes, is not
+   * empty and is within the size limit is still readVideoBytes's answer.
+   */
+  const base64 = typeof value === "string" && value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+  if (!(value instanceof ArrayBuffer) && !ArrayBuffer.isView(value) && !base64) {
+    fail(`${label} must be binary data or base64 text, not ${describe(value)}.`);
   }
 };
 
@@ -370,6 +377,14 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
     outcome: longOptional,
     impact: longOptional,
     notes: longOptional,
+    /*
+     * An entry read back from experiments:list and saved again carries its own
+     * timestamps, as a DraftRecord does. The database sets them either way
+     * (saveExperiment takes the entry without them), so they are accepted and
+     * ignored rather than refused, which would break editing an experiment.
+     */
+    createdAt: optional(text(IPC_LIMITS.name)),
+    updatedAt: optional(text(IPC_LIMITS.name)),
   }),
   "decisions:list": payload({ projectId: id, jobId: optional(id) }),
   "decisions:add": payload({

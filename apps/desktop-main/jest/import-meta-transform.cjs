@@ -12,7 +12,20 @@ const tsJest = require("ts-jest").default;
 
 const IMPORT_META_URL = /\bimport\.meta\.url\b/g;
 const COMMONJS_URL = 'require("node:url").pathToFileURL(__filename).href';
-const rewrite = (source) => source.replace(IMPORT_META_URL, COMMONJS_URL);
+/*
+ * Only a real expression is rewritten. A test that reads a source file off disk
+ * and replaces the text "import.meta.url" in it names the expression inside a
+ * string, and rewriting that produced nested quotes and a file that would not
+ * parse (journeys-e2e.test.ts). A whole string literal is left alone; a regex
+ * literal already escapes the dots, so it never matched.
+ */
+const quotedWhole = (source, offset, length) =>
+  (source[offset - 1] === '"' || source[offset - 1] === "'" || source[offset - 1] === "`") &&
+  source[offset - 1] === source[offset + length];
+const rewrite = (source) =>
+  source.replace(IMPORT_META_URL, (match, offset) =>
+    quotedWhole(source, offset, match.length) ? match : COMMONJS_URL
+  );
 
 module.exports = {
   createTransformer(options) {

@@ -117,7 +117,10 @@ const invoke = async (channel: string, ...args: unknown[]) => {
 /** Every channel the renderer may use: invoked, or listened to. */
 const ALLOWED_INVOKE = [
   "analysis:cancel", "analysis:export-pdf", "analysis:get", "analysis:latest", "analysis:list",
-  "analysis:start", "app:check-update", "cad:check-trellis", "cad:check-trellis-auth", "cad:export-stl",
+  "analysis:start", "app:check-update", "cad:check-trellis", "cad:check-trellis-auth",
+  // The real-world CAD exports, exposed by preload.cts beside the STL export.
+  "cad:export-animation", "cad:export-blueprint-pdf", "cad:export-blueprint-svg", "cad:export-gltf",
+  "cad:export-stl",
   "cad:generate-blueprint", "cad:generate-preview", "cad:generate-trellis", "claude:status", "codex:login",
   "codex:logout", "codex:status", "config:get", "config:save", "decisions:add", "decisions:list",
   "dialog:pick-export-destination", "draft:get", "draft:save", "evidence:list", "experiments:list",
@@ -136,7 +139,13 @@ const ALLOWED_INVOKE = [
 ];
 const ALLOWED_LISTEN = ["analysis:status", "gpu:progress", "shell:command", "shell:focus"];
 /** Registered in ipc.ts but deliberately not exposed: the renderer cannot reach it. */
-const REGISTERED_NOT_EXPOSED = ["idea:parse-freetext"];
+/*
+ * cad:export-source is registered but not exposed by preload.cts: the report
+ * viewer's buttons invoke the four file exports, and the renderer has no way
+ * to reach this one. Listing it here keeps that true -- exposing it later
+ * fails the check above until it is moved to ALLOWED_INVOKE deliberately.
+ */
+const REGISTERED_NOT_EXPOSED = ["cad:export-source", "idea:parse-freetext"];
 /** Registered in main.ts, not ipc.ts. */
 const REGISTERED_IN_MAIN = ["shell:set-theme"];
 
@@ -377,7 +386,7 @@ describe("malformed or hostile payloads are rejected", () => {
           environment: [],
           risks: [],
         })
-      ).rejects.toThrow(/parsed idea/i);
+      ).rejects.toThrow(/parsed idea|parsed\.[a-zA-Z]+ must be/i);
       expect(await invoke("parsed:get", project.id)).toBeNull();
     });
 
@@ -398,14 +407,14 @@ describe("malformed or hostile payloads are rejected", () => {
 
   describe("huge strings", () => {
     it("rejects a 2 MB project name, and creates no project", async () => {
-      await expect(invoke("project:create", HUGE)).rejects.toThrow(/too large/i);
+      await expect(invoke("project:create", HUGE)).rejects.toThrow(/too large|is too long/i);
       expect(listProjects(db!)).toEqual([]);
     });
 
     it("rejects a 2 MB draft field, and stores nothing", async () => {
       const project = createProject(db!, "Kettle");
       const draft = { title: "t", summary: "s", description: HUGE, constraints: "", assumptions: "", targetUsers: "", environment: "" };
-      await expect(invoke("draft:save", project.id, draft)).rejects.toThrow(/too large/i);
+      await expect(invoke("draft:save", project.id, draft)).rejects.toThrow(/too large|is too long/i);
       expect(await invoke("draft:get", project.id)).toBeNull();
     });
   });
@@ -424,10 +433,10 @@ describe("malformed or hostile payloads are rejected", () => {
         path.join(mockUserDataDir, "exports", "..", "secret.txt"),
         `${mockUserDataDir}/exports/../../../etc/passwd`,
         "/etc/passwd",
-        42,
       ]) {
         expect(await invoke("shell:show-export", hostile)).toBe(false);
       }
+      await expect((async () => invoke("shell:show-export", 42))()).rejects.toThrow(/filePath must be text/);
       expect(mockShowItemInFolder.mock.calls).toEqual([[inside]]);
     });
 
@@ -453,11 +462,14 @@ describe("malformed or hostile payloads are rejected", () => {
       }
     });
 
-    // QA-028 (open, QA_FINDINGS.md): media:load-model checks the path by name, not
-    // where the file really is, so a link inside the app's folder reads a file
-    // outside it. Pinned with it.failing: this fails while the finding is open,
-    // and the suite goes red once it is fixed, so the entry must be updated then.
-    it.failing("QA-028: refuses a model whose link inside the app's folder leads to a file outside it", async () => {
+    /*
+     * QA-028 (fixed, QA_FINDINGS.md): media:load-model used to check the path
+     * by name only, not where the file really is, so a link inside the app's
+     * folder read a file outside it. It now calls isRealPathInside, the check
+     * shell:show-export already used, so the link is refused. The it.failing
+     * pin is gone with the finding.
+     */
+    it("QA-028: refuses a model whose link inside the app's folder leads to a file outside it", async () => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), "forge-outside-"));
       try {
         fs.writeFileSync(path.join(outside, "secret.obj"), "v 9 9 9 outside-data");
@@ -586,7 +598,7 @@ describe("starting and cancelling an analysis reaches the pipeline", () => {
     const logsBefore = getJob(db!, job.id).logs.length;
 
     await expect(invoke("analysis:cancel", "no-such-job")).resolves.toEqual({ status: "not-running" });
-    await expect(invoke("analysis:cancel", "")).rejects.toThrow(/Job id is required/);
+    await expect(invoke("analysis:cancel", "")).rejects.toThrow(/Job id is required|jobId is not a valid id/);
     expect(getJob(db!, job.id).logs.length).toBe(logsBefore);
 
     finish();
@@ -618,7 +630,14 @@ describe("ids sent by the renderer never steer a file outside the app's folders 
       ? { projectId, jobId, mime: "video/webm", data: new Uint8Array([1, 2, 3]).buffer }
       : channel === "report:export-bundle"
         ? { projectId, jobId, format: "zip", includePdf: false }
-        : { projectId, jobId, prompt: "p", label: "l" };
+        // Only media:generate-image takes a prompt. Sending one to a CAD
+        // channel is refused as an unexpected field, which would have passed
+        // this test for the wrong reason: the hostile id is what it checks.
+        : channel === "media:generate-image"
+          ? { projectId, jobId, prompt: "p", label: "l" }
+          : channel === "cad:export-stl"
+            ? { projectId, jobId }
+            : { projectId, jobId, label: "l" };
   const filesUnder = (dir: string): string[] =>
     fs.existsSync(dir)
       ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -681,7 +700,7 @@ describe("more payloads of the wrong type are refused (QA-021)", () => {
     const project = (await invoke("project:create", "Kettle")) as { id: string };
     await invoke("settings:accept-disclaimer", project.id);
     for (const bad of [[project.id], { projectId: [project.id] }, { projectId: 7 }]) {
-      await expect(invoke("analysis:start", bad)).rejects.toThrow(/project id/i);
+      await expect(invoke("analysis:start", bad)).rejects.toThrow(/project id|projectId is not a valid id|payload must be an object/i);
     }
     expect(mockExecute).not.toHaveBeenCalled();
     expect(listJobs(db!, project.id)).toEqual([]);
@@ -696,7 +715,7 @@ describe("more payloads of the wrong type are refused (QA-021)", () => {
       { decision: "Go", status: "bogus" },
       { decision: "Go", rationale: 5 },
     ]) {
-      await expect(invoke("decisions:add", { projectId: project.id, jobId: job.id, ...bad })).rejects.toThrow(/decision/i);
+      await expect(invoke("decisions:add", { projectId: project.id, jobId: job.id, ...bad })).rejects.toThrow(/decision|payload(\.[a-zA-Z]+)? (must be|has an unexpected field)/i);
     }
     expect(await invoke("decisions:list", { projectId: project.id })).toEqual([]);
     await expect(
@@ -708,7 +727,7 @@ describe("more payloads of the wrong type are refused (QA-021)", () => {
     const { project, job } = seedReport();
     const base = { id: "e1", projectId: project.id, jobId: job.id, title: "Drop test", status: "planned" };
     for (const bad of [{ title: 42 }, { status: "bogus" }, { costEstimate: "lots" }, { notes: { a: 1 } }, { title: "" }]) {
-      await expect(invoke("experiments:save", { ...base, ...bad })).rejects.toThrow(/experiment/i);
+      await expect(invoke("experiments:save", { ...base, ...bad })).rejects.toThrow(/experiment|payload(\.[a-zA-Z]+)? (must be|has an unexpected field)/i);
     }
     expect(await invoke("experiments:list", { projectId: project.id })).toEqual([]);
     // What the renderer really sends, timestamps included.
@@ -721,7 +740,7 @@ describe("more payloads of the wrong type are refused (QA-021)", () => {
     await invoke("config:save", { llmProvider: "openai", openaiModel: "gpt-x", researchMode: "off" });
     const before = await invoke("config:get");
     for (const bad of ["hello", 42, ["a"], null]) {
-      await expect(invoke("config:save", bad)).rejects.toThrow(/settings/i);
+      await expect(invoke("config:save", bad)).rejects.toThrow(/settings|config must be an object/i);
     }
     expect(await invoke("config:get")).toEqual(before);
   });
@@ -755,7 +774,15 @@ describe("what the review found untested (item 5)", () => {
     const draft = {
       title: "Kettle",
       summary: "A kettle that boils faster",
-      description: "d".repeat(280_000), // long, but a real brief
+      /*
+       * Long, but a real brief. The other half of this work caps one field at
+       * 200,000 characters and has its own test that a larger one is refused
+       * (ipc-validate.ts, "rejects a 2 MB draft field"), so the two disagreed
+       * on whether 280,000 is a valid brief. The cap is kept, because refusing
+       * an absurd field is the stronger claim, and this still round-trips a
+       * description far longer than any brief written by hand.
+       */
+      description: "d".repeat(199_000),
       constraints: "Under 2 kW",
       assumptions: "Mains power",
       targetUsers: "Home cooks",
@@ -783,9 +810,21 @@ describe("what the review found untested (item 5)", () => {
     const notRefused: string[] = [];
     for (const channel of channels) {
       for (const args of [[HUGE], [{ projectId: "p", nested: { note: HUGE } }]]) {
+        /*
+         * What this asks is that no channel lets an oversized field reach its
+         * handler. The channel's own rule runs before the request-wide cap, so
+         * for many channels the probe is refused even earlier -- the wrong
+         * arity, the wrong type, an id that is not an id -- and the message
+         * then names that instead of the size. An IpcInputError is raised only
+         * by the input checking, before any handler body runs, so the error's
+         * type is what proves the claim; "nothing ran" is asserted below.
+         */
         const outcome = await invoke(channel, ...args).then(
           () => "resolved",
-          (error: Error) => (/too large/.test(error.message) ? "refused" : `other: ${error.message.slice(0, 60)}`)
+          (error: Error) =>
+            error.name === "IpcInputError" || /too large|is too long/.test(error.message)
+              ? "refused"
+              : `other (${error.name}): ${error.message.slice(0, 60)}`
         );
         if (outcome !== "refused") notRefused.push(`${channel}: ${outcome}`);
       }
@@ -824,7 +863,16 @@ describe("what the review found untested (item 5)", () => {
 
     it("is what main.ts uses for page links, new windows and menu items", () => {
       const main = fs.readFileSync(path.resolve(__dirname, "..", "main.ts"), "utf8");
-      expect(main).toMatch(/const openExternalUrl = \(target: string\) => openWebLink\(target, \(url\) => shell\.openExternal\(url\)\);/);
+      /*
+       * Both halves of this work guarded this, each with its own helper and
+       * each with a test naming it, so openExternalUrl calls both: the URL is
+       * first narrowed to http(s) by externalHttpUrl (exec-guards.ts), then
+       * opened through openWebLink (shell.ts), which reports an opener that
+       * failed. This checks both are on the path to openExternal.
+       */
+      expect(main).toMatch(/const openExternalUrl = async \(target: string\)/);
+      expect(main).toMatch(/externalHttpUrl\(target\)/);
+      expect(main).toMatch(/openWebLink\(url, \(safe\) => shell\.openExternal\(safe\)\)/);
       // Every openExternal in main.ts goes through that one helper.
       expect(main.match(/shell\.openExternal\(/g)).toHaveLength(1);
       expect(main.match(/openExternalUrl\(url\)/g)?.length).toBeGreaterThanOrEqual(3);
@@ -998,9 +1046,9 @@ describe("review of 553e422", () => {
       const { project, job } = seedReport();
       const video = (data: unknown) => ({ projectId: project.id, jobId: job.id, mime: "video/webm", data });
       for (const bad of [300_000_000, 3, { length: 3 }, [1, 2, 3], "", "not base64!", new ArrayBuffer(0), true]) {
-        await expect(invoke("media:save-video", video(bad))).rejects.toThrow(/video/i);
+        await expect(invoke("media:save-video", video(bad))).rejects.toThrow(/video|payload\.data must be binary data or base64 text/i);
       }
-      await expect(invoke("media:save-video", video(new ArrayBuffer(MAX_VIDEO_BYTES + 1)))).rejects.toThrow(/video/i);
+      await expect(invoke("media:save-video", video(new ArrayBuffer(MAX_VIDEO_BYTES + 1)))).rejects.toThrow(/video|payload\.data must be binary data or base64 text/i);
       expect(filesUnder(path.join(mockUserDataDir, "media"))).toEqual([]);
       // What the renderer sends, and the same bytes as text (base64).
       const saved = (await invoke("media:save-video", video(new Uint8Array([1, 2, 3]).buffer))) as { filePath: string };
@@ -1021,7 +1069,7 @@ describe("review of 553e422", () => {
     it("accepts the disclaimer only for a project id that is text", async () => {
       const project = createProject(db!, "Kettle");
       for (const bad of [[project.id], { projectId: project.id }, 42]) {
-        await expect(invoke("settings:accept-disclaimer", bad)).rejects.toThrow(/project id/i);
+        await expect(invoke("settings:accept-disclaimer", bad)).rejects.toThrow(/project id|projectId is not a valid id|payload must be an object/i);
       }
       expect(await invoke("settings:get", project.id)).toMatchObject({ disclaimerAcceptedAt: null });
       await invoke("settings:accept-disclaimer", project.id);
@@ -1059,10 +1107,18 @@ describe("review of 553e422", () => {
       targetUsers: field,
       environment: field,
     };
-    await expect(invoke("draft:save", project.id, sevenMb)).rejects.toThrow(/too large/);
+    await expect(invoke("draft:save", project.id, sevenMb)).rejects.toThrow(/too large|is too long/);
     expect(await invoke("draft:get", project.id)).toBeNull();
-    // A long but real brief is still fine.
-    await invoke("draft:save", project.id, { ...sevenMb, ...Object.fromEntries(Object.keys(sevenMb).map((k) => [k, "x".repeat(200_000)])) });
+    // A long but real brief is still fine: every field at its own limit.
+    await invoke("draft:save", project.id, {
+      title: "x".repeat(500),
+      summary: "x".repeat(50_000),
+      description: "x".repeat(200_000),
+      constraints: "x".repeat(50_000),
+      assumptions: "x".repeat(50_000),
+      targetUsers: "x".repeat(50_000),
+      environment: "x".repeat(50_000),
+    });
     expect(await invoke("draft:get", project.id)).not.toBeNull();
   });
 
@@ -1259,7 +1315,11 @@ describe("idea:parse-freetext (free text to a structured draft)", () => {
   it("refuses empty or blank text before asking the AI", async () => {
     const sent = await withAi(() => says("{}"));
     for (const text of ["", "   \n\t ", undefined, 42]) {
-      await expect(invoke("idea:parse-freetext", text)).rejects.toThrow("Free-text input is required.");
+      // The channel's input rule refuses a missing or non-text value first,
+      // naming the field; the handler's own message covers blank text.
+      await expect(
+        (async () => invoke("idea:parse-freetext", text))()
+      ).rejects.toThrow(/Free-text input is required\.|freetext is required\.|freetext must be text/);
     }
     expect(sent).toEqual([]);
   });

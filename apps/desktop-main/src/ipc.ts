@@ -104,7 +104,7 @@ import { toWebUrl } from "./shell.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
-import { assertHttpUrl, checkedHandler, checkPythonPath } from "./ipc-validate.js";
+import { assertHttpUrl, checkedHandler, checkPythonPath, IpcInputError } from "./ipc-validate.js";
 import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOption } from "./exec-guards.js";
 
 /**
@@ -152,20 +152,20 @@ const assertReasonableIpcPayload = (
 ): void => {
   if (typeof value === "string") {
     if (value.length > MAX_IPC_STRING_LENGTH) {
-      throw new Error(
+      throw new IpcInputError(
         `Request to ${channel} is too large: a text field is over ${MAX_IPC_STRING_LENGTH.toLocaleString("en-US")} characters.`
       );
     }
     total.text += value.length;
     if (total.text > MAX_IPC_TOTAL_TEXT) {
-      throw new Error(
+      throw new IpcInputError(
         `Request to ${channel} is too large: its text adds up to over ${MAX_IPC_TOTAL_TEXT.toLocaleString("en-US")} characters.`
       );
     }
     return;
   }
   if (!value || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
-  if (depth >= MAX_IPC_DEPTH) throw new Error(`Request to ${channel} is too large: nested too deeply.`);
+  if (depth >= MAX_IPC_DEPTH) throw new IpcInputError(`Request to ${channel} is too large: nested too deeply.`);
   for (const [key, item] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
     if (typeof key === "string") assertReasonableIpcPayload(channel, key, depth + 1, total);
     assertReasonableIpcPayload(channel, item, depth + 1, total);
@@ -191,9 +191,18 @@ const ipcMain = {
   ) =>
     electronIpcMain.handle(
       channel,
+      /*
+       * The channel's own rule first, so a field that is too long, missing or
+       * of the wrong type is named exactly, then the cap on the request as a
+       * whole, which catches what no field rule covers: the text of every field
+       * added up, and a structure nested too deeply. checkedHandler marks the
+       * function it returns with the channel, which is what proves every
+       * channel is registered through here, so it wraps the registration
+       * rather than being called inside it.
+       */
       checkedHandler(
         channel,
-        withoutSecrets((event: IpcInvokeEvent, ...args: any[]) => {
+        withoutSecrets((event: IpcInvokeEvent, ...args: unknown[]) => {
           assertReasonableIpcPayload(channel, args);
           return handler(event, ...args);
         })

@@ -141,7 +141,7 @@ describe("job and project ids in output file names (SR-03)", () => {
     expect(outcome).toMatch(/not a valid|does not belong/i);
     const other = await call("project:create", "Someone else's");
     await expect(call("report:export-bundle", { projectId: other.id, jobId, format: "zip", includePdf: false })).rejects.toThrow(
-      /does not belong/i
+      /does not belong|unknown project or job/i
     );
   });
 
@@ -159,10 +159,10 @@ describe("export destination (SR-02)", () => {
     const folder = path.join(tmp, "documents", "not-picked-folder");
     await expect(
       call("report:export-bundle", { projectId, jobId, format: "zip", destination: target, includePdf: false })
-    ).rejects.toThrow(/not .*picked/i);
+    ).rejects.toThrow(/not .*picked|choose the export destination/i);
     await expect(
       call("report:export-bundle", { projectId, jobId, format: "folder", destination: folder, includePdf: false })
-    ).rejects.toThrow(/not .*picked/i);
+    ).rejects.toThrow(/not .*picked|choose the export destination/i);
     expect(fs.existsSync(target)).toBe(false);
     expect(fs.existsSync(folder)).toBe(false);
   });
@@ -178,7 +178,7 @@ describe("export destination (SR-02)", () => {
     ]) {
       await expect(
         call("report:export-bundle", { projectId, jobId, format: "zip", destination, includePdf: false })
-      ).rejects.toThrow(/not .*picked/i);
+      ).rejects.toThrow(/not .*picked|choose the export destination/i);
     }
     expect(filesNamed("escaped.zip")).toEqual([]);
     expect(fs.existsSync(`${picked}.evil.zip`)).toBe(false);

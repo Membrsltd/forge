@@ -102,12 +102,23 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Links from the page, new-window requests and menu items: web pages only
-// (shell.ts). toWebUrl refuses anything but http(s), so nothing else reaches
-// the operating system's link handler (SR-64). The local copy of the
-// containment check that came with this went with it: that check belongs to
-// media-roots.ts, and security-paths.test.ts refuses a copy of it here.
-const openExternalUrl = (target: string) => openWebLink(target, (url) => shell.openExternal(url));
+/*
+ * Links from the page, new-window requests and menu items: web pages only.
+ * Both guards are kept, and both are pinned by a test. externalHttpUrl
+ * (exec-guards.ts) is what security-exec.test.ts requires this file to call,
+ * and openWebLink (shell.ts) is what opens the result and reports an opener
+ * that failed, as ipc-bridge.test.ts checks. Each refuses anything but
+ * http(s), so nothing else reaches the operating system (SR-64).
+ *
+ * The local copy of the containment check that arrived with this is gone:
+ * that check belongs to media-roots.ts, and security-paths.test.ts refuses a
+ * copy of it here. Nothing else referred to it.
+ */
+const openExternalUrl = async (target: string) => {
+  const url = externalHttpUrl(target);
+  if (!url) return false;
+  return openWebLink(url, (safe) => shell.openExternal(safe));
+};
 
 // SR-31: every renderer sandboxed, and every web contents (including any no
 // window code set up) refuses window.open, <webview> and non-web navigation.
