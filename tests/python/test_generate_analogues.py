@@ -78,6 +78,39 @@ class TestGenerateAnalogues(unittest.TestCase):
         result = runner.generate_analogues({"seeds": [SEEDS[0]], "limit": 4})
         self.assertIsNone(result.get("pharmacophore_derived"))
 
+    def test_a_fragment_among_the_seeds_is_dropped_rather_than_ruining_the_core(self):
+        """ChEMBL files measurements against whatever was in the assay.
+
+        Among the most potent COX-2 entries is a molecule of five heavy atoms.
+        One of those among the seeds drags the shared core to nothing, and a
+        core of nothing is no constraint at all.
+        """
+        _skip_without_rdkit()
+        result = runner.generate_analogues({"seeds": SEEDS + ["CCO"], "limit": 4})
+        self.assertEqual(result["seeds_dropped_as_fragments"], 1)
+        self.assertEqual(result["seeds"], len(SEEDS))
+        self.assertIsNotNone(result.get("pharmacophore_derived"))
+
+    def test_a_core_too_small_to_constrain_generates_nothing(self):
+        """The failure this guards against arrived silently.
+
+        An empty SMARTS is falsy, so a collapsed core left the build with no
+        constraint at all - the exact outcome the constraint exists to
+        prevent - and it returned drug-like molecules bearing no relation to
+        the target.
+        """
+        _skip_without_rdkit()
+        unrelated = [
+            "CC(=O)Oc1ccccc1C(=O)O",
+            "CN1CCC[C@H]1c1cccnc1",
+            "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+            "Clc1ccccc1C1=NCC(=O)Nc2ccc(Cl)cc21",
+        ]
+        result = runner.generate_analogues({"seeds": unrelated, "limit": 4})
+        self.assertEqual(result["molecules"], [])
+        self.assertIsNone(result["pharmacophore_derived"])
+        self.assertIn("share too little to build from", result["note"])
+
     def test_it_refuses_when_given_no_seeds(self):
         self.assertIn("error", runner.generate_analogues({"seeds": []}))
         self.assertIn("error", runner.generate_analogues({}))

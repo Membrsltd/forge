@@ -480,6 +480,17 @@ def generate_analogues(args):
     parents = [m for m in parents if m is not None]
     if not parents:
         return {"error": "No seed molecule could be read."}
+    # Drop fragments. ChEMBL files measurements against whatever was in the
+    # assay, and among the most potent entries for COX-2 is a molecule of five
+    # heavy atoms. One of those among the seeds drags the shared core to
+    # nothing, and a core of nothing is no constraint at all.
+    LEAD_LIKE_ATOMS = 15
+    sized = [m for m in parents if m.GetNumHeavyAtoms() >= LEAD_LIKE_ATOMS]
+    dropped = len(parents) - len(sized)
+    parents = sized
+    if not parents:
+        return {"error": "Every seed was too small to be a lead; nothing to build from."}
+
 
     # A list, because a pharmacophore is several features at once and one
     # pattern is not enough. Asking only for the coxib aryl sulfone returned
@@ -503,6 +514,31 @@ def generate_analogues(args):
             atomCompare=rdFMCS.AtomCompare.CompareElements,
             bondCompare=rdFMCS.BondCompare.CompareOrderExact,
         )
+        # A core too small to mean anything is refused rather than used. An
+        # empty SMARTS is falsy, so without this the build simply proceeded
+        # with no constraint - the exact failure the constraint exists to
+        # prevent, arrived at silently. Eight diverse seeds produced a core of
+        # nought atoms, which would have generated drug-like molecules bearing
+        # no relation to the target.
+        MEANINGFUL_CORE_ATOMS = 8
+        if found.canceled or found.numAtoms < MEANINGFUL_CORE_ATOMS:
+            return {
+                "molecules": [],
+                "fragments": 0,
+                "assembled": 0,
+                "seeds": len(parents),
+                "seeds_dropped_as_fragments": dropped,
+                "pharmacophore_features_required": 0,
+                "pharmacophore_derived": None,
+                "note": (
+                    "These molecules share too little to build from: the largest part common to all "
+                    "of them is %d atoms, below the %d needed for a constraint to mean anything. "
+                    "Generating without one would return drug-like molecules with no relation to the "
+                    "target, so nothing was generated."
+                    % (found.numAtoms, MEANINGFUL_CORE_ATOMS)
+                ),
+            }
+
         if found.smartsString and not found.canceled:
             patterns = [found.smartsString]
             derived = {
@@ -613,6 +649,7 @@ def generate_analogues(args):
         "fragments": len(fragments),
         "assembled": examined,
         "seeds": len(parents),
+        "seeds_dropped_as_fragments": dropped,
         "pharmacophore_features_required": len(required),
         "pharmacophore_derived": derived,
         "note": (
