@@ -1,4 +1,5 @@
 import { seedSimLabTargets } from "../simlab/seed.js";
+import { holdReportFixture } from "./fixtures/report-hold.js";
 import type { ReportPayload } from "../db.js";
 import type { SimLabTarget } from "../simlab/types.js";
 
@@ -535,6 +536,74 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       const seeded = seedSimLabTargets(holdReport);
       if (seeded.kind !== "seeded") throw new Error("expected targets");
       expect(seeded.context).toEqual([]);
+    });
+  });
+
+  /**
+   * The cases above build reports inline, one aspect at a time. These drive a
+   * stored report of the shape the pipeline writes, so the seed is exercised
+   * end to end on realistic data rather than only on fragments.
+   */
+  describe("a stored analysis report", () => {
+    it("seeds the run from the report's own blockers, cap and prior art", () => {
+      const seeded = seedSimLabTargets(holdReportFixture);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      expect(seeded.verdict).toBe("Hold");
+      expect(seeded.targets.map((target) => ({ id: target.id, metric: target.metric, comparator: target.comparator, value: target.value, unit: target.unit }))).toEqual([
+        { id: "blocker-1", metric: "Hold time at 2-8 C", comparator: ">=", value: 72, unit: "h" },
+        { id: "blocker-2", metric: "Unit cost", comparator: "<=", value: 150, unit: "USD" },
+        // The cap the route broke, not the roadmap's order-of-magnitude budget.
+        { id: "cost-route", metric: "Build cost", comparator: "<=", value: 2000, unit: "USD" },
+      ]);
+      expect(seeded.targets[0].seededFrom).toContain("must hold 2-8 C for 72 hours");
+    });
+
+    it("carries the fixture's shortfalls as multiples, matching what quant-sim computes", () => {
+      const seeded = seedSimLabTargets(holdReportFixture);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      // 72 / 61 = 1.18 for the ">=" target, 160 / 150 = 1.07 for the "<=" one.
+      // Recomputed here from the fixture's own numbers, so a shortfall stored
+      // as a difference would not pass.
+      const blocking = holdReportFixture.numericalTests!.diagnosis!.blocking;
+      for (const blocker of seeded.blockers) {
+        const source = blocking.find((entry) => entry.label === blocker.metric)!;
+        const expected =
+          source.op === ">=" ? source.target / source.bestCase : source.bestCase / source.target;
+        expect(blocker.shortByMultiple).toBeCloseTo(expected, 2);
+      }
+      expect(seeded.blockers.map((blocker) => blocker.shortByMultiple)).toEqual([1.18, 1.07]);
+    });
+
+    it("carries the fixture's prior art as design constraints, worst overlap first", () => {
+      const seeded = seedSimLabTargets(holdReportFixture);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      // Stored medium-then-high; seeded worst first.
+      expect(seeded.designConstraints.map((entry) => [entry.source, entry.overlap])).toEqual([
+        ["Passive vaccine carrier with phase-change liner", "high"],
+        ["Solar direct-drive vaccine refrigerator", "medium"],
+      ]);
+    });
+
+    it("keeps the fixture's route spend as the baseline, not as a second ceiling", () => {
+      const seeded = seedSimLabTargets(holdReportFixture);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.costBaseline).toMatchObject({ value: 3500, unit: "USD" });
+      expect(seeded.targets.filter((target) => target.metric === "Build cost")).toHaveLength(1);
+    });
+
+    it("refuses the same report once its verdict reads Go", () => {
+      const seeded = seedSimLabTargets({
+        ...holdReportFixture,
+        decision: { ...holdReportFixture.decision!, verdict: "Go" },
+      });
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      // The prior art and the route cap still come back, so a reader sees them.
+      expect(seeded.designConstraints).toHaveLength(2);
+      expect(seeded.costBaseline).toMatchObject({ value: 3500 });
     });
   });
 });
