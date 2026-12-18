@@ -207,6 +207,14 @@ contextBridge.exposeInMainWorld("forge", {
     prompt?: string;
     label?: string;
   }) => ipcRenderer.invoke("media:generate-image", payload),
+  generateReportVideo: (payload: {
+    projectId: string;
+    jobId: string;
+    prompt?: string;
+    label?: string;
+    durationS?: number;
+  }) => ipcRenderer.invoke("media:generate-video", payload),
+  getGrokStatus: () => ipcRenderer.invoke("grok:status"),
   loadModel: (payload: { filePath: string }) => ipcRenderer.invoke("media:load-model", payload),
   exportReportBundle: (payload: {
     projectId: string;
