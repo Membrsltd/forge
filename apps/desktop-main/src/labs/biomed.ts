@@ -243,6 +243,63 @@ export const fetchChemblCandidates = async (
   return unique(candidates, (c) => c.chemblId);
 };
 
+/**
+ * What a molecule does to a target it is NOT meant to hit.
+ *
+ * A potency figure on its own says how hard a molecule hits what it aims at,
+ * and nothing about what else it hits. For some targets that is the whole
+ * safety question: a COX-2 inhibitor that is equally happy on COX-1 is an
+ * ordinary NSAID with none of the advantage, and selectivity in this family is
+ * what the withdrawal of rofecoxib was argued over.
+ *
+ * Returns null when nobody has published the measurement. That is a different
+ * answer from "it is selective", and the caller must not round it to one: the
+ * most potent COX-2 inhibitors in ChEMBL have no COX-1 figure at all, so a
+ * search that treats silence as safety would promote exactly those.
+ */
+export const fetchChemblPotencyAgainst = async (
+  moleculeChemblId: string,
+  targetChemblId: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
+): Promise<{ potencyNm: number; measurement: string; paper: { journal: string; year: number | null } } | null> => {
+  const fetchImpl = labFetch(options?.fetchImpl);
+  return guardedRequest(
+    "ChEMBL",
+    async () => {
+      const url =
+        `https://www.ebi.ac.uk/chembl/api/data/activity.json?molecule_chembl_id=${encodeURIComponent(moleculeChemblId)}` +
+        `&target_chembl_id=${encodeURIComponent(targetChemblId)}&standard_type__in=IC50,Ki,Kd&limit=10`;
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) throw new HttpStatusError(response.status);
+      const body = (await response.json()) as { activities?: Record<string, unknown>[] };
+      const rows = (body.activities ?? []).filter((row) => !row.data_validity_comment);
+      /*
+       * The least favourable published figure, not the average and not the
+       * first. A molecule with one weak and one strong measurement against an
+       * anti-target has been shown to hit it strongly at least once, and that
+       * is the number a safety question turns on.
+       */
+      let worst: { potencyNm: number; measurement: string; paper: { journal: string; year: number | null } } | null =
+        null;
+      for (const row of rows) {
+        const value = Number(row.standard_value ?? NaN);
+        if (!Number.isFinite(value) || String(row.standard_units ?? "") !== "nM") continue;
+        if (worst === null || value < worst.potencyNm) {
+          const year = Number(row.document_year ?? NaN);
+          worst = {
+            potencyNm: value,
+            measurement: String(row.standard_type ?? ""),
+            paper: { journal: String(row.document_journal ?? ""), year: Number.isFinite(year) ? year : null },
+          };
+        }
+      }
+      return worst;
+    },
+    null,
+    options
+  );
+};
+
 // ------------------------------------------------------- ClinicalTrials.gov
 
 export type ClinicalTrial = {

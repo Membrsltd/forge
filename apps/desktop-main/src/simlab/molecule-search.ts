@@ -51,12 +51,43 @@ export const proposeMolecules = (
     candidate,
   }));
 
-export type MoleculeMeasurement = {
+export type MoleculeMeasurement =
+  | {
+      name: string;
+      value: number;
+      unit: string;
+      /** "chembl" for an assay someone ran; "rdkit" for a figure computed here. */
+      provenance: "chembl" | "rdkit";
+    }
+  | {
+      name: string;
+      value: null;
+      unit: string;
+      /** Why no number: nobody published one. Never rounded to a figure. */
+      provenance: `not measured: ${string}`;
+    };
+
+/** What a molecule does to something it is not meant to hit. */
+export type OffTarget = {
+  /** What it is, in words a reader knows: "COX-1", not "CHEMBL221". */
   name: string;
-  value: number;
-  unit: string;
-  /** "chembl" for an assay someone ran; "rdkit" for a figure computed here. */
-  provenance: "chembl" | "rdkit";
+  /** The published figure, or null when nobody has measured it. */
+  potencyNm: number | null;
+  paper?: { journal: string; year: number | null };
+};
+
+/**
+ * How much a molecule prefers its target to the thing it must avoid.
+ *
+ * Reported as "how many times weaker on the off-target", because that is the
+ * number the family is argued over and the direction a reader expects: bigger
+ * is safer. Null when the off-target was never measured, which is not a large
+ * number and must never be stored as one.
+ */
+export const selectivityFold = (onTargetNm: number, offTarget: OffTarget): number | null => {
+  if (offTarget.potencyNm === null || !Number.isFinite(offTarget.potencyNm)) return null;
+  if (!Number.isFinite(onTargetNm) || onTargetNm <= 0) return null;
+  return offTarget.potencyNm / onTargetNm;
 };
 
 /**
@@ -68,7 +99,8 @@ export type MoleculeMeasurement = {
 export const measureMolecule = (
   candidate: ChemblCandidate,
   chem: CheminfoResult,
-  targetName: string
+  targetName: string,
+  offTarget?: OffTarget
 ): MoleculeMeasurement[] => [
   {
     name: `${candidate.measurement} against ${targetName}`,
@@ -76,6 +108,36 @@ export const measureMolecule = (
     unit: "nM",
     provenance: "chembl",
   },
+  /*
+   * Selectivity, whenever an off-target was named — as a figure when someone
+   * published one, and as an explicit absence when nobody did.
+   *
+   * The absence is the point. The most potent COX-2 inhibitors in ChEMBL have
+   * no COX-1 figure at all, so a search that let silence pass would rank them
+   * top and say nothing about the one property this family is judged on. Here
+   * the gap arrives as a target the run could not measure, which the lab
+   * already keeps apart from a target it measured and missed.
+   */
+  ...(offTarget
+    ? [
+        ((): MoleculeMeasurement => {
+          const fold = selectivityFold(candidate.potencyNm, offTarget);
+          return fold === null
+            ? {
+                name: `Selectivity over ${offTarget.name}`,
+                value: null,
+                unit: "fold",
+                provenance: `not measured: no published ${offTarget.name} measurement for ${candidate.chemblId}` as const,
+              }
+            : {
+                name: `Selectivity over ${offTarget.name}`,
+                value: fold,
+                unit: "fold",
+                provenance: "chembl" as const,
+              };
+        })(),
+      ]
+    : []),
   { name: "Drug-likeness (QED)", value: chem.qedDrugLikeness, unit: "", provenance: "rdkit" },
   { name: "Molecular weight", value: chem.molecularWeight, unit: "g/mol", provenance: "rdkit" },
   { name: "Lipophilicity (cLogP)", value: chem.logP, unit: "", provenance: "rdkit" },
@@ -100,7 +162,7 @@ export const measureMolecule = (
  * Says plainly when a rule was broken or an alert fired, because a count of
  * two tells a reader something is wrong but not what to do about it.
  */
-export const describeMolecule = (chem: CheminfoResult): string => {
+export const describeMolecule = (chem: CheminfoResult, offTarget?: OffTarget, onTargetNm?: number): string => {
   const parts: string[] = [];
   const breaks = [...chem.lipinskiBreaks, ...chem.veberBreaks];
   parts.push(
@@ -121,5 +183,17 @@ export const describeMolecule = (chem: CheminfoResult): string => {
       ? `predicted to cross the blood-brain barrier (logBB ${chem.predictedLogBb.toFixed(2)})`
       : `not predicted to cross the blood-brain barrier (logBB ${chem.predictedLogBb.toFixed(2)})`
   );
+  /*
+   * Said last and said plainly, because it is the sentence a reader of this
+   * family needs most and the one a figure-shaped summary would bury.
+   */
+  if (offTarget) {
+    const fold = onTargetNm === undefined ? null : selectivityFold(onTargetNm, offTarget);
+    parts.push(
+      fold === null
+        ? `selectivity over ${offTarget.name} is unknown — nobody has published a ${offTarget.name} measurement for it`
+        : `${Math.round(fold)}x weaker on ${offTarget.name}`
+    );
+  }
   return `${parts.join(", ")}.`;
 };

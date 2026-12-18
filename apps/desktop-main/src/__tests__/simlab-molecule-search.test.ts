@@ -1,4 +1,10 @@
-import { describeMolecule, measureMolecule, proposeMolecules } from "../simlab/molecule-search.js";
+import {
+  describeMolecule,
+  measureMolecule,
+  proposeMolecules,
+  selectivityFold,
+} from "../simlab/molecule-search.js";
+import type { OffTarget } from "../simlab/molecule-search.js";
 import type { ChemblCandidate } from "../labs/biomed.js";
 import type { CheminfoResult } from "../labs/lab-runner.js";
 
@@ -95,5 +101,61 @@ describe("searching real chemistry for a target", () => {
         "not predicted to cross the blood-brain barrier (logBB -1.40)"
       );
     });
+  });
+});
+
+/*
+ * Selectivity, and the case that matters most: nobody measured it.
+ *
+ * Checked against the real state of ChEMBL, where the most potent published
+ * COX-2 inhibitors — CHEMBL525247, CHEMBL499069, CHEMBL502555 — have no COX-1
+ * figure at all. A search that read that silence as safety would rank exactly
+ * those top and say nothing about the property this family is judged on.
+ */
+describe("what a molecule also hits", () => {
+  const cox1 = (potencyNm: number | null): OffTarget => ({ name: "COX-1", potencyNm });
+
+  it("reports how many times weaker it is on the off-target, so bigger reads as safer", () => {
+    expect(selectivityFold(0.02, cox1(20))).toBe(1000);
+  });
+
+  it("gives no number at all when the off-target was never measured", () => {
+    expect(selectivityFold(0.02, cox1(null))).toBeNull();
+  });
+
+  it("carries the gap as a measurement that is absent, never as a large number", () => {
+    const out = measureMolecule(candidate(), chem(), "COX-2", cox1(null));
+    const selectivity = out.find((m) => m.name === "Selectivity over COX-1");
+    expect(selectivity).toEqual({
+      name: "Selectivity over COX-1",
+      value: null,
+      unit: "fold",
+      provenance: "not measured: no published COX-1 measurement for CHEMBL525247",
+    });
+  });
+
+  it("reports the fold when both figures exist", () => {
+    const out = measureMolecule(candidate(), chem(), "COX-2", cox1(20));
+    expect(out.find((m) => m.name === "Selectivity over COX-1")).toEqual({
+      name: "Selectivity over COX-1",
+      value: 1000,
+      unit: "fold",
+      provenance: "chembl",
+    });
+  });
+
+  it("says nothing about selectivity when no off-target was named", () => {
+    const out = measureMolecule(candidate(), chem(), "COX-2");
+    expect(out.some((m) => m.name.startsWith("Selectivity"))).toBe(false);
+  });
+
+  it("says out loud, in words, that selectivity is unknown", () => {
+    const words = describeMolecule(chem(), cox1(null), 0.02);
+    expect(words).toContain("selectivity over COX-1 is unknown");
+    expect(words).toContain("nobody has published a COX-1 measurement for it");
+  });
+
+  it("states the fold in words when it is known", () => {
+    expect(describeMolecule(chem(), cox1(20), 0.02)).toContain("1000x weaker on COX-1");
   });
 });
