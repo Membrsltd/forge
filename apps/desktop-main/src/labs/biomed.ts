@@ -300,6 +300,51 @@ export const fetchChemblPotencyAgainst = async (
   );
 };
 
+/**
+ * Whether a structure is already known, and what it is if so.
+ *
+ * The question a generated molecule has to answer before anything else. A
+ * structure assembled from fragments is either one somebody has already made,
+ * in which case there may be a measurement for it and the generator has just
+ * rediscovered real chemistry, or it is matter nobody has tested and must be
+ * described that way and never ranked as though it worked.
+ *
+ * Uses ChEMBL's flexmatch, which compares structures rather than strings, so
+ * the same molecule written a different way is still recognised. A regioisomer
+ * is a different molecule and is correctly not a match — which is why novelty
+ * cannot be judged from a fingerprint, where a positional swap can score 1.00.
+ */
+export const fetchChemblByStructure = async (
+  smiles: string,
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
+): Promise<{ chemblId: string; maxPhase: number | null; url: string } | null> => {
+  const fetchImpl = labFetch(options?.fetchImpl);
+  return guardedRequest(
+    "ChEMBL",
+    async () => {
+      const url =
+        `https://www.ebi.ac.uk/chembl/api/data/molecule.json` +
+        `?molecule_structures__canonical_smiles__flexmatch=${encodeURIComponent(smiles)}&limit=1`;
+      const response = await fetchImpl(url, { signal: options?.signal });
+      if (!response.ok) throw new HttpStatusError(response.status);
+      const body = (await response.json()) as {
+        molecules?: { molecule_chembl_id?: string; max_phase?: unknown }[];
+      };
+      const hit = body.molecules?.[0];
+      if (!hit?.molecule_chembl_id) return null;
+      const id = String(hit.molecule_chembl_id);
+      const phase = Number(hit.max_phase);
+      return {
+        chemblId: id,
+        maxPhase: Number.isFinite(phase) ? phase : null,
+        url: `https://www.ebi.ac.uk/chembl/compound_report_card/${id}/`,
+      };
+    },
+    null,
+    options
+  );
+};
+
 // ------------------------------------------------------- ClinicalTrials.gov
 
 export type ClinicalTrial = {

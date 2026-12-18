@@ -1,0 +1,101 @@
+import { describeGenerated, rankGenerated, rediscoveryRate } from "../simlab/generated.js";
+import type { AssessedMolecule } from "../simlab/generated.js";
+import type { GeneratedMolecule } from "../labs/lab-runner.js";
+
+const molecule = (over: Partial<GeneratedMolecule> = {}): GeneratedMolecule => ({
+  smiles: "NS(=O)(=O)c1ccc(-c2[nH]c3ccccc3c2-c2ccc(F)cc2)cc1",
+  molecularWeight: 366.4,
+  logP: 3.9,
+  qedDrugLikeness: 0.567,
+  similarityToNearestSeed: 0.76,
+  activity: "not measured: this molecule was assembled here and has never been tested",
+  ...over,
+});
+
+const rediscovered = (over: Partial<GeneratedMolecule> = {}): AssessedMolecule => ({
+  molecule: molecule(over),
+  verdict: {
+    kind: "rediscovered",
+    chemblId: "CHEMBL499347",
+    url: "https://www.ebi.ac.uk/chembl/compound_report_card/CHEMBL499347/",
+    maxPhase: null,
+  },
+});
+
+const untested = (over: Partial<GeneratedMolecule> = {}): AssessedMolecule => ({
+  molecule: molecule({ smiles: "Cc1ccc2[nH]c(-c3ccc(S(N)(=O)=O)cc3)c(-c3ccc(F)cc3)c2c1", ...over }),
+  verdict: { kind: "untested" },
+});
+
+describe("a molecule the lab assembled itself", () => {
+  describe("how it is described", () => {
+    it("leads with the fact that it is already known, not with a score", () => {
+      const words = describeGenerated(rediscovered());
+      expect(words.startsWith("Assembled here, and already known: CHEMBL499347")).toBe(true);
+    });
+
+    it("says plainly that nobody has tested an untested one", () => {
+      const words = describeGenerated(untested());
+      // A reader who meets "QED 0.81" first has formed a view before reaching
+      // the part that matters.
+      expect(words.startsWith("Assembled here and not in ChEMBL")).toBe(true);
+      expect(words).toContain("nobody has made or tested it");
+      expect(words).toContain("its activity is unknown");
+    });
+
+    it("mentions a clinical phase only when there was one", () => {
+      expect(
+        describeGenerated({
+          ...rediscovered(),
+          verdict: { kind: "rediscovered", chemblId: "CHEMBL25", url: "u", maxPhase: 4 },
+        })
+      ).toContain("reached phase 4");
+      expect(describeGenerated(rediscovered())).not.toContain("phase");
+    });
+
+    it("calls the similarity a comparison with something measured, not an activity", () => {
+      expect(describeGenerated(untested())).toContain("similarity 0.76 to the nearest measured molecule");
+    });
+  });
+
+  describe("how well the generator did", () => {
+    it("reports the share of its proposals that turned out to be real molecules", () => {
+      expect(rediscoveryRate([rediscovered(), untested(), untested(), untested()])).toEqual({
+        rediscovered: 1,
+        proposed: 4,
+        share: 25,
+      });
+    });
+
+    it("gives no share at all when it proposed nothing, rather than reporting nought", () => {
+      // Nothing was proposed, so nothing was missed; 0% would read as a
+      // failure that never happened.
+      expect(rediscoveryRate([])).toEqual({ rediscovered: 0, proposed: 0, share: null });
+    });
+  });
+
+  describe("the order they are shown in", () => {
+    it("puts a rediscovered molecule above an untested one that computes better", () => {
+      const ranked = rankGenerated([
+        untested({ qedDrugLikeness: 0.95, similarityToNearestSeed: 0.9 }),
+        rediscovered({ qedDrugLikeness: 0.4, similarityToNearestSeed: 0.5 }),
+      ]);
+      expect(ranked[0]?.verdict.kind).toBe("rediscovered");
+    });
+
+    it("orders the untested by closeness to something that was measured", () => {
+      const ranked = rankGenerated([
+        untested({ similarityToNearestSeed: 0.4 }),
+        untested({ similarityToNearestSeed: 0.8 }),
+      ]);
+      expect(ranked.map((a) => a.molecule.similarityToNearestSeed)).toEqual([0.8, 0.4]);
+    });
+
+    it("leaves the list it was given alone", () => {
+      const input = [untested({ similarityToNearestSeed: 0.1 }), rediscovered()];
+      const before = input.map((a) => a.verdict.kind);
+      rankGenerated(input);
+      expect(input.map((a) => a.verdict.kind)).toEqual(before);
+    });
+  });
+});

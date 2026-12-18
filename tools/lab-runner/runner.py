@@ -448,8 +448,135 @@ def _dock_alphafold(args):
         "seconds": 0,
     }
 
+def generate_analogues(args):
+    """Build new molecules from the fragments of measured actives.
+
+    BRICS breaks each active at bonds that are actually formable in a
+    laboratory and reassembles the pieces, so what comes out is at least
+    synthesisable in principle rather than a graph that happens to parse.
+
+    Two filters do the real work, and without them this is worse than
+    useless. A pharmacophore the caller supplies must survive, because a
+    reassembly that drops the group the parents act through is not an analogue
+    of anything however well it scores; and drug-likeness alone selects for
+    small dull molecules - optimising QED on coxib fragments returns biaryls
+    of 250 daltons that have lost the heterocyclic core entirely and would
+    score beautifully while doing nothing.
+
+    Nothing here predicts activity, and the reply says so on every molecule.
+    These are proposals to synthesise and test, which is the only thing a
+    structure without an assay behind it can honestly be.
+    """
+    from rdkit import Chem, RDLogger, DataStructs
+    from rdkit.Chem import BRICS, Descriptors, Crippen, Lipinski, QED
+    from rdkit.Chem import rdFingerprintGenerator
+    RDLogger.DisableLog("rdApp.*")
+
+    seeds = args.get("seeds")
+    if not isinstance(seeds, list) or not seeds:
+        return {"error": "No seed molecules provided."}
+    seeds = [str(s).strip()[:300] for s in seeds[:12] if isinstance(s, str) and s.strip()]
+    parents = [Chem.MolFromSmiles(s) for s in seeds]
+    parents = [m for m in parents if m is not None]
+    if not parents:
+        return {"error": "No seed molecule could be read."}
+
+    # A list, because a pharmacophore is several features at once and one
+    # pattern is not enough. Asking only for the coxib aryl sulfone returned
+    # terphenyls: the sulfone was there, the central heterocycle the two rings
+    # hang from was gone, and not one of them was a COX-2 inhibitor.
+    patterns = args.get("pharmacophore")
+    if isinstance(patterns, str):
+        patterns = [patterns]
+    required = []
+    if isinstance(patterns, list):
+        for raw in patterns[:6]:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            parsed = Chem.MolFromSmarts(raw.strip()[:300])
+            if parsed is None:
+                return {"error": "A pharmacophore pattern could not be read as SMARTS: " + raw.strip()[:80]}
+            required.append(parsed)
+
+    limit = args.get("limit")
+    limit = limit if isinstance(limit, int) and 1 <= limit <= 50 else 10
+    min_similarity = args.get("minSimilarity")
+    min_similarity = min_similarity if isinstance(min_similarity, (int, float)) and 0 <= min_similarity <= 1 else 0.4
+
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    parent_fps = [gen.GetFingerprint(m) for m in parents]
+    # Canonical, so a reassembly of a seed is recognised as the seed. This
+    # catches identity only: a regioisomer canonicalises differently and is a
+    # different molecule, which is why novelty is not claimed here at all.
+    known = set(Chem.MolToSmiles(m) for m in parents)
+
+    fragments = set()
+    for m in parents:
+        fragments |= BRICS.BRICSDecompose(m)
+    pieces = [Chem.MolFromSmiles(f) for f in fragments]
+    pieces = [m for m in pieces if m is not None]
+    if not pieces:
+        return {"error": "The seed molecules could not be broken into fragments."}
+
+    out, examined = [], 0
+    seen = set()
+    for product in BRICS.BRICSBuild(pieces, maxDepth=3):
+        examined += 1
+        if examined > 4000 or len(out) >= limit:
+            break
+        try:
+            product.UpdatePropertyCache(strict=False)
+            Chem.SanitizeMol(product)
+            smiles = Chem.MolToSmiles(product)
+        except Exception:
+            continue
+        if smiles in known or smiles in seen:
+            continue
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            continue
+        # Every feature, not any of them.
+        if any(not mol.HasSubstructMatch(pattern) for pattern in required):
+            continue
+        weight = Descriptors.MolWt(mol)
+        logp = Crippen.MolLogP(mol)
+        if not (250 <= weight <= 550) or logp > 5:
+            continue
+        if Lipinski.NumHDonors(mol) > 5 or Lipinski.NumHAcceptors(mol) > 10:
+            continue
+        similarity = max(
+            DataStructs.TanimotoSimilarity(gen.GetFingerprint(mol), fp) for fp in parent_fps
+        )
+        if similarity < min_similarity:
+            continue
+        seen.add(smiles)
+        out.append({
+            "smiles": smiles,
+            "molecular_weight": round(weight, 2),
+            "logp_crippen": round(logp, 2),
+            "qed_drug_likeness": round(QED.qed(mol), 3),
+            "similarity_to_nearest_seed": round(similarity, 3),
+            # Said on every molecule, because the number above is a shape
+            # comparison and shape is not activity.
+            "activity": "not measured: this molecule was assembled here and has never been tested",
+        })
+
+    out.sort(key=lambda r: -r["similarity_to_nearest_seed"])
+    return {
+        "molecules": out,
+        "fragments": len(fragments),
+        "assembled": examined,
+        "seeds": len(parents),
+        "pharmacophore_features_required": len(required),
+        "note": (
+            "Assembled from fragments of the seed molecules. None has been synthesised or "
+            "assayed, and the similarity figure compares shape, not activity."
+        ),
+    }
+
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
+    "generate_analogues": generate_analogues,
     "circuit": _circuit, "physics_check": _physics,
     "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture, "math_discover": _math_discover,
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,

@@ -528,6 +528,72 @@ export const runCheminfo = async (
   };
 };
 
+/**
+ * A molecule the generator assembled, which nobody has necessarily made.
+ *
+ * `activity` is a sentence rather than a number on purpose: there is no
+ * measurement, and a field shaped like a figure invites one to be invented.
+ */
+export type GeneratedMolecule = {
+  smiles: string;
+  molecularWeight: number;
+  logP: number;
+  qedDrugLikeness: number;
+  /** Tanimoto to the nearest seed. A shape comparison, not an activity. */
+  similarityToNearestSeed: number;
+  activity: string;
+};
+
+export type GeneratedMolecules = {
+  molecules: GeneratedMolecule[];
+  fragments: number;
+  assembled: number;
+  seeds: number;
+  pharmacophoreFeaturesRequired: number;
+  note: string;
+};
+
+/**
+ * Build new molecules from the fragments of molecules that were measured.
+ *
+ * `pharmacophore` is a list of SMARTS, all of which a product must contain.
+ * All, not any: asking only for the coxib aryl sulfone returned terphenyls
+ * that had lost the heterocycle the two rings hang from, and not one of them
+ * was a COX-2 inhibitor however well it scored for drug-likeness.
+ */
+export const runGenerateAnalogues = async (
+  args: { seeds: string[]; pharmacophore?: string[]; limit?: number; minSimilarity?: number },
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<GeneratedMolecules> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(
+    python,
+    runner.runner,
+    { command: "generate_analogues", args },
+    options?.signal,
+    120_000
+  )) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const rows = Array.isArray(reply.molecules) ? (reply.molecules as Record<string, unknown>[]) : [];
+  return {
+    molecules: rows.map((row) => ({
+      smiles: String(row.smiles ?? ""),
+      molecularWeight: Number(row.molecular_weight),
+      logP: Number(row.logp_crippen),
+      qedDrugLikeness: Number(row.qed_drug_likeness),
+      similarityToNearestSeed: Number(row.similarity_to_nearest_seed),
+      activity: String(row.activity ?? "not measured: no assay has been run on this molecule"),
+    })),
+    fragments: Number(reply.fragments ?? 0),
+    assembled: Number(reply.assembled ?? 0),
+    seeds: Number(reply.seeds ?? 0),
+    pharmacophoreFeaturesRequired: Number(reply.pharmacophore_features_required ?? 0),
+    note: String(reply.note ?? ""),
+  };
+};
+
 export const runDock = async (
   smiles: string,
   receptorKey: string,

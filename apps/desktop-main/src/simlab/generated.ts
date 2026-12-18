@@ -1,0 +1,93 @@
+/**
+ * What to make of a molecule the lab assembled itself.
+ *
+ * Generating structures is easy and nearly worthless on its own: fragments
+ * recombine into millions of graphs, and a drug-likeness score will happily
+ * crown a small dull one. The question that gives a generated molecule any
+ * standing is whether anybody has made it.
+ *
+ * - If ChEMBL knows the structure, the lab has rediscovered real chemistry.
+ *   There may be a measurement, and either way this is evidence about the
+ *   generator itself: a method that keeps proposing molecules real chemists
+ *   actually made is a method worth listening to on the ones they have not.
+ * - If ChEMBL does not know it, nobody has tested it. It is a proposal to
+ *   synthesise, and its activity is unknown — not low, not promising, unknown.
+ *
+ * The rule this file exists to enforce: a molecule with no measurement must
+ * never outrank one with a measurement, however well it computes.
+ */
+import type { GeneratedMolecule } from "../labs/lab-runner.js";
+
+export type GeneratedVerdict =
+  | {
+      kind: "rediscovered";
+      /** What it turned out to be. */
+      chemblId: string;
+      url: string;
+      /** Clinical phase, when ChEMBL records one. */
+      maxPhase: number | null;
+    }
+  | { kind: "untested" };
+
+export type AssessedMolecule = {
+  molecule: GeneratedMolecule;
+  verdict: GeneratedVerdict;
+};
+
+/**
+ * How a generated molecule should be described, in one line.
+ *
+ * The standing comes first, before any computed figure, because a reader who
+ * sees "QED 0.81" first has already formed a view by the time they reach the
+ * part that says nobody has ever tested it.
+ */
+export const describeGenerated = ({ molecule, verdict }: AssessedMolecule): string => {
+  const shape =
+    `similarity ${molecule.similarityToNearestSeed.toFixed(2)} to the nearest measured molecule, ` +
+    `MW ${molecule.molecularWeight.toFixed(1)}, QED ${molecule.qedDrugLikeness.toFixed(3)}`;
+  if (verdict.kind === "rediscovered") {
+    return (
+      `Assembled here, and already known: ${verdict.chemblId}` +
+      (verdict.maxPhase !== null && verdict.maxPhase > 0 ? `, which reached phase ${verdict.maxPhase}` : "") +
+      `. The lab proposed a molecule somebody had already made. ${shape}.`
+    );
+  }
+  return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.`;
+};
+
+/**
+ * How well the generator did, as a figure that can be argued with.
+ *
+ * The share of its proposals that turned out to be real molecules. This is the
+ * only honest claim available about structures nobody has assayed: not that
+ * they work, but that the method which produced them has a known record of
+ * landing on chemistry that exists.
+ */
+export const rediscoveryRate = (
+  assessed: readonly AssessedMolecule[]
+): { rediscovered: number; proposed: number; share: number | null } => {
+  const proposed = assessed.length;
+  const rediscovered = assessed.filter((a) => a.verdict.kind === "rediscovered").length;
+  return {
+    rediscovered,
+    proposed,
+    // Null rather than 0 for an empty run: nothing was proposed, so nothing
+    // was missed, and 0% would read as a failure that never happened.
+    share: proposed === 0 ? null : (rediscovered / proposed) * 100,
+  };
+};
+
+/**
+ * Generated molecules in the order a reader should see them.
+ *
+ * Rediscovered first, whatever they compute, then the untested by how close
+ * they sit to something measured. Sorting the whole list on a computed score
+ * would put an untested molecule above a measured one the moment its QED was
+ * higher, which is the single most misleading thing this lab could do.
+ */
+export const rankGenerated = (assessed: readonly AssessedMolecule[]): AssessedMolecule[] =>
+  [...assessed].sort((a, b) => {
+    const known = (x: AssessedMolecule) => (x.verdict.kind === "rediscovered" ? 0 : 1);
+    if (known(a) !== known(b)) return known(a) - known(b);
+    return b.molecule.similarityToNearestSeed - a.molecule.similarityToNearestSeed;
+  });
