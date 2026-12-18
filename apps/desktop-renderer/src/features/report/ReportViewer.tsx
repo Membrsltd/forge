@@ -2981,7 +2981,7 @@ export const ReportViewer = ({
                     >
                       {generatingImage ? "Generating..." : "Generate concept image"}
                     </button>
-                    {window.forge?.generateReportVideo && (
+                    {typeof window !== "undefined" && window.forge?.generateReportVideo && (
                       <button
                         type="button"
                         className="secondary"
