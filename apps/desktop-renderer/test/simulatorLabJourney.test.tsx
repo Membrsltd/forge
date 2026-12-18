@@ -133,7 +133,7 @@ const opensALab = async (verdict: "No-go" | "Hold", nextTo: string) => {
   }
   const costRow = findAll(byClass(tree, "simlab__best")!, (n) => hasClass(n, "simlab__target")).find((r) => text(r).startsWith("unit cost"))!;
   expect(hasClass(costRow, "simlab__target--not-measured")).toBe(true);
-  expect(text(costRow)).toMatch(/^unit cost not measured: \S/);
+  expect(text(costRow)).toMatch(/^unit cost : not measured: \S/);
 
   const cells = findAll(grid, (n) => typeof n.attrs["data-state"] === "string");
   expect(cells.length).toBe(status.archive.blockers.length * status.archive.columns.length);

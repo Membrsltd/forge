@@ -31,6 +31,7 @@ import {
   formatMeasurementSource,
   formatMeasurementValue,
   formatRunState,
+  formatTargetLimit,
   formatTargetValue,
   meetsEveryTarget,
   readTarget,
@@ -205,19 +206,24 @@ const Attempts = ({ attempts }: { attempts: SimLabAttempt[] }) => (
 const TargetRow = ({ target, attempt }: { target: SimLabTarget; attempt: SimLabAttempt }) => {
   const r = readTarget(target, attempt);
   const name = <span className="simlab__target-name">{target.name}</span>;
-  const goal = <span className="simlab__target-value">target {formatTargetValue(target)}</span>;
+  // Compact, as the spec words it ("onset: 31 min, target ≤20"); the limit's
+  // unit is the measured value's unit, and stays on the title for the bare limit.
+  const goal = (
+    <span className="simlab__target-value" title={`target ${formatTargetValue(target)}`}>
+      target {formatTargetLimit(target)}
+    </span>
+  );
   if (r.kind === "not-measured") {
     return (
       <li className="simlab__target simlab__target--not-measured">
-        {name} {r.reason}; {goal}
+        {name}: {r.reason}, {goal}
       </li>
     );
   }
   return (
     <li className={`simlab__target simlab__target--${r.met ? "met" : "short"}`}>
-      {name} <strong className="simlab__value">{r.value}</strong>{" "}
-      <span className="simlab__provenance">{r.source}</span>; {goal};{" "}
-      <span className="simlab__distance">{r.distance}</span>
+      {name}: <strong className="simlab__value">{r.value}</strong>, {goal};{" "}
+      <span className="simlab__distance">{r.distance}</span>; <span className="simlab__provenance">{r.source}</span>
     </li>
   );
 };

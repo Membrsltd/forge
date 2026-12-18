@@ -69,6 +69,9 @@ export const formatRunState = (state: SimLabRunState, stoppedBecause: string | n
   }
 };
 
+/** "≤120": the limit alone, as the compact target row words it. */
+export const formatTargetLimit = (t: SimLabTarget): string => `${t.comparator === "<=" ? "≤" : "≥"}${t.value}`;
+
 /** "≤ 120 MPa". */
 export const formatTargetValue = (t: SimLabTarget): string =>
   `${t.comparator === "<=" ? "≤" : "≥"} ${t.value} ${t.unit}`;

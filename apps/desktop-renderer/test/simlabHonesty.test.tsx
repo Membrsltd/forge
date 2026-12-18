@@ -100,8 +100,8 @@ describe("Simulator Lab honesty sweep", () => {
     const { s: base, targets } = runTo();
     const i = base.bestSoFar!.attemptIndex;
     const cases: Array<[string, string, RegExp]> = [
-      ["listed as not available", "cost-model", /^unit cost not measured: .*Unit cost.*not available.*no supplier quotes configured/],
-      ["not listed at all", "ghost-lab", /^unit cost not measured: .*ghost-lab.*not one of the labs available/],
+      ["listed as not available", "cost-model", /^unit cost : not measured: .*Unit cost.*not available.*no supplier quotes configured/],
+      ["not listed at all", "ghost-lab", /^unit cost : not measured: .*ghost-lab.*not one of the labs available/],
     ];
     for (const [name, lab, reads] of cases) {
       const s = structuredClone(base);
@@ -132,7 +132,7 @@ describe("Simulator Lab honesty sweep", () => {
     const tree = view(s, targets);
     const best = byClass(tree, "simlab__best")!;
     const costRow = findAll(best, (n) => hasClass(n, "simlab__target")).find((r) => text(r).startsWith("unit cost"))!;
-    expect(text(costRow)).toMatch(/^unit cost not measured: cost lab not available: no supplier quotes configured/);
+    expect(text(costRow)).toMatch(/^unit cost : not measured: cost lab not available: no supplier quotes configured/);
     expect(text(costRow)).not.toMatch(/\b0\b|\bmet\b/);
     const missing = byClass(tree, "simlab__labs--missing")!;
     expect(text(missing)).toContain("Unit cost - no supplier quotes configured");
@@ -288,7 +288,7 @@ describe("Simulator Lab review gaps", () => {
       const row = findAll(attempt, (n) => hasClass(n, "simlab__measurement")).find((r) => text(r).startsWith("peak stress"))!;
       expect([name, text(row)]).toEqual([name, "peak stress not measured: value not a finite number"]);
       const target = findAll(bestSection(tree), (n) => hasClass(n, "simlab__target")).find((r) => text(r).startsWith("peak stress"))!;
-      expect([name, text(target)]).toEqual([name, expect.stringMatching(/^peak stress not measured: value not a finite number/)]);
+      expect([name, text(target)]).toEqual([name, expect.stringMatching(/^peak stress : not measured: value not a finite number/)]);
       expect([name, /no provenance recorded/.test(text(row) + text(target))]).toEqual([name, false]);
       expect([name, /\bNaN\b|Infinity/.test(text(tree))]).toEqual([name, false]);
     }

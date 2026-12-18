@@ -449,6 +449,46 @@ describe("Simulator Lab best-so-far", () => {
     return short <= 0 ? "met" : `short by ${short} ${t.unit}`;
   };
 
+  // The row as a reader sees it: the text in order, with no spacing added between elements.
+  const content = (n: El): string =>
+    n.children.map((c) => (typeof c === "string" ? c : content(c))).join("").replace(/\s+/g, " ").trim();
+  const op = (t: SimLabTarget) => (t.comparator === "<=" ? "≤" : "≥");
+
+  it("reads a measured target as '<label>: <value> <unit>, target <op><limit>', then its distance, lab and run", () => {
+    const { source, tick } = run();
+    tick(2); // attempt 1: 168 MPa against <= 120, 231 g against <= 250
+    const s = source.getStatus();
+    const bestAttempt = s.attempts[s.bestSoFar!.attemptIndex]!;
+    const shown = rows(best(s, source.job.targets));
+    let checked = 0;
+    source.job.targets.forEach((t, i) => {
+      const m = bestAttempt.measurements.find((x) => x.name === t.name)!;
+      if (m.value === null) return;
+      const row = shown[i]!;
+      const compact = `${t.name}: ${m.value} ${m.unit}, target ${op(t)}${t.value}`;
+      expect(content(row)).toBe(`${compact}; ${expectedDistance(m.value, t)}; from ${m.provenance.lab}, run ${m.provenance.runId}`);
+      // The limit's unit is still there for anyone who asks for it.
+      expect(byClass(row, "simlab__target-value")!.attrs.title).toBe(`target ${cmp(t)}`);
+      checked += 1;
+    });
+    expect(checked).toBe(2);
+    expect(content(shown[0]!)).toBe("peak stress: 168 MPa, target ≤120; short by 48 MPa; from fea-static, run mock-run-1-fea");
+    expect(content(shown[1]!)).toBe("mass: 231 g, target ≤250; met; from mass-props, run mock-run-1-mass");
+  });
+
+  it("reads a target with no measurement as '<label>: not measured: <reason>, target <op><limit>', with no distance and never zero", () => {
+    const { source, tick } = run();
+    tick(30);
+    const s = source.getStatus();
+    const t = source.job.targets.find((x) => x.name === "unit cost")!;
+    const row = rows(best(s, source.job.targets)).find((r) => text(byClass(r, "simlab__target-name")!) === "unit cost")!;
+    expect(content(row)).toBe(`unit cost: not measured: cost lab not available: no supplier quotes configured, target ${op(t)}${t.value}`);
+    expect(byClass(row, "simlab__target-value")!.attrs.title).toBe(`target ${cmp(t)}`);
+    expect(byClass(row, "simlab__distance")).toBeUndefined();
+    expect(byClass(row, "simlab__value")).toBeUndefined();
+    expect(content(row)).not.toMatch(/short by|\bmet\b|: 0\b|\b0 USD/);
+  });
+
   it("has an empty state before any attempt", () => {
     const { source } = run();
     const section = best(source.getStatus(), source.job.targets);
@@ -470,7 +510,8 @@ describe("Simulator Lab best-so-far", () => {
       source.job.targets.forEach((t, i) => {
         const row = shown[i]!;
         expect(text(byClass(row, "simlab__target-name")!)).toBe(t.name);
-        expect(text(byClass(row, "simlab__target-value")!)).toBe(`target ${cmp(t)}`);
+        expect(text(byClass(row, "simlab__target-value")!)).toBe(`target ${op(t)}${t.value}`);
+        expect(byClass(row, "simlab__target-value")!.attrs.title).toBe(`target ${cmp(t)}`);
         const m = bestAttempt.measurements.find((x) => x.name === t.name)!;
         if (m.value === null) return;
         expect(text(byClass(row, "simlab__value")!)).toBe(`${m.value} ${m.unit}`);
@@ -567,7 +608,8 @@ describe("Simulator Lab best-so-far", () => {
     const { source, tick } = run();
     tick(2);
     const section = byClass(render(<SimulatorLab source={source} />), "simlab__best")!;
-    expect(text(byClass(rows(section)[0]!, "simlab__target-value")!)).toBe(`target ${cmp(source.job.targets[0]!)}`);
+    expect(text(byClass(rows(section)[0]!, "simlab__target-value")!)).toBe(`target ${op(source.job.targets[0]!)}${source.job.targets[0]!.value}`);
+    expect(byClass(rows(section)[0]!, "simlab__target-value")!.attrs.title).toBe(`target ${cmp(source.job.targets[0]!)}`);
     expect(text(byClass(rows(section)[0]!, "simlab__distance")!)).toBe("short by 48 MPa");
   });
 
