@@ -26,6 +26,7 @@ import {
   listJobs,
   listProjects,
   failInterruptedJobs,
+  markInterruptedSimLabRunsResumable,
   listProjectMedia,
   listReportMedia,
   listExportBundles,
@@ -356,6 +357,14 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     failInterruptedJobs(db);
   } catch {
     // Older databases without the jobs table: nothing to tidy.
+  }
+  // Separately, so that a database without one table still gets the other
+  // tidied. A lab run cut off mid-flight would otherwise stay "running" for
+  // ever, and a run in that state can never be picked back up.
+  try {
+    markInterruptedSimLabRunsResumable(db);
+  } catch {
+    // Older databases from before migration 14: no lab runs to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
   // Places the person chose in the export dialog this session. A bundle is

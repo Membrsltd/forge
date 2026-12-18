@@ -463,4 +463,48 @@ describe("Simulator Lab persistence", () => {
       expect((db.prepare("SELECT COUNT(*) AS n FROM analysis_reports").get() as { n: number }).n).toBe(reportsBefore);
     });
   });
+
+  describe("a run that has already finished", () => {
+    it("does not let a late checkpoint overwrite a completed run", () => {
+      // A worker can finish and still have one last checkpoint in flight. The
+      // finished run is the record of what happened and must not be rewritten.
+      const db = startApp();
+      const run = newRun(db, projectWithReport(db));
+      updateSimLabStatus(db, run.id, "running");
+      saveSimLabCheckpoint(db, run.id, checkpointFor("a-1"), metrics);
+      const finished = completeSimLabRun(db, run.id, { stopReason: { kind: "all-targets-met" } });
+
+      const after = saveSimLabCheckpoint(db, run.id, checkpointFor("a-99"), {
+        ...metrics,
+        attempts: 999,
+      });
+
+      expect(after.status).toBe(finished.status);
+      expect(after.checkpoint?.bestSoFar.attemptId).toBe("a-1");
+      expect(after.metrics?.attempts).toBe(metrics.attempts);
+      expect(after.endedAt).toBe(finished.endedAt);
+    });
+
+    it("does not let a late checkpoint overwrite a failed run either", () => {
+      const db = startApp();
+      const run = newRun(db, projectWithReport(db));
+      updateSimLabStatus(db, run.id, "running");
+      const failed = completeSimLabRun(db, run.id, { error: "the docking lab went away" });
+
+      const after = saveSimLabCheckpoint(db, run.id, checkpointFor("a-99"), metrics);
+
+      expect(after.status).toBe("failed");
+      expect(after.error).toBe(failed.error);
+      expect(after.checkpoint?.bestSoFar.attemptId).not.toBe("a-99");
+    });
+
+    it("still accepts a checkpoint for a run that is only paused", () => {
+      const db = startApp();
+      const run = newRun(db, projectWithReport(db));
+      updateSimLabStatus(db, run.id, "paused");
+
+      const after = saveSimLabCheckpoint(db, run.id, checkpointFor("a-7"), metrics);
+      expect(after.checkpoint?.bestSoFar.attemptId).toBe("a-7");
+    });
+  });
 });

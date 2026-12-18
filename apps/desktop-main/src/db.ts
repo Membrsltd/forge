@@ -3314,7 +3314,13 @@ export const saveSimLabCheckpoint = (
   checkpoint: SimLabCheckpoint,
   metrics: SimLabMetrics
 ): SimLabRunRecord => {
-  requireSimLabRun(db, runId);
+  const run = requireSimLabRun(db, runId);
+  // A worker can finish and still have one last checkpoint in flight. The
+  // finished run is the record of what happened, so it is left as it is,
+  // the same way updateSimLabStatus leaves one alone.
+  if (FINAL_SIMLAB_STATUSES.has(run.status)) {
+    return run;
+  }
   db.prepare(
     `UPDATE simlab_runs
      SET checkpoint_json = ?, metrics_json = ?, budgets_used_json = ?, updated_at = ?
