@@ -140,9 +140,21 @@ describe("an Al 6061 beam through the stress mix", () => {
       trials: 6,
     });
 
-    const alAxis = al.subsystems.find((entry) => entry.subsystem === "beam")!.axes[0]!;
-    const steelAxis = steel.subsystems.find((entry) => entry.subsystem === "beam")!.axes[0]!;
+    const alBeam = al.subsystems.find((entry) => entry.subsystem === "beam")!;
+    const steelBeam = steel.subsystems.find((entry) => entry.subsystem === "beam")!;
+    const alAxis = alBeam.axes[0]!;
+    const steelAxis = steelBeam.axes[0]!;
     expect(alAxis.worstFactor).toBeGreaterThan(steelAxis.worstFactor);
+
+    /*
+     * And the corner is read at Al's flip point, not merely measured to it.
+     * The line above is about the sweep that found the range; without this the
+     * test's name would claim the corner while asserting only the range, and a
+     * corner read at the wrong factor would pass.
+     */
+    expect(alBeam.corner).toBeTruthy();
+    expect(alBeam.corner!.factors["beam-load"]).toBeCloseTo(alAxis.worstFactor, 6);
+    expect(alBeam.corner!.factors["beam-load"]).toBeGreaterThan(steelBeam.corner!.factors["beam-load"]!);
   });
 
   it("carries Al's conductivity on the heat path, and refuses it only for want of a limit", async () => {
