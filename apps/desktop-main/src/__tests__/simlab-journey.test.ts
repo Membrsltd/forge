@@ -27,6 +27,7 @@ jest.mock("electron", () => ({
   },
 }));
 
+import { stuckStop } from "../labs/simlab-stop.js";
 import type { SimLabAttempt, SimLabJob } from "../simlab/types.js";
 import type { SimLabStoredJob } from "../labs/simlab-store.js";
 
@@ -56,7 +57,7 @@ const measuredLLE = {
 const notDocked = {
   measured: false as const,
   name: "binding affinity",
-  provenance: "not measured: vina not installed" as const,
+  provenance: "not measured: AutoDock Vina not installed" as const,
 };
 const notPotent = {
   measured: false as const,
@@ -136,12 +137,32 @@ const job = (): SimLabJob["status"] extends never ? never : SimLabStoredJob["job
   updatedAt: "2026-12-18T10:03:00.000Z",
 });
 
+/**
+ * The stop a second job carries. Produced by the real stuckStop() from a run
+ * that got nowhere, never written by hand, so what is stored is whatever the
+ * module actually says and the test cannot pass by construction.
+ */
+const realStop = () =>
+  stuckStop({
+    attempts: [
+      { attemptId: "s1", kind: "not-measured" },
+      { attemptId: "s2", kind: "not-measured" },
+      { attemptId: "s3", kind: "not-measured" },
+    ],
+    notMeasured: ["not measured: AutoDock Vina not installed"],
+    labs: { labsMissing: [{ lab: "docking", reason: "vina not installed (No module named 'vina')" }] },
+    budgetsUsed: { wallClockMs: 60_000, modelCalls: 10, attempts: 3, expensiveEvaluations: 0 },
+    caps: { wallClockMs: 3_600_000, modelCalls: 200, maxAttempts: 40, roundsWithoutImprovement: 5 },
+  });
+
 describe("the Simulator Lab journey survives a restart", () => {
   let dbFile = "";
   let before: SimLabStoredJob | null = null;
   let after: SimLabStoredJob | null = null;
   let experimentsAfter: unknown[] = [];
   let scoreMeasurements: typeof import("../labs/simlab-honesty.js").scoreMeasurements;
+  let stoppedBefore: SimLabStoredJob | null = null;
+  let stoppedAfter: SimLabStoredJob | null = null;
 
   beforeAll(async () => {
     mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-simlab-journey-"));
@@ -173,6 +194,31 @@ describe("the Simulator Lab journey survives a restart", () => {
       costEstimate: 200,
     });
 
+    // A second job, which stopped. Its stop reason is whatever stuckStop
+    // actually returned, stored as-is.
+    const stop = realStop()!;
+    const stoppedJob: SimLabStoredJob = {
+      job: {
+        ...job(),
+        id: "simjob-2",
+        projectId: project.id,
+        source: { jobId: analysisJob.id, reportId: "report-1" },
+        status: "stopped",
+        stopReason: stop.stopReason,
+      },
+      attempts: [
+        attempt({
+          id: "att-s1",
+          jobId: "simjob-2",
+          decision: "reject",
+          reason: stop.reason,
+          measurements: [notDocked],
+        }),
+      ],
+    };
+    first.saveSimLabJob(db1, stoppedJob);
+    stoppedBefore = first.getSimLabJob(db1, project.id, "simjob-2");
+
     db1.close();
 
     // --- The app starts again -------------------------------------------
@@ -180,6 +226,7 @@ describe("the Simulator Lab journey survives a restart", () => {
     expect(fs.existsSync(dbFile)).toBe(true);
     const db2 = second.createDatabase();
     after = second.getSimLabJob(db2, project.id, "simjob-1");
+    stoppedAfter = second.getSimLabJob(db2, project.id, "simjob-2");
     experimentsAfter = second.listExperiments(db2, project.id);
     scoreMeasurements = second.scoreMeasurements;
     db2.close();
@@ -218,7 +265,11 @@ describe("the Simulator Lab journey survives a restart", () => {
 
   it("keeps the not-measured reasons word for word, with no value", () => {
     const docking = after!.attempts[0].measurements.find((m) => m.name === "binding affinity")!;
-    expect(docking).toEqual({ measured: false, name: "binding affinity", provenance: "not measured: vina not installed" });
+    expect(docking).toEqual({
+      measured: false,
+      name: "binding affinity",
+      provenance: "not measured: AutoDock Vina not installed",
+    });
     expect("value" in docking).toBe(false);
 
     const invented = after!.attempts[2].measurements.find((m) => m.name === "ligand efficiency")!;
@@ -249,6 +300,34 @@ describe("the Simulator Lab journey survives a restart", () => {
     expect(scoreMeasurements(measuredOnly, [target])).toEqual([
       { targetId: "t-le", distance: 0, unit: "kcal/mol per heavy atom", met: true },
     ]);
+  });
+
+  it("brings a stopped job's stop reason back identical, field for field", () => {
+    const stop = realStop()!;
+    expect(stoppedBefore).not.toBeNull();
+    expect(stoppedAfter).not.toBeNull();
+    expect(stoppedAfter!.job.status).toBe("stopped");
+    // Identical to what was stored, and to what the module itself produces.
+    expect(stoppedAfter!.job.stopReason).toEqual(stoppedBefore!.job.stopReason);
+    expect(stoppedAfter!.job.stopReason).toEqual(stop.stopReason);
+    expect(stoppedAfter!.job.stopReason).toEqual({ kind: "no-measurable-progress", rounds: 3 });
+  });
+
+  it("keeps the stop's plain-words reason, with what would have to change", () => {
+    const reason = stoppedAfter!.attempts[0].reason;
+    expect(reason).toBe(realStop()!.reason);
+    expect(reason).toContain("would have to");
+    expect(reason).toContain("AutoDock Vina not installed");
+  });
+
+  it("keeps the stopped job's own unmeasured entry unmeasured", () => {
+    const m = stoppedAfter!.attempts[0].measurements[0];
+    expect(m).toEqual({
+      measured: false,
+      name: "binding affinity",
+      provenance: "not measured: AutoDock Vina not installed",
+    });
+    expect("value" in m).toBe(false);
   });
 
   it("does not show up as an experiment: the two kinds share a table but never mix", () => {
