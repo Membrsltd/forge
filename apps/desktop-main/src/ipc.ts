@@ -2772,20 +2772,23 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
    * reported beside the molecules either way, so the cost is visible rather
    * than implied.
    */
-  const PRESET_SEARCH: Record<SimLabPreset, { seeds: number; generated: number; note: string }> = {
+  const PRESET_SEARCH: Record<SimLabPreset, { seeds: number; generated: number; perRound: number; note: string }> = {
     quick: {
       seeds: 3,
       generated: 4,
+      perRound: 1,
       note: "close analogues of the most potent molecules only",
     },
     standard: {
       seeds: 10,
       generated: 24,
+      perRound: 2,
       note: "a looser shared core, so substituents may move as well as swap",
     },
     overnight: {
       seeds: 40,
       generated: 120,
+      perRound: 6,
       note: "the loosest core these molecules support, which reaches furthest and is least certain",
     },
   };
@@ -3157,8 +3160,16 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
            * are tried at all. A molecule nobody has made still has to be
            * measured before anyone can see it is worth nothing.
            */
-          {
-            const assembled = assessedGenerated[round];
+          /*
+           * A batch a round, sized by effort, because one a round made the
+           * raised build limits unreachable: standard builds 24 molecules and
+           * a run of 78 attempts covers about 13 rounds, so 6 were ever tried
+           * and overnight's 120 would have been hopeless. Batched evaluation
+           * is also how the literature runs these searches — a fixed oracle
+           * budget spent in rounds, not one molecule at a time.
+           */
+          const perRound = PRESET_SEARCH[preset].perRound;
+          for (const assembled of assessedGenerated.slice(round * perRound, (round + 1) * perRound)) {
             if (assembled) {
               const change = `Synthesise and test ${assembled.molecule.smiles}`;
               generated.set(change, assembled);
