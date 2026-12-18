@@ -1,0 +1,314 @@
+import { seedSimLabTargets } from "../simlab/seed.js";
+import type { ReportPayload } from "../db.js";
+import type { SimLabTarget } from "../simlab/types.js";
+
+/**
+ * Seeding a Simulator Lab run from a finished analysis.
+ *
+ * A Hold or No-go verdict already says what is wrong: the numerical model
+ * reports, per target, how far the best case falls short. The lab starts from
+ * those blockers rather than from a blank page, and carries the cost blockers
+ * and the prior art alongside them as context the hunt has to respect.
+ *
+ * Pure: no database, no network, no model. It reads the report the analysis
+ * saved and returns the targets a run would be seeded with.
+ */
+
+/** A report with a verdict and the numerical model the verdict rests on. */
+const reportWith = (payload: Partial<ReportPayload>): ReportPayload =>
+  ({
+    reportVersion: 1,
+    generatedAt: "2026-12-18T10:00:00.000Z",
+    summary: "Wall-mounted heater",
+    ...payload,
+  }) as unknown as ReportPayload;
+
+/** Two blocking targets, as the numerical model reports them. */
+const diagnosis = {
+  kind: "over_constrained" as const,
+  allPassBase: 0,
+  allPassCeiling: 12,
+  blocking: [
+    { label: "Peak surface temperature", target: 55, op: "<=" as const, bestCase: 61.2, shortBy: 6.2 },
+    { label: "Continuous output", target: 1800, op: ">=" as const, bestCase: 1540, shortBy: 260 },
+  ],
+  verdict: "Two targets cannot be met together",
+};
+
+const numericalTests = {
+  title: "Wall heater",
+  trials: 20000,
+  allPassRate: 0,
+  requirements: [
+    {
+      label: "Peak surface temperature",
+      op: "<=" as const,
+      target: 55,
+      unit: "C",
+      targetStated: true,
+      source: "must stay under 55 C to be safe to touch",
+      passRate: 0,
+      p5: 58,
+      median: 63,
+      p95: 69,
+    },
+    {
+      label: "Continuous output",
+      op: ">=" as const,
+      target: 1800,
+      unit: "W",
+      targetStated: false,
+      passRate: 4,
+      p5: 1400,
+      median: 1540,
+      p95: 1680,
+    },
+  ],
+  inputs: [],
+  outputs: [],
+  diagnosis,
+};
+
+const holdReport = reportWith({
+  decision: { verdict: "Hold", confidence: 48, rationale: "Thermal target is tight", nextSteps: [] },
+  numericalTests,
+});
+
+const noGoReport = reportWith({
+  decision: { verdict: "No-go", confidence: 22, rationale: "Cannot meet both targets", nextSteps: [] },
+  numericalTests,
+});
+
+const targetFor = (targets: SimLabTarget[], metric: string) => targets.find((t) => t.metric === metric);
+
+describe("seeding a Simulator Lab run from a verdict", () => {
+  describe("a Hold or No-go verdict", () => {
+    it("seeds one target per blocking constraint rather than a blank page", () => {
+      const seeded = seedSimLabTargets(holdReport);
+
+      expect(seeded.kind).toBe("seeded");
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.verdict).toBe("Hold");
+      expect(seeded.targets).toHaveLength(2);
+      expect(seeded.targets.map((t) => t.metric)).toEqual(["Peak surface temperature", "Continuous output"]);
+    });
+
+    it("carries each blocker's threshold, direction and unit, and says where it came from", () => {
+      const seeded = seedSimLabTargets(noGoReport);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.verdict).toBe("No-go");
+
+      expect(targetFor(seeded.targets, "Peak surface temperature")).toMatchObject({
+        metric: "Peak surface temperature",
+        comparator: "<=",
+        value: 55,
+        unit: "C",
+      });
+      expect(targetFor(seeded.targets, "Continuous output")).toMatchObject({ comparator: ">=", value: 1800, unit: "W" });
+
+      // Provenance names the model the blocker came from, and the words the
+      // target was taken from when the idea stated it.
+      expect(targetFor(seeded.targets, "Peak surface temperature")?.seededFrom).toContain("numerical");
+      expect(targetFor(seeded.targets, "Peak surface temperature")?.seededFrom).toContain("safe to touch");
+      // A target the app assumed says so rather than claiming the idea stated it.
+      expect(targetFor(seeded.targets, "Continuous output")?.seededFrom).toMatch(/assumed|not stated/i);
+    });
+
+    it("gives every target a distinct id and keeps how far each fell short", () => {
+      const seeded = seedSimLabTargets(holdReport);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(new Set(seeded.targets.map((t) => t.id)).size).toBe(seeded.targets.length);
+      expect(seeded.blockers.map((b) => ({ metric: b.metric, shortBy: b.shortBy, bestCase: b.bestCase }))).toEqual([
+        { metric: "Peak surface temperature", shortBy: 6.2, bestCase: 61.2 },
+        { metric: "Continuous output", shortBy: 260, bestCase: 1540 },
+      ]);
+    });
+  });
+
+  describe("nothing to hunt", () => {
+    it("says so for a Go verdict instead of starting an empty run", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "Go", confidence: 80, rationale: "Meets its targets", nextSteps: [] },
+        numericalTests,
+      }));
+
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.verdict).toBe("Go");
+      expect(seeded.reason).toMatch(/go/i);
+      expect(seeded).not.toHaveProperty("targets");
+    });
+
+    it("says so for a Hold verdict whose model found no blocking constraint", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "Hold", confidence: 50, rationale: "Evidence is thin", nextSteps: [] },
+        numericalTests: { ...numericalTests, diagnosis: { ...diagnosis, blocking: [] } },
+      }));
+
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.reason).toMatch(/no blocking constraint|nothing blocking/i);
+    });
+
+    it("says so when the report ran no numerical model at all, naming that as the reason", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 20, rationale: "Too early", nextSteps: [] },
+      }));
+
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.reason).toMatch(/numerical/i);
+    });
+
+    it("says so when the report has no verdict to read", () => {
+      const seeded = seedSimLabTargets(reportWith({ numericalTests }));
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.verdict).toBeNull();
+      expect(seeded.reason).toMatch(/verdict/i);
+    });
+  });
+
+  describe("cost blockers and prior art as context", () => {
+    const withContext = reportWith({
+      decision: { verdict: "No-go", confidence: 22, rationale: "Cannot meet both targets", nextSteps: [] },
+      numericalTests,
+      buildBudget: { currency: "USD", low: 4000, high: 9000, notes: ["Excludes certification"] },
+      novelty: {
+        noveltyScore: 41,
+        ftoStatus: "caution",
+        differentiators: ["Phase-change buffer"],
+        conflictsFound: [
+          { title: "US9876543 Wall heater with conduction plate", overlapLevel: "high", note: "Same conduction path" },
+          { title: "EP1234567 Panel heater", overlapLevel: "low", note: "Different mounting" },
+        ],
+        rationale: "Close prior art on the conduction path",
+      },
+      labResults: {
+        compounds: [],
+        ran: {} as never,
+        unitEconomics: {
+          arpuPerMonth: 0,
+          grossMarginPct: -12,
+          churnPerMonth: 0,
+          cac: 0,
+          monthlyContributionMargin: -4,
+          expectedLifetimeMonths: 0,
+          ltv: 0,
+          paybackMonths: 0,
+          verdict: "underwater",
+        },
+      } as never,
+      technical: {
+        feasibilityScore: 40,
+        trlLevel: 3,
+        keySubproblems: [],
+        engineeringRisks: [],
+        rationale: "",
+      },
+    });
+
+    it("carries the cost blockers through as context, with their figures", () => {
+      const seeded = seedSimLabTargets(withContext);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const cost = seeded.context.filter((entry) => entry.kind === "cost");
+      expect(cost.length).toBeGreaterThan(0);
+      expect(cost.map((entry) => entry.label).join(" ")).toMatch(/budget|margin|cost/i);
+      // The stated build budget is carried as a figure, not re-derived.
+      const budget = cost.find((entry) => /budget/i.test(entry.label));
+      expect(budget?.measurement).toMatchObject({ value: 9000, unit: "USD" });
+    });
+
+    it("carries the prior art through as context, worst overlap first", () => {
+      const seeded = seedSimLabTargets(withContext);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const priorArt = seeded.context.filter((entry) => entry.kind === "prior-art");
+      expect(priorArt.map((entry) => entry.label)).toEqual([
+        "US9876543 Wall heater with conduction plate",
+        "EP1234567 Panel heater",
+      ]);
+      expect(priorArt[0].detail).toContain("Same conduction path");
+    });
+
+    it("does not turn context into targets", () => {
+      const seeded = seedSimLabTargets(withContext);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.targets).toHaveLength(2);
+      expect(seeded.targets.map((t) => t.metric)).not.toContain("US9876543 Wall heater with conduction plate");
+    });
+
+    it("still reports context when there is nothing to hunt", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "Go", confidence: 80, rationale: "Meets its targets", nextSteps: [] },
+        numericalTests,
+        novelty: {
+          noveltyScore: 41,
+          ftoStatus: "caution",
+          differentiators: [],
+          conflictsFound: [{ title: "US9876543", overlapLevel: "high", note: "Same conduction path" }],
+          rationale: "",
+        },
+      }));
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.context.map((entry) => entry.label)).toContain("US9876543");
+    });
+  });
+
+  describe("no invented numbers", () => {
+    it("leaves a blocker with no numeric threshold out of the targets and records why", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests: {
+          ...numericalTests,
+          diagnosis: {
+            ...diagnosis,
+            blocking: [
+              ...diagnosis.blocking,
+              { label: "Certification", target: Number.NaN, op: ">=" as const, bestCase: Number.NaN, shortBy: Number.NaN },
+            ],
+          },
+        },
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      expect(seeded.targets.map((t) => t.metric)).not.toContain("Certification");
+      const unmeasured = seeded.context.find((entry) => entry.label === "Certification");
+      expect(unmeasured?.measurement.value).toBeNull();
+      expect(unmeasured?.measurement.provenance).toMatch(/^not measured: /);
+    });
+
+    it("gives a blocker with no unit an empty unit rather than guessing one", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "Hold", confidence: 40, rationale: "x", nextSteps: [] },
+        numericalTests: {
+          ...numericalTests,
+          requirements: [{ ...numericalTests.requirements[0], unit: undefined }],
+          diagnosis: { ...diagnosis, blocking: [diagnosis.blocking[0]] },
+        },
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.targets[0].unit).toBe("");
+    });
+
+    it("says a missing cost figure was not measured instead of carrying a zero", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        buildBudget: { currency: "USD", notes: ["No figures yet"] },
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const budget = seeded.context.find((entry) => entry.kind === "cost" && /budget/i.test(entry.label));
+      expect(budget?.measurement.value).toBeNull();
+      expect(budget?.measurement.provenance).toMatch(/^not measured: /);
+    });
+
+    it("reports no context at all when the report carries no cost or prior-art fields", () => {
+      const seeded = seedSimLabTargets(holdReport);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.context).toEqual([]);
+    });
+  });
+});
