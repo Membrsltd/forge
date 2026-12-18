@@ -299,6 +299,31 @@ describe("a material that cannot be resolved", () => {
     expect(columnCalls(calls)).toEqual([]);
   });
 
+  it("names the heat path among the untested, not only the parts that bear load", async () => {
+    /*
+     * Every subsystem the material reaches has to appear, or a reader cannot
+     * tell which parts went unmeasured. The beam and column are asserted
+     * above; the heat path is the third, and dropping it from the list the
+     * report is built from took nothing else in the suite with it.
+     */
+    const { inputs } = resolveEngineeringInputs(UNKNOWN, { material: null, error: "" });
+    const calls: Call[] = [];
+
+    const report = await runStressMix({ candidate, inputs, labs: recordingLabs(calls), trials: 6 });
+
+    expect(report.subsystems.map((entry) => entry.subsystem)).toEqual([
+      "beam",
+      "column",
+      "conduction",
+    ]);
+    const conduction = report.subsystems.find((entry) => entry.subsystem === "conduction");
+    expect(conduction?.nominalVerdict).toBe("unknown");
+    expect(conduction?.corner?.verdict ?? null).toBeNull();
+    expect(conduction?.noLine ?? "").toMatch(/^Untested: /);
+    expect(conduction?.noLine ?? "").toMatch(/heat path was not evaluated/);
+    expect(calls.filter((call) => call.lab === "heat_transfer_conduction")).toEqual([]);
+  });
+
   it("says untested the same way when only one subsystem is unresolved", async () => {
     /*
      * A material the table knows only half of: pine has a modulus here and no
