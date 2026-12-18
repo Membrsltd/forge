@@ -1,0 +1,87 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "tools", "lab-runner")))
+
+import runner
+
+# Three measured COX-2 inhibitors, the seeds the generator was built against.
+SEEDS = [
+    "COc1ccc(-c2c(-c3ccc(S(C)(=O)=O)cc3)[nH]c3ccccc23)cc1",
+    "Cc1ccc2[nH]c(-c3ccc(S(N)(=O)=O)cc3)c(-c3ccccc3)c2c1",
+    "CS(=O)(=O)c1ccc(-c2[nH]c3ccccc3c2-c2ccc(F)cc2)cc1",
+]
+
+
+def _skip_without_rdkit():
+    try:
+        import rdkit  # noqa: F401
+    except ImportError:
+        raise unittest.SkipTest("RDKit is not installed")
+
+
+class TestGenerateAnalogues(unittest.TestCase):
+    def test_same_seeds_give_the_same_molecules(self):
+        """The generator must replay, like every other figure the lab reports.
+
+        It did not. BRICSBuild shuffles its reagents, and the fragments reached
+        it from a set, whose iteration order Python randomises between
+        processes. Asking for 50 molecules returned 17 and asking for 400
+        returned 10 from identical seeds, which is how it was noticed. Seeding
+        the shuffle alone did not fix it; the set had to be sorted.
+        """
+        _skip_without_rdkit()
+        first = runner.generate_analogues({"seeds": SEEDS, "limit": 6})
+        second = runner.generate_analogues({"seeds": SEEDS, "limit": 6})
+        self.assertNotIn("error", first)
+        self.assertEqual(
+            [m["smiles"] for m in first["molecules"]],
+            [m["smiles"] for m in second["molecules"]],
+        )
+
+    def test_the_part_every_seed_shares_is_derived_and_reported(self):
+        """With no pharmacophore given, it works one out and says how big it is.
+
+        The size is not decoration: a core that is nearly the whole seed means
+        the products are close analogues and almost nothing else was possible,
+        which a reader cannot tell from the molecules alone.
+        """
+        _skip_without_rdkit()
+        result = runner.generate_analogues({"seeds": SEEDS, "limit": 4})
+        derived = result.get("pharmacophore_derived")
+        self.assertIsNotNone(derived)
+        self.assertGreater(derived["atoms"], 0)
+        self.assertGreater(derived["share_of_smallest_seed"], 0)
+        self.assertIn("The part every seed shares was kept", result["note"])
+
+    def test_every_molecule_says_it_has_never_been_tested(self):
+        _skip_without_rdkit()
+        result = runner.generate_analogues({"seeds": SEEDS, "limit": 3})
+        for molecule in result["molecules"]:
+            self.assertTrue(molecule["activity"].startswith("not measured:"))
+
+    def test_a_seed_is_never_returned_as_a_new_molecule(self):
+        _skip_without_rdkit()
+        from rdkit import Chem
+
+        result = runner.generate_analogues({"seeds": SEEDS, "limit": 8})
+        known = {Chem.CanonSmiles(s) for s in SEEDS}
+        for molecule in result["molecules"]:
+            self.assertNotIn(molecule["smiles"], known)
+
+    def test_one_seed_cannot_have_a_shared_part_and_is_refused(self):
+        """Nothing in common means nothing to preserve, and a build with no
+        feature to keep returns drug-like rubbish that dropped whatever made
+        the parent work."""
+        _skip_without_rdkit()
+        result = runner.generate_analogues({"seeds": [SEEDS[0]], "limit": 4})
+        self.assertIsNone(result.get("pharmacophore_derived"))
+
+    def test_it_refuses_when_given_no_seeds(self):
+        self.assertIn("error", runner.generate_analogues({"seeds": []}))
+        self.assertIn("error", runner.generate_analogues({}))
+
+
+if __name__ == "__main__":
+    unittest.main()

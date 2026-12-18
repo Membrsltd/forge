@@ -545,13 +545,27 @@ def generate_analogues(args):
     fragments = set()
     for m in parents:
         fragments |= BRICS.BRICSDecompose(m)
-    pieces = [Chem.MolFromSmiles(f) for f in fragments]
+    # Sorted, because `fragments` is a set and Python randomises the iteration
+    # order of one between processes. That, not the reagent shuffle, was the
+    # real reason two runs on identical seeds disagreed: the fragments went in
+    # in a different order every time. Seeding the shuffle alone did not fix
+    # it, which is how the set got looked at.
+    pieces = [Chem.MolFromSmiles(f) for f in sorted(fragments)]
     pieces = [m for m in pieces if m is not None]
     if not pieces:
         return {"error": "The seed molecules could not be broken into fragments."}
 
     out, examined = [], 0
     seen = set()
+    # BRICSBuild shuffles its reagents through the standard library's random
+    # module, so without seeding it the same seeds give a different answer
+    # every run. Every other figure this lab reports replays; a generator that
+    # did not was quietly the exception. Asking for 50 molecules returned 17
+    # and asking for 400 returned 10, from the same seeds, which is how it was
+    # noticed.
+    import random
+    random.seed(20_240_601)
+
     for product in BRICS.BRICSBuild(pieces, maxDepth=3):
         examined += 1
         if examined > 4000 or len(out) >= limit:
