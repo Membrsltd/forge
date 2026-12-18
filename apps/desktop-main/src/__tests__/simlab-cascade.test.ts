@@ -37,7 +37,7 @@ const recorder = (
   const ran: SimLabCascadeStage[] = [];
   return {
     ran,
-    run: (stage) => {
+    run: async (stage) => {
       ran.push(stage);
       return outcomes[stage] ?? passes(stage);
     },
@@ -53,7 +53,7 @@ const rejects = (stage: SimLabCascadeStage, reason: string): SimLabStageOutcome 
 
 describe("the screening cascade", () => {
   describe("the order it spends money in", () => {
-    it("runs the stages cheapest first, and the surrogate before the expensive stage", () => {
+    it("runs the stages cheapest first, and the surrogate before the expensive stage", async () => {
       // The whole point of a surrogate is to decide whether the expensive
       // stage is worth running, so it cannot come after it.
       expect(SCREENING_ORDER.indexOf("surrogate")).toBeLessThan(SCREENING_ORDER.indexOf("docking"));
@@ -65,20 +65,20 @@ describe("the screening cascade", () => {
       );
     });
 
-    it("asks the stages to run in that order when none of them rejects", () => {
+    it("asks the stages to run in that order when none of them rejects", async () => {
       const { ran, run } = recorder();
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       expect(ran).toEqual([...SCREENING_ORDER]);
       expect(result.verdict).toBe("ready");
     });
   });
 
   describe("stopping as soon as something rejects", () => {
-    it("does not run any later stage once a stage rejects", () => {
+    it("does not run any later stage once a stage rejects", async () => {
       const { ran, run } = recorder({
         "hard-constraints": rejects("hard-constraints", "needs a wet lab the inventor stated they lack"),
       });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       expect(ran).toEqual(["hard-constraints"]);
       expect(result.verdict).toBe("rejected");
@@ -87,18 +87,18 @@ describe("the screening cascade", () => {
       expect(result.stagesRun).toEqual(["hard-constraints"]);
     });
 
-    it("counts the expensive evaluations the rejection saved, not every stage it skipped", () => {
+    it("counts the expensive evaluations the rejection saved, not every stage it skipped", async () => {
       // Skipping rdkit saves milliseconds and is not worth claiming. The claim
       // is about the expensive stages that never ran.
       const { run } = recorder({ rdkit: rejects("rdkit", "breaks two oral-dosing rules") });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
       expect(result.expensiveEvaluationsSaved).toBe(1);
     });
 
-    it("claims nothing saved when the expensive stage had already run", () => {
+    it("claims nothing saved when the expensive stage had already run", async () => {
       const { run } = recorder({ docking: rejects("docking", "does not sit in the pocket") });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
       expect(result.expensiveEvaluationsSaved).toBe(0);
     });
@@ -116,9 +116,9 @@ describe("the screening cascade", () => {
       measurements: [],
     });
 
-    it("rejects a predicted miss that is larger than its own uncertainty", () => {
+    it("rejects a predicted miss that is larger than its own uncertainty", async () => {
       const { run } = recorder({ surrogate: surrogateSays(-30, 4) });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
       expect(result.rejection.predictedMargin).toBe(-30);
@@ -129,18 +129,18 @@ describe("the screening cascade", () => {
       expect(result.expensiveEvaluationsSaved).toBe(1);
     });
 
-    it("refuses to reject a predicted miss that is inside its own uncertainty", () => {
+    it("refuses to reject a predicted miss that is inside its own uncertainty", async () => {
       // -3 ± 9 does not say the change misses: throwing it away here would
       // discard a candidate on noise, and the expensive stage is what settles
       // it. The prediction is still recorded as a measurement.
       const { ran, run } = recorder({ surrogate: surrogateSays(-3, 9) });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       expect(result.verdict).toBe("ready");
       expect(ran).toContain("docking");
     });
 
-    it("does not reject on a prediction whose uncertainty is unknown", () => {
+    it("does not reject on a prediction whose uncertainty is unknown", async () => {
       // A surrogate that cannot say how sure it is cannot justify skipping the
       // stage that would settle the question.
       const { run } = recorder({
@@ -155,13 +155,13 @@ describe("the screening cascade", () => {
           measurements: [],
         },
       });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       expect(result.verdict).toBe("ready");
     });
   });
 
   describe("what it reports back", () => {
-    it("names every stage that ran as a tool, and keeps their measurements", () => {
+    it("names every stage that ran as a tool, and keeps their measurements", async () => {
       const { run } = recorder({
         "monte-carlo": {
           stage: "monte-carlo",
@@ -174,7 +174,7 @@ describe("the screening cascade", () => {
           measurements: [{ name: "logP", value: null, unit: "", provenance: "not measured: rdkit could not parse the structure" }],
         },
       });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       expect(result.tools).toEqual([...SCREENING_ORDER]);
       expect(result.measurements).toEqual([
@@ -183,7 +183,7 @@ describe("the screening cascade", () => {
       ]);
     });
 
-    it("keeps the measurements a stage took before it rejected", () => {
+    it("keeps the measurements a stage took before it rejected", async () => {
       const { run } = recorder({
         "monte-carlo": {
           stage: "monte-carlo",
@@ -192,14 +192,14 @@ describe("the screening cascade", () => {
           measurements: [{ name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }],
         },
       });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
       expect(result.measurements).toEqual([{ name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }]);
     });
 
-    it("files the rejection in the cell the attempt was aimed at", () => {
+    it("files the rejection in the cell the attempt was aimed at", async () => {
       const { run } = recorder({ rdkit: rejects("rdkit", "breaks two oral-dosing rules") });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
       expect(result.rejection.cell).toEqual(cell);
       expect(result.rejection.change).toBe("thicker buffer");
@@ -207,12 +207,12 @@ describe("the screening cascade", () => {
   });
 
   describe("a stage the run cannot use", () => {
-    it("carries on past a stage that is not available, and says it was skipped", () => {
+    it("carries on past a stage that is not available, and says it was skipped", async () => {
       // A missing lab is not a rejection: it is a stage that could not speak.
       const { ran, run } = recorder({
         docking: { stage: "docking", verdict: "unavailable", reason: "no docking lab on this machine", measurements: [] },
       });
-      const result = runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       expect(result.verdict).toBe("ready");
       expect(ran).toEqual([...SCREENING_ORDER]);
@@ -221,12 +221,46 @@ describe("the screening cascade", () => {
     });
   });
 
+  describe("spending one stage at a time", () => {
+    it("never has two stages in flight at once", async () => {
+      // Running them together would defeat the cascade: docking would already
+      // be paid for by the time a cheap stage said no.
+      let inFlight = 0;
+      let overlapped = false;
+      const run: SimLabCascadeStageRun = async () => {
+        inFlight += 1;
+        if (inFlight > 1) overlapped = true;
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        inFlight -= 1;
+        return { stage: "rdkit", verdict: "pass", measurements: [] };
+      };
+      await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+      expect(overlapped).toBe(false);
+    });
+
+    it("never starts the expensive stage once a cheap one has rejected", async () => {
+      const started: SimLabCascadeStage[] = [];
+      const run: SimLabCascadeStageRun = async (stage) => {
+        started.push(stage);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return stage === "hard-constraints"
+          ? { stage, verdict: "reject", reason: "needs a wet lab the inventor stated they lack", measurements: [] }
+          : { stage, verdict: "pass", measurements: [] };
+      };
+      const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
+
+      expect(result.verdict).toBe("rejected");
+      expect(started).toEqual(["hard-constraints"]);
+      expect(started).not.toContain("docking");
+    });
+  });
+
   describe("purity", () => {
-    it("does not mutate what it is given", () => {
+    it("does not mutate what it is given", async () => {
       const targets = [holdTime];
       const before = JSON.stringify({ targets, cell });
       const { run } = recorder({ rdkit: rejects("rdkit", "breaks two oral-dosing rules") });
-      runScreeningCascade({ change: "thicker buffer", cell, targets, run });
+      await runScreeningCascade({ change: "thicker buffer", cell, targets, run });
       expect(JSON.stringify({ targets, cell })).toBe(before);
     });
   });

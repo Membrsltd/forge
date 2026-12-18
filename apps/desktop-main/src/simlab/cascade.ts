@@ -75,11 +75,18 @@ export type SimLabStageOutcome =
   /** The stage could not run at all. Not a verdict on the change. */
   | { stage: SimLabCascadeStage; verdict: "unavailable"; reason: string; measurements: SimLabMeasurement[] };
 
-/** Runs one stage. The caller supplies this; the cascade only orders the calls. */
+/**
+ * Runs one stage. The caller supplies this; the cascade only orders the calls.
+ *
+ * Asynchronous because the real stages are: rdkit and docking shell out to
+ * Python (labs/lab-runner.ts) and the cached online DB does a lookup
+ * (compound-check.ts). The cascade awaits them strictly one at a time, which
+ * is the whole point of ordering them — see runScreeningCascade.
+ */
 export type SimLabCascadeStageRun = (
   stage: SimLabCascadeStage,
   context: { change: string; cell: SimLabArchiveCellKey; targets: readonly SimLabTarget[] }
-) => SimLabStageOutcome;
+) => Promise<SimLabStageOutcome> | SimLabStageOutcome;
 
 /**
  * Why a change was dropped.
@@ -152,12 +159,20 @@ const expensiveBelow = (stage: SimLabCascadeStage): number => {
   return SCREENING_ORDER.slice(at + 1).filter((later) => EXPENSIVE_STAGES.includes(later)).length;
 };
 
-export const runScreeningCascade = (input: {
+/**
+ * Runs the stages in order, stopping at the first that rules the change out.
+ *
+ * Each stage is awaited before the next is started. Firing them together
+ * would defeat the cascade: the expensive stage would already have been paid
+ * for by the time a cheap one said no, which is the cost this module exists
+ * to avoid.
+ */
+export const runScreeningCascade = async (input: {
   change: string;
   cell: SimLabArchiveCellKey;
   targets: readonly SimLabTarget[];
   run: SimLabCascadeStageRun;
-}): SimLabCascadeResult => {
+}): Promise<SimLabCascadeResult> => {
   const { change, cell, targets, run } = input;
   const context = { change, cell, targets };
 
@@ -167,7 +182,9 @@ export const runScreeningCascade = (input: {
   const skipped: SimLabCascadeSkip[] = [];
 
   for (const stage of SCREENING_ORDER) {
-    const outcome = run(stage, context);
+    // Awaited one at a time, deliberately: see the note above.
+    // eslint-disable-next-line no-await-in-loop
+    const outcome = await run(stage, context);
     stagesRun.push(stage);
     // Kept even when the stage went on to reject: what it measured on the way
     // is the evidence for the rejection.
