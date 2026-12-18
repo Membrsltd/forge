@@ -5,10 +5,14 @@ import ts from "typescript";
 const RENDERER = resolve(__dirname, "../../../desktop-renderer/src/features/projects");
 
 /** Transpile one renderer module, resolving its sibling imports the same way. */
-const load = (name: string): Record<string, unknown> => {
-  const file = existsSync(resolve(RENDERER, `${name}.ts`))
-    ? resolve(RENDERER, `${name}.ts`)
-    : resolve(RENDERER, `${name}.tsx`);
+const loadFile = (filePath: string): Record<string, unknown> => {
+  const cleanPath = filePath.replace(/\.js$/, "");
+  const file = existsSync(`${cleanPath}.ts`)
+    ? `${cleanPath}.ts`
+    : existsSync(`${cleanPath}.tsx`)
+      ? `${cleanPath}.tsx`
+      : cleanPath;
+  const dir = resolve(file, "..");
   const js = ts.transpileModule(readFileSync(file, "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -19,8 +23,18 @@ const load = (name: string): Record<string, unknown> => {
   }).outputText;
   const module = { exports: {} as Record<string, unknown> };
   const req = (request: string): Record<string, unknown> => {
-    if (request.startsWith("./")) return load(request.slice(2));
+    // A stylesheet first: it is a relative path too, and transpiling one as
+    // TypeScript fails with a bare syntax error.
     if (request.endsWith(".css")) return {};
+    /*
+     * Resolved against the importing file's own directory, not the test's.
+     * The renderer modules import across their own tree ("../../lib/toast"),
+     * and a loader that only followed "./" siblings reported those as missing
+     * modules the moment a panel was moved into a subfolder.
+     */
+    if (request.startsWith("./") || request.startsWith("../")) {
+      return loadFile(resolve(dir, request));
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require(request) as Record<string, unknown>;
   };
@@ -28,6 +42,9 @@ const load = (name: string): Record<string, unknown> => {
   new Function("exports", "module", "require", js)(module.exports, module, req);
   return module.exports;
 };
+
+/** Transpile one renderer module by name, from the projects folder. */
+const load = (name: string): Record<string, unknown> => loadFile(resolve(RENDERER, name));
 
 const loadHardeningFormatter = () => {
   const mod = load("hardeningFormat");

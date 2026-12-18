@@ -1617,16 +1617,24 @@ export type SecondarySurvivalEntry = {`
       expect(marginFormat).toMatch(/worst-case corner/i);
     });
 
-    it("mounts MarginPanel in SurvivalPanel, CandidateTree (primary and secondary), and ProjectDetails", () => {
+    it("mounts MarginPanel in SurvivalPanel, CandidateTree (primary and secondary), and the stress section", () => {
+      /*
+       * The project view's own margin and hardening panels moved out of
+       * ProjectDetails into workshop/StressAndRepairs, which is where survival
+       * and redesign now live. The same panels are mounted and fed from the
+       * same explorer report, so this reads them there.
+       */
       const survival = renderer("SurvivalPanel.tsx");
       const tree = renderer("CandidateTree.tsx");
-      const details = renderer("ProjectDetails.tsx");
+      const stress = renderer("workshop", "StressAndRepairs.tsx");
 
       expect(survival).toMatch(/<MarginPanel\b/);
       expect((tree.match(/<MarginPanel\b/g) ?? []).length).toBeGreaterThanOrEqual(3);
-      expect(details).toMatch(/<MarginPanel\b/);
-      expect(details).toMatch(/margin=\{selectedJobExplorer\?\.margin\}/);
-      expect(details).toMatch(/stressMix=\{selectedJobExplorer\?\.stressMix\}/);
+      expect(stress).toMatch(/<MarginPanel\b/);
+      expect(stress).toMatch(/margin=\{explorer\?\.margin\}/);
+      expect(stress).toMatch(/stressMix=\{explorer\?\.stressMix\}/);
+      // And the hardening result beside it, which shared the same home.
+      expect(stress).toMatch(/<HardeningPanel\b/);
     });
   });
 
@@ -1738,14 +1746,31 @@ export type SecondarySurvivalEntry = {`
       );
     });
 
-    it("wires explorer and buildRoute explicitly into JobExport and JobExportPdf in ProjectDetails", () => {
-      const details = readFileSync(
-        resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", "ProjectDetails.tsx"),
+    it("wires explorer and buildRoute into JobExport and JobExportPdf on the run history", () => {
+      /*
+       * The run-history exports moved out of ProjectDetails and into
+       * workshop/RunHistoryPanel, so this reads them there. The guarantee is
+       * unchanged and checked in two halves rather than one, because the
+       * explicit `buildRoute=` prop is now redundant: both components resolve
+       * `buildRoute ?? job.buildRoute ?? explorer?.buildRoute`, so handing them
+       * the explorer is what makes the markdown and the PDF carry the route.
+       */
+      const panel = readFileSync(
+        resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", "workshop", "RunHistoryPanel.tsx"),
         "utf8"
       );
 
-      expect((details.match(/buildRoute=\{selectedJobExplorer\?\.buildRoute\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
-      expect((details.match(/explorer=\{selectedJobExplorer \?\? undefined\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect((panel.match(/explorer=\{selectedJobExplorer \?\? undefined\}/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(panel).toMatch(/<JobExport\b/);
+      expect(panel).toMatch(/<JobExportPdf\b/);
+
+      for (const name of ["JobExport.tsx", "JobExportPdf.tsx"]) {
+        const source = readFileSync(
+          resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "features", "projects", name),
+          "utf8"
+        );
+        expect(source).toMatch(/buildRoute \?\? job\??\.buildRoute \?\? resolvedExplorer\?\.buildRoute/);
+      }
     });
   });
 });

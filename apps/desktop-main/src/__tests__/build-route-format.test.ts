@@ -22,11 +22,12 @@ const loadFile = (filePath: string): Record<string, unknown> => {
   }).outputText;
   const module = { exports: {} as Record<string, unknown> };
   const req = (request: string): Record<string, unknown> => {
+    // A stylesheet is answered first: it is a relative path too, and
+    // transpiling one as TypeScript fails with a bare syntax error.
+    if (request.endsWith(".css")) return {};
     if (request.startsWith("./") || request.startsWith("../")) {
       return loadFile(resolve(dir, request));
     }
-    if (request.endsWith(".css")) return {};
-    if (request === "../../lib/toast") return { notify: () => {} };
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require(request) as Record<string, unknown>;
   };
