@@ -84,8 +84,14 @@ import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
 import { toPanelJob, toPanelStatus } from "./simlab/panel-status.js";
-import { measureProposal, proposeCommitments } from "./simlab/model-search.js";
-import type { ModelProposal } from "./simlab/model-search.js";
+import {
+  CONFIDENCE,
+  confidenceMetric,
+  describeCommitments,
+  measureProposal,
+  proposeCommitments,
+} from "./simlab/model-search.js";
+import type { InputCommitment, ModelProposal } from "./simlab/model-search.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import type { SimLabProposer } from "./simlab/runner.js";
 import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
@@ -2767,12 +2773,52 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       // Keyed by the change's own words, which is all the cascade passes through.
       const proposals = new Map<string, ModelProposal>();
 
+      /*
+       * What the lab aims at.
+       *
+       * Not the report's thresholds directly: those are judged on a median,
+       * and a design whose median just clears a target misses it in nearly
+       * half the trials. The lab aims instead at the share of trials meeting
+       * each threshold, so "met" means the design held up in 95 of every 100
+       * runs of the model rather than on average. The threshold itself is
+       * unchanged and still shown; this is about how surely it is reached.
+       */
+      const confidenceTargets = (simModel?.requirements ?? []).map((r, index) => ({
+        id: `confidence-${index + 1}`,
+        metric: confidenceMetric(r.label),
+        comparator: ">=" as const,
+        value: CONFIDENCE,
+        unit: "%",
+        seededFrom: `${r.label}: ${r.op} ${r.target}${r.unit ? ` ${r.unit}` : ""}, from the report's numerical model`,
+      }));
+
+      /*
+       * What the design already commits to.
+       *
+       * Attempts used to each start from the untouched model, so a commitment
+       * that fixed one target was dropped by the next attempt aiming at
+       * another: the lab reached 100% on onset, then spent its remaining
+       * attempts on the price cap with onset back at its original spread, and
+       * reported no way through. An engineer does not undo last week's work to
+       * start this week's, so a commitment that helped is carried forward and
+       * added to, and the change an attempt reports is the whole design.
+       */
+      let committed: InputCommitment[] = [];
+
       const labPropose: SimLabProposer = ({ targets: unmetTargets, round }) => {
         if (!simModel) return [];
         const unmet = simModel.requirements.filter((r) =>
-          unmetTargets.some((t) => t.metric === r.label)
+          unmetTargets.some((t) => t.metric === confidenceMetric(r.label))
         );
-        return proposeCommitments(simModel, unmet, round).map((proposal) => {
+        return proposeCommitments(simModel, unmet, round).map((raw) => {
+          // Anything already committed stays, unless this proposal speaks to
+          // the same quantity, in which case the newer commitment wins.
+          const merged = [
+            ...committed.filter((c) => !raw.commitments.some((n) => n.input === c.input)),
+            ...raw.commitments,
+          ];
+          // Named by the whole design, so the words match the figures.
+          const proposal = { ...raw, change: describeCommitments(merged), commitments: merged };
           proposals.set(proposal.change, proposal);
           return {
             change: proposal.change,
@@ -2823,13 +2869,19 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           const result = await runSimLabJob({
             jobId: run.id,
             projectId,
-            targets: seeded.targets,
+            targets: confidenceTargets,
             levers,
             caps: PRESET_CAPS[preset],
             run: labStageRun,
             control: () => control.want,
             propose: labPropose,
-            onAttempt: (attempt) => appendSimLabAttempt(db, attempt),
+            onAttempt: (attempt) => {
+              if (attempt.decision === "keep") {
+                const kept = proposals.get(attempt.change);
+                if (kept) committed = kept.commitments;
+              }
+              appendSimLabAttempt(db, attempt);
+            },
             onCheckpoint: (checkpoint, metrics) => saveSimLabCheckpoint(db, run.id, checkpoint, metrics),
             onProgress: (state) =>
               emitSimLabStatus(
@@ -2887,7 +2939,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         id: run.id,
         projectId,
         goal: report.payload.summary ?? "this idea",
-        targets: seeded.targets,
+        targets: confidenceTargets,
         caps: PRESET_CAPS[preset],
         createdAt: new Date().toISOString(),
       });

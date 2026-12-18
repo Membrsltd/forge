@@ -38,6 +38,16 @@ export type ModelProposal = {
   commitments: InputCommitment[];
 };
 
+/**
+ * The share of trials that must meet a target before the lab calls it met.
+ *
+ * The lab used to judge on the median, which is a coin flip: a design whose
+ * median just clears the target misses it in nearly half the trials. Nothing
+ * here can promise an outcome, but "met in 95 of every 100 runs of the
+ * model" is a claim worth making, and "met on average" is not.
+ */
+export const CONFIDENCE = 95;
+
 /** Reproducible: the same seed as the report, so figures line up with it. */
 export const SEARCH_SEED = 20_240_601;
 const SEARCH_TRIALS = 4_000;
@@ -139,6 +149,8 @@ export const proposeCommitments = (
 ): ModelProposal[] => {
   const out: ModelProposal[] = [];
   const seen = new Set<string>();
+  // How hard to squeeze, this round: gentle first, the floor last.
+  const share = TIGHTEN[Math.min(round, TIGHTEN.length - 1)] ?? TIGHTEN[TIGHTEN.length - 1];
 
   const add = (commitments: InputCommitment[], requirement: SimRequirement) => {
     const key = commitments.map((c) => `${c.input}:${c.to.low}-${c.to.high}`).sort().join("|");
@@ -163,8 +175,6 @@ export const proposeCommitments = (
       .map((name) => model.inputs.find((i) => i.name === name))
       .filter((i): i is SimModel["inputs"][number] => Boolean(i));
 
-    const share = TIGHTEN[Math.min(round, TIGHTEN.length - 1)] ?? TIGHTEN[TIGHTEN.length - 1];
-
     // Singles first: a design needing one quantity held is far easier to build
     // than one needing three, so the gentlest answer is found first.
     for (const input of inputs) add([tighten(input, direction, share)], requirement);
@@ -185,10 +195,58 @@ export const proposeCommitments = (
       add(inputs.map((input) => tighten(input, direction, share)), requirement);
     }
   }
+
+  /*
+   * Finally, one proposal aimed at every unmet requirement at once.
+   *
+   * Targets rarely share drivers, so a commitment that fixes one leaves the
+   * others exactly where they were: on the run this was built against, the
+   * lab reached 100% on onset and then reported no way through, because the
+   * price cap it had never touched in the same attempt still held in only
+   * two trials out of three. An inventor has to satisfy all of them together,
+   * so the search has to try that too.
+   */
+  if (unmet.length > 1) {
+    const together: InputCommitment[] = [];
+    for (const requirement of unmet) {
+      const direction = requirement.op === "<=" ? "lower" : "higher";
+      for (const name of driversFor(model, requirement, 3)) {
+        if (together.some((c) => c.input === name)) continue;
+        const input = model.inputs.find((i) => i.name === name);
+        if (input) together.push(tighten(input, direction, share));
+      }
+    }
+    if (together.length > 0) {
+      const words = together
+        .map((c) => `${c.label} within ${round2(c.to.low)}–${round2(c.to.high)}${c.unit ? ` ${c.unit}` : ""}`)
+        .join(", ");
+      out.push({
+        change: `Hold ${words}`,
+        why: `No single target's fix helps the others, so this holds the main drivers of all ${unmet.length} unmet targets at once.`,
+        commitments: together,
+      });
+    }
+  }
   return out;
 };
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * The whole design, in words, as a reader should see it.
+ *
+ * Every commitment it rests on, not only the ones the latest attempt added:
+ * the figures beside it were produced with all of them in force, so naming a
+ * subset would tell a reader they need to hold two quantities when the result
+ * actually needs five.
+ */
+export const describeCommitments = (commitments: readonly InputCommitment[]): string =>
+  `Hold ${commitments
+    .map((c) => `${c.label} within ${round2(c.to.low)}–${round2(c.to.high)}${c.unit ? ` ${c.unit}` : ""}`)
+    .join(", ")}`;
+
+/** How the confidence target for a requirement is named, in one place. */
+export const confidenceMetric = (label: string) => `${label} — share of trials meeting it`;
 
 export type ModelMeasurement = {
   name: string;
@@ -215,12 +273,23 @@ export const measureProposal = (
     seed: SEARCH_SEED,
   });
   return {
-    measurements: result.requirements.map((r) => ({
-      name: r.label,
-      value: r.median,
-      unit: r.unit ?? "",
-      provenance: "monte-carlo" as const,
-    })),
+    // Two readings per requirement: the quantity itself, for a reader who
+    // wants the number, and the share of trials that met it, which is what
+    // the lab is actually judged on.
+    measurements: result.requirements.flatMap((r) => [
+      {
+        name: confidenceMetric(r.label),
+        value: r.passRate,
+        unit: "%",
+        provenance: "monte-carlo" as const,
+      },
+      {
+        name: r.label,
+        value: r.median,
+        unit: r.unit ?? "",
+        provenance: "monte-carlo" as const,
+      },
+    ]),
     allPassRate: result.allPassRate,
   };
 };
