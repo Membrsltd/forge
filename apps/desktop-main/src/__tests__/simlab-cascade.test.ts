@@ -65,6 +65,32 @@ describe("the screening cascade", () => {
       );
     });
 
+    it("knowingly diverges from the order types.ts lists, and says so", () => {
+      // types.ts calls its listing "cheapest first" but puts surrogate last
+      // and monte-carlo before cached-online-db. That comment is wrong; this
+      // order governs. Pinned so that neither can drift silently into the
+      // other: changing either one has to be a decision, not an accident.
+      const asTypesLists: SimLabCascadeStage[] = [
+        "hard-constraints",
+        "rdkit",
+        "monte-carlo",
+        "cached-online-db",
+        "docking",
+        "surrogate",
+      ];
+      expect([...SCREENING_ORDER]).not.toEqual(asTypesLists);
+      expect([...SCREENING_ORDER]).toEqual([
+        "hard-constraints",
+        "rdkit",
+        "cached-online-db",
+        "monte-carlo",
+        "surrogate",
+        "docking",
+      ]);
+      // The same six stages, differently ordered: nothing added or dropped.
+      expect([...SCREENING_ORDER].sort()).toEqual([...asTypesLists].sort());
+    });
+
     it("asks the stages to run in that order when none of them rejects", async () => {
       const { ran, run } = recorder();
       const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
