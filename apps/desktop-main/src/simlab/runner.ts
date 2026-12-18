@@ -246,7 +246,12 @@ export const runSimLabJob = async (deps: SimLabRunnerDeps): Promise<SimLabRunner
     stopReason = nextStopReason({
       caps: deps.caps,
       budgetsUsed,
-      allTargetsMet: bestSoFar.distances.length > 0 && bestSoFar.distances.every((d) => d.met),
+      // Every target, not merely every measured one. A run that never managed
+      // to measure a target has not met it, and stopping with "every target
+      // was met" would overstate what the trials actually showed.
+      allTargetsMet:
+        bestSoFar.distances.length === deps.targets.length &&
+        bestSoFar.distances.every((d) => d.met),
       roundsSinceLastImprovement,
       roundsOfCostClimbingWithoutImprovement,
       userStopRequested: control === "stop",

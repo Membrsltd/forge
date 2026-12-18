@@ -342,6 +342,8 @@ export type NumericalTests = {
   sample?: boolean;
   requirements: {
     label: string;
+    /** The output this target is read from. Absent on reports written before it was stored. */
+    output?: string;
     op: ">=" | "<=";
     target: number;
     /** True when the idea gave this number; false when the app assumed it. */

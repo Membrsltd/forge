@@ -84,7 +84,11 @@ import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
 import { toPanelJob, toPanelStatus } from "./simlab/panel-status.js";
+import { measureProposal, proposeCommitments } from "./simlab/model-search.js";
+import type { ModelProposal } from "./simlab/model-search.js";
 import { runSimLabJob } from "./simlab/runner.js";
+import type { SimLabProposer } from "./simlab/runner.js";
+import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
 import {
@@ -2732,6 +2736,82 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       // tools were missing rather than scoring a change it could not test.
       const capabilities = await probeLabs({ pythonPath: loadConfig().pythonPath });
 
+      /*
+       * What the lab proposes and how it measures.
+       *
+       * A finished report already carries a runnable model — inputs with
+       * ranges, outputs with formulas, requirements with thresholds — so a
+       * change here is a commitment to hold one or more of those inputs in a
+       * tighter range, and measuring it is re-running the report's own trials
+       * with that commitment in place. No model is asked to invent a number.
+       */
+      const tests = report.payload.numericalTests;
+      const simModel = tests
+        ? {
+            title: tests.title,
+            inputs: tests.inputs,
+            outputs: tests.outputs,
+            // A requirement with no output cannot be read off a run of the
+            // model, so it is left out rather than scored against nothing.
+            requirements: tests.requirements
+              .filter((r): r is typeof r & { output: string } => typeof r.output === "string")
+              .map((r) => ({
+                label: r.label,
+                output: r.output,
+                op: r.op,
+                target: r.target,
+                unit: r.unit,
+              })),
+          }
+        : null;
+      // Keyed by the change's own words, which is all the cascade passes through.
+      const proposals = new Map<string, ModelProposal>();
+
+      const labPropose: SimLabProposer = ({ targets: unmetTargets, round }) => {
+        if (!simModel) return [];
+        const unmet = simModel.requirements.filter((r) =>
+          unmetTargets.some((t) => t.metric === r.label)
+        );
+        return proposeCommitments(simModel, unmet, round).map((proposal) => {
+          proposals.set(proposal.change, proposal);
+          return {
+            change: proposal.change,
+            why: proposal.why,
+            cell: {
+              blocker: unmet[0]?.label ?? "the design",
+              mechanism: proposal.commitments.map((c) => c.label).join(" + "),
+              costBand:
+                proposal.commitments.length === 1
+                  ? ("low" as const)
+                  : proposal.commitments.length === 2
+                    ? ("medium" as const)
+                    : ("high" as const),
+            },
+          };
+        });
+      };
+
+      const labStageRun: SimLabCascadeStageRun = (stage, context) => {
+        if (stage !== "monte-carlo") {
+          return { stage, verdict: "unavailable", reason: `${stage} is not used by this lab`, measurements: [] };
+        }
+        const proposal = simModel ? proposals.get(context.change) : undefined;
+        if (!simModel || !proposal) {
+          return {
+            stage,
+            verdict: "unavailable",
+            reason: "not measured: this report carries no numerical model to re-run",
+            measurements: [],
+          };
+        }
+        const { measurements } = measureProposal(simModel, proposal);
+        return {
+          stage,
+          verdict: "pass",
+          measurements: measurements.map((m) => ({ measured: true as const, ...m })),
+        };
+      };
+
       const control: SimLabControl = { want: null };
       simlabJobs.set(run.id, control);
       const levers = seeded.designConstraints.map((c) => c.routeAround).filter(Boolean);
@@ -2746,11 +2826,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             targets: seeded.targets,
             levers,
             caps: PRESET_CAPS[preset],
-            run: createStageRun({
-              labs: { canCheminfo: capabilities.canCheminfo, canDock: capabilities.canDock },
-              candidate: { change: seeded.targets[0]?.metric ?? "the design" },
-            }),
+            run: labStageRun,
             control: () => control.want,
+            propose: labPropose,
             onAttempt: (attempt) => appendSimLabAttempt(db, attempt),
             onCheckpoint: (checkpoint, metrics) => saveSimLabCheckpoint(db, run.id, checkpoint, metrics),
             onProgress: (state) =>
