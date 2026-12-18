@@ -101,7 +101,15 @@ describe("preload, types, web build and report viewer", () => {
   });
 
   it.each(EXPORTS)("the report viewer's 3D generation panel has a button calling $method", ({ method }) => {
-    const panel = viewer.slice(viewer.indexOf("<h3>3D generation</h3>"), viewer.indexOf('activeTab === "scorecard"'));
+    /*
+ * The 3D generation panel became a labelled <Details> fold, so its heading is
+ * no longer an <h3>. The slice is the same panel, found by the fold's label.
+ */
+const panel = viewer.slice(
+  viewer.indexOf('label="3D generation"'),
+  viewer.indexOf('activeTab === "scorecard"')
+);
+expect(panel).not.toBe("");
     expect(viewer).toMatch(new RegExp(`window\\.forge\\.${method}\\(`));
     const handler = viewer.slice(viewer.indexOf("const handleCadExport"), viewer.indexOf("const handleCadExport") + 1500);
     expect(handler).toContain("setCadExportBusy(");

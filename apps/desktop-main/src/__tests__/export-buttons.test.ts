@@ -46,7 +46,15 @@ describe("CAD export buttons: one shared component, shown in two places", () => 
   });
 
   it("the 3D generation panel renders the shared buttons and the result note", () => {
-    const panel = viewer.slice(viewer.indexOf("<h3>3D generation</h3>"), viewer.indexOf('activeTab === "scorecard"'));
+    /*
+ * The 3D generation panel became a labelled <Details> fold, so its heading is
+ * no longer an <h3>. The slice is the same panel, found by the fold's label.
+ */
+const panel = viewer.slice(
+  viewer.indexOf('label="3D generation"'),
+  viewer.indexOf('activeTab === "scorecard"')
+);
+expect(panel).not.toBe("");
     expect(panel.match(RENDER)).toHaveLength(1);
     expect(panel).toMatch(/<CadExportNote message=\{cadExportMessage\} \/>/);
   });
