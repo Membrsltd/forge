@@ -215,6 +215,18 @@ contextBridge.exposeInMainWorld("forge", {
     durationS?: number;
   }) => ipcRenderer.invoke("media:generate-video", payload),
   getGrokStatus: () => ipcRenderer.invoke("grok:status"),
+  startSimLab: (payload: { projectId: string; jobId: string; preset?: "quick" | "standard" | "overnight" }) =>
+    ipcRenderer.invoke("simlab:start", payload),
+  pauseSimLab: (runId: string) => ipcRenderer.invoke("simlab:pause", runId),
+  resumeSimLab: (runId: string) => ipcRenderer.invoke("simlab:resume", runId),
+  stopSimLab: (runId: string) => ipcRenderer.invoke("simlab:stop", runId),
+  getSimLab: (runId: string) => ipcRenderer.invoke("simlab:get", runId),
+  listSimLabs: (projectId: string) => ipcRenderer.invoke("simlab:list", projectId),
+  onSimLabStatus: (callback: (payload: unknown) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: unknown) => callback(payload);
+    ipcRenderer.on("simlab:events", listener);
+    return () => ipcRenderer.removeListener("simlab:events", listener);
+  },
   loadModel: (payload: { filePath: string }) => ipcRenderer.invoke("media:load-model", payload),
   exportReportBundle: (payload: {
     projectId: string;

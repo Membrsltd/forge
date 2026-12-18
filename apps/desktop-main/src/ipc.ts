@@ -21,6 +21,14 @@ import {
   getLatestJob,
   getParsedIdea,
   getLatestReport,
+  appendSimLabAttempt,
+  completeSimLabRun,
+  createSimLabRun,
+  getSimLabRun,
+  listSimLabAttempts,
+  listSimLabRuns,
+  saveSimLabCheckpoint,
+  updateSimLabStatus,
   getReportByJob,
   listEvidenceSnapshots,
   listJobs,
@@ -75,6 +83,19 @@ import { getCodexAppServer } from "./integrations/codex.js";
 import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
+import { runSimLabJob } from "./simlab/runner.js";
+import { seedSimLabTargets } from "./simlab/seed.js";
+import { createStageRun } from "./simlab/stages.js";
+import {
+  SIMLAB_EVENTS,
+  SIMLAB_GET,
+  SIMLAB_LIST,
+  SIMLAB_PAUSE,
+  SIMLAB_RESUME,
+  SIMLAB_START,
+  SIMLAB_STOP,
+} from "./simlab/types.js";
+import type { SimLabPreset, SimLabStatus } from "./simlab/types.js";
 import { createZipWriter } from "./integrations/zipWriter.js";
 import { checkExternalSimulation } from "./integrations/simulationExternal.js";
 import {
@@ -2641,6 +2662,152 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       });
     }
   );
+
+  // ---------------------------------------------------------------------
+  // Simulator Lab: after a Hold or No-go, keep hunting for a design that works.
+  //
+  // A job runs in this process and reports every attempt as it finishes. The
+  // controls are deliberately coarse — pause, resume, stop — because the point
+  // is a run you can leave alone for hours and still trust afterwards.
+
+  type SimLabControl = { want: "pause" | "stop" | null };
+  const simlabJobs = new Map<string, SimLabControl>();
+
+  const PRESET_CAPS: Record<SimLabPreset, { wallClockMs: number; modelCalls: number; maxAttempts: number; roundsWithoutImprovement: number }> = {
+    quick: { wallClockMs: 5 * 60_000, modelCalls: 0, maxAttempts: 24, roundsWithoutImprovement: 3 },
+    standard: { wallClockMs: 30 * 60_000, modelCalls: 0, maxAttempts: 120, roundsWithoutImprovement: 5 },
+    overnight: { wallClockMs: 10 * 60 * 60_000, modelCalls: 0, maxAttempts: 2000, roundsWithoutImprovement: 12 },
+  };
+
+  const emitSimLabStatus = (status: SimLabStatus) => {
+    const payload = scrubSecretsDeep(status);
+    BrowserWindow.getAllWindows().forEach((window) => {
+      window.webContents.send(SIMLAB_EVENTS, payload);
+    });
+  };
+
+  ipcMain.handle(
+    SIMLAB_START,
+    async (_event, payload: { projectId: string; jobId: string; preset?: SimLabPreset }) => {
+      const projectId = payload?.projectId ?? "";
+      const jobId = payload?.jobId ?? "";
+      requireProjectJob(projectId, jobId);
+      const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+      if (!report) {
+        throw new Error("That idea has no finished result to work from yet.");
+      }
+      const seeded = seedSimLabTargets(report.payload);
+      if (seeded.kind !== "seeded") {
+        // Not every verdict gives the lab something to aim at, and guessing a
+        // target would make the whole run meaningless.
+        throw new Error(
+          "This result has no blocking constraint with a number to aim at, so there is nothing for the lab to close."
+        );
+      }
+      const preset: SimLabPreset =
+        payload?.preset === "quick" || payload?.preset === "overnight" ? payload.preset : "standard";
+      const run = createSimLabRun(db, {
+        projectId,
+        source: { jobId, reportId: report.id },
+        preset,
+        caps: PRESET_CAPS[preset],
+        targets: seeded.targets,
+        context: seeded.context,
+      });
+
+      // What this machine can actually measure. The lab says plainly which
+      // tools were missing rather than scoring a change it could not test.
+      const capabilities = await probeLabs({ pythonPath: loadConfig().pythonPath });
+
+      const control: SimLabControl = { want: null };
+      simlabJobs.set(run.id, control);
+      const levers = seeded.designConstraints.map((c) => c.routeAround).filter(Boolean);
+
+      // Started, not awaited: the renderer gets the job straight back and
+      // follows the run through simlab:events.
+      void (async () => {
+        try {
+          const result = await runSimLabJob({
+            jobId: run.id,
+            projectId,
+            targets: seeded.targets,
+            levers,
+            caps: PRESET_CAPS[preset],
+            run: createStageRun({
+              labs: { canCheminfo: capabilities.canCheminfo, canDock: capabilities.canDock },
+              candidate: { change: seeded.targets[0]?.metric ?? "the design" },
+            }),
+            control: () => control.want,
+            onAttempt: (attempt) => appendSimLabAttempt(db, attempt),
+            onCheckpoint: (checkpoint, metrics) => saveSimLabCheckpoint(db, run.id, checkpoint, metrics),
+            onProgress: (state) =>
+              emitSimLabStatus({
+                jobId: run.id,
+                projectId,
+                status: "running",
+                attemptInFlight: null,
+                runningAttempts: [],
+                bestSoFar: state.bestSoFar,
+                labsAvailable: [],
+                labsMissing: [],
+                elapsedMs: state.budgetsUsed.wallClockMs,
+                attempts: state.budgetsUsed.attempts,
+                budgetUsed: state.budgetsUsed,
+                caps: PRESET_CAPS[preset],
+                stopReason: null,
+              } as SimLabStatus),
+          });
+          if (result.paused) {
+            updateSimLabStatus(db, run.id, "paused");
+          } else if (result.stopReason) {
+            completeSimLabRun(db, run.id, { stopReason: result.stopReason });
+          }
+        } catch (error) {
+          completeSimLabRun(db, run.id, {
+            error: scrubSecrets(error instanceof Error ? error.message : String(error)),
+          });
+        } finally {
+          simlabJobs.delete(run.id);
+        }
+      })();
+
+      return run;
+    }
+  );
+
+  const setSimLabWant = (runId: string, want: "pause" | "stop") => {
+    if (!runId) throw new Error("A Simulator Lab run id is required.");
+    const control = simlabJobs.get(runId);
+    if (control) control.want = want;
+    return getSimLabRun(db, runId);
+  };
+
+  ipcMain.handle(SIMLAB_PAUSE, (_event, runId: string) => setSimLabWant(runId, "pause"));
+  ipcMain.handle(SIMLAB_STOP, (_event, runId: string) => setSimLabWant(runId, "stop"));
+
+  ipcMain.handle(SIMLAB_RESUME, (_event, runId: string) => {
+    if (!runId) throw new Error("A Simulator Lab run id is required.");
+    const existing = getSimLabRun(db, runId);
+    if (!existing) throw new Error("That Simulator Lab run no longer exists.");
+    // Resuming a run that is still in this process is just un-pausing it.
+    const control = simlabJobs.get(runId);
+    if (control) {
+      control.want = null;
+      return updateSimLabStatus(db, runId, "running");
+    }
+    return existing;
+  });
+
+  ipcMain.handle(SIMLAB_GET, (_event, runId: string) => {
+    if (!runId) throw new Error("A Simulator Lab run id is required.");
+    const run = getSimLabRun(db, runId);
+    return run ? { run, attempts: listSimLabAttempts(db, runId) } : null;
+  });
+
+  ipcMain.handle(SIMLAB_LIST, (_event, projectId: string) => {
+    if (!projectId) throw new Error("A project id is required.");
+    return listSimLabRuns(db, projectId);
+  });
 
   ipcMain.handle("grok:status", async () => {
     const config = loadConfig();

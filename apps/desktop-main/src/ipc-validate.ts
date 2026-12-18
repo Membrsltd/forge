@@ -341,6 +341,13 @@ export const IPC_INPUT_RULES: Record<string, ArgsRule> = {
     durationS: optional(finiteNumber),
   }),
   "grok:status": none,
+  // Simulator Lab. start takes the result to work from; the rest take an id.
+  "simlab:start": payload({ ...projectJob, preset: optional(oneOf("quick", "standard", "overnight")) }),
+  "simlab:pause": positional(["Simulator Lab run id", id]),
+  "simlab:resume": positional(["Simulator Lab run id", id]),
+  "simlab:stop": positional(["Simulator Lab run id", id]),
+  "simlab:get": positional(["Simulator Lab run id", id]),
+  "simlab:list": positional(projectId),
   // No size cap on `data` yet: the largest real timelapse is a product decision (SR-28).
   "media:save-video": payload({ ...projectJob, label, mime: optional(text(100)), data: bytes }),
   "simulation:generate-infographic": payload({ ...projectJob, label }),

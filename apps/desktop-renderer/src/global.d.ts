@@ -1067,6 +1067,18 @@ declare global {
         filePath: string;
         createdAt: string;
       }>;
+      startSimLab: (payload: {
+        projectId: string;
+        jobId: string;
+        preset?: "quick" | "standard" | "overnight";
+      }) => Promise<unknown>;
+      pauseSimLab: (runId: string) => Promise<unknown>;
+      resumeSimLab: (runId: string) => Promise<unknown>;
+      stopSimLab: (runId: string) => Promise<unknown>;
+      getSimLab: (runId: string) => Promise<unknown>;
+      listSimLabs: (projectId: string) => Promise<unknown[]>;
+      /** Returns an unsubscribe function. */
+      onSimLabStatus: (callback: (payload: unknown) => void) => () => void;
       getGrokStatus: () => Promise<{
         auth: "cli" | "api-key";
         cliFound: boolean;

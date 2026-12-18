@@ -1,9 +1,6 @@
 import { distancesFor, leverProposer, runSimLabJob } from "../simlab/runner.js";
-import type {
-  SimLabCascadeStageRun,
-  SimLabMeasurement,
-  SimLabTarget,
-} from "../simlab/types.js";
+import type { SimLabCascadeStageRun } from "../simlab/cascade.js";
+import type { SimLabMeasurement, SimLabTarget } from "../simlab/types.js";
 
 const target = (over: Partial<SimLabTarget> = {}): SimLabTarget => ({
   id: "t-onset",
@@ -25,12 +22,14 @@ const caps = {
 /** A stage runner that reports one measurement, so a test can steer the result. */
 const stageRun = (value: number | null): SimLabCascadeStageRun =>
   async (stage) => {
-    if (stage !== "monte-carlo") return { verdict: "unavailable", measurements: [] };
+    if (stage !== "monte-carlo") {
+      return { stage, verdict: "unavailable", reason: `${stage} is not wired up in this test`, measurements: [] };
+    }
     const m: SimLabMeasurement =
       value === null
         ? { measured: false, name: "onset", provenance: "not measured: no model for this change" }
         : { measured: true, name: "onset", value, unit: "min", provenance: "monte-carlo" };
-    return { verdict: "pass", measurements: [m] };
+    return { stage, verdict: "pass", measurements: [m] };
   };
 
 describe("Simulator Lab runner", () => {

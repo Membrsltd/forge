@@ -137,10 +137,12 @@ const ALLOWED_INVOKE = [
   "research:open", "research:test", "roadmap:generate-sop", "run:record", "settings:accept-disclaimer",
   "settings:get", "setup:connect", "setup:detect", "shell:set-theme", "shell:show-export",
   "simulation-providers:delete", "simulation-providers:list", "simulation-providers:save",
+  // The Simulator Lab: a long run the person can pause, resume and stop.
+  "simlab:get", "simlab:list", "simlab:pause", "simlab:resume", "simlab:start", "simlab:stop",
   "simulation:check-external", "simulation:export-bom", "simulation:generate-build-plan",
   "simulation:generate-infographic", "simulation:run", "system:get-gpu-info", "system:get-openscad",
 ];
-const ALLOWED_LISTEN = ["analysis:status", "gpu:progress", "shell:command", "shell:focus"];
+const ALLOWED_LISTEN = ["analysis:status", "gpu:progress", "shell:command", "shell:focus", "simlab:events"];
 /** Registered in ipc.ts but deliberately not exposed: the renderer cannot reach it. */
 /*
  * cad:export-source is registered but not exposed by preload.cts: the report
