@@ -120,6 +120,12 @@ before the code existed. The exception is named where it applies.
   fabricated figure attributed to a real lab still typechecks.
 - **No cost tracking,** so A's `cost-climbing-without-improvement` stop reason
   is unused.
+- **`simlab_runs` has no column for the capability report,** and
+  `SimLabCheckpoint` has no free-text field, so a run cannot record which labs
+  it actually had. Probably right — which labs work is a fact about the
+  machine now, not about last night's run — and the journey test asserts the
+  report is rebuilt identically after a restart instead. But if a run ever
+  needs to say what it ran on, that is a column A would have to add.
 - **The suites cannot run on Node 20, anywhere in this repo.**
   `apps/desktop-main/jest.config.cjs` runs `src/__tests__/preflight.ts` as its
   `globalSetup`, which loads `better-sqlite3` once and stops the run with
@@ -146,17 +152,74 @@ before the code existed. The exception is named where it applies.
   change the exit path without changing the outcome — the suites genuinely
   cannot run there.
 
+## The README lab-pack commands, and what they did when run
+
+The base line, exactly as `README.md` publishes it:
+
+```sh
+python -m pip install --user rdkit numpy sympy scipy
+```
+
+Written `python -m pip` rather than a bare `pip` so it lands in the
+interpreter Forge uses (Settings → Python, `pythonPath`); on Windows the same
+line with `py -m pip`. Docking's packages sit on their own, Linux and macOS
+only:
+
+```sh
+python -m pip install --user vina openbabel-wheel gemmi
+python -m pip install --user --force-reinstall "meeko @ git+https://github.com/forlilab/Meeko@develop"
+```
+
+followed in the README by the reason: *AutoDock Vina has no Windows build, so
+docking is Linux/macOS-only.*
+
+Both were run for real, each into a throwaway `--target` directory that was
+deleted afterwards, then every package imported and its version printed:
+
+| Interpreter | Result |
+| --- | --- |
+| Windows `py.exe`, Python 3.12.3 | rdkit 2026.09.3, numpy 2.5.5, sympy 1.14.0, scipy 1.18.1; import exit 0 |
+| Linux `python3`, Python 3.12.9 | rdkit 2026.09.3, numpy 2.5.5, sympy 1.14.0, scipy 1.18.1; import exit 0 |
+
+On both, RDKit then computed `aspirin heavy_atoms 13 logp_crippen 1.3101`.
+
+On the same Windows interpreter, `pip install vina` failed while building
+from source:
+
+```
+ValueError: Boost library location was not found!
+vina-pip-exit=1
+```
+
+That is the evidence behind the README's sentence and behind docking's
+Windows reason in the capability report. It is not quoted from documentation;
+it is what this machine did.
+
 ## Where the three branches stand, rechecked at the close
 
 **The contract: settled.** A's `simlab/types.ts` has not changed since
 `b88cb7b`, which is what this branch adopted, so our contract is still
-current. A's tip has since moved to `80b0e40`.
+current. A's tip is now `c2920f6`.
+
+**The tables: still the ones we adopted.** A's schema is still version 14 with
+migration 14, and `simlab_runs` and `simlab_attempts` are unchanged from
+`557613b`, the commit cherry-picked here. A has since added `simlab/cascade.ts`,
+`simlab/seed.ts` and `simlab/stages.ts` with their tests, and a
+`simlab-startup.test.ts`; none of them is a contract or a table, and none is
+on this branch.
+
+**One later fix to an accessor we took, not yet picked up.** A has since made
+`saveSimLabCheckpoint` ignore a checkpoint that arrives after a run is final,
+the way `updateSimLabStatus` already did. Nothing here depends on it — the
+journey test checkpoints before completing — so no test fails without it, but
+whoever integrates should take it rather than let the two copies drift.
 
 **B has converged on the measurement union.** B's renderer-local
 `simlabContract.ts` now models a measurement as
 `SimLabMeasured | SimLabUnmeasured`, the same shape as ours, reached
 independently. It still differs in wording: B's decision is
-`"kept" | "rejected"` where A's is `"keep" | "reject"`. B's tip is `308c76f`.
+`"kept" | "rejected"` where A's is `"keep" | "reject"`. B's tip is `bcac7e2`, and
+B still has no main-process contract or table of its own.
 
 **The persistence overlap: resolved by adopting A's schema.** A added
 dedicated tables in `557613b`, "Store Simulator Lab runs and attempts (schema
@@ -215,6 +278,31 @@ the same probe after the restart gives an identical report, Windows reason
 included. If a run ever needs to record the machine it ran on, that is a
 column A would have to add.
 
+## What this branch assumed about A and B
+
+Said plainly, because these are assumptions and not agreements:
+
+- **A's contract is the contract.** `simlab/types.ts` was taken as A wrote it
+  and changed in only two ways, both agreed here: channels as types, and the
+  discriminated measurement. A has not adopted the measurement union, so if A
+  never does, the merge has to settle it rather than this branch.
+- **A's tables are the tables.** `557613b` was cherry-picked on the reading
+  that A's dedicated schema beats storing lab rows in `experiments`. It was
+  assumed A will keep migration 14 as it stands; if A renumbers or reshapes
+  it, this branch has to follow.
+- **A's accessors will be the ones a runner calls.** The journey test is
+  written against them, so it should survive a merge unchanged.
+- **A, not this branch, will wire up the IPC and the job runner.** Nothing
+  here registers a channel, by instruction.
+- **B's contract stays in the renderer.** B's `simlabContract.ts` was read but
+  never imported; it was assumed B will align with A's types at the boundary
+  rather than this branch converting anything. B's decision wording
+  (`"kept"/"rejected"`) still differs from A's (`"keep"/"reject"`), and nobody
+  has reconciled it.
+
+None of these was confirmed with A or B: the branches were read, never merged
+or written to.
+
 ## Hand-off to member A: four labs must go through simLabStatusSlots()
 
 **A's `SimLabStatus` cannot hold four of the labs `probeLabs()` answers
@@ -247,14 +335,24 @@ call, and this branch is not blocking on it.
 
 ## The gate at the close
 
-Run on Node 22.22.2 (the repo's `.nvmrc`), after adopting A's schema:
+Run on Node 22.22.2 (the repo's `.nvmrc`), at `63fd52a`:
 
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` | exit 0 |
-| `npm test` | exit 0 — 136 suites, 3291 tests |
+| `npm test` | exit 0 — 136 suites, 3291 tests (see the note below) |
 | `npm run build` | exit 0 |
 | `npm run check:placeholders` | exit 0 — "No unset placeholders outside the test fixtures." |
+
+**One flaky run, recorded because it happened.** The first `npm test` of this
+final gate exited 1. Its output had been piped through `tail`, so only npm's
+own error lines were kept and the failing suite was lost. The suite was then
+run four more times in full (136 suites, 3291 tests, exit 0 each time) and the
+four database-touching suites five more times (119 tests, exit 0 each time):
+nine clean runs, no reproduction. So the gate above is honest, but "the suite
+is green" is a weaker claim than it looks — something failed once and the
+cause is unknown. Anyone who sees it again should keep the full log rather
+than a tail.
 
 No test is skipped: a grep for `.skip(`, `xit`, `xdescribe` and `@skip` across
 every simlab, efficiency, readme, probe-materials, migrations and
