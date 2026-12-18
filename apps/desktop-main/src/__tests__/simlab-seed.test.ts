@@ -578,6 +578,118 @@ describe("seeding a Simulator Lab run from a verdict", () => {
     });
   });
 
+  describe("a route blocked on more than one kind of constraint", () => {
+    const routeOf = (blockingConstraint: string, extra: Record<string, unknown> = {}) =>
+      reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        labResults: {
+          compounds: [],
+          ran: {} as never,
+          explorer: {
+            buildRoute: {
+              candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+              verdict: "blocked",
+              blockingConstraint,
+              totalEstimatedCostUsd: 2650,
+              constraints: {
+                money: { status: "stated", maxAmount: 2000, currency: "USD", maxUsd: 2000, sources: ["Budget: $2,000 total"] },
+              },
+              ...extra,
+            },
+          },
+        } as never,
+      });
+
+    /** The evaluator joins one violation per kind with "; ", in step order. */
+    const equipmentThenMoney =
+      'equipment: Step 1 requires "wet lab", which is stated as unavailable; money: Step 2 estimated cost ($2,600) exceeds stated budget ($2,000)';
+    const moneyThenEquipment =
+      'money: Step 1 estimated cost ($2,600) exceeds stated budget ($2,000); equipment: Step 2 requires "wet lab", which is stated as unavailable';
+
+    it("finds the money finding wherever it sits in the joined list", () => {
+      // The same two broken constraints and the same spend must not classify
+      // differently because the equipment step happened to come first.
+      for (const blockingConstraint of [equipmentThenMoney, moneyThenEquipment]) {
+        const seeded = seedSimLabTargets(routeOf(blockingConstraint));
+        if (seeded.kind !== "seeded") throw new Error("expected targets");
+        const entry = seeded.context.find((item) => /blocking constraint/i.test(item.label));
+        expect(`${blockingConstraint.slice(0, 9)}: ${entry?.kind}`).toBe(`${blockingConstraint.slice(0, 9)}: cost`);
+        expect(entry?.measurement).toMatchObject({ value: 2650, unit: "USD" });
+      }
+    });
+
+    it("still files a block with no money finding in it as a non-cost blocker", () => {
+      const seeded = seedSimLabTargets(
+        routeOf('equipment: Step 1 requires "wet lab", which is stated as unavailable; time: Step 2 takes 40 days')
+      );
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      const entry = seeded.context.find((item) => /blocking constraint/i.test(item.label));
+      expect(entry?.kind).toBe("route-blocker");
+      expect(entry?.measurement).toBeUndefined();
+    });
+
+    it("carries a blocked route's unverified steps as well as its blocker", () => {
+      // A money block with an unstated timeline is the ordinary case, and the
+      // gaps are real findings: they are reported alongside, not dropped.
+      const seeded = seedSimLabTargets(
+        routeOf(moneyThenEquipment, {
+          constraintGaps: [
+            "timeline is unstated, so step 1's duration cannot be verified",
+            "step 2 has no numeric cost estimate to check against stated budget",
+          ],
+        })
+      );
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      expect(seeded.context.map((item) => item.kind)).toEqual(expect.arrayContaining(["cost", "route-gap"]));
+      const gaps = seeded.context.find((item) => item.kind === "route-gap");
+      expect(gaps?.detail).toContain("timeline is unstated");
+      expect(gaps?.measurement).toBeUndefined();
+    });
+  });
+
+  describe("which words a cost cap is attributed to", () => {
+    const capWith = (sources: string[], maxAmount: number, maxUsd: number) =>
+      reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        labResults: {
+          compounds: [],
+          ran: {} as never,
+          explorer: {
+            buildRoute: {
+              candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+              verdict: "blocked",
+              blockingConstraint: "money: over budget",
+              totalEstimatedCostUsd: 3500,
+              constraints: { money: { status: "stated", maxAmount, currency: "USD", maxUsd, sources } },
+            },
+          },
+        } as never,
+      });
+
+    it("quotes the stated words when only one money statement was read", () => {
+      const seeded = seedSimLabTargets(capWith(["Budget: $2,000 total"], 2000, 2000));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.targets.find((t) => t.id === "cost-route")?.seededFrom).toContain("Budget: $2,000 total");
+    });
+
+    it("quotes none of them when several were read, rather than the wrong one", () => {
+      // parseConstraints keeps the lowest cap but collects every money
+      // statement, so the first is not necessarily the one the cap came from:
+      // quoting it would point a reader at $5,000 for an $800 cap.
+      const seeded = seedSimLabTargets(
+        capWith(["Total project budget is $5,000", "No more than $800 on materials"], 800, 800)
+      );
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      const cost = seeded.targets.find((t) => t.id === "cost-route");
+      expect(cost?.value).toBe(800);
+      expect(cost?.seededFrom).not.toContain("5,000");
+      expect(cost?.seededFrom).toBe("the build route's stated money cap");
+    });
+  });
+
   describe("a shortfall the model could not put a multiple on", () => {
     const blockingWith = (shortBy: number) => ({
       ...diagnosis,
@@ -602,6 +714,56 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       const notComputable = seedWith(Number.NaN);
       if (notComputable.kind !== "seeded") throw new Error("expected targets");
       expect(notComputable.blockers[0]).toMatchObject({ shortByMultiple: null, shortfallKind: "not-computable" });
+    });
+
+    it("still calls a mechanism failure unreachable after the report has been stored", () => {
+      // db.ts saves a report with JSON.stringify, and JSON has no way to write
+      // Infinity: it becomes null. Reading shortBy alone therefore cannot tell
+      // a mechanism failure from an uncomputable multiple once the report has
+      // been through storage, which is the only form the lab ever sees.
+      const live = reportWith({
+        decision: { verdict: "No-go", confidence: 20, rationale: "x", nextSteps: [] },
+        numericalTests: {
+          ...numericalTests,
+          requirements: [{ ...numericalTests.requirements[1], label: "Continuous output" }],
+          diagnosis: {
+            ...diagnosis,
+            kind: "mechanism_fails" as const,
+            blocking: [
+              { label: "Continuous output", target: 1800, op: ">=" as const, bestCase: -370, shortBy: Number.POSITIVE_INFINITY },
+            ],
+          },
+        },
+      });
+      const stored = JSON.parse(JSON.stringify(live)) as typeof live;
+      expect(stored.numericalTests!.diagnosis!.blocking[0].shortBy).toBeNull();
+
+      for (const [where, report] of [["in memory", live], ["from storage", stored]] as const) {
+        const seeded = seedSimLabTargets(report);
+        if (seeded.kind !== "seeded") throw new Error("expected targets");
+        expect(`${where}: ${seeded.blockers[0].shortfallKind}`).toBe(`${where}: unreachable`);
+        // Decided from the figures storage keeps, so nothing is invented.
+        expect(seeded.blockers[0].bestCase).toBe(-370);
+        expect(seeded.blockers[0].shortByMultiple).toBeNull();
+      }
+    });
+
+    it("still calls a zero target not-computable after storage, rather than unreachable", () => {
+      const live = reportWith({
+        decision: { verdict: "No-go", confidence: 20, rationale: "x", nextSteps: [] },
+        numericalTests: {
+          ...numericalTests,
+          requirements: [{ ...numericalTests.requirements[0], label: "Leakage", target: 0, unit: "mL/h" }],
+          diagnosis: {
+            ...diagnosis,
+            blocking: [{ label: "Leakage", target: 0, op: "<=" as const, bestCase: 1, shortBy: Number.NaN }],
+          },
+        },
+      });
+      const stored = JSON.parse(JSON.stringify(live)) as typeof live;
+      const seeded = seedSimLabTargets(stored);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.blockers[0].shortfallKind).toBe("not-computable");
     });
 
     it("calls an ordinary shortfall a multiple", () => {

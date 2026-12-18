@@ -170,6 +170,33 @@ const figure = (
     ? { name, value, unit, provenance }
     : { name, value: null, unit, provenance: notMeasured(missingReason) };
 
+/**
+ * What kind of shortfall the model reported, read from the figures that
+ * survive being stored.
+ *
+ * quant-sim reports an infinite multiple for a mechanism failure, but a report
+ * is saved with JSON.stringify (db.ts), and JSON has no way to write Infinity:
+ * it is written as null. So by the time the lab sees a report — the only form
+ * it ever sees — an infinite multiple and an uncomputable one look identical
+ * in shortBy, and the two want opposite treatment. The target and the best
+ * case do survive, so the judgement is made from those, by quant-sim's own
+ * rule: a best case on the wrong side of zero against a positive ">=" target
+ * never gets there by scaling.
+ */
+const shortfallKindOf = (blocker: {
+  target: number;
+  op: ">=" | "<=";
+  bestCase: number;
+  shortBy: number;
+}): "multiple" | "unreachable" | "not-computable" => {
+  if (Number.isFinite(blocker.shortBy)) return "multiple";
+  // Still true in memory, before the report is stored.
+  if (blocker.shortBy === Number.POSITIVE_INFINITY) return "unreachable";
+  if (!Number.isFinite(blocker.bestCase) || blocker.target === 0) return "not-computable";
+  if (blocker.op === ">=" && blocker.target > 0 && blocker.bestCase <= 0) return "unreachable";
+  return "not-computable";
+};
+
 /** The unit the numerical model used for a requirement, or "" when it gave none. */
 const unitFor = (tests: NumericalTests, label: string): string =>
   tests.requirements.find((requirement) => requirement.label === label)?.unit ?? "";
@@ -239,10 +266,13 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
   // the cost baseline instead.
   const blocked = Boolean(route?.blockingConstraint) || route?.verdict === "blocked";
   if (route && blocked) {
-    // "money: ...", "equipment: ...", and so on, as constraints.ts writes it.
-    // A finding with no prefix — a route that produced no steps, or one that
-    // failed — is not a cost finding either.
-    const onMoney = /^money:/.test(route.blockingConstraint ?? "");
+    // constraints.ts joins one violation per kind with "; ", in step order, so
+    // a route blocked on equipment and money reads "equipment: ...; money: ...".
+    // Money is a cost finding wherever it sits in that list: the same two
+    // broken constraints must not classify differently because one step came
+    // first. A finding with no prefix at all — a route that produced no steps,
+    // or one that failed — is not a cost finding.
+    const onMoney = /(?:^|;\s*)money:/.test(route.blockingConstraint ?? "");
     context.push({
       kind: onMoney ? "cost" : "route-blocker",
       label: "Blocking constraint on the build route",
@@ -261,9 +291,12 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
           }
         : {}),
     });
-  } else if (route && gaps.length > 0) {
-    // Walkable, with something it could not check. Not a blocker, and the
-    // evaluator records these at severity "gap" for that reason.
+  }
+  if (route && gaps.length > 0) {
+    // Something the route could not check. Not a blocker — the evaluator
+    // records these at severity "gap" — and reported whether or not the route
+    // was also blocked: a money block with an unstated timeline is the
+    // ordinary case, and dropping its gaps would lose real findings.
     context.push({
       kind: "route-gap",
       label: "Unverified steps on the build route",
@@ -298,7 +331,13 @@ const designConstraintsOf = (report: ReportPayload): SimLabSeedDesignConstraint[
 const routeMoneyTarget = (report: ReportPayload): SimLabTarget | null => {
   const money = report.labResults?.explorer?.buildRoute?.constraints?.money;
   if (!money || money.status !== "stated" || !Number.isFinite(money.maxUsd)) return null;
-  const quoted = money.sources?.[0];
+  // parseConstraints keeps the lowest cap but collects every money statement
+  // the idea made, and the first is not necessarily the one this cap came
+  // from. Quoting it anyway would point a reader at "$5,000" for an $800 cap,
+  // so the words are quoted only when there is exactly one and no doubt which
+  // they are.
+  const sources = money.sources ?? [];
+  const quoted = sources.length === 1 ? sources[0] : undefined;
   return {
     id: "cost-route",
     metric: "Build cost",
@@ -444,11 +483,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       targetId,
       metric: blocker.label,
       bestCase: Number.isFinite(blocker.bestCase) ? blocker.bestCase : null,
-      shortfallKind: Number.isFinite(blocker.shortBy)
-        ? "multiple"
-        : blocker.shortBy === Number.POSITIVE_INFINITY
-          ? "unreachable"
-          : "not-computable",
+      shortfallKind: shortfallKindOf(blocker),
       shortByMultiple: Number.isFinite(blocker.shortBy) ? blocker.shortBy : null,
     });
   });
