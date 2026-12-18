@@ -58,13 +58,13 @@ describe("searching real chemistry for a target", () => {
   });
 
   describe("what is measured, and by whom", () => {
-    it("marks potency as ChEMBL's and every computed figure as RDKit's", () => {
+    it("files potency under the assay that produced it, and the rest under cheminfo", () => {
       const out = measureMolecule(candidate(), chem(), "COX-2");
       const potency = out.find((m) => m.name === "IC50 against COX-2");
-      expect(potency).toEqual({ name: "IC50 against COX-2", value: 0.02, unit: "nM", provenance: "chembl" });
+      expect(potency).toEqual({ name: "IC50 against COX-2", value: 0.02, unit: "nM", provenance: "bioactivity" });
       // Everything else follows from the structure, and must not claim to be
       // an observation: molecular weight is arithmetic, logBB is a prediction.
-      for (const m of out.filter((x) => x !== potency)) expect(m.provenance).toBe("rdkit");
+      for (const m of out.filter((x) => x !== potency)) expect(m.provenance).toBe("cheminfo");
     });
 
     it("counts oral rule breaks across both rule sets, so neither hides the other", () => {
@@ -140,7 +140,7 @@ describe("what a molecule also hits", () => {
       name: "Selectivity over COX-1",
       value: 1000,
       unit: "fold",
-      provenance: "chembl",
+      provenance: "bioactivity",
     });
   });
 

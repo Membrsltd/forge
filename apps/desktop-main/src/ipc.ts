@@ -92,6 +92,11 @@ import {
   proposeCommitments,
 } from "./simlab/model-search.js";
 import type { InputCommitment, ModelProposal } from "./simlab/model-search.js";
+import { measureMolecule, proposeMolecules } from "./simlab/molecule-search.js";
+import type { OffTarget } from "./simlab/molecule-search.js";
+import { fetchChemblCandidates, fetchChemblPotencyAgainst, fetchChemblTarget } from "./labs/biomed.js";
+import { runCheminfo } from "./labs/lab-runner.js";
+import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import type { SimLabProposer } from "./simlab/runner.js";
 import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
@@ -2772,6 +2777,88 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         : null;
       // Keyed by the change's own words, which is all the cascade passes through.
       const proposals = new Map<string, ModelProposal>();
+      const molecules = new Map<string, ChemblCandidate>();
+
+      /*
+       * The second axis: real chemistry.
+       *
+       * The model search answers what you would have to hold for the numbers to
+       * work. It cannot say whether a molecule exists that does the job,
+       * because its inputs are ranges a language model wrote. When the report
+       * named a protein, this asks ChEMBL what has actually been measured
+       * against it, and the cheminfo lab what those molecules are like.
+       *
+       * The off-target is the safety half and is not optional for the families
+       * that have one: a COX-2 inhibitor equally happy on COX-1 is an ordinary
+       * NSAID, and that comparison is what the rofecoxib withdrawal turned on.
+       */
+      const gene = report.payload.labResults?.proteins?.[0]?.geneSymbol;
+      const OFF_TARGET_OF: Record<string, { gene: string; name: string }> = {
+        PTGS2: { gene: "PTGS1", name: "COX-1" },
+        PTGS1: { gene: "PTGS2", name: "COX-2" },
+      };
+      let moleculeTargetName: string | null = null;
+      let offTargetGene: { gene: string; name: string; chemblId?: string } | null = null;
+      let candidates: ChemblCandidate[] = [];
+      if (gene && capabilities.canCheminfo) {
+        const resolved = await fetchChemblTarget(gene);
+        if (resolved) {
+          moleculeTargetName = resolved.name;
+          candidates = await fetchChemblCandidates(resolved.targetChemblId, { minPchembl: 8, limit: 12 });
+          const off = OFF_TARGET_OF[gene.toUpperCase()];
+          if (off) {
+            const offResolved = await fetchChemblTarget(off.gene);
+            offTargetGene = offResolved ? { ...off, chemblId: offResolved.targetChemblId } : off;
+          }
+        }
+      }
+
+      /*
+       * What a molecule has to clear. Potency is not among them: every
+       * candidate is already past the bar the query asked for, so scoring it
+       * again would reward the search for its own filter. These are the
+       * properties that decide whether a potent molecule is a medicine.
+       */
+      const moleculeTargets = moleculeTargetName
+        ? [
+            {
+              id: "mol-qed",
+              metric: "Drug-likeness (QED)",
+              comparator: ">=" as const,
+              value: 0.5,
+              unit: "",
+              seededFrom: "a QED of 0.5 or better is the usual bar for an orally administered small molecule",
+            },
+            {
+              id: "mol-oral",
+              metric: "Oral absorption rule breaks",
+              comparator: "<=" as const,
+              value: 0,
+              unit: "",
+              seededFrom: "Lipinski and Veber together, since a molecule that passes one and fails the other has not passed",
+            },
+            {
+              id: "mol-alerts",
+              metric: "Structural alerts",
+              comparator: "<=" as const,
+              value: 0,
+              unit: "",
+              seededFrom: "substructures known to interfere with assays or to carry toxicity",
+            },
+            ...(offTargetGene
+              ? [
+                  {
+                    id: "mol-selectivity",
+                    metric: `Selectivity over ${offTargetGene.name}`,
+                    comparator: ">=" as const,
+                    value: 100,
+                    unit: "fold",
+                    seededFrom: `${moleculeTargetName} is the target; ${offTargetGene.name} is the one to avoid, and this family is judged on the gap`,
+                  },
+                ]
+              : []),
+          ]
+        : [];
 
       /*
        * What the lab aims at.
@@ -2806,6 +2893,33 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       let committed: InputCommitment[] = [];
 
       const labPropose: SimLabProposer = ({ targets: unmetTargets, round }) => {
+        /*
+         * A molecule per round, most potent first, while any molecular target
+         * is unmet. One per round rather than all at once because each costs
+         * an RDKit run and a network call, and the cascade is meant to spend
+         * the cheap attempts before the dear ones.
+         */
+        const molecularUnmet = unmetTargets.some((t) => t.id.startsWith("mol-"));
+        if (molecularUnmet && moleculeTargetName) {
+          const candidate = candidates[round];
+          if (candidate) {
+            const [proposal] = proposeMolecules([candidate], moleculeTargetName);
+            if (proposal) {
+              molecules.set(proposal.change, candidate);
+              return [
+                {
+                  change: proposal.change,
+                  why: proposal.why,
+                  cell: {
+                    blocker: `${moleculeTargetName} potency`,
+                    mechanism: candidate.chemblId,
+                    costBand: "low" as const,
+                  },
+                },
+              ];
+            }
+          }
+        }
         if (!simModel) return [];
         const unmet = simModel.requirements.filter((r) =>
           unmetTargets.some((t) => t.metric === confidenceMetric(r.label))
@@ -2837,7 +2951,50 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         });
       };
 
-      const labStageRun: SimLabCascadeStageRun = (stage, context) => {
+      const labStageRun: SimLabCascadeStageRun = async (stage, context) => {
+        const molecule = molecules.get(context.change);
+        if (molecule) {
+          if (stage !== "rdkit") {
+            return { stage, verdict: "unavailable", reason: `${stage} is not used for a molecule`, measurements: [] };
+          }
+          let chem;
+          try {
+            chem = await runCheminfo(molecule.smiles);
+          } catch (error) {
+            // The toolkit failing is not the molecule failing. Say which.
+            return {
+              stage,
+              verdict: "unavailable",
+              reason: `the chemistry toolkit could not read ${molecule.chemblId}: ${String(
+                error instanceof Error ? error.message : error
+              )}`,
+              measurements: [],
+            };
+          }
+          let offTarget: OffTarget | undefined;
+          if (offTargetGene?.chemblId) {
+            const measured = await fetchChemblPotencyAgainst(molecule.chemblId, offTargetGene.chemblId);
+            offTarget = { name: offTargetGene.name, potencyNm: measured?.potencyNm ?? null };
+          }
+          const measurements = measureMolecule(molecule, chem, moleculeTargetName ?? "the target", offTarget).map(
+            (m) =>
+              m.value === null
+                  // value: null spelled out, not left off. The type asks for
+                  // null here, and an omitted field is undefined, which is a
+                  // different thing and would not say "nobody measured this".
+                ? { measured: false as const, name: m.name, value: null, unit: m.unit, provenance: m.provenance }
+                : { measured: true as const, name: m.name, value: m.value, unit: m.unit, provenance: m.provenance }
+          );
+          /*
+           * No prose here. A stage outcome carries measurements, and the one
+           * that matters most — selectivity nobody has published — is already
+           * among them as an absence with its reason, which the panel shows.
+           * An earlier draft attached a sentence to this object and cast the
+           * result; the field does not exist on the type, so the cast was
+           * hiding the fact that the sentence went nowhere.
+           */
+          return { stage, verdict: "pass", measurements };
+        }
         if (stage !== "monte-carlo") {
           return { stage, verdict: "unavailable", reason: `${stage} is not used by this lab`, measurements: [] };
         }
@@ -2869,7 +3026,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           const result = await runSimLabJob({
             jobId: run.id,
             projectId,
-            targets: confidenceTargets,
+            targets: [...confidenceTargets, ...moleculeTargets],
             levers,
             caps: PRESET_CAPS[preset],
             run: labStageRun,
@@ -2939,7 +3096,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         id: run.id,
         projectId,
         goal: report.payload.summary ?? "this idea",
-        targets: confidenceTargets,
+        targets: [...confidenceTargets, ...moleculeTargets],
         caps: PRESET_CAPS[preset],
         createdAt: new Date().toISOString(),
       });

@@ -21,6 +21,7 @@
  */
 import type { ChemblCandidate } from "../labs/biomed.js";
 import type { CheminfoResult } from "../labs/lab-runner.js";
+import type { SimLabNotMeasured } from "./types.js";
 
 export type MoleculeProposal = {
   change: string;
@@ -56,15 +57,23 @@ export type MoleculeMeasurement =
       name: string;
       value: number;
       unit: string;
-      /** "chembl" for an assay someone ran; "rdkit" for a figure computed here. */
-      provenance: "chembl" | "rdkit";
+      /**
+       * The lab vocabulary, not a word of this file's own: "bioactivity" is a
+       * ChEMBL assay someone ran, "cheminfo" a figure RDKit computed here.
+       */
+      provenance: "bioactivity" | "cheminfo";
     }
   | {
       name: string;
       value: null;
       unit: string;
-      /** Why no number: nobody published one. Never rounded to a figure. */
-      provenance: `not measured: ${string}`;
+      /**
+       * Why no number: nobody published one. Never rounded to a figure.
+       *
+       * The lab's own type, which insists the reason is not empty — a bare
+       * "not measured:" would be the same silence this exists to break.
+       */
+      provenance: SimLabNotMeasured;
     };
 
 /** What a molecule does to something it is not meant to hit. */
@@ -106,7 +115,7 @@ export const measureMolecule = (
     name: `${candidate.measurement} against ${targetName}`,
     value: candidate.potencyNm,
     unit: "nM",
-    provenance: "chembl",
+    provenance: "bioactivity",
   },
   /*
    * Selectivity, whenever an off-target was named — as a figure when someone
@@ -127,21 +136,21 @@ export const measureMolecule = (
                 name: `Selectivity over ${offTarget.name}`,
                 value: null,
                 unit: "fold",
-                provenance: `not measured: no published ${offTarget.name} measurement for ${candidate.chemblId}` as const,
+                provenance: `not measured: no published ${offTarget.name} measurement for ${candidate.chemblId}` as SimLabNotMeasured,
               }
             : {
                 name: `Selectivity over ${offTarget.name}`,
                 value: fold,
                 unit: "fold",
-                provenance: "chembl" as const,
+                provenance: "bioactivity" as const,
               };
         })(),
       ]
     : []),
-  { name: "Drug-likeness (QED)", value: chem.qedDrugLikeness, unit: "", provenance: "rdkit" },
-  { name: "Molecular weight", value: chem.molecularWeight, unit: "g/mol", provenance: "rdkit" },
-  { name: "Lipophilicity (cLogP)", value: chem.logP, unit: "", provenance: "rdkit" },
-  { name: "Polar surface area", value: chem.polarSurfaceArea, unit: "A^2", provenance: "rdkit" },
+  { name: "Drug-likeness (QED)", value: chem.qedDrugLikeness, unit: "", provenance: "cheminfo" },
+  { name: "Molecular weight", value: chem.molecularWeight, unit: "g/mol", provenance: "cheminfo" },
+  { name: "Lipophilicity (cLogP)", value: chem.logP, unit: "", provenance: "cheminfo" },
+  { name: "Polar surface area", value: chem.polarSurfaceArea, unit: "A^2", provenance: "cheminfo" },
   /*
    * Counts, not lists, so they can be compared against a target of zero. The
    * names themselves are in the attempt's own words, where a reader can see
@@ -151,9 +160,9 @@ export const measureMolecule = (
     name: "Oral absorption rule breaks",
     value: chem.lipinskiBreaks.length + chem.veberBreaks.length,
     unit: "",
-    provenance: "rdkit",
+    provenance: "cheminfo",
   },
-  { name: "Structural alerts", value: chem.structuralAlerts.length, unit: "", provenance: "rdkit" },
+  { name: "Structural alerts", value: chem.structuralAlerts.length, unit: "", provenance: "cheminfo" },
 ];
 
 /**
