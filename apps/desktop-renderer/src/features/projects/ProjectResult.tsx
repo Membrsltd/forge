@@ -22,6 +22,8 @@ type ProjectResultProps = {
   onOpenReport: (target: { projectId: string; jobId?: string }) => void;
   onOpenWorkshop: () => void;
   onOpenSettings: () => void;
+  /** Opens the Simulator Lab; offered on Hold and No-go verdicts only. */
+  onOpenSimulatorLab?: () => void;
   /** A saved result to show instead of loading one: for previews and tests. */
   initialReport?: ResultReport;
   /** When the run behind initialReport finished: for previews and tests. */
@@ -128,6 +130,7 @@ export const ProjectResult = ({
   onRunScenarios,
   onOpenReport,
   onOpenWorkshop,
+  onOpenSimulatorLab,
   onOpenSettings,
   initialReport,
   initialRunEndedAt,
@@ -319,6 +322,18 @@ export const ProjectResult = ({
     .sort((left, right) => left.value - right.value)[0];
   // Picked in the same order as the report's, so the two pages agree.
   const why = takeawayReason(payload);
+  // The Simulator Lab looks for a way past a Hold or a No-go; a Go has nothing to get past.
+  const simulatorLabButton =
+    onOpenSimulatorLab && (verdict.tone === "hold" || verdict.tone === "nogo") ? (
+      <button
+        type="button"
+        className="btn btn--secondary"
+        aria-label={`Open the Simulator Lab to look for a way past this ${verdict.label} for ${project.name}`}
+        onClick={onOpenSimulatorLab}
+      >
+        Open the Simulator Lab
+      </button>
+    ) : null;
   const verdictIcon = verdict.tone === "go" ? "circleCheck" : verdict.tone === "hold" ? "pause" : "stop";
   const diagnosisHead = tests?.diagnosis
     ? tests.diagnosis.kind === "reachable"
@@ -489,18 +504,28 @@ export const ProjectResult = ({
             ? {
                 label: settleFirst ? "Settle this first" : "Do this next",
                 text: nextSteps[0],
-                controls:
-                  verdict.tone === "nogo" ? (
-                    <button type="button" className="btn btn--primary" onClick={onEditIdea}>
-                      Change the idea
-                    </button>
-                  ) : (
-                    <button type="button" className="btn btn--primary" onClick={onOpenWorkshop}>
-                      Open the workshop
-                    </button>
-                  ),
+                controls: (
+                  <>
+                    {verdict.tone === "nogo" ? (
+                      <button type="button" className="btn btn--primary" onClick={onEditIdea}>
+                        Change the idea
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn--primary" onClick={onOpenWorkshop}>
+                        Open the workshop
+                      </button>
+                    )}
+                    {simulatorLabButton}
+                  </>
+                ),
               }
-            : undefined
+            : simulatorLabButton
+              ? {
+                  label: "Do this next",
+                  text: `Look for a way past this ${verdict.label} in the Simulator Lab.`,
+                  controls: simulatorLabButton,
+                }
+              : undefined
         }
       >
         <Details

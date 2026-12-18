@@ -20,6 +20,9 @@ import { Sidebar } from "./features/shell/Sidebar";
 import { DisclaimerDialog } from "./features/shell/DisclaimerDialog";
 import { Toaster } from "./features/shell/Toaster";
 import { GuidedSetup } from "./features/setup/GuidedSetup";
+import { SimulatorLabPage } from "./features/simulator-lab/SimulatorLabPage";
+import { createMockSimLabSource } from "./features/simulator-lab/mockSimLabSource";
+import type { SimLabSource } from "./features/simulator-lab/simlabContract";
 import { Icon } from "./features/common/Icon";
 import { createDemoProject } from "./features/projects/demoProject";
 import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
@@ -49,7 +52,7 @@ export type ProjectSummary = {
   updatedAt?: string;
 };
 
-type View = "home" | "brief" | "details" | "workshop" | "progress" | "report" | "settings" | "setup";
+type View = "home" | "brief" | "details" | "workshop" | "simlab" | "progress" | "report" | "settings" | "setup";
 
 type AnalysisOptions = { forceReparse?: boolean; mode?: "analysis" | "simulation" };
 
@@ -100,6 +103,8 @@ export const App = () => {
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [view, setView] = useState<View>("home");
+  // The Simulator Lab's source: the built-in mock until member A's channels land.
+  const [simlabSource, setSimlabSource] = useState<SimLabSource | null>(null);
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("ai");
   const [analysisOptions, setAnalysisOptions] = useState<AnalysisOptions>({ mode: "analysis" });
@@ -285,6 +290,7 @@ export const App = () => {
       brief: `${activeProject?.name ?? "New idea"} · Forge`,
       details: `${activeProject?.name ?? "Project"} · Forge`,
       workshop: `Workshop · ${activeProject?.name ?? "Project"} · Forge`,
+      simlab: `Simulator Lab · ${activeProject?.name ?? "Project"} · Forge`,
       progress: `Analysing ${activeProject?.name ?? "idea"} · Forge`,
       report: `Report · ${activeProject?.name ?? "Project"} · Forge`,
     };
@@ -604,7 +610,21 @@ export const App = () => {
                 });
               }}
               onOpenWorkshop={() => navigate(() => setView("workshop"))}
+              onOpenSimulatorLab={() =>
+                navigate(() => {
+                  setSimlabSource(createMockSimLabSource());
+                  setView("simlab");
+                })
+              }
               onOpenSettings={() => openSettings("ai")}
+            />
+          ) : view === "simlab" && simlabSource ? (
+            <SimulatorLabPage
+              key={activeProject.id}
+              projectName={activeProject.name}
+              source={simlabSource}
+              sample
+              onBack={() => navigate(() => setView("details"))}
             />
           ) : view === "workshop" ? (
             <ProjectDetails
