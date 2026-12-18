@@ -45,11 +45,25 @@ export type SimLabSeedFigure =
   | { name: string; value: null; unit: string; provenance: SimLabNotMeasured };
 
 /**
- * What the hunt has to respect without aiming at it: a cost figure, or a
- * blocker the model named without a threshold to aim at. The second is not a
- * cost item, so a cost filter downstream does not sweep it up.
+ * What the hunt has to respect without aiming at it.
+ *
+ * Only a money finding is a cost finding. labs/constraints.ts prefixes a
+ * route's blocking constraint with the kind of constraint that broke
+ * ("money: ...", "equipment: ..."), and a wet lab the idea does not have is
+ * not a cost problem however much the route costs. A gap is not a blocker
+ * either: the evaluator records gaps at severity "gap" and still calls the
+ * route walkable. Keeping these apart is what lets a cost filter downstream
+ * pick out the cost picture and nothing else.
  */
-export type SimLabSeedContextKind = "cost" | "unmeasurable-blocker";
+export type SimLabSeedContextKind =
+  /** A money figure: a cap, a margin, or a cost-blocked route's spend. */
+  | "cost"
+  /** The route was blocked, but not on money. */
+  | "route-blocker"
+  /** The route is walkable; something about it could not be verified. */
+  | "route-gap"
+  /** The model named a blocker and put no threshold on it. */
+  | "unmeasurable-blocker";
 
 export type SimLabSeedContext = {
   kind: SimLabSeedContextKind;
@@ -57,7 +71,12 @@ export type SimLabSeedContext = {
   label: string;
   /** What it says, in words a reader can check against the report. */
   detail: string;
-  measurement: SimLabSeedFigure;
+  /**
+   * The figure, where there is one to carry. Absent on a finding that is not
+   * about a number: a route blocked on equipment has a spend, but quoting it
+   * would dress a non-cost blocker as a cost one.
+   */
+  measurement?: SimLabSeedFigure;
 };
 
 /**
@@ -85,6 +104,15 @@ export type SimLabSeedBlocker = {
   metric: string;
   /** The model's best case for this metric, or null when it reported none. */
   bestCase: number | null;
+  /**
+   * What kind of shortfall the model reported. "unreachable" is a mechanism
+   * failure: the best case is on the wrong side of zero, so no amount of
+   * scaling reaches the target, and the model reports an infinite multiple.
+   * "not-computable" is a multiple that would mean nothing (a zero target, a
+   * non-finite best case). Both leave shortByMultiple null, and they want
+   * opposite treatment, so they are told apart here.
+   */
+  shortfallKind: "multiple" | "unreachable" | "not-computable";
   /**
    * How many times short the best case is, as the numerical model computes it:
    * best/target for a "<=" target, target/best for a ">=" one, where 1 is
@@ -206,26 +234,40 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
 
   const route = report.labResults?.explorer?.buildRoute;
   const gaps = route?.constraintGaps ?? [];
-  // A route can block without naming one constraint: its verdict can be
-  // "blocked", or it can list what it could not price or source. Any of those
-  // is part of the cost picture, as is a priced total on its own.
   // A priced route is not a blocked one: the price is the sum of its steps'
   // own estimates, so every walkable route has one. The figure is carried as
   // the cost baseline instead.
-  const routeBlocks =
-    Boolean(route) && (Boolean(route?.blockingConstraint) || route?.verdict === "blocked" || gaps.length > 0);
-  if (route && routeBlocks) {
+  const blocked = Boolean(route?.blockingConstraint) || route?.verdict === "blocked";
+  if (route && blocked) {
+    // "money: ...", "equipment: ...", and so on, as constraints.ts writes it.
+    // A finding with no prefix — a route that produced no steps, or one that
+    // failed — is not a cost finding either.
+    const onMoney = /^money:/.test(route.blockingConstraint ?? "");
     context.push({
-      kind: "cost",
+      kind: onMoney ? "cost" : "route-blocker",
       label: "Blocking constraint on the build route",
-      detail: route.blockingConstraint ?? (gaps.length > 0 ? gaps.join("; ") : `Build route verdict: ${route.verdict ?? "unknown"}`),
-      measurement: figure(
-        "total estimated cost",
-        route.totalEstimatedCostUsd,
-        "USD",
-        "report: build route",
-        "the build route put no total cost on its steps"
-      ),
+      detail: route.blockingConstraint ?? `Build route verdict: ${route.verdict ?? "unknown"}`,
+      // The spend belongs to a cost finding. On any other blocker it would
+      // read as the thing that broke; it is still carried as the baseline.
+      ...(onMoney
+        ? {
+            measurement: figure(
+              "total estimated cost",
+              route.totalEstimatedCostUsd,
+              "USD",
+              "report: build route",
+              "the build route put no total cost on its steps"
+            ),
+          }
+        : {}),
+    });
+  } else if (route && gaps.length > 0) {
+    // Walkable, with something it could not check. Not a blocker, and the
+    // evaluator records these at severity "gap" for that reason.
+    context.push({
+      kind: "route-gap",
+      label: "Unverified steps on the build route",
+      detail: gaps.join("; "),
     });
   }
 
@@ -329,7 +371,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
     return {
       kind: "nothing-to-hunt",
       verdict,
-      reason: "The verdict is Go: the analysis found nothing blocking to hunt for.",
+      reason: "The verdict is Go, so there is no lab to open.",
       ...refused,
     };
   }
@@ -402,6 +444,11 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       targetId,
       metric: blocker.label,
       bestCase: Number.isFinite(blocker.bestCase) ? blocker.bestCase : null,
+      shortfallKind: Number.isFinite(blocker.shortBy)
+        ? "multiple"
+        : blocker.shortBy === Number.POSITIVE_INFINITY
+          ? "unreachable"
+          : "not-computable",
       shortByMultiple: Number.isFinite(blocker.shortBy) ? blocker.shortBy : null,
     });
   });

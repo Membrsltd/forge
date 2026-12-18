@@ -181,6 +181,9 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
       expect(seeded.verdict).toBe("Go");
       expect(seeded.reason).toMatch(/go/i);
+      // States the verdict, and claims nothing about what the model found: a
+      // Go report can still carry blocking entries.
+      expect(seeded.reason).not.toMatch(/nothing blocking/i);
       expect(seeded).not.toHaveProperty("targets");
     });
 
@@ -372,8 +375,11 @@ describe("seeding a Simulator Lab run from a verdict", () => {
 
       const route = seeded.context.find((entry) => /route/i.test(entry.label));
       expect(route).toBeDefined();
-      expect(route?.measurement).toMatchObject({ value: 41250, unit: "USD" });
-      expect(seeded.costBaseline).toMatchObject({ value: 41250 });
+      // Blocked, but it never said on what, so it is not filed as a cost
+      // finding and carries no cost figure. The spend is still the baseline.
+      expect(route?.kind).toBe("route-blocker");
+      expect(route?.measurement).toBeUndefined();
+      expect(seeded.costBaseline).toMatchObject({ value: 41250, unit: "USD" });
     });
 
     it("reads the route's constraint gaps as its detail when it names no single constraint", () => {
@@ -387,9 +393,11 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       const route = seeded.context.find((entry) => /route/i.test(entry.label));
       expect(route?.detail).toContain("step 2 has no numeric cost estimate");
       expect(route?.detail).toContain("step 4 needs equipment");
-      // Nothing priced the steps, so the figure says so rather than reading 0.
-      expect(route?.measurement.value).toBeNull();
-      expect(route?.measurement.provenance).toMatch(/^not measured: /);
+      // Gaps on a walkable route are not a blocker and not a cost finding, so
+      // there is no cost figure to read as 0 or as missing.
+      expect(route?.kind).toBe("route-gap");
+      expect(route?.measurement).toBeUndefined();
+      expect(seeded.context.filter((entry) => entry.kind === "cost")).toEqual([]);
     });
 
     it("carries no blocking entry for a priced walkable route with nothing blocking and nothing missing", () => {
@@ -479,6 +487,130 @@ describe("seeding a Simulator Lab run from a verdict", () => {
     });
   });
 
+  describe("what kind of finding the build route reported", () => {
+    const routeReportOf = (route: Record<string, unknown>) =>
+      reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        labResults: { compounds: [], ran: {} as never, explorer: { buildRoute: route } } as never,
+      });
+
+    const base = {
+      candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+    };
+
+    it("files a money finding as the cost blocker it is, with the route's spend", () => {
+      // constraints.ts prefixes the blocking constraint with the kind of
+      // constraint that broke: "money: ...", "equipment: ...", and so on.
+      const seeded = seedSimLabTargets(routeReportOf({
+        ...base,
+        verdict: "blocked",
+        blockingConstraint: "money: Step 1 estimated cost ($2,600) exceeds stated budget ($2,000)",
+        totalEstimatedCostUsd: 3500,
+        constraints: {
+          money: { status: "stated", maxAmount: 2000, currency: "USD", maxUsd: 2000, sources: ["Budget: $2,000 total"] },
+        },
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const entry = seeded.context.find((item) => /route/i.test(item.label));
+      expect(entry?.kind).toBe("cost");
+      expect(entry?.measurement).toMatchObject({ value: 3500, unit: "USD" });
+      // And a stated money cap is still the cost target.
+      expect(seeded.targets.find((target) => target.id === "cost-route")).toMatchObject({ value: 2000, unit: "USD" });
+    });
+
+    it("does not file an equipment finding as a cost blocker, or give it a cost figure", () => {
+      // A wet lab the idea does not have is not a cost problem, and the spend
+      // is beside the point: here it is 3.5% of the stated budget.
+      const seeded = seedSimLabTargets(routeReportOf({
+        ...base,
+        verdict: "blocked",
+        blockingConstraint: 'equipment: Step 1 requires "wet lab", which is stated as unavailable',
+        totalEstimatedCostUsd: 700,
+        constraints: {
+          money: { status: "stated", maxAmount: 20000, currency: "USD", maxUsd: 20000, sources: ["Budget: $20,000 total"] },
+        },
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const entry = seeded.context.find((item) => /route/i.test(item.label));
+      expect(entry?.kind).toBe("route-blocker");
+      expect(entry?.detail).toContain("wet lab");
+      expect(entry?.measurement).toBeUndefined();
+      expect(seeded.context.filter((item) => item.kind === "cost")).toEqual([]);
+      // The money cap is still a target; it is just not what blocked the route.
+      expect(seeded.targets.find((target) => target.id === "cost-route")).toMatchObject({ value: 20000 });
+    });
+
+    it("does not call a walkable-with-gaps route blocked", () => {
+      // constraints.ts records a gap at severity "gap", not "blocking", and
+      // says the route is walkable. Two of these gaps are about a timeline.
+      const seeded = seedSimLabTargets(routeReportOf({
+        ...base,
+        verdict: "walkable-with-gaps",
+        totalEstimatedCostUsd: 2700,
+        constraintGaps: [
+          "timeline is unstated, so step 1's duration cannot be verified",
+          "step 2 has no numeric cost estimate to check against stated budget",
+          "timeline is unstated, so step 2's duration cannot be verified",
+        ],
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      expect(seeded.context.find((item) => /blocking constraint/i.test(item.label))).toBeUndefined();
+      const gaps = seeded.context.find((item) => item.kind === "route-gap");
+      expect(gaps?.label).toMatch(/unverified/i);
+      expect(gaps?.detail).toContain("step 2 has no numeric cost estimate");
+      expect(seeded.context.filter((item) => item.kind === "cost")).toEqual([]);
+    });
+
+    it("does not file a route that produced no steps under a cost label", () => {
+      const seeded = seedSimLabTargets(routeReportOf({
+        ...base, verdict: "blocked", blockingConstraint: "no build steps were produced",
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const entry = seeded.context.find((item) => /route/i.test(item.label));
+      expect(entry?.kind).toBe("route-blocker");
+      expect(entry?.measurement).toBeUndefined();
+      expect(seeded.context.filter((item) => item.kind === "cost")).toEqual([]);
+    });
+  });
+
+  describe("a shortfall the model could not put a multiple on", () => {
+    const blockingWith = (shortBy: number) => ({
+      ...diagnosis,
+      kind: "mechanism_fails" as const,
+      blocking: [{ label: "Peak surface temperature", target: 55, op: "<=" as const, bestCase: -8.9, shortBy }],
+    });
+    const seedWith = (shortBy: number) =>
+      seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 20, rationale: "x", nextSteps: [] },
+        numericalTests: { ...numericalTests, diagnosis: blockingWith(shortBy) },
+      }));
+
+    it("tells an unreachable target apart from one with no computable multiple", () => {
+      // quant-sim reports Infinity when the best case is on the wrong side of
+      // zero (the mechanism does not get there by scaling) and NaN when a
+      // multiple means nothing. Those want opposite treatment downstream.
+      const unreachable = seedWith(Number.POSITIVE_INFINITY);
+      if (unreachable.kind !== "seeded") throw new Error("expected targets");
+      expect(unreachable.blockers[0]).toMatchObject({ shortByMultiple: null, shortfallKind: "unreachable" });
+      expect(unreachable.blockers[0].bestCase).toBe(-8.9);
+
+      const notComputable = seedWith(Number.NaN);
+      if (notComputable.kind !== "seeded") throw new Error("expected targets");
+      expect(notComputable.blockers[0]).toMatchObject({ shortByMultiple: null, shortfallKind: "not-computable" });
+    });
+
+    it("calls an ordinary shortfall a multiple", () => {
+      const seeded = seedSimLabTargets(holdReport);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.blockers.map((blocker) => blocker.shortfallKind)).toEqual(["multiple", "multiple"]);
+    });
+  });
+
   describe("no invented numbers", () => {
     it("leaves a blocker with no numeric threshold out of the targets and records why", () => {
       const seeded = seedSimLabTargets(reportWith({
@@ -498,8 +630,8 @@ describe("seeding a Simulator Lab run from a verdict", () => {
 
       expect(seeded.targets.map((t) => t.metric)).not.toContain("Certification");
       const unmeasured = seeded.context.find((entry) => entry.label === "Certification");
-      expect(unmeasured?.measurement.value).toBeNull();
-      expect(unmeasured?.measurement.provenance).toMatch(/^not measured: /);
+      expect(unmeasured?.measurement?.value).toBeNull();
+      expect(unmeasured?.measurement?.provenance).toMatch(/^not measured: /);
       // A blocker with no threshold is not a cost item, so a cost filter
       // downstream does not sweep it into the cost picture.
       expect(unmeasured?.kind).toBe("unmeasurable-blocker");
@@ -528,8 +660,8 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       if (seeded.kind !== "seeded") throw new Error("expected targets");
 
       const budget = seeded.context.find((entry) => entry.kind === "cost" && /budget/i.test(entry.label));
-      expect(budget?.measurement.value).toBeNull();
-      expect(budget?.measurement.provenance).toMatch(/^not measured: /);
+      expect(budget?.measurement?.value).toBeNull();
+      expect(budget?.measurement?.provenance).toMatch(/^not measured: /);
     });
 
     it("reports no context at all when the report carries no cost or prior-art fields", () => {
