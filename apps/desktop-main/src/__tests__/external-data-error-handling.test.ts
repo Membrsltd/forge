@@ -110,7 +110,7 @@ describe("successful replies", () => {
     expect(failures).toEqual([]);
   });
 
-  it("reports a failed openFDA total-count request and keeps the count at 0, as before", async () => {
+  it("reports a failed openFDA total-count request and leaves the count out, keeping the reactions", async () => {
     const failures: Failure[] = [];
     const reactions = { results: [{ term: "NAUSEA", count: 12 }] };
     const options = {
@@ -122,8 +122,16 @@ describe("successful replies", () => {
             : status(504),
       onFailure: (failure: Failure) => void failures.push(failure),
     };
-    const result = (await fetchOpenFda("aspirin", options as never)) as { adverse?: { totalReports: number; topReactions: unknown[] } } | null;
-    expect(result?.adverse?.totalReports).toBe(0);
+    const result = (await fetchOpenFda("aspirin", options as never)) as { adverse?: { totalReports?: number; topReactions: unknown[] } } | null;
+    /*
+     * Not 0. A 504 is not an answer, and a count of 0 would tell the explorer
+     * the drug has no adverse-event reports at all. openFDA's own NOT_FOUND
+     * reply still gives 0, because that is an answer; the test above covers it.
+     */
+    expect(result?.adverse?.totalReports).toBeUndefined();
+    expect(result?.adverse).not.toHaveProperty("totalReports");
+    // The reactions that did come back are kept, which is the point of
+    // reporting this failure instead of throwing it.
     expect(result?.adverse?.topReactions).toEqual([{ term: "NAUSEA", count: 12 }]);
     expect(failures).toEqual([{ source: "openFDA", kind: "http", status: 504, message: "HTTP 504" }]);
   });

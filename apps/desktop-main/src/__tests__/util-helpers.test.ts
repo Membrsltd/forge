@@ -42,7 +42,15 @@ describe("num (labs/margin, redesign, variation)", () => {
     ["a numeric string", "3.5", 3.5],
     ["an empty string", "", 0],
     ["a blank string", "  ", 0],
-    ["null", null, 0],
+    /*
+     * Not 0. The three copies disagreed here and this keeps the one that is
+     * right: a lab returns null for a figure it did not reach (the dynamics
+     * lab does, for an event that never happened), and Number(null) is 0, so
+     * an unreached flight time or settling time would enter a report as a
+     * measured zero and hold through every condition. margin.ts and
+     * redesign.ts returned 0 for it; variation.ts did not, deliberately.
+     */
+    ["null", null, undefined],
     ["true", true, 1],
     ["an empty array", [], 0],
     ["a one-element array", [7], 7],
@@ -316,7 +324,15 @@ describe("toNumber (integrations/simulationExternal)", () => {
     ["a number", 72, 72],
     ["a negative fraction", -3.5, -3.5],
     ["zero, not the fallback", 0, 0],
-    ["a numeric string: not coerced", "72", 7],
+    /*
+     * Read, not refused. QA-066 is the requirement and has its own test in
+     * integrations-http.test.ts: the simulation engine sends its numbers as
+     * text, and refusing them scored a real reply as zero. Text that is not a
+     * number still falls back, which the next two rows cover.
+     */
+    ["a numeric string", "72", 72],
+    ["a blank string", "   ", 7],
+    ["words", "abc", 7],
     ["null", null, 7],
     ["undefined", undefined, 7],
     ["NaN", NaN, 7],

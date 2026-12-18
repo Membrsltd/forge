@@ -1575,7 +1575,16 @@ describe("openFDA when only the count of reports fails", () => {
     const result = await settle(fetchOpenFda("Ibuprofen"));
     expect(result.error).toBeUndefined();
     expect(result.value).toMatchObject({ label: { brandName: "Advil" } }); // the label lookup still counts
-    expect((result.value as { adverse?: unknown }).adverse).toBeUndefined(); // failed, so no figures at all
+    /*
+     * The reaction counts answered and are kept; only the total failed, and it
+     * is left out rather than reported as 0 -- which is the claim in this
+     * test's name. Throwing the reactions away as well was the older
+     * behaviour: a figure that was measured is not made untrue by a different
+     * request failing, and the failure itself is reported through onFailure.
+     */
+    const adverse = (result.value as { adverse?: { totalReports?: number; topReactions?: unknown[] } }).adverse;
+    expect(adverse).not.toHaveProperty("totalReports");
+    expect(adverse?.topReactions).toEqual([{ term: "NAUSEA", count: 120 }]);
   });
 });
 

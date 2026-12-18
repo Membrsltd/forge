@@ -80,8 +80,16 @@ describe("lab calls in the survival stages, composed by hand", () => {
 
 describe("lab calls in the real survival chain, through exploreCandidates", () => {
   it.each([
-    { depth: "fast" as const, expected: { calls: 108, distinct: 102, repeated: 6 } },
-    { depth: "deep" as const, expected: { calls: 139, distinct: 113, repeated: 26 } },
+    /*
+     * Re-pinned. These were measured on a tree that stopped at Milestone 9, so
+     * the chain they counted had no hardening pass: runHarden re-runs the
+     * worst-case corner and a paired-seed sample for each lever it tries, and
+     * that is most of the difference (fast 108 -> 186, deep 139 -> 165). The
+     * hand-composed scenarios above are unchanged, which is what says the
+     * labs themselves still do the same work per stage.
+     */
+    { depth: "fast" as const, expected: { calls: 186, distinct: 180, repeated: 6 } },
+    { depth: "deep" as const, expected: { calls: 165, distinct: 138, repeated: 27 } },
   ])("$depth: $expected.calls calls, $expected.repeated of them repeats", async ({ depth, expected }) => {
     const { labs, calls } = countedLabs();
     const outcome = {

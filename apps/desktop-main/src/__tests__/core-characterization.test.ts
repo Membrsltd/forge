@@ -1426,9 +1426,11 @@ const EXPECTED: Record<string, unknown> = {
     ],
   },
   "c.stubLabs": {
-    status: "completed",
-    runs: ["completed"],
-    transitions: [
+    "status": "completed",
+    "runs": [
+      "completed"
+    ],
+    "transitions": [
       "parse:running",
       "parse:completed",
       "evidence:running",
@@ -1450,2211 +1452,2897 @@ const EXPECTED: Record<string, unknown> = {
       "cad:running",
       "cad:completed",
       "simulation:running",
-      "simulation:completed",
+      "simulation:completed"
     ],
-    logs: [
-      { timestamp: "<iso-date>", stage: "pipeline", status: "running", message: "Analysis started" },
-      { timestamp: "<iso-date>", stage: "parse", status: "running", message: "Started Parsing" },
+    "logs": [
       {
-        timestamp: "<iso-date>",
-        stage: "parse",
-        status: "completed",
-        message: "Parsed idea generated with offline mock mode.",
+        "timestamp": "<iso-date>",
+        "stage": "pipeline",
+        "status": "running",
+        "message": "Analysis started"
       },
-      { timestamp: "<iso-date>", stage: "evidence", status: "running", message: "Started Evidence retrieval" },
       {
-        timestamp: "<iso-date>",
-        stage: "evidence",
-        status: "completed",
-        message: "Mock evidence generated (3 hits).",
+        "timestamp": "<iso-date>",
+        "stage": "parse",
+        "status": "running",
+        "message": "Started Parsing"
       },
-      { timestamp: "<iso-date>", stage: "technical", status: "running", message: "Started Technical reasoning" },
       {
-        timestamp: "<iso-date>",
-        stage: "technical",
-        status: "completed",
-        message: "Technical feasibility analysis complete (mock mode).",
+        "timestamp": "<iso-date>",
+        "stage": "parse",
+        "status": "completed",
+        "message": "Parsed idea generated with offline mock mode."
       },
-      { timestamp: "<iso-date>", stage: "novelty", status: "running", message: "Started Novelty check" },
       {
-        timestamp: "<iso-date>",
-        stage: "novelty",
-        status: "completed",
-        message: "Novelty and FTO assessment complete (mock mode).",
+        "timestamp": "<iso-date>",
+        "stage": "evidence",
+        "status": "running",
+        "message": "Started Evidence retrieval"
       },
-      { timestamp: "<iso-date>", stage: "modelling", status: "running", message: "Started Numerical tests" },
       {
-        timestamp: "<iso-date>",
-        stage: "modelling",
-        status: "completed",
-        message: "Sample numerical tests run (20000 trials).",
+        "timestamp": "<iso-date>",
+        "stage": "evidence",
+        "status": "completed",
+        "message": "Mock evidence generated (3 hits)."
       },
-      { timestamp: "<iso-date>", stage: "realworld", status: "running", message: "Started Real-world simulations" },
       {
-        timestamp: "<iso-date>",
-        stage: "realworld",
-        status: "completed",
-        message: "Real-world checks ran on stub labs. Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above. How much room \"folded oak bracket #2\" has before it breaks:\n  load on the beam: still \"safe\" at 4x, the end of the range searched — no flip found, which is not the same as no limit.\n  axial load on the column: no margin to measure — The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.\n  temperature difference across the wall: no margin to measure — This proposal has no conduction for the engineering labs to judge. Everything going wrong at once for \"folded oak bracket #2\":\n  beam bending (load on the beam at 4x):\n    worst case: no worse than as proposed (\"safe\"). Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed.\n    24 of 24 judged combinations came out no worse than as proposed (\"safe\") (100%, 95% interval 0.862019 to 1): share of sampled combinations within these ranges. Varied conditions for \"folded oak bracket #2\" — the same tools run again at 5 other operating points:\n  25% over the stated load (beam bending) — degrades.\n     safety factor (beam bending): 54.27542040369766 → 43.42033632295812 (-20%).\n     maximum bending stress (beam bending): 4.606136592595939 → 5.757670740744923 (+25%) — no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 → 0.016440296475198776 (+25%) — no pass/fail line here.\n  50% over the stated load (beam bending) — degrades.\n     safety factor (beam bending): 54.27542040369766 → 36.1836136024651 (-33.3%).\n     maximum bending stress (beam bending): 4.606136592595939 → 6.909204888893908 (+50%) — no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 → 0.019728355770238532 (+50%) — no pass/fail line here.\n  5% under on section height (beam bending) — degrades.\n     safety factor (beam bending): 54.27542040369766 → 48.98356691433713 (-9.8%).\n     maximum bending stress (beam bending): 4.606136592595939 → 5.103752457170015 (+10.8%) — no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 → 0.015340122093785123 (+16.6%) — no pass/fail line here.\n  5% under on section width (beam bending) — holds.\n     safety factor (beam bending): 54.27542040369766 → 51.56164938351277 (-5%).\n     maximum bending stress (beam bending): 4.606136592595939 → 4.848564834311514 (+5.3%) — no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 → 0.013844460189641077 (+5.3%) — no pass/fail line here.\n  5% under on section height (column buckling) — holds.\n     Euler critical buckling load (column buckling): 10563.626126775884 → 10035.444820437091 (-5%) — no pass/fail line here.\n  Survived every condition tried: safety factor (beam bending); maximum bending stress (beam bending); maximum deflection (beam bending); Euler critical buckling load (column buckling).\n  Not modelled by anything here, so untested rather than fine: temperature (the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab. [business] Redesign for \"fitting service plan #15\" — one design variable changed at a time, each version put back through the same real tools under the same conditions:\n  20% lower acquisition cost [business] — KEPT. unitEconomics.cac 58.32985577639192 → 46.663885; breaking conditions 4 → 2.\nThe change kept is the only one applied: unitEconomics.cac (business) moved to 46.663885. It is a computational prediction from the same tools, not a tested build, and the figures it did not fix are still open.\nEach change is bounded (dimensions within 15%, material to the next-stronger entry in the curated table, price within 10%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always \"survive\" and would mean nothing. [business] How much room \"fitting service plan #15\" has before it breaks:\n  cost of acquiring a customer: holds to 72.6563% over, then the lab calls it \"risky\" (at 80.568137).\n  monthly churn: holds to 72.6563% over, then the lab calls it \"risky\" (at 0.171425).\n  Several things going wrong at once:\n    cost of acquiring a customer and monthly churn together — FAILS. Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\". [business] Everything going wrong at once for \"fitting service plan #15\":\n  unit economics (cost of acquiring a customer at 1.726563x, monthly churn at 1.726563x):\n    worst case: FAILS. Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed.\n    10 of 24 judged combinations came out no worse than as proposed (\"healthy\") (42%, 95% interval 0.244673 to 0.611657): share of sampled combinations within these ranges. [business] Varied conditions for \"fitting service plan #15\" — the same tools run again at 6 other operating points:\n  acquisition cost 50% higher — BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 → 2.762214303971411 (-33.3%) — past the line the lab draws.\n     lifetime value: 241.6793429612088 → 241.6793429612088 (0%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 3.6462837668974144 (+50%) — no pass/fail line here.\n  acquisition cost doubled — BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 → 2.071660727978558 (-50%) — past the line the lab draws.\n     lifetime value: 241.6793429612088 → 241.6793429612088 (0%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 4.861711689196553 (+100%) — no pass/fail line here.\n  churn 50% worse — BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 → 2.762214303971411 (-33.3%) — past the line the lab draws.\n     lifetime value: 241.6793429612088 → 161.1195619741392 (-33.3%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 2.4308558445982764 (0%) — no pass/fail line here.\n  churn doubled — BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 → 2.071660727978558 (-50%) — past the line the lab draws.\n     lifetime value: 241.6793429612088 → 120.8396714806044 (-50%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 2.4308558445982764 (0%) — no pass/fail line here.\n  10% price cut — degrades.\n     lifetime value over acquisition cost: 4.143321455957116 → 3.728989310361404 (-10%).\n     lifetime value: 241.6793429612088 → 217.51140866508788 (-10%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 2.700950938442529 (+11.1%) — no pass/fail line here.\n  gross margin 5 points lower — holds.\n     lifetime value over acquisition cost: 4.143321455957116 → 3.8849920486298215 (-6.2%).\n     lifetime value: 241.6793429612088 → 226.6110258890069 (-6.2%) — no pass/fail line here.\n     payback period: 2.4308558445982764 → 2.5924936399329246 (+6.6%) — no pass/fail line here.\n  Did not survive: lifetime value over acquisition cost (under acquisition cost 50% higher, acquisition cost doubled, churn 50% worse, churn doubled).\n  Survived every condition tried: lifetime value; payback period.\n  Not modelled by anything here, so untested rather than fine: temperature (a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.) mechanical load (nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab.",
+        "timestamp": "<iso-date>",
+        "stage": "technical",
+        "status": "running",
+        "message": "Started Technical reasoning"
       },
-      { timestamp: "<iso-date>", stage: "scoring", status: "running", message: "Started Scoring" },
       {
-        timestamp: "<iso-date>",
-        stage: "scoring",
-        status: "completed",
-        message: "AI scorecard generated (mock mode).",
+        "timestamp": "<iso-date>",
+        "stage": "technical",
+        "status": "completed",
+        "message": "Technical feasibility analysis complete (mock mode)."
       },
-      { timestamp: "<iso-date>", stage: "review", status: "running", message: "Started Critical review" },
       {
-        timestamp: "<iso-date>",
-        stage: "review",
-        status: "completed",
-        message: "Sample critical review shown (demo mode).",
+        "timestamp": "<iso-date>",
+        "stage": "novelty",
+        "status": "running",
+        "message": "Started Novelty check"
       },
-      { timestamp: "<iso-date>", stage: "prototype", status: "running", message: "Started Prototype plan" },
       {
-        timestamp: "<iso-date>",
-        stage: "prototype",
-        status: "completed",
-        message: "Prototype plan generated (mock mode).",
+        "timestamp": "<iso-date>",
+        "stage": "novelty",
+        "status": "completed",
+        "message": "Novelty and FTO assessment complete (mock mode)."
       },
-      { timestamp: "<iso-date>", stage: "cad", status: "running", message: "Started 3D generation" },
-      { timestamp: "<iso-date>", stage: "cad", status: "completed", message: "Primitive CAD plan generated." },
-      { timestamp: "<iso-date>", stage: "simulation", status: "running", message: "Started Simulation" },
       {
-        timestamp: "<iso-date>",
-        stage: "simulation",
-        status: "completed",
-        message: "Simulation generated with Mock (offline).",
+        "timestamp": "<iso-date>",
+        "stage": "modelling",
+        "status": "running",
+        "message": "Started Numerical tests"
       },
-      { timestamp: "<iso-date>", stage: "pipeline", status: "completed", message: "Analysis complete" },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "modelling",
+        "status": "completed",
+        "message": "Sample numerical tests run (20000 trials)."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "realworld",
+        "status": "running",
+        "message": "Started Real-world simulations"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "realworld",
+        "status": "completed",
+        "message": "Real-world checks ran on stub labs. Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above. How much room \"folded oak bracket #2\" has before it breaks:\n  load on the beam: still \"safe\" at 4x, the end of the range searched \u2014 no flip found, which is not the same as no limit.\n  axial load on the column: no margin to measure \u2014 The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.\n  temperature difference across the wall: no margin to measure \u2014 This proposal has no conduction for the engineering labs to judge. Everything going wrong at once for \"folded oak bracket #2\":\n  beam bending (load on the beam at 4x):\n    worst case: no worse than as proposed (\"safe\"). Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed.\n    24 of 24 judged combinations came out no worse than as proposed (\"safe\") (100%, 95% interval 0.862019 to 1): share of sampled combinations within these ranges. Making it sturdier: not needed, no measured worst-case corner broke. Varied conditions for \"folded oak bracket #2\" \u2014 the same tools run again at 5 other operating points:\n  25% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 43.42033632295812 (-20%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.757670740744923 (+25%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.016440296475198776 (+25%) \u2014 no pass/fail line here.\n  50% over the stated load (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 36.1836136024651 (-33.3%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 6.909204888893908 (+50%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.019728355770238532 (+50%) \u2014 no pass/fail line here.\n  5% under on section height (beam bending) \u2014 degrades.\n     safety factor (beam bending): 54.27542040369766 \u2192 48.98356691433713 (-9.8%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 5.103752457170015 (+10.8%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.015340122093785123 (+16.6%) \u2014 no pass/fail line here.\n  5% under on section width (beam bending) \u2014 holds.\n     safety factor (beam bending): 54.27542040369766 \u2192 51.56164938351277 (-5%).\n     maximum bending stress (beam bending): 4.606136592595939 \u2192 4.848564834311514 (+5.3%) \u2014 no pass/fail line here.\n     maximum deflection (beam bending): 0.01315223718015902 \u2192 0.013844460189641077 (+5.3%) \u2014 no pass/fail line here.\n  5% under on section height (column buckling) \u2014 holds.\n     Euler critical buckling load (column buckling): 10563.626126775884 \u2192 10035.444820437091 (-5%) \u2014 no pass/fail line here.\n  Survived every condition tried: safety factor (beam bending); maximum bending stress (beam bending); maximum deflection (beam bending); Euler critical buckling load (column buckling).\n  Not modelled by anything here, so untested rather than fine: temperature (the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab. [business] Redesign for \"fitting service plan #15\" \u2014 one design variable changed at a time, each version put back through the same real tools under the same conditions:\n  20% lower acquisition cost [business] \u2014 KEPT. unitEconomics.cac 58.32985577639192 \u2192 46.663885; breaking conditions 4 \u2192 2.\nThe change kept is the only one applied: unitEconomics.cac (business) moved to 46.663885. It is a computational prediction from the same tools, not a tested build, and the figures it did not fix are still open.\nEach change is bounded (dimensions within 15%, material to the next-stronger entry in the curated table, price within 10%) so that a kept change is one somebody could actually make; a redesign allowed to move a variable without limit would always \"survive\" and would mean nothing. [business] How much room \"fitting service plan #15\" has before it breaks:\n  cost of acquiring a customer: holds to 72.6563% over, then the lab calls it \"risky\" (at 80.568137).\n  monthly churn: holds to 72.6563% over, then the lab calls it \"risky\" (at 0.171425).\n  Several things going wrong at once:\n    cost of acquiring a customer and monthly churn together \u2014 FAILS. Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\". [business] Everything going wrong at once for \"fitting service plan #15\":\n  unit economics (cost of acquiring a customer at 1.726563x, monthly churn at 1.726563x):\n    worst case: FAILS. Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed.\n    10 of 24 judged combinations came out no worse than as proposed (\"healthy\") (42%, 95% interval 0.244673 to 0.611657): share of sampled combinations within these ranges. [business] Making it sturdier: no change was shown to help unit economics. A worst-case corner that still breaks is not a pass. [business] Varied conditions for \"fitting service plan #15\" \u2014 the same tools run again at 6 other operating points:\n  acquisition cost 50% higher \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 3.6462837668974144 (+50%) \u2014 no pass/fail line here.\n  acquisition cost doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 241.6793429612088 (0%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 4.861711689196553 (+100%) \u2014 no pass/fail line here.\n  churn 50% worse \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.762214303971411 (-33.3%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 161.1195619741392 (-33.3%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  churn doubled \u2014 BREAKS.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 2.071660727978558 (-50%) \u2014 past the line the lab draws.\n     lifetime value: 241.6793429612088 \u2192 120.8396714806044 (-50%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.4308558445982764 (0%) \u2014 no pass/fail line here.\n  10% price cut \u2014 degrades.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.728989310361404 (-10%).\n     lifetime value: 241.6793429612088 \u2192 217.51140866508788 (-10%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.700950938442529 (+11.1%) \u2014 no pass/fail line here.\n  gross margin 5 points lower \u2014 holds.\n     lifetime value over acquisition cost: 4.143321455957116 \u2192 3.8849920486298215 (-6.2%).\n     lifetime value: 241.6793429612088 \u2192 226.6110258890069 (-6.2%) \u2014 no pass/fail line here.\n     payback period: 2.4308558445982764 \u2192 2.5924936399329246 (+6.6%) \u2014 no pass/fail line here.\n  Did not survive: lifetime value over acquisition cost (under acquisition cost 50% higher, acquisition cost doubled, churn 50% worse, churn doubled).\n  Survived every condition tried: lifetime value; payback period.\n  Not modelled by anything here, so untested rather than fine: temperature (a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.) mechanical load (nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.)\n  \"Degrades\" means a figure moved by 10% or more without crossing a line any lab draws. That 10% is this tool's own threshold, not a standard from the lab."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "scoring",
+        "status": "running",
+        "message": "Started Scoring"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "scoring",
+        "status": "completed",
+        "message": "AI scorecard generated (mock mode)."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "review",
+        "status": "running",
+        "message": "Started Critical review"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "review",
+        "status": "completed",
+        "message": "Sample critical review shown (demo mode)."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "prototype",
+        "status": "running",
+        "message": "Started Prototype plan"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "prototype",
+        "status": "completed",
+        "message": "Prototype plan generated (mock mode)."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "cad",
+        "status": "running",
+        "message": "Started 3D generation"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "cad",
+        "status": "completed",
+        "message": "Primitive CAD plan generated."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "simulation",
+        "status": "running",
+        "message": "Started Simulation"
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "simulation",
+        "status": "completed",
+        "message": "Simulation generated with Mock (offline)."
+      },
+      {
+        "timestamp": "<iso-date>",
+        "stage": "pipeline",
+        "status": "completed",
+        "message": "Analysis complete"
+      }
     ],
-    reports: [
+    "reports": [
       {
-        reportVersion: 1,
-        computedScore: {
-          buildability: {
-            value: 52,
-            components: [
+        "reportVersion": 1,
+        "computedScore": {
+          "buildability": {
+            "value": 52,
+            "components": [
               {
-                label: "requirement satisfaction",
-                points: 20.3,
-                outOf: 45,
-                basis: "45.2% of 20000 trials met every requirement at once",
+                "label": "requirement satisfaction",
+                "points": 20.3,
+                "outOf": 45,
+                "basis": "45.2% of 20000 trials met every requirement at once"
               },
               {
-                label: "per-requirement margin",
-                points: 13.4,
-                outOf: 20,
-                basis: "requirements pass individually at a mean of 67% (66%, 69%)",
-              },
-            ],
+                "label": "per-requirement margin",
+                "points": 13.4,
+                "outOf": 20,
+                "basis": "requirements pass individually at a mean of 67% (66%, 69%)"
+              }
+            ]
           },
-          originality: {
-            value: 90,
-            components: [
+          "originality": {
+            "value": 90,
+            "components": [
               {
-                label: "no prior art found",
-                points: 100,
-                outOf: 100,
-                basis: "2 retrieved sources examined for overlap; this is the starting point before they are counted",
+                "label": "no prior art found",
+                "points": 100,
+                "outOf": 100,
+                "basis": "2 retrieved sources examined for overlap; this is the starting point before they are counted"
               },
-              { label: "high-overlap prior art", points: 0, outOf: 0, basis: "none found", policy: true },
               {
-                label: "adjacent prior art",
-                points: -10,
-                outOf: 0,
-                basis: "1 source covering overlapping territory",
-                policy: true,
+                "label": "high-overlap prior art",
+                "points": 0,
+                "outOf": 0,
+                "basis": "none found",
+                "policy": true
               },
-            ],
+              {
+                "label": "adjacent prior art",
+                "points": -10,
+                "outOf": 0,
+                "basis": "1 source covering overlapping territory",
+                "policy": true
+              }
+            ]
           },
-          confidence: {
-            value: 39,
-            components: [
+          "confidence": {
+            "value": 39,
+            "components": [
               {
-                label: "labs that returned a result",
-                points: 13.3,
-                outOf: 40,
-                basis: "1 independent lab produced a result",
-                policy: true,
+                "label": "labs that returned a result",
+                "points": 13.3,
+                "outOf": 40,
+                "basis": "1 independent lab produced a result",
+                "policy": true
               },
-              { label: "physics checked", points: 0, outOf: 20, basis: "no formula was checked", policy: true },
-              { label: "numerical simulation", points: 20, outOf: 20, basis: "20,000 trials run", policy: true },
-              { label: "independent sources", points: 6, outOf: 20, basis: "3 retrieved", policy: true },
-            ],
-          },
+              {
+                "label": "physics checked",
+                "points": 0,
+                "outOf": 20,
+                "basis": "no formula was checked",
+                "policy": true
+              },
+              {
+                "label": "numerical simulation",
+                "points": 20,
+                "outOf": 20,
+                "basis": "20,000 trials run",
+                "policy": true
+              },
+              {
+                "label": "independent sources",
+                "points": 6,
+                "outOf": 20,
+                "basis": "3 retrieved",
+                "policy": true
+              }
+            ]
+          }
         },
-        generatedAt: "<iso-date>",
-        summary: "Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as the open questions. The scenario check raised the buildability score by 3 points.",
-        decision: {
-          verdict: "Hold",
-          confidence: 63,
-          rationale: "Score 73/100. Scenario check 52/100. 3 sources reviewed.",
-          nextSteps: [
+        "generatedAt": "<iso-date>",
+        "summary": "Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as the open questions. The scenario check raised the buildability score by 3 points.",
+        "decision": {
+          "verdict": "Hold",
+          "confidence": 63,
+          "rationale": "Score 73/100. Scenario check 52/100. 3 sources reviewed.",
+          "nextSteps": [
             "Define the minimum viable prototype (MVP) scope for Wall-mounted shelf bracket.",
             "Source initial materials and components from local suppliers or distributors.",
-            "Build a benchtop proof-of-concept addressing the primary functional requirement.",
-          ],
+            "Build a benchtop proof-of-concept addressing the primary functional requirement."
+          ]
         },
-        scorecard: {
-          overall: 73,
-          technicalPlausibility: 73,
-          noveltyRisk: 70,
-          complexity: 72,
-          costRealism: 74,
-          assumptionImpact: 82,
-          rationale: {
-            overall: "Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as the open questions. The scenario check raised the buildability score by 3 points.",
-            technicalPlausibility: "Sample score: estimated from the 2 limit(s) in the brief and an early technology readiness level. Scenario check adjustment: +3 points.",
-            noveltyRisk: "Sample score: low overlap with the sample sources.",
-            complexity: "Sample score: 2 stated limit(s) suggest a moderately complex build.",
-            costRealism: "Sample score: 1 open assumption(s) affect the cost estimate.",
-            assumptionImpact: "Sample score: 1 assumption(s) could change the outcome if they prove wrong.",
-          },
+        "scorecard": {
+          "overall": 73,
+          "technicalPlausibility": 73,
+          "noveltyRisk": 70,
+          "complexity": 72,
+          "costRealism": 74,
+          "assumptionImpact": 82,
+          "rationale": {
+            "overall": "Sample verdict from demo mode: buildable with known parts, with integration and real-world durability as the open questions. The scenario check raised the buildability score by 3 points.",
+            "technicalPlausibility": "Sample score: estimated from the 2 limit(s) in the brief and an early technology readiness level. Scenario check adjustment: +3 points.",
+            "noveltyRisk": "Sample score: low overlap with the sample sources.",
+            "complexity": "Sample score: 2 stated limit(s) suggest a moderately complex build.",
+            "costRealism": "Sample score: 1 open assumption(s) affect the cost estimate.",
+            "assumptionImpact": "Sample score: 1 assumption(s) could change the outcome if they prove wrong."
+          }
         },
-        analysisMode: "demo",
-        technical: {
-          feasibilityScore: 70,
-          trlLevel: 3,
-          keySubproblems: [
+        "analysisMode": "demo",
+        "technical": {
+          "feasibilityScore": 70,
+          "trlLevel": 3,
+          "keySubproblems": [
             "Validate core mechanism under operating conditions",
             "Confirm material compatibility with environment constraints",
-            "Verify manufacturing tolerances are achievable at scale",
+            "Verify manufacturing tolerances are achievable at scale"
           ],
-          engineeringRisks: [
+          "engineeringRisks": [
             "Integration complexity between subsystems",
             "Thermal or mechanical stress under extreme conditions",
-            "Supply chain availability for specialised components",
+            "Supply chain availability for specialised components"
           ],
-          rationale: "Sample assessment from demo mode: the concept uses established components, so the main work is integration and proving the core mechanism under real conditions. Connect an AI for an assessment of your actual idea.",
+          "rationale": "Sample assessment from demo mode: the concept uses established components, so the main work is integration and proving the core mechanism under real conditions. Connect an AI for an assessment of your actual idea."
         },
-        novelty: {
-          noveltyScore: 70,
-          ftoStatus: "clear",
-          differentiators: [
+        "novelty": {
+          "noveltyScore": 70,
+          "ftoStatus": "clear",
+          "differentiators": [
             "Applies an established mechanism to a new use case",
             "Unique combination of functional elements not found in prior art",
-            "Distinctive user interaction model compared to existing solutions",
+            "Distinctive user interaction model compared to existing solutions"
           ],
-          conflictsFound: [
+          "conflictsFound": [
             {
-              title: "Sample source A: earlier concept similar to “Wall-mounted shelf bracket”",
-              overlapLevel: "medium",
-              note: "Sample comparison shown in demo mode.",
+              "title": "Sample source A: earlier concept similar to \u201cWall-mounted shelf bracket\u201d",
+              "overlapLevel": "medium",
+              "note": "Sample comparison shown in demo mode."
             },
             {
-              title: "Sample source B: product with overlapping features",
-              overlapLevel: "low",
-              note: "Sample comparison shown in demo mode.",
-            },
+              "title": "Sample source B: product with overlapping features",
+              "overlapLevel": "low",
+              "note": "Sample comparison shown in demo mode."
+            }
           ],
-          rationale: "Sample assessment from demo mode: similar products exist, but none of the sample sources combine the same features. Connect an AI and a patent search for a real comparison.",
+          "rationale": "Sample assessment from demo mode: similar products exist, but none of the sample sources combine the same features. Connect an AI and a patent search for a real comparison."
         },
-        assumptions: ["Mounted into a masonry wall"],
-        risks: [
+        "assumptions": [
+          "Mounted into a masonry wall"
+        ],
+        "risks": [
           "Integration complexity between subsystems",
           "Thermal or mechanical stress under extreme conditions",
-          "Supply chain availability for specialised components",
+          "Supply chain availability for specialised components"
         ],
-        evidence: {
-          count: 3,
-          highlights: [
+        "evidence": {
+          "count": 3,
+          "highlights": [
             {
-              id: "mock-wall-mounted-shelf-bracket-1",
-              title: "Sample source A: earlier concept similar to “Wall-mounted shelf bracket”",
-              snippet: "Sample entry shown in demo mode. A real analysis lists what your connected patent search returns.",
-              score: 62,
+              "id": "mock-wall-mounted-shelf-bracket-1",
+              "title": "Sample source A: earlier concept similar to \u201cWall-mounted shelf bracket\u201d",
+              "snippet": "Sample entry shown in demo mode. A real analysis lists what your connected patent search returns.",
+              "score": 62
             },
             {
-              id: "mock-wall-mounted-shelf-bracket-2",
-              title: "Sample source B: product with overlapping features",
-              snippet: "Sample entry shown in demo mode. Real sources link to the original document.",
-              score: 55,
+              "id": "mock-wall-mounted-shelf-bracket-2",
+              "title": "Sample source B: product with overlapping features",
+              "snippet": "Sample entry shown in demo mode. Real sources link to the original document.",
+              "score": 55
             },
             {
-              id: "mock-wall-mounted-shelf-bracket-3",
-              title: "Sample source C: adjacent technology",
-              snippet: "Sample entry shown in demo mode.",
-              score: 48,
-            },
-          ],
+              "id": "mock-wall-mounted-shelf-bracket-3",
+              "title": "Sample source C: adjacent technology",
+              "snippet": "Sample entry shown in demo mode.",
+              "score": 48
+            }
+          ]
         },
-        prototypePlan: [
+        "prototypePlan": [
           "Define the minimum viable prototype (MVP) scope for Wall-mounted shelf bracket.",
           "Source initial materials and components from local suppliers or distributors.",
           "Build a benchtop proof-of-concept addressing the primary functional requirement.",
           "Run a structured test against success criteria: measure key performance metrics.",
           "Document failure modes encountered and iterate on design.",
           "Estimate bill-of-materials cost and identify supply chain risks.",
-          "Prepare a short demo video and summary for stakeholder review.",
+          "Prepare a short demo video and summary for stakeholder review."
         ],
-        cad: {
-          summary: "Generated a primitive box model placeholder. Export blueprint and STL to continue CAD work.",
-          outputs: ["Blueprint (SVG)", "Prototype STL (box)"],
-          primitive: "box",
-          dimensions: { width: 100, height: 60, depth: 40, unit: "mm" },
-          engine: "primitive",
-          engineLabel: "Primitive",
-        },
-        simulation: {
-          summary: "Mock simulation summary (offline mode).",
-          findings: [
-            "Prototype feasibility assumed viable at small scale.",
-            "Key risks: component sourcing and tolerance calibration.",
+        "cad": {
+          "summary": "Generated a primitive box model placeholder. Export blueprint and STL to continue CAD work.",
+          "outputs": [
+            "Blueprint (SVG)",
+            "Prototype STL (box)"
           ],
-          confidence: 52,
-          testMatrix: [{ label: "Baseline mechanism check", viability: 52, status: "hold", notes: "Mock baseline assessment." }],
-          timeline: [{ label: "Mock simulation", durationMs: 1200, status: "completed" }],
-          scenarioHeatmap: { rows: ["Mechanism"], cols: ["Viability", "Risk"], values: [[52, 38]] },
-          failureModes: [{ title: "Component sourcing uncertainty", severity: "medium" }],
-          realityGap: { score: 48, label: "Moderate gap", drivers: ["Mock data only", "Assumptions not validated"] },
-          validationPlan: [
+          "primitive": "box",
+          "dimensions": {
+            "width": 100,
+            "height": 60,
+            "depth": 40,
+            "unit": "mm"
+          },
+          "engine": "primitive",
+          "engineLabel": "Primitive"
+        },
+        "simulation": {
+          "summary": "Mock simulation summary (offline mode).",
+          "findings": [
+            "Prototype feasibility assumed viable at small scale.",
+            "Key risks: component sourcing and tolerance calibration."
+          ],
+          "confidence": 52,
+          "testMatrix": [
+            {
+              "label": "Baseline mechanism check",
+              "viability": 52,
+              "status": "hold",
+              "notes": "Mock baseline assessment."
+            }
+          ],
+          "timeline": [
+            {
+              "label": "Mock simulation",
+              "durationMs": 1200,
+              "status": "completed"
+            }
+          ],
+          "scenarioHeatmap": {
+            "rows": [
+              "Mechanism"
+            ],
+            "cols": [
+              "Viability",
+              "Risk"
+            ],
+            "values": [
+              [
+                52,
+                38
+              ]
+            ]
+          },
+          "failureModes": [
+            {
+              "title": "Component sourcing uncertainty",
+              "severity": "medium"
+            }
+          ],
+          "realityGap": {
+            "score": 48,
+            "label": "Moderate gap",
+            "drivers": [
+              "Mock data only",
+              "Assumptions not validated"
+            ]
+          },
+          "validationPlan": [
             "Document key assumptions and define measurable pass/fail metrics.",
             "Run sensitivity analysis across the highest-impact variables.",
-            "Stage validation from component tests to integrated prototype.",
+            "Stage validation from component tests to integrated prototype."
           ],
-          parameterSweep: ["Material availability vs. cost", "Performance vs. safety margin", "Thermal limits vs. duty cycle"],
-          materials: [
+          "parameterSweep": [
+            "Material availability vs. cost",
+            "Performance vs. safety margin",
+            "Thermal limits vs. duty cycle"
+          ],
+          "materials": [
             {
-              item: "Primary structural material",
-              quantity: "TBD kg (prototype range)",
-              criticality: "high",
-              notes: "Estimate ranges; validate with vendors and lab tests.",
+              "item": "Primary structural material",
+              "quantity": "TBD kg (prototype range)",
+              "criticality": "high",
+              "notes": "Estimate ranges; validate with vendors and lab tests."
             },
             {
-              item: "Control electronics",
-              quantity: "1–2 sets",
-              criticality: "high",
-              notes: "Estimate ranges; validate with vendors and lab tests.",
-            },
+              "item": "Control electronics",
+              "quantity": "1\u20132 sets",
+              "criticality": "high",
+              "notes": "Estimate ranges; validate with vendors and lab tests."
+            }
           ],
-          actionPlan: [
+          "actionPlan": [
             "Define success criteria and pass/fail thresholds.",
             "Confirm material availability and lead times.",
             "Build a low-fidelity prototype for core mechanism validation.",
             "Run a parameter sweep for key constraints.",
             "Execute validation tests and document results.",
-            "Iterate before scaling up.",
+            "Iterate before scaling up."
           ],
-          attempts: [
+          "attempts": [
             {
-              label: "Mock attempt A",
-              hypothesis: "Baseline prototype uses standard components.",
-              approach: "Assemble low-fidelity prototype and validate core mechanism.",
-              viability: 58,
-              blockers: ["Requires lab bench validation."],
-              nextSteps: ["Build prototype", "Test critical constraints"],
-            },
-            {
-              label: "Mock attempt B",
-              hypothesis: "Alternative materials reduce cost and complexity.",
-              approach: "Swap materials and re-run tolerance checks.",
-              viability: 49,
-              blockers: ["Material availability unknown."],
-              nextSteps: ["Source materials", "Recalculate tolerances"],
-            },
-          ],
-          success: true,
-          recommendedPath: "Assemble low-fidelity prototype and validate core mechanism.",
-          engine: "mock",
-          engineLabel: "Mock (offline)",
-        },
-        numericalTests: {
-          title: "Sample model: unit cost and battery life",
-          trials: 20000,
-          allPassRate: 45.2,
-          requirements: [
-            {
-              label: "Unit cost stays under £15",
-              output: "unit_cost",
-              op: "<=",
-              target: 15,
-              targetStated: false,
-              drivers: [
-                { label: "Cost of parts per unit", influence: 0.87 },
-                { label: "Assembly and test per unit", influence: 0.48 },
+              "label": "Mock attempt A",
+              "hypothesis": "Baseline prototype uses standard components.",
+              "approach": "Assemble low-fidelity prototype and validate core mechanism.",
+              "viability": 58,
+              "blockers": [
+                "Requires lab bench validation."
               ],
-              unit: "£",
-              passRate: 65.8,
-              p5: 10.84,
-              median: 14.03,
-              p95: 17.81,
-              mainDriver: { label: "Cost of parts per unit", influence: 0.87 },
+              "nextSteps": [
+                "Build prototype",
+                "Test critical constraints"
+              ]
             },
             {
-              label: "Runs for six months on one charge",
-              output: "life_days",
-              op: ">=",
-              target: 180,
-              targetStated: false,
-              drivers: [
-                { label: "Average current draw", influence: 0.88 },
-                { label: "Usable battery capacity", influence: 0.29 },
+              "label": "Mock attempt B",
+              "hypothesis": "Alternative materials reduce cost and complexity.",
+              "approach": "Swap materials and re-run tolerance checks.",
+              "viability": 49,
+              "blockers": [
+                "Material availability unknown."
               ],
-              unit: "days",
-              passRate: 68.6,
-              p5: 125.3,
-              median: 218.1,
-              p95: 405.2,
-              mainDriver: { label: "Average current draw", influence: 0.88 },
-            },
+              "nextSteps": [
+                "Source materials",
+                "Recalculate tolerances"
+              ]
+            }
           ],
-          inputs: [
-            {
-              name: "parts_cost",
-              label: "Cost of parts per unit",
-              unit: "£",
-              low: 6,
-              likely: 9,
-              high: 15,
-              basis: "Sample figures",
-            },
-            {
-              name: "assembly_cost",
-              label: "Assembly and test per unit",
-              unit: "£",
-              low: 2,
-              likely: 3.5,
-              high: 7,
-              basis: "Sample figures",
-            },
-            {
-              name: "capacity_mAh",
-              label: "Usable battery capacity",
-              unit: "mAh",
-              low: 1500,
-              likely: 2200,
-              high: 2600,
-              basis: "Sample figures",
-            },
-            {
-              name: "draw_mA",
-              label: "Average current draw",
-              unit: "mA",
-              low: 0.15,
-              likely: 0.3,
-              high: 0.8,
-              basis: "Sample figures",
-            },
-          ],
-          outputs: [
-            { name: "unit_cost", label: "Unit cost", unit: "£", formula: "parts_cost + assembly_cost" },
-            { name: "life_days", label: "Battery life", unit: "days", formula: "capacity_mAh / draw_mA / 24" },
-          ],
-          sample: true,
+          "success": true,
+          "recommendedPath": "Assemble low-fidelity prototype and validate core mechanism.",
+          "engine": "mock",
+          "engineLabel": "Mock (offline)"
         },
-        labResults: {
-          domain: "engineering",
-          secondaryDomains: ["business"],
-          ran: { explorer: true },
-          compounds: [],
-          explorer: {
-            rounds: 2,
-            attempted: 14,
-            message: "Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above.",
-            topCandidateId: "r0c2",
-            candidates: [
+        "numericalTests": {
+          "title": "Sample model: unit cost and battery life",
+          "trials": 20000,
+          "allPassRate": 45.2,
+          "requirements": [
+            {
+              "label": "Unit cost stays under \u00a315",
+              "output": "unit_cost",
+              "op": "<=",
+              "target": 15,
+              "targetStated": false,
+              "drivers": [
+                {
+                  "label": "Cost of parts per unit",
+                  "influence": 0.87
+                },
+                {
+                  "label": "Assembly and test per unit",
+                  "influence": 0.48
+                }
+              ],
+              "unit": "\u00a3",
+              "passRate": 65.8,
+              "p5": 10.84,
+              "median": 14.03,
+              "p95": 17.81,
+              "mainDriver": {
+                "label": "Cost of parts per unit",
+                "influence": 0.87
+              }
+            },
+            {
+              "label": "Runs for six months on one charge",
+              "output": "life_days",
+              "op": ">=",
+              "target": 180,
+              "targetStated": false,
+              "drivers": [
+                {
+                  "label": "Average current draw",
+                  "influence": 0.88
+                },
+                {
+                  "label": "Usable battery capacity",
+                  "influence": 0.29
+                }
+              ],
+              "unit": "days",
+              "passRate": 68.6,
+              "p5": 125.3,
+              "median": 218.1,
+              "p95": 405.2,
+              "mainDriver": {
+                "label": "Average current draw",
+                "influence": 0.88
+              }
+            }
+          ],
+          "inputs": [
+            {
+              "name": "parts_cost",
+              "label": "Cost of parts per unit",
+              "unit": "\u00a3",
+              "low": 6,
+              "likely": 9,
+              "high": 15,
+              "basis": "Sample figures"
+            },
+            {
+              "name": "assembly_cost",
+              "label": "Assembly and test per unit",
+              "unit": "\u00a3",
+              "low": 2,
+              "likely": 3.5,
+              "high": 7,
+              "basis": "Sample figures"
+            },
+            {
+              "name": "capacity_mAh",
+              "label": "Usable battery capacity",
+              "unit": "mAh",
+              "low": 1500,
+              "likely": 2200,
+              "high": 2600,
+              "basis": "Sample figures"
+            },
+            {
+              "name": "draw_mA",
+              "label": "Average current draw",
+              "unit": "mA",
+              "low": 0.15,
+              "likely": 0.3,
+              "high": 0.8,
+              "basis": "Sample figures"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "unit_cost",
+              "label": "Unit cost",
+              "unit": "\u00a3",
+              "formula": "parts_cost + assembly_cost"
+            },
+            {
+              "name": "life_days",
+              "label": "Battery life",
+              "unit": "days",
+              "formula": "capacity_mAh / draw_mA / 24"
+            }
+          ],
+          "sample": true
+        },
+        "labResults": {
+          "domain": "engineering",
+          "secondaryDomains": [
+            "business"
+          ],
+          "ran": {
+            "explorer": true
+          },
+          "compounds": [],
+          "explorer": {
+            "rounds": 2,
+            "attempted": 14,
+            "message": "Autonomous exploration tried 14 approaches across 2 round. Best: \"folded oak bracket #2\" at 80/100 with real tools. It also explored business, where the best of 6 scored 85/100. Those scores come from each domain's own rubric and are not comparable with the figure above.",
+            "topCandidateId": "r0c2",
+            "candidates": [
               {
-                id: "r0c2",
-                round: 1,
-                inputs: {
-                  title: "folded oak bracket #2",
-                  rationale: "A folded section in oak to carry the shelf load with less mass.",
-                  material: "oak",
-                  beam: {
-                    length_m: 0.5550569083075971,
-                    width_m: 0.050043769264593724,
-                    height_m: 0.11239344215020537,
-                    load_N_per_m: 12601.797070121393,
+                "id": "r0c2",
+                "round": 1,
+                "inputs": {
+                  "title": "folded oak bracket #2",
+                  "rationale": "A folded section in oak to carry the shelf load with less mass.",
+                  "material": "oak",
+                  "beam": {
+                    "length_m": 0.5550569083075971,
+                    "width_m": 0.050043769264593724,
+                    "height_m": 0.11239344215020537,
+                    "load_N_per_m": 12601.797070121393
                   },
-                  column: {
-                    length_m: 0.5096073799068108,
-                    width_m: 0.05766255389899015,
-                    height_m: 0.08698699407279492,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 0.5096073799068108,
+                    "width_m": 0.05766255389899015,
+                    "height_m": 0.08698699407279492,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.03509254048578441, thickness_m: 0.012661831829696895, delta_T_K: 6.103828446939588 },
+                  "heat": {
+                    "area_m2": 0.03509254048578441,
+                    "thickness_m": 0.012661831829696895,
+                    "delta_T_K": 6.103828446939588
+                  }
                 },
-                origin: "proposed",
-                title: "folded oak bracket #2",
-                rationale: "A folded section in oak to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 10.85508408073953 (safe)"],
-                realNumbers: {
-                  material: { key: "oak", name: "oak", provenance: "bench fixture" },
-                  materialDensity: 750,
-                  safetyFactor: 10.85508408073953,
-                  deflectionMm: 0.21920395300265036,
-                  stressMPa: 4.606136592595939,
-                  eulerCriticalLoadKN: 633.8175676065531,
-                  heatFlowW: 2.706702787066003,
+                "origin": "proposed",
+                "title": "folded oak bracket #2",
+                "rationale": "A folded section in oak to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 10.85508408073953 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "oak",
+                    "name": "oak",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 750,
+                  "safetyFactor": 10.85508408073953,
+                  "deflectionMm": 0.21920395300265036,
+                  "stressMPa": 4.606136592595939,
+                  "eulerCriticalLoadKN": 633.8175676065531,
+                  "heatFlowW": 2.706702787066003
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r0c3",
-                round: 1,
-                inputs: {
-                  title: "gusset 6061-T6 aluminium bracket #3",
-                  rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                  material: "6061-T6 aluminium",
-                  beam: {
-                    length_m: 0.5342402128968389,
-                    width_m: 0.0670128375897184,
-                    height_m: 0.09364027275703847,
-                    load_N_per_m: 1515.3485771734267,
+                "id": "r0c3",
+                "round": 1,
+                "inputs": {
+                  "title": "gusset 6061-T6 aluminium bracket #3",
+                  "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                  "material": "6061-T6 aluminium",
+                  "beam": {
+                    "length_m": 0.5342402128968389,
+                    "width_m": 0.0670128375897184,
+                    "height_m": 0.09364027275703847,
+                    "load_N_per_m": 1515.3485771734267
                   },
-                  column: {
-                    length_m: 0.9325130861252546,
-                    width_m: 0.08741505002602935,
-                    height_m: 0.05901919338852167,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 0.9325130861252546,
+                    "width_m": 0.08741505002602935,
+                    "height_m": 0.05901919338852167,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.4064212620467879, thickness_m: 0.007750311422161759, delta_T_K: 20.746350501431152 },
+                  "heat": {
+                    "area_m2": 0.4064212620467879,
+                    "thickness_m": 0.007750311422161759,
+                    "delta_T_K": 20.746350501431152
+                  }
                 },
-                origin: "proposed",
-                title: "gusset 6061-T6 aluminium bracket #3",
-                rationale: "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 499.9717566236366 (safe)"],
-                realNumbers: {
-                  material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-                  materialDensity: 2700,
-                  safetyFactor: 499.9717566236366,
-                  deflectionMm: 0.005080234526132099,
-                  stressMPa: 0.5520311824489004,
-                  eulerCriticalLoadKN: 1172.7994121120346,
-                  heatFlowW: 181683.48361257286,
+                "origin": "proposed",
+                "title": "gusset 6061-T6 aluminium bracket #3",
+                "rationale": "A gusset section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 499.9717566236366 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "6061-t6-aluminium",
+                    "name": "6061-T6 aluminium",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 2700,
+                  "safetyFactor": 499.9717566236366,
+                  "deflectionMm": 0.005080234526132099,
+                  "stressMPa": 0.5520311824489004,
+                  "eulerCriticalLoadKN": 1172.7994121120346,
+                  "heatFlowW": 181683.48361257286
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r0c4",
-                round: 1,
-                inputs: {
-                  title: "gusset S275 steel bracket #4",
-                  rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-                  material: "S275 steel",
-                  beam: {
-                    length_m: 1.2018796027172356,
-                    width_m: 0.05580377076752484,
-                    height_m: 0.05942096083424985,
-                    load_N_per_m: 13268.193687545136,
+                "id": "r0c4",
+                "round": 1,
+                "inputs": {
+                  "title": "gusset S275 steel bracket #4",
+                  "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+                  "material": "S275 steel",
+                  "beam": {
+                    "length_m": 1.2018796027172356,
+                    "width_m": 0.05580377076752484,
+                    "height_m": 0.05942096083424985,
+                    "load_N_per_m": 13268.193687545136
                   },
-                  column: {
-                    length_m: 1.0237762216711417,
-                    width_m: 0.0442903707548976,
-                    height_m: 0.07908970981836319,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.0237762216711417,
+                    "width_m": 0.0442903707548976,
+                    "height_m": 0.07908970981836319,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.4307683504442684, thickness_m: 0.011143933207262308, delta_T_K: 12.146653429372236 },
+                  "heat": {
+                    "area_m2": 0.4307683504442684,
+                    "thickness_m": 0.011143933207262308,
+                    "delta_T_K": 12.146653429372236
+                  }
                 },
-                origin: "proposed",
-                title: "gusset S275 steel bracket #4",
-                rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 3.769472544183887 (safe)"],
-                realNumbers: {
-                  material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-                  materialDensity: 7850,
-                  safetyFactor: 3.769472544183887,
-                  deflectionMm: 1.7594374703913513,
-                  stressMPa: 72.95450405238039,
-                  eulerCriticalLoadKN: 1132.336865304764,
-                  heatFlowW: 21128.780958598756,
+                "origin": "proposed",
+                "title": "gusset S275 steel bracket #4",
+                "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 3.769472544183887 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "s275-steel",
+                    "name": "S275 steel",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 7850,
+                  "safetyFactor": 3.769472544183887,
+                  "deflectionMm": 1.7594374703913513,
+                  "stressMPa": 72.95450405238039,
+                  "eulerCriticalLoadKN": 1132.336865304764,
+                  "heatFlowW": 21128.780958598756
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r0c5",
-                round: 1,
-                inputs: {
-                  title: "folded 6061-T6 aluminium bracket #5",
-                  rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                  material: "6061-T6 aluminium",
-                  beam: {
-                    length_m: 0.3344503335654736,
-                    width_m: 0.059591587609611446,
-                    height_m: 0.11169227186590433,
-                    load_N_per_m: 14168.674215208739,
+                "id": "r0c5",
+                "round": 1,
+                "inputs": {
+                  "title": "folded 6061-T6 aluminium bracket #5",
+                  "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                  "material": "6061-T6 aluminium",
+                  "beam": {
+                    "length_m": 0.3344503335654736,
+                    "width_m": 0.059591587609611446,
+                    "height_m": 0.11169227186590433,
+                    "load_N_per_m": 14168.674215208739
                   },
-                  column: {
-                    length_m: 2.819599750917405,
-                    width_m: 0.027037442047148943,
-                    height_m: 0.09549881974235178,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 2.819599750917405,
+                    "width_m": 0.027037442047148943,
+                    "height_m": 0.09549881974235178,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.22125737356487662, thickness_m: 0.01896130191488192, delta_T_K: 9.805444270605221 },
+                  "heat": {
+                    "area_m2": 0.22125737356487662,
+                    "thickness_m": 0.01896130191488192,
+                    "delta_T_K": 9.805444270605221
+                  }
                 },
-                origin: "proposed",
-                title: "folded 6061-T6 aluminium bracket #5",
-                rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 172.61818369392796 (safe)"],
-                realNumbers: {
-                  material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-                  materialDensity: 2700,
-                  safetyFactor: 172.61818369392796,
-                  deflectionMm: 0.004834731424324711,
-                  stressMPa: 1.5989045539337847,
-                  eulerCriticalLoadKN: 13.473718572807133,
-                  heatFlowW: 19107.917003812607,
+                "origin": "proposed",
+                "title": "folded 6061-T6 aluminium bracket #5",
+                "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 172.61818369392796 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "6061-t6-aluminium",
+                    "name": "6061-T6 aluminium",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 2700,
+                  "safetyFactor": 172.61818369392796,
+                  "deflectionMm": 0.004834731424324711,
+                  "stressMPa": 1.5989045539337847,
+                  "eulerCriticalLoadKN": 13.473718572807133,
+                  "heatFlowW": 19107.917003812607
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r0c6",
-                round: 1,
-                inputs: {
-                  title: "gusset S275 steel bracket #6",
-                  rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-                  material: "S275 steel",
-                  beam: {
-                    length_m: 0.8488022346515209,
-                    width_m: 0.04890335105825215,
-                    height_m: 0.10343064229935407,
-                    load_N_per_m: 18091.60149190575,
+                "id": "r0c6",
+                "round": 1,
+                "inputs": {
+                  "title": "gusset S275 steel bracket #6",
+                  "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+                  "material": "S275 steel",
+                  "beam": {
+                    "length_m": 0.8488022346515209,
+                    "width_m": 0.04890335105825215,
+                    "height_m": 0.10343064229935407,
+                    "load_N_per_m": 18091.60149190575
                   },
-                  column: {
-                    length_m: 0.6939560141181573,
-                    width_m: 0.07756784120574593,
-                    height_m: 0.09478941855952144,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 0.6939560141181573,
+                    "width_m": 0.07756784120574593,
+                    "height_m": 0.09478941855952144,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.14634322113124654, thickness_m: 0.014718537104316058, delta_T_K: 11.286795167252421 },
+                  "heat": {
+                    "area_m2": 0.14634322113124654,
+                    "thickness_m": 0.014718537104316058,
+                    "delta_T_K": 11.286795167252421
+                  }
                 },
-                origin: "proposed",
-                title: "gusset S275 steel bracket #6",
-                rationale: "A gusset section in S275 steel to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 14.716971610124984 (safe)"],
-                realNumbers: {
-                  material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-                  materialDensity: 7850,
-                  safetyFactor: 14.716971610124984,
-                  deflectionMm: 0.12912713537546439,
-                  stressMPa: 18.685909525761772,
-                  eulerCriticalLoadKN: 15866.417570459922,
-                  heatFlowW: 5049.997001692354,
+                "origin": "proposed",
+                "title": "gusset S275 steel bracket #6",
+                "rationale": "A gusset section in S275 steel to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 14.716971610124984 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "s275-steel",
+                    "name": "S275 steel",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 7850,
+                  "safetyFactor": 14.716971610124984,
+                  "deflectionMm": 0.12912713537546439,
+                  "stressMPa": 18.685909525761772,
+                  "eulerCriticalLoadKN": 15866.417570459922,
+                  "heatFlowW": 5049.997001692354
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c1",
-                round: 2,
-                inputs: {
-                  title: "tapered CFRP bracket #7",
-                  rationale: "A tapered section in CFRP to carry the shelf load with less mass.",
-                  material: "CFRP",
-                  beam: {
-                    length_m: 0.41706663216464224,
-                    width_m: 0.07973831810057164,
-                    height_m: 0.0975360257551074,
-                    load_N_per_m: 18406.2831311021,
+                "id": "r1c1",
+                "round": 2,
+                "inputs": {
+                  "title": "tapered CFRP bracket #7",
+                  "rationale": "A tapered section in CFRP to carry the shelf load with less mass.",
+                  "material": "CFRP",
+                  "beam": {
+                    "length_m": 0.41706663216464224,
+                    "width_m": 0.07973831810057164,
+                    "height_m": 0.0975360257551074,
+                    "load_N_per_m": 18406.2831311021
                   },
-                  column: {
-                    length_m: 1.584975924459286,
-                    width_m: 0.0662762419320643,
-                    height_m: 0.046956966575235126,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.584975924459286,
+                    "width_m": 0.0662762419320643,
+                    "height_m": 0.046956966575235126,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.3021571608143859, thickness_m: 0.007813240312039853, delta_T_K: 30.529489680193365 },
+                  "heat": {
+                    "area_m2": 0.3021571608143859,
+                    "thickness_m": 0.007813240312039853,
+                    "delta_T_K": 30.529489680193365
+                  }
                 },
-                origin: "refined",
-                title: "tapered CFRP bracket #7",
-                rationale: "A tapered section in CFRP to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 189.5440608981473 (safe)"],
-                realNumbers: {
-                  material: { key: "cfrp", name: "CFRP", provenance: "bench fixture" },
-                  materialDensity: 1600,
-                  safetyFactor: 189.5440608981473,
-                  deflectionMm: 0.01680148337319069,
-                  stressMPa: 3.165490900410822,
-                  eulerCriticalLoadKN: 157.26394850623382,
-                  heatFlowW: 5903.251118914431,
+                "origin": "refined",
+                "title": "tapered CFRP bracket #7",
+                "rationale": "A tapered section in CFRP to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 189.5440608981473 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "cfrp",
+                    "name": "CFRP",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 1600,
+                  "safetyFactor": 189.5440608981473,
+                  "deflectionMm": 0.01680148337319069,
+                  "stressMPa": 3.165490900410822,
+                  "eulerCriticalLoadKN": 157.26394850623382,
+                  "heatFlowW": 5903.251118914431
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c2",
-                round: 2,
-                inputs: {
-                  title: "ribbed Ti-6Al-4V bracket #8",
-                  rationale: "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
-                  material: "Ti-6Al-4V",
-                  beam: {
-                    length_m: 1.7176263828296214,
-                    width_m: 0.06170391232706607,
-                    height_m: 0.14928137853741646,
-                    load_N_per_m: 17913.764477474615,
+                "id": "r1c2",
+                "round": 2,
+                "inputs": {
+                  "title": "ribbed Ti-6Al-4V bracket #8",
+                  "rationale": "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
+                  "material": "Ti-6Al-4V",
+                  "beam": {
+                    "length_m": 1.7176263828296214,
+                    "width_m": 0.06170391232706607,
+                    "height_m": 0.14928137853741646,
+                    "load_N_per_m": 17913.764477474615
                   },
-                  column: {
-                    length_m: 1.57972867495846,
-                    width_m: 0.0636170506104827,
-                    height_m: 0.04367436122149229,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.57972867495846,
+                    "width_m": 0.0636170506104827,
+                    "height_m": 0.04367436122149229,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.05942994540557266, thickness_m: 0.014540987222455443, delta_T_K: 15.965696125058457 },
+                  "heat": {
+                    "area_m2": 0.05942994540557266,
+                    "thickness_m": 0.014540987222455443,
+                    "delta_T_K": 15.965696125058457
+                  }
                 },
-                origin: "refined",
-                title: "ribbed Ti-6Al-4V bracket #8",
-                rationale: "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 30.528194453444957 (safe)"],
-                realNumbers: {
-                  material: { key: "ti-6al-4v", name: "Ti-6Al-4V", provenance: "bench fixture" },
-                  materialDensity: 4430,
-                  safetyFactor: 30.528194453444957,
-                  deflectionMm: 1.0410874991694397,
-                  stressMPa: 28.82581219606639,
-                  eulerCriticalLoadKN: 199.11847782477892,
-                  heatFlowW: 437.1939065443693,
+                "origin": "refined",
+                "title": "ribbed Ti-6Al-4V bracket #8",
+                "rationale": "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 30.528194453444957 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "ti-6al-4v",
+                    "name": "Ti-6Al-4V",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 4430,
+                  "safetyFactor": 30.528194453444957,
+                  "deflectionMm": 1.0410874991694397,
+                  "stressMPa": 28.82581219606639,
+                  "eulerCriticalLoadKN": 199.11847782477892,
+                  "heatFlowW": 437.1939065443693
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c3",
-                round: 2,
-                inputs: {
-                  title: "box-section oak bracket #9",
-                  rationale: "A box-section section in oak to carry the shelf load with less mass.",
-                  material: "oak",
-                  beam: {
-                    length_m: 0.3685544246342033,
-                    width_m: 0.04852350791916251,
-                    height_m: 0.12863409689627586,
-                    load_N_per_m: 3469.6063564624637,
+                "id": "r1c3",
+                "round": 2,
+                "inputs": {
+                  "title": "box-section oak bracket #9",
+                  "rationale": "A box-section section in oak to carry the shelf load with less mass.",
+                  "material": "oak",
+                  "beam": {
+                    "length_m": 0.3685544246342033,
+                    "width_m": 0.04852350791916251,
+                    "height_m": 0.12863409689627586,
+                    "load_N_per_m": 3469.6063564624637
                   },
-                  column: {
-                    length_m: 2.9318660411518067,
-                    width_m: 0.034271587654948234,
-                    height_m: 0.07675437223166227,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 2.9318660411518067,
+                    "width_m": 0.034271587654948234,
+                    "height_m": 0.07675437223166227,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.3528487025690265, thickness_m: 0.00601727834250778, delta_T_K: 19.450167288305238 },
+                  "heat": {
+                    "area_m2": 0.3528487025690265,
+                    "thickness_m": 0.00601727834250778,
+                    "delta_T_K": 19.450167288305238
+                  }
                 },
-                origin: "refined",
-                title: "box-section oak bracket #9",
-                rationale: "A box-section section in oak to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 113.57681108265268 (safe)"],
-                realNumbers: {
-                  material: { key: "oak", name: "oak", provenance: "bench fixture" },
-                  materialDensity: 750,
-                  safetyFactor: 113.57681108265268,
-                  deflectionMm: 0.00807058483900478,
-                  stressMPa: 0.44023070839358,
-                  eulerCriticalLoadKN: 3.547458263255432,
-                  heatFlowW: 182.48692253963554,
+                "origin": "refined",
+                "title": "box-section oak bracket #9",
+                "rationale": "A box-section section in oak to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 113.57681108265268 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "oak",
+                    "name": "oak",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 750,
+                  "safetyFactor": 113.57681108265268,
+                  "deflectionMm": 0.00807058483900478,
+                  "stressMPa": 0.44023070839358,
+                  "eulerCriticalLoadKN": 3.547458263255432,
+                  "heatFlowW": 182.48692253963554
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c4",
-                round: 2,
-                inputs: {
-                  title: "flanged 6061-T6 aluminium bracket #10",
-                  rationale: "A flanged section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                  material: "6061-T6 aluminium",
-                  beam: {
-                    length_m: 0.8046760792378336,
-                    width_m: 0.03241724737919867,
-                    height_m: 0.10546840670518577,
-                    load_N_per_m: 17850.69845849648,
+                "id": "r1c4",
+                "round": 2,
+                "inputs": {
+                  "title": "flanged 6061-T6 aluminium bracket #10",
+                  "rationale": "A flanged section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                  "material": "6061-T6 aluminium",
+                  "beam": {
+                    "length_m": 0.8046760792378336,
+                    "width_m": 0.03241724737919867,
+                    "height_m": 0.10546840670518577,
+                    "load_N_per_m": 17850.69845849648
                   },
-                  column: {
-                    length_m: 1.3159449097001925,
-                    width_m: 0.08339418463408947,
-                    height_m: 0.05143566297367215,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.3159449097001925,
+                    "width_m": 0.08339418463408947,
+                    "height_m": 0.05143566297367215,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.07438247314887121, thickness_m: 0.0175466394093819, delta_T_K: 17.939863617066294 },
+                  "heat": {
+                    "area_m2": 0.07438247314887121,
+                    "thickness_m": 0.0175466394093819,
+                    "delta_T_K": 17.939863617066294
+                  }
                 },
-                origin: "refined",
-                title: "flanged 6061-T6 aluminium bracket #10",
-                rationale: "A flanged section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 11.480778238222614 (safe)"],
-                realNumbers: {
-                  material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-                  materialDensity: 2700,
-                  safetyFactor: 11.480778238222614,
-                  deflectionMm: 0.4456226149763159,
-                  stressMPa: 24.040182143848178,
-                  eulerCriticalLoadKN: 371.89553643641693,
-                  heatFlowW: 12700.25003499637,
+                "origin": "refined",
+                "title": "flanged 6061-T6 aluminium bracket #10",
+                "rationale": "A flanged section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 11.480778238222614 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "6061-t6-aluminium",
+                    "name": "6061-T6 aluminium",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 2700,
+                  "safetyFactor": 11.480778238222614,
+                  "deflectionMm": 0.4456226149763159,
+                  "stressMPa": 24.040182143848178,
+                  "eulerCriticalLoadKN": 371.89553643641693,
+                  "heatFlowW": 12700.25003499637
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c5",
-                round: 2,
-                inputs: {
-                  title: "hollow S275 steel bracket #11",
-                  rationale: "A hollow section in S275 steel to carry the shelf load with less mass.",
-                  material: "S275 steel",
-                  beam: {
-                    length_m: 1.3434748738072813,
-                    width_m: 0.0725554013485089,
-                    height_m: 0.13897973751649262,
-                    load_N_per_m: 4970.78684065491,
+                "id": "r1c5",
+                "round": 2,
+                "inputs": {
+                  "title": "hollow S275 steel bracket #11",
+                  "rationale": "A hollow section in S275 steel to carry the shelf load with less mass.",
+                  "material": "S275 steel",
+                  "beam": {
+                    "length_m": 1.3434748738072813,
+                    "width_m": 0.0725554013485089,
+                    "height_m": 0.13897973751649262,
+                    "load_N_per_m": 4970.78684065491
                   },
-                  column: {
-                    length_m: 2.009831373114139,
-                    width_m: 0.0591393956169486,
-                    height_m: 0.03472187558189035,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 2.009831373114139,
+                    "width_m": 0.0591393956169486,
+                    "height_m": 0.03472187558189035,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.0332622915552929, thickness_m: 0.014699932204559446, delta_T_K: 29.792948708636686 },
+                  "heat": {
+                    "area_m2": 0.0332622915552929,
+                    "thickness_m": 0.014699932204559446,
+                    "delta_T_K": 29.792948708636686
+                  }
                 },
-                origin: "refined",
-                title: "hollow S275 steel bracket #11",
-                rationale: "A hollow section in S275 steel to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 57.27431668701786 (safe)"],
-                realNumbers: {
-                  material: { key: "s275-steel", name: "S275 steel", provenance: "bench fixture" },
-                  materialDensity: 7850,
-                  safetyFactor: 57.27431668701786,
-                  deflectionMm: 0.06186141576484605,
-                  stressMPa: 4.801454053180056,
-                  eulerCriticalLoadKN: 105.85343683738691,
-                  heatFlowW: 3033.631581437059,
+                "origin": "refined",
+                "title": "hollow S275 steel bracket #11",
+                "rationale": "A hollow section in S275 steel to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 57.27431668701786 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "s275-steel",
+                    "name": "S275 steel",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 7850,
+                  "safetyFactor": 57.27431668701786,
+                  "deflectionMm": 0.06186141576484605,
+                  "stressMPa": 4.801454053180056,
+                  "eulerCriticalLoadKN": 105.85343683738691,
+                  "heatFlowW": 3033.631581437059
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r1c6",
-                round: 2,
-                inputs: {
-                  title: "folded Ti-6Al-4V bracket #12",
-                  rationale: "A folded section in Ti-6Al-4V to carry the shelf load with less mass.",
-                  material: "Ti-6Al-4V",
-                  beam: {
-                    length_m: 0.805879776692018,
-                    width_m: 0.02174640781711787,
-                    height_m: 0.05650745093822479,
-                    load_N_per_m: 19876.88442855142,
+                "id": "r1c6",
+                "round": 2,
+                "inputs": {
+                  "title": "folded Ti-6Al-4V bracket #12",
+                  "rationale": "A folded section in Ti-6Al-4V to carry the shelf load with less mass.",
+                  "material": "Ti-6Al-4V",
+                  "beam": {
+                    "length_m": 0.805879776692018,
+                    "width_m": 0.02174640781711787,
+                    "height_m": 0.05650745093822479,
+                    "load_N_per_m": 19876.88442855142
                   },
-                  column: {
-                    length_m: 1.9308791630901396,
-                    width_m: 0.09908514149487019,
-                    height_m: 0.03310929298400879,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.9308791630901396,
+                    "width_m": 0.09908514149487019,
+                    "height_m": 0.03310929298400879,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.0937086919392459, thickness_m: 0.01209735470218584, delta_T_K: 15.237629765179008 },
+                  "heat": {
+                    "area_m2": 0.0937086919392459,
+                    "thickness_m": 0.01209735470218584,
+                    "delta_T_K": 15.237629765179008
+                  }
                 },
-                origin: "refined",
-                title: "folded Ti-6Al-4V bracket #12",
-                rationale: "A folded section in Ti-6Al-4V to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 6.311484831940297 (safe)"],
-                realNumbers: {
-                  material: { key: "ti-6al-4v", name: "Ti-6Al-4V", provenance: "bench fixture" },
-                  materialDensity: 4430,
-                  safetyFactor: 6.311484831940297,
-                  deflectionMm: 2.928463657821901,
-                  stressMPa: 139.428363282538,
-                  eulerCriticalLoadKN: 90.44226154237587,
-                  heatFlowW: 790.8273506316758,
+                "origin": "refined",
+                "title": "folded Ti-6Al-4V bracket #12",
+                "rationale": "A folded section in Ti-6Al-4V to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 6.311484831940297 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "ti-6al-4v",
+                    "name": "Ti-6Al-4V",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 4430,
+                  "safetyFactor": 6.311484831940297,
+                  "deflectionMm": 2.928463657821901,
+                  "stressMPa": 139.428363282538,
+                  "eulerCriticalLoadKN": 90.44226154237587,
+                  "heatFlowW": 790.8273506316758
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "x1",
-                round: 2,
-                inputs: {
-                  title: "ribbed Ti-6Al-4V bracket #13",
-                  rationale: "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
-                  material: "Ti-6Al-4V",
-                  beam: {
-                    length_m: 0.9530399923678488,
-                    width_m: 0.06116820741910488,
-                    height_m: 0.07782163015566766,
-                    load_N_per_m: 7386.295197764412,
+                "id": "x1",
+                "round": 2,
+                "inputs": {
+                  "title": "ribbed Ti-6Al-4V bracket #13",
+                  "rationale": "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
+                  "material": "Ti-6Al-4V",
+                  "beam": {
+                    "length_m": 0.9530399923678488,
+                    "width_m": 0.06116820741910488,
+                    "height_m": 0.07782163015566766,
+                    "load_N_per_m": 7386.295197764412
                   },
-                  column: {
-                    length_m: 2.739103499450721,
-                    width_m: 0.04618533993139863,
-                    height_m: 0.059621003866195676,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 2.739103499450721,
+                    "width_m": 0.04618533993139863,
+                    "height_m": 0.059621003866195676,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.30932621750282124, thickness_m: 0.011834517346229406, delta_T_K: 25.625428039347753 },
-                  from_a: "the section",
-                  from_b: "the material",
+                  "heat": {
+                    "area_m2": 0.30932621750282124,
+                    "thickness_m": 0.011834517346229406,
+                    "delta_T_K": 25.625428039347753
+                  },
+                  "from_a": "the section",
+                  "from_b": "the material"
                 },
-                origin: "crossover",
-                parentIds: ["r0c2", "r0c3"],
-                inherited: ["the section", "the material"],
-                title: "ribbed Ti-6Al-4V bracket #13",
-                rationale: "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 64.78864524250129 (safe)"],
-                realNumbers: {
-                  material: { key: "ti-6al-4v", name: "Ti-6Al-4V", provenance: "bench fixture" },
-                  materialDensity: 4430,
-                  safetyFactor: 64.78864524250129,
-                  deflectionMm: 0.2897074152502624,
-                  stressMPa: 13.582626966595697,
-                  eulerCriticalLoadKN: 73.4037390545043,
-                  heatFlowW: 4487.579046884022,
+                "origin": "crossover",
+                "parentIds": [
+                  "r0c2",
+                  "r0c3"
+                ],
+                "inherited": [
+                  "the section",
+                  "the material"
+                ],
+                "title": "ribbed Ti-6Al-4V bracket #13",
+                "rationale": "A ribbed section in Ti-6Al-4V to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 64.78864524250129 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "ti-6al-4v",
+                    "name": "Ti-6Al-4V",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 4430,
+                  "safetyFactor": 64.78864524250129,
+                  "deflectionMm": 0.2897074152502624,
+                  "stressMPa": 13.582626966595697,
+                  "eulerCriticalLoadKN": 73.4037390545043,
+                  "heatFlowW": 4487.579046884022
                 },
-                novel: true,
-                tested: {
-                  measured: [
+                "novel": true,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "x2",
-                round: 2,
-                inputs: {
-                  title: "folded 6061-T6 aluminium bracket #14",
-                  rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                  material: "6061-T6 aluminium",
-                  beam: {
-                    length_m: 0.7378044162876904,
-                    width_m: 0.039233939028345044,
-                    height_m: 0.11031548294238745,
-                    load_N_per_m: 5196.934304200113,
+                "id": "x2",
+                "round": 2,
+                "inputs": {
+                  "title": "folded 6061-T6 aluminium bracket #14",
+                  "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                  "material": "6061-T6 aluminium",
+                  "beam": {
+                    "length_m": 0.7378044162876904,
+                    "width_m": 0.039233939028345044,
+                    "height_m": 0.11031548294238745,
+                    "load_N_per_m": 5196.934304200113
                   },
-                  column: {
-                    length_m: 0.9232614842476323,
-                    width_m: 0.07559889569878578,
-                    height_m: 0.045137954875826836,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 0.9232614842476323,
+                    "width_m": 0.07559889569878578,
+                    "height_m": 0.045137954875826836,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.071206960901618, thickness_m: 0.007648306569084526, delta_T_K: 6.484528871951625 },
-                  from_a: "the section",
-                  from_b: "the material",
+                  "heat": {
+                    "area_m2": 0.071206960901618,
+                    "thickness_m": 0.007648306569084526,
+                    "delta_T_K": 6.484528871951625
+                  },
+                  "from_a": "the section",
+                  "from_b": "the material"
                 },
-                origin: "crossover",
-                parentIds: ["r0c2", "r0c3"],
-                inherited: ["the section", "the material"],
-                title: "folded 6061-T6 aluminium bracket #14",
-                rationale: "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 80,
-                outcomes: ["safety factor 62.10877234044157 (safe)"],
-                realNumbers: {
-                  material: { key: "6061-t6-aluminium", name: "6061-T6 aluminium", provenance: "bench fixture" },
-                  materialDensity: 2700,
-                  safetyFactor: 62.10877234044157,
-                  deflectionMm: 0.06620820890991322,
-                  stressMPa: 4.443816704138669,
-                  eulerCriticalLoadKN: 462.8702186867943,
-                  heatFlowW: 10082.12464766025,
+                "origin": "crossover",
+                "parentIds": [
+                  "r0c2",
+                  "r0c3"
+                ],
+                "inherited": [
+                  "the section",
+                  "the material"
+                ],
+                "title": "folded 6061-T6 aluminium bracket #14",
+                "rationale": "A folded section in 6061-T6 aluminium to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 80,
+                "outcomes": [
+                  "safety factor 62.10877234044157 (safe)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "6061-t6-aluminium",
+                    "name": "6061-T6 aluminium",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 2700,
+                  "safetyFactor": 62.10877234044157,
+                  "deflectionMm": 0.06620820890991322,
+                  "stressMPa": 4.443816704138669,
+                  "eulerCriticalLoadKN": 462.8702186867943,
+                  "heatFlowW": 10082.12464766025
                 },
-                novel: true,
-                tested: {
-                  measured: [
+                "novel": true,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
               },
               {
-                id: "r0c1",
-                round: 1,
-                inputs: {
-                  title: "ribbed ABS plastic bracket #1",
-                  rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-                  material: "ABS plastic",
-                  beam: {
-                    length_m: 1.7344384282827376,
-                    width_m: 0.06018404248636215,
-                    height_m: 0.05097766784951091,
-                    load_N_per_m: 11005.258301505819,
+                "id": "r0c1",
+                "round": 1,
+                "inputs": {
+                  "title": "ribbed ABS plastic bracket #1",
+                  "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+                  "material": "ABS plastic",
+                  "beam": {
+                    "length_m": 1.7344384282827376,
+                    "width_m": 0.06018404248636215,
+                    "height_m": 0.05097766784951091,
+                    "load_N_per_m": 11005.258301505819
                   },
-                  column: {
-                    length_m: 1.1830699858255684,
-                    width_m: 0.06997957231476903,
-                    height_m: 0.08923797186464072,
-                    end_conditions: "pin-pin",
+                  "column": {
+                    "length_m": 1.1830699858255684,
+                    "width_m": 0.06997957231476903,
+                    "height_m": 0.08923797186464072,
+                    "end_conditions": "pin-pin"
                   },
-                  heat: { area_m2: 0.24143535699928179, thickness_m: 0.006498627216089518, delta_T_K: 35.87205917225219 },
+                  "heat": {
+                    "area_m2": 0.24143535699928179,
+                    "thickness_m": 0.006498627216089518,
+                    "delta_T_K": 35.87205917225219
+                  }
                 },
-                origin: "proposed",
-                title: "ribbed ABS plastic bracket #1",
-                rationale: "A ribbed section in ABS plastic to carry the shelf load with less mass.",
-                domain: "engineering",
-                score: 15,
-                outcomes: ["safety factor 0.2771498707597725 (fails)"],
-                realNumbers: {
-                  material: { key: "abs-plastic", name: "ABS plastic", provenance: "bench fixture" },
-                  materialDensity: 1050,
-                  safetyFactor: 0.2771498707597725,
-                  deflectionMm: 848.6072422290936,
-                  stressMPa: 158.75886890864996,
-                  eulerCriticalLoadKN: 41.33224598879409,
-                  heatFlowW: 226.56064599129493,
+                "origin": "proposed",
+                "title": "ribbed ABS plastic bracket #1",
+                "rationale": "A ribbed section in ABS plastic to carry the shelf load with less mass.",
+                "domain": "engineering",
+                "score": 15,
+                "outcomes": [
+                  "safety factor 0.2771498707597725 (fails)"
+                ],
+                "realNumbers": {
+                  "material": {
+                    "key": "abs-plastic",
+                    "name": "ABS plastic",
+                    "provenance": "bench fixture"
+                  },
+                  "materialDensity": 1050,
+                  "safetyFactor": 0.2771498707597725,
+                  "deflectionMm": 848.6072422290936,
+                  "stressMPa": 158.75886890864996,
+                  "eulerCriticalLoadKN": 41.33224598879409,
+                  "heatFlowW": 226.56064599129493
                 },
-                novel: false,
-                tested: {
-                  measured: [
+                "novel": false,
+                "tested": {
+                  "measured": [
                     "material properties resolved from the reference table",
                     "structure sized (bending stress, deflection or buckling load)",
-                    "conductive heat flow computed",
+                    "conductive heat flow computed"
                   ],
-                  missing: [],
-                  notApplicable: [],
-                  completeness: 100,
-                  depth: "thorough",
-                },
-              },
+                  "missing": [],
+                  "notApplicable": [],
+                  "completeness": 100,
+                  "depth": "thorough"
+                }
+              }
             ],
-            secondary: [
+            "secondary": [
               {
-                domain: "business",
-                attempted: 6,
-                topCandidateId: "business-r0c1",
-                candidates: [
+                "domain": "business",
+                "attempted": 6,
+                "topCandidateId": "business-r0c1",
+                "candidates": [
                   {
-                    id: "business-r0c1",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #15",
-                      rationale: "A bundled model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 324612.64175362885, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.05852272786200047, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 70.39440618827939, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c1",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #15",
+                      "rationale": "A bundled model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 324612.64175362885,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.05852272786200047,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 70.39440618827939,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 29.92174462066032,
-                        gross_margin_pct: 80.1945372542832,
-                        churn_per_month: 0.09928694915724917,
-                        cac: 58.32985577639192,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 29.92174462066032,
+                        "gross_margin_pct": 80.1945372542832,
+                        "churn_per_month": 0.09928694915724917,
+                        "cac": 58.32985577639192
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #15",
-                    rationale: "A bundled model for installation.",
-                    domain: "business",
-                    score: 85,
-                    outcomes: [
+                    "origin": "proposed",
+                    "title": "fitting service plan #15",
+                    "rationale": "A bundled model for installation.",
+                    "domain": "business",
+                    "score": 85,
+                    "outcomes": [
                       "LTV/CAC 4.143321455957116 (healthy)",
                       "payback 2.4308558445982764 months",
-                      "SOM median 4,000,000",
+                      "SOM median 4,000,000"
                     ],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 4.143321455957116,
-                      paybackMonths: 2.4308558445982764,
-                      verdict: "healthy",
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 4.143321455957116,
+                      "paybackMonths": 2.4308558445982764,
+                      "verdict": "healthy"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
                   },
                   {
-                    id: "business-r0c2",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #16",
-                      rationale: "A subscription model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 720578.2113596797, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.06205401763319969, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 107.230029348284, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c2",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #16",
+                      "rationale": "A subscription model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 720578.2113596797,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.06205401763319969,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 107.230029348284,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 36.30771052907221,
-                        gross_margin_pct: 54.75565372034907,
-                        churn_per_month: 0.0261255535017699,
-                        cac: 78.06185947498307,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 36.30771052907221,
+                        "gross_margin_pct": 54.75565372034907,
+                        "churn_per_month": 0.0261255535017699,
+                        "cac": 78.06185947498307
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #16",
-                    rationale: "A subscription model for installation.",
-                    domain: "business",
-                    score: 85,
-                    outcomes: [
+                    "origin": "proposed",
+                    "title": "fitting service plan #16",
+                    "rationale": "A subscription model for installation.",
+                    "domain": "business",
+                    "score": 85,
+                    "outcomes": [
                       "LTV/CAC 9.748177762054667 (healthy)",
                       "payback 3.9265493449309212 months",
-                      "SOM median 4,000,000",
+                      "SOM median 4,000,000"
                     ],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 9.748177762054667,
-                      paybackMonths: 3.9265493449309212,
-                      verdict: "healthy",
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 9.748177762054667,
+                      "paybackMonths": 3.9265493449309212,
+                      "verdict": "healthy"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
                   },
                   {
-                    id: "business-r0c6",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #20",
-                      rationale: "A bundled model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 409549.7189089656, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.09500253995880485, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 90.07527485489845, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c6",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #20",
+                      "rationale": "A bundled model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 409549.7189089656,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.09500253995880485,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 90.07527485489845,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 16.52659730054438,
-                        gross_margin_pct: 76.45684190792963,
-                        churn_per_month: 0.026675407786387953,
-                        cac: 50.23250226629898,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 16.52659730054438,
+                        "gross_margin_pct": 76.45684190792963,
+                        "churn_per_month": 0.026675407786387953,
+                        "cac": 50.23250226629898
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #20",
-                    rationale: "A bundled model for installation.",
-                    domain: "business",
-                    score: 85,
-                    outcomes: [
+                    "origin": "proposed",
+                    "title": "fitting service plan #20",
+                    "rationale": "A bundled model for installation.",
+                    "domain": "business",
+                    "score": 85,
+                    "outcomes": [
                       "LTV/CAC 9.429831238910143 (healthy)",
                       "payback 3.9754382531970776 months",
-                      "SOM median 4,000,000",
+                      "SOM median 4,000,000"
                     ],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 9.429831238910143,
-                      paybackMonths: 3.9754382531970776,
-                      verdict: "healthy",
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 9.429831238910143,
+                      "paybackMonths": 3.9754382531970776,
+                      "verdict": "healthy"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
                   },
                   {
-                    id: "business-r0c3",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #17",
-                      rationale: "A referral model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 325045.79392261803, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.051171488892287016, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 83.65297017619014, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c3",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #17",
+                      "rationale": "A referral model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 325045.79392261803,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.051171488892287016,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 83.65297017619014,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 39.45718644885346,
-                        gross_margin_pct: 57.059964187210426,
-                        churn_per_month: 0.1045430394518189,
-                        cac: 102.75120991514996,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 39.45718644885346,
+                        "gross_margin_pct": 57.059964187210426,
+                        "churn_per_month": 0.1045430394518189,
+                        "cac": 102.75120991514996
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #17",
-                    rationale: "A referral model for installation.",
-                    domain: "business",
-                    score: 65,
-                    outcomes: ["LTV/CAC 2.095924053567768 (risky)", "payback 4.563828706109392 months", "SOM median 4,000,000"],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 2.095924053567768,
-                      paybackMonths: 4.563828706109392,
-                      verdict: "risky",
+                    "origin": "proposed",
+                    "title": "fitting service plan #17",
+                    "rationale": "A referral model for installation.",
+                    "domain": "business",
+                    "score": 65,
+                    "outcomes": [
+                      "LTV/CAC 2.095924053567768 (risky)",
+                      "payback 4.563828706109392 months",
+                      "SOM median 4,000,000"
+                    ],
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 2.095924053567768,
+                      "paybackMonths": 4.563828706109392,
+                      "verdict": "risky"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
                   },
                   {
-                    id: "business-r0c5",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #19",
-                      rationale: "A referral model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 578968.2711008936, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.08695808446034789, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 108.23709869757295, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c5",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #19",
+                      "rationale": "A referral model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 578968.2711008936,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.08695808446034789,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 108.23709869757295,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 25.978622410912067,
-                        gross_margin_pct: 49.30952553055249,
-                        churn_per_month: 0.05915973966708407,
-                        cac: 106.62181842839345,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 25.978622410912067,
+                        "gross_margin_pct": 49.30952553055249,
+                        "churn_per_month": 0.05915973966708407,
+                        "cac": 106.62181842839345
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #19",
-                    rationale: "A referral model for installation.",
-                    domain: "business",
-                    score: 65,
-                    outcomes: ["LTV/CAC 2.030834824353394 (risky)", "payback 8.323368907122356 months", "SOM median 4,000,000"],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 2.030834824353394,
-                      paybackMonths: 8.323368907122356,
-                      verdict: "risky",
+                    "origin": "proposed",
+                    "title": "fitting service plan #19",
+                    "rationale": "A referral model for installation.",
+                    "domain": "business",
+                    "score": 65,
+                    "outcomes": [
+                      "LTV/CAC 2.030834824353394 (risky)",
+                      "payback 8.323368907122356 months",
+                      "SOM median 4,000,000"
+                    ],
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 2.030834824353394,
+                      "paybackMonths": 8.323368907122356,
+                      "verdict": "risky"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
                   },
                   {
-                    id: "business-r0c4",
-                    round: 1,
-                    inputs: {
-                      title: "fitting service plan #18",
-                      rationale: "A bundled model for installation.",
-                      competitors_search_term: "home installation service",
-                      market: {
-                        population: { low: 100000, likely: 232126.77692063153, high: 2000000 },
-                        addressable_share: { low: 0.01, likely: 0.02554722473025322, high: 0.2 },
-                        spend_per_user_per_year: { low: 20, likely: 53.544108122587204, high: 300 },
-                        currency: "GBP",
+                    "id": "business-r0c4",
+                    "round": 1,
+                    "inputs": {
+                      "title": "fitting service plan #18",
+                      "rationale": "A bundled model for installation.",
+                      "competitors_search_term": "home installation service",
+                      "market": {
+                        "population": {
+                          "low": 100000,
+                          "likely": 232126.77692063153,
+                          "high": 2000000
+                        },
+                        "addressable_share": {
+                          "low": 0.01,
+                          "likely": 0.02554722473025322,
+                          "high": 0.2
+                        },
+                        "spend_per_user_per_year": {
+                          "low": 20,
+                          "likely": 53.544108122587204,
+                          "high": 300
+                        },
+                        "currency": "GBP"
                       },
-                      unit_economics: {
-                        arpu_per_month: 22.728991089388728,
-                        gross_margin_pct: 67.21612782101147,
-                        churn_per_month: 0.09368792852386831,
-                        cac: 119.06022734707221,
-                      },
+                      "unit_economics": {
+                        "arpu_per_month": 22.728991089388728,
+                        "gross_margin_pct": 67.21612782101147,
+                        "churn_per_month": 0.09368792852386831,
+                        "cac": 119.06022734707221
+                      }
                     },
-                    origin: "proposed",
-                    title: "fitting service plan #18",
-                    rationale: "A bundled model for installation.",
-                    domain: "business",
-                    score: 35,
-                    outcomes: [
+                    "origin": "proposed",
+                    "title": "fitting service plan #18",
+                    "rationale": "A bundled model for installation.",
+                    "domain": "business",
+                    "score": 35,
+                    "outcomes": [
                       "LTV/CAC 1.3696301393865624 (underwater)",
                       "payback 7.7931504231630395 months",
-                      "SOM median 4,000,000",
+                      "SOM median 4,000,000"
                     ],
-                    realNumbers: {
-                      somMedian: 4000000,
-                      tamMedian: 310000000,
-                      currency: "GBP",
-                      ltvToCac: 1.3696301393865624,
-                      paybackMonths: 7.7931504231630395,
-                      verdict: "underwater",
+                    "realNumbers": {
+                      "somMedian": 4000000,
+                      "tamMedian": 310000000,
+                      "currency": "GBP",
+                      "ltvToCac": 1.3696301393865624,
+                      "paybackMonths": 7.7931504231630395,
+                      "verdict": "underwater"
                     },
-                    failures: ["sec_edgar: SEC EDGAR (offline) is not installed"],
-                    novel: false,
-                    tested: {
-                      measured: ["market size modelled over thousands of trials", "unit economics computed (LTV, CAC, payback)"],
-                      missing: ["competitors looked for in public filings (SEC EDGAR)"],
-                      notApplicable: [],
-                      completeness: 67,
-                      depth: "partial",
-                    },
-                  },
-                ],
-              },
+                    "failures": [
+                      "sec_edgar: SEC EDGAR (offline) is not installed"
+                    ],
+                    "novel": false,
+                    "tested": {
+                      "measured": [
+                        "market size modelled over thousands of trials",
+                        "unit economics computed (LTV, CAC, payback)"
+                      ],
+                      "missing": [
+                        "competitors looked for in public filings (SEC EDGAR)"
+                      ],
+                      "notApplicable": [],
+                      "completeness": 67,
+                      "depth": "partial"
+                    }
+                  }
+                ]
+              }
             ],
-            variation: {
-              candidateId: "r0c2",
-              candidateTitle: "folded oak bracket #2",
-              domain: "engineering",
-              baseline: {
+            "variation": {
+              "candidateId": "r0c2",
+              "candidateTitle": "folded oak bracket #2",
+              "domain": "engineering",
+              "baseline": {
                 "beam.safetyFactor": 54.27542040369766,
                 "beam.stressMPa": 4.606136592595939,
                 "beam.deflectionMm": 0.01315223718015902,
                 "beam.safetyVerdict": "safe",
-                "column.eulerCriticalLoadKN": 10563.626126775884,
+                "column.eulerCriticalLoadKN": 10563.626126775884
               },
-              outcomes: [
+              "outcomes": [
                 {
-                  condition: {
-                    key: "beam:load-125",
-                    label: "25% over the stated load (beam bending)",
-                    kind: "load",
-                    basis: "a routine design margin: the load a structure actually sees is rarely the load it was sized for.",
+                  "condition": {
+                    "key": "beam:load-125",
+                    "label": "25% over the stated load (beam bending)",
+                    "kind": "load",
+                    "basis": "a routine design margin: the load a structure actually sees is rarely the load it was sized for."
                   },
-                  measured: {
-                    safetyFactor: 43.42033632295812,
-                    stressMPa: 5.757670740744923,
-                    deflectionMm: 0.016440296475198776,
-                    safetyVerdict: "safe",
+                  "measured": {
+                    "safetyFactor": 43.42033632295812,
+                    "stressMPa": 5.757670740744923,
+                    "deflectionMm": 0.016440296475198776,
+                    "safetyVerdict": "safe"
                   },
-                  deltas: [
+                  "deltas": [
                     {
-                      key: "safetyFactor",
-                      label: "safety factor (beam bending)",
-                      baseline: 54.27542040369766,
-                      varied: 43.42033632295812,
-                      changePct: -20,
-                      broke: false,
-                      standard: "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\"",
+                      "key": "safetyFactor",
+                      "label": "safety factor (beam bending)",
+                      "baseline": 54.27542040369766,
+                      "varied": 43.42033632295812,
+                      "changePct": -20,
+                      "broke": false,
+                      "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
                     },
                     {
-                      key: "stressMPa",
-                      label: "maximum bending stress (beam bending)",
-                      baseline: 4.606136592595939,
-                      varied: 5.757670740744923,
-                      changePct: 25,
-                      broke: null,
-                      standard: "no pass/fail line of its own; it is the safety factor that carries the verdict",
+                      "key": "stressMPa",
+                      "label": "maximum bending stress (beam bending)",
+                      "baseline": 4.606136592595939,
+                      "varied": 5.757670740744923,
+                      "changePct": 25,
+                      "broke": null,
+                      "standard": "no pass/fail line of its own; it is the safety factor that carries the verdict"
                     },
                     {
-                      key: "deflectionMm",
-                      label: "maximum deflection (beam bending)",
-                      baseline: 0.01315223718015902,
-                      varied: 0.016440296475198776,
-                      changePct: 25,
-                      broke: null,
-                      standard: "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told",
-                    },
+                      "key": "deflectionMm",
+                      "label": "maximum deflection (beam bending)",
+                      "baseline": 0.01315223718015902,
+                      "varied": 0.016440296475198776,
+                      "changePct": 25,
+                      "broke": null,
+                      "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
+                    }
                   ],
-                  verdict: "degrades",
-                  subsystem: "beam",
+                  "ruling": "degraded",
+                  "verdict": "degrades",
+                  "subsystem": "beam"
                 },
                 {
-                  condition: {
-                    key: "beam:load-150",
-                    label: "50% over the stated load (beam bending)",
-                    kind: "load",
-                    basis: "an overload case, to find where the lab's own safety verdict turns over.",
+                  "condition": {
+                    "key": "beam:load-150",
+                    "label": "50% over the stated load (beam bending)",
+                    "kind": "load",
+                    "basis": "an overload case, to find where the lab's own safety verdict turns over."
                   },
-                  measured: {
-                    safetyFactor: 36.1836136024651,
-                    stressMPa: 6.909204888893908,
-                    deflectionMm: 0.019728355770238532,
-                    safetyVerdict: "safe",
+                  "measured": {
+                    "safetyFactor": 36.1836136024651,
+                    "stressMPa": 6.909204888893908,
+                    "deflectionMm": 0.019728355770238532,
+                    "safetyVerdict": "safe"
                   },
-                  deltas: [
+                  "deltas": [
                     {
-                      key: "safetyFactor",
-                      label: "safety factor (beam bending)",
-                      baseline: 54.27542040369766,
-                      varied: 36.1836136024651,
-                      changePct: -33.3,
-                      broke: false,
-                      standard: "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\"",
+                      "key": "safetyFactor",
+                      "label": "safety factor (beam bending)",
+                      "baseline": 54.27542040369766,
+                      "varied": 36.1836136024651,
+                      "changePct": -33.3,
+                      "broke": false,
+                      "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
                     },
                     {
-                      key: "stressMPa",
-                      label: "maximum bending stress (beam bending)",
-                      baseline: 4.606136592595939,
-                      varied: 6.909204888893908,
-                      changePct: 50,
-                      broke: null,
-                      standard: "no pass/fail line of its own; it is the safety factor that carries the verdict",
+                      "key": "stressMPa",
+                      "label": "maximum bending stress (beam bending)",
+                      "baseline": 4.606136592595939,
+                      "varied": 6.909204888893908,
+                      "changePct": 50,
+                      "broke": null,
+                      "standard": "no pass/fail line of its own; it is the safety factor that carries the verdict"
                     },
                     {
-                      key: "deflectionMm",
-                      label: "maximum deflection (beam bending)",
-                      baseline: 0.01315223718015902,
-                      varied: 0.019728355770238532,
-                      changePct: 50,
-                      broke: null,
-                      standard: "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told",
-                    },
+                      "key": "deflectionMm",
+                      "label": "maximum deflection (beam bending)",
+                      "baseline": 0.01315223718015902,
+                      "varied": 0.019728355770238532,
+                      "changePct": 50,
+                      "broke": null,
+                      "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
+                    }
                   ],
-                  verdict: "degrades",
-                  subsystem: "beam",
+                  "ruling": "degraded",
+                  "verdict": "degrades",
+                  "subsystem": "beam"
                 },
                 {
-                  condition: {
-                    key: "beam:tolerance-thin",
-                    label: "5% under on section height (beam bending)",
-                    kind: "tolerance",
-                    basis: "ordinary manufacturing tolerance. Height enters the second moment of area cubed, so it is the dimension that matters most.",
+                  "condition": {
+                    "key": "beam:tolerance-thin",
+                    "label": "5% under on section height (beam bending)",
+                    "kind": "tolerance",
+                    "basis": "ordinary manufacturing tolerance. Height enters the second moment of area cubed, so it is the dimension that matters most."
                   },
-                  measured: {
-                    safetyFactor: 48.98356691433713,
-                    stressMPa: 5.103752457170015,
-                    deflectionMm: 0.015340122093785123,
-                    safetyVerdict: "safe",
+                  "measured": {
+                    "safetyFactor": 48.98356691433713,
+                    "stressMPa": 5.103752457170015,
+                    "deflectionMm": 0.015340122093785123,
+                    "safetyVerdict": "safe"
                   },
-                  deltas: [
+                  "deltas": [
                     {
-                      key: "safetyFactor",
-                      label: "safety factor (beam bending)",
-                      baseline: 54.27542040369766,
-                      varied: 48.98356691433713,
-                      changePct: -9.8,
-                      broke: false,
-                      standard: "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\"",
+                      "key": "safetyFactor",
+                      "label": "safety factor (beam bending)",
+                      "baseline": 54.27542040369766,
+                      "varied": 48.98356691433713,
+                      "changePct": -9.8,
+                      "broke": false,
+                      "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
                     },
                     {
-                      key: "stressMPa",
-                      label: "maximum bending stress (beam bending)",
-                      baseline: 4.606136592595939,
-                      varied: 5.103752457170015,
-                      changePct: 10.8,
-                      broke: null,
-                      standard: "no pass/fail line of its own; it is the safety factor that carries the verdict",
+                      "key": "stressMPa",
+                      "label": "maximum bending stress (beam bending)",
+                      "baseline": 4.606136592595939,
+                      "varied": 5.103752457170015,
+                      "changePct": 10.8,
+                      "broke": null,
+                      "standard": "no pass/fail line of its own; it is the safety factor that carries the verdict"
                     },
                     {
-                      key: "deflectionMm",
-                      label: "maximum deflection (beam bending)",
-                      baseline: 0.01315223718015902,
-                      varied: 0.015340122093785123,
-                      changePct: 16.6,
-                      broke: null,
-                      standard: "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told",
-                    },
+                      "key": "deflectionMm",
+                      "label": "maximum deflection (beam bending)",
+                      "baseline": 0.01315223718015902,
+                      "varied": 0.015340122093785123,
+                      "changePct": 16.6,
+                      "broke": null,
+                      "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
+                    }
                   ],
-                  verdict: "degrades",
-                  subsystem: "beam",
+                  "ruling": "degraded",
+                  "verdict": "degrades",
+                  "subsystem": "beam"
                 },
                 {
-                  condition: {
-                    key: "beam:tolerance-narrow",
-                    label: "5% under on section width (beam bending)",
-                    kind: "tolerance",
-                    basis: "the same tolerance on the dimension that enters linearly, for comparison.",
+                  "condition": {
+                    "key": "beam:tolerance-narrow",
+                    "label": "5% under on section width (beam bending)",
+                    "kind": "tolerance",
+                    "basis": "the same tolerance on the dimension that enters linearly, for comparison."
                   },
-                  measured: {
-                    safetyFactor: 51.56164938351277,
-                    stressMPa: 4.848564834311514,
-                    deflectionMm: 0.013844460189641077,
-                    safetyVerdict: "safe",
+                  "measured": {
+                    "safetyFactor": 51.56164938351277,
+                    "stressMPa": 4.848564834311514,
+                    "deflectionMm": 0.013844460189641077,
+                    "safetyVerdict": "safe"
                   },
-                  deltas: [
+                  "deltas": [
                     {
-                      key: "safetyFactor",
-                      label: "safety factor (beam bending)",
-                      baseline: 54.27542040369766,
-                      varied: 51.56164938351277,
-                      changePct: -5,
-                      broke: false,
-                      standard: "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\"",
+                      "key": "safetyFactor",
+                      "label": "safety factor (beam bending)",
+                      "baseline": 54.27542040369766,
+                      "varied": 51.56164938351277,
+                      "changePct": -5,
+                      "broke": false,
+                      "standard": "the lab calls a safety factor under 2 \"marginal\" and under 1.3 \"fails\""
                     },
                     {
-                      key: "stressMPa",
-                      label: "maximum bending stress (beam bending)",
-                      baseline: 4.606136592595939,
-                      varied: 4.848564834311514,
-                      changePct: 5.3,
-                      broke: null,
-                      standard: "no pass/fail line of its own; it is the safety factor that carries the verdict",
+                      "key": "stressMPa",
+                      "label": "maximum bending stress (beam bending)",
+                      "baseline": 4.606136592595939,
+                      "varied": 4.848564834311514,
+                      "changePct": 5.3,
+                      "broke": null,
+                      "standard": "no pass/fail line of its own; it is the safety factor that carries the verdict"
                     },
                     {
-                      key: "deflectionMm",
-                      label: "maximum deflection (beam bending)",
-                      baseline: 0.01315223718015902,
-                      varied: 0.013844460189641077,
-                      changePct: 5.3,
-                      broke: null,
-                      standard: "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told",
-                    },
+                      "key": "deflectionMm",
+                      "label": "maximum deflection (beam bending)",
+                      "baseline": 0.01315223718015902,
+                      "varied": 0.013844460189641077,
+                      "changePct": 5.3,
+                      "broke": null,
+                      "standard": "no pass/fail line: a deflection limit depends on what the beam carries, which the lab is not told"
+                    }
                   ],
-                  verdict: "holds",
-                  subsystem: "beam",
+                  "ruling": "held",
+                  "verdict": "holds",
+                  "subsystem": "beam"
                 },
                 {
-                  condition: {
-                    key: "column:tolerance-thin",
-                    label: "5% under on section height (column buckling)",
-                    kind: "tolerance",
-                    basis: "ordinary manufacturing tolerance on the dimension that sets the minimum second moment of area.",
+                  "condition": {
+                    "key": "column:tolerance-thin",
+                    "label": "5% under on section height (column buckling)",
+                    "kind": "tolerance",
+                    "basis": "ordinary manufacturing tolerance on the dimension that sets the minimum second moment of area."
                   },
-                  measured: { eulerCriticalLoadKN: 10035.444820437091 },
-                  deltas: [
+                  "measured": {
+                    "eulerCriticalLoadKN": 10035.444820437091
+                  },
+                  "deltas": [
                     {
-                      key: "eulerCriticalLoadKN",
-                      label: "Euler critical buckling load (column buckling)",
-                      baseline: 10563.626126775884,
-                      varied: 10035.444820437091,
-                      changePct: -5,
-                      broke: null,
-                      standard: "no pass/fail line: the lab is not told the actual axial load to compare it with",
-                    },
+                      "key": "eulerCriticalLoadKN",
+                      "label": "Euler critical buckling load (column buckling)",
+                      "baseline": 10563.626126775884,
+                      "varied": 10035.444820437091,
+                      "changePct": -5,
+                      "broke": null,
+                      "standard": "no pass/fail line: the lab is not told the actual axial load to compare it with"
+                    }
                   ],
-                  verdict: "holds",
-                  subsystem: "column",
-                },
+                  "ruling": "held",
+                  "verdict": "holds",
+                  "subsystem": "column"
+                }
               ],
-              notModelled: [
+              "notModelled": [
                 {
-                  key: "temperature",
-                  label: "temperature",
-                  why: "the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured.",
-                },
+                  "key": "temperature",
+                  "label": "temperature",
+                  "why": "the materials table carries one Young's modulus and one yield strength per material, both at room temperature, with no temperature coefficient. Deriving a hot-weather figure would mean inventing a derating curve nobody measured."
+                }
               ],
-              survived: [
+              "survived": [
                 "safety factor (beam bending)",
                 "maximum bending stress (beam bending)",
                 "maximum deflection (beam bending)",
-                "Euler critical buckling load (column buckling)",
+                "Euler critical buckling load (column buckling)"
               ],
-              broke: [],
-              subsystems: [
-                { key: "beam", label: "beam bending", measured: 4 },
-                { key: "column", label: "column buckling", measured: 1 },
-              ],
+              "broke": [],
+              "subsystems": [
+                {
+                  "key": "beam",
+                  "label": "beam bending",
+                  "measured": 4
+                },
+                {
+                  "key": "column",
+                  "label": "column buckling",
+                  "measured": 1
+                }
+              ]
             },
-            margin: {
-              candidateId: "r0c2",
-              candidateTitle: "folded oak bracket #2",
-              domain: "engineering",
-              attempted: true,
-              margins: [
+            "margin": {
+              "candidateId": "r0c2",
+              "candidateTitle": "folded oak bracket #2",
+              "domain": "engineering",
+              "attempted": true,
+              "margins": [
                 {
-                  axis: "beam-load",
-                  label: "load on the beam",
-                  subsystem: "beam",
-                  variable: "beam.load_N_per_m",
-                  direction: "up",
-                  basis: "the distributed load is what the beam is sized for, and the one number most likely to be underestimated.",
-                  nominalVerdict: "safe",
-                  labCalls: 12,
-                  nominalValue: 12601.797070121393,
-                  searchedTo: 4,
+                  "axis": "beam-load",
+                  "label": "load on the beam",
+                  "subsystem": "beam",
+                  "variable": "beam.load_N_per_m",
+                  "direction": "up",
+                  "basis": "the distributed load is what the beam is sized for, and the one number most likely to be underestimated.",
+                  "nominalVerdict": "safe",
+                  "labCalls": 12,
+                  "nominalValue": 12601.797070121393,
+                  "searchedTo": 4
                 },
                 {
-                  axis: "column-load",
-                  label: "axial load on the column",
-                  subsystem: "column",
-                  variable: "column.axial_load_kN",
-                  direction: "up",
-                  basis: "the stated axial load is what the Euler critical load has to beat.",
-                  nominalVerdict: "unknown",
-                  labCalls: 0,
-                  noLine: "The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip.",
+                  "axis": "column-load",
+                  "label": "axial load on the column",
+                  "subsystem": "column",
+                  "variable": "column.axial_load_kN",
+                  "direction": "up",
+                  "basis": "the stated axial load is what the Euler critical load has to beat.",
+                  "nominalVerdict": "unknown",
+                  "labCalls": 0,
+                  "noLine": "The column lab returns a critical load and is told no axial load to compare it with, so there is no verdict to flip."
                 },
                 {
-                  axis: "heat-delta",
-                  label: "temperature difference across the wall",
-                  subsystem: "conduction",
-                  variable: "conduction.delta_T_K",
-                  direction: "up",
-                  basis: "Fourier's law takes the temperature difference directly, so this is a real input rather than a proxy.",
-                  nominalVerdict: "unknown",
-                  labCalls: 0,
-                  noLine: "This proposal has no conduction for the engineering labs to judge.",
-                },
+                  "axis": "heat-delta",
+                  "label": "temperature difference across the wall",
+                  "subsystem": "conduction",
+                  "variable": "conduction.delta_T_K",
+                  "direction": "up",
+                  "basis": "Fourier's law takes the temperature difference directly, so this is a real input rather than a proxy.",
+                  "nominalVerdict": "unknown",
+                  "labCalls": 0,
+                  "noLine": "This proposal has no conduction for the engineering labs to judge."
+                }
               ],
-              combined: [],
-              stoppedBecause: "complete",
+              "combined": [],
+              "stoppedBecause": "complete"
             },
-            stressMix: {
-              candidateId: "r0c2",
-              candidateTitle: "folded oak bracket #2",
-              attempted: true,
-              subsystems: [
+            "stressMix": {
+              "candidateId": "r0c2",
+              "candidateTitle": "folded oak bracket #2",
+              "attempted": true,
+              "subsystems": [
                 {
-                  subsystem: "beam",
-                  label: "beam bending",
-                  nominalVerdict: "safe",
-                  axes: [
+                  "subsystem": "beam",
+                  "label": "beam bending",
+                  "nominalVerdict": "safe",
+                  "axes": [
                     {
-                      axis: "beam-load",
-                      label: "load on the beam",
-                      variable: "beam.load_N_per_m",
-                      direction: "up",
-                      minFactor: 1,
-                      maxFactor: 4,
-                      worstFactor: 4,
-                      basis: "the distributed load is what the beam is sized for, and the one number most likely to be underestimated.",
-                    },
+                      "axis": "beam-load",
+                      "label": "load on the beam",
+                      "variable": "beam.load_N_per_m",
+                      "direction": "up",
+                      "minFactor": 1,
+                      "maxFactor": 4,
+                      "worstFactor": 4,
+                      "basis": "the distributed load is what the beam is sized for, and the one number most likely to be underestimated."
+                    }
                   ],
-                  labCalls: 25,
-                  corner: {
-                    factors: { "beam-load": 4 },
-                    verdict: "safe",
-                    held: true,
-                    note: "Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed.",
+                  "labCalls": 25,
+                  "corner": {
+                    "factors": {
+                      "beam-load": 4
+                    },
+                    "verdict": "safe",
+                    "held": true,
+                    "note": "Every axis at its worst together and the lab still calls it \"safe\", which is what it called the design as proposed."
                   },
-                  sample: {
-                    seed: 937275666,
-                    trials: 24,
-                    held: 24,
-                    broke: 0,
-                    share: 1,
-                    wilsonLow: 0.862019,
-                    wilsonHigh: 1,
-                    label: "share of sampled combinations within these ranges",
-                  },
-                },
+                  "sample": {
+                    "seed": 937275666,
+                    "trials": 24,
+                    "held": 24,
+                    "broke": 0,
+                    "share": 1,
+                    "wilsonLow": 0.862019,
+                    "wilsonHigh": 1,
+                    "label": "share of sampled combinations within these ranges"
+                  }
+                }
               ],
-              stoppedBecause: "complete",
+              "stoppedBecause": "complete"
             },
-            secondarySurvival: [
+            "hardening": {
+              "candidateId": "r0c2",
+              "candidateTitle": "folded oak bracket #2",
+              "attempted": false,
+              "subsystems": [],
+              "stoppedBecause": "nothing-to-harden"
+            },
+            "secondarySurvival": [
               {
-                domain: "business",
-                candidateId: "business-r0c1",
-                candidateTitle: "fitting service plan #15",
-                variation: {
-                  candidateId: "business-r0c1",
-                  candidateTitle: "fitting service plan #15",
-                  domain: "business",
-                  baseline: {
-                    ltv: 241.6793429612088,
-                    ltvToCac: 4.143321455957116,
-                    paybackMonths: 2.4308558445982764,
-                    verdict: "healthy",
+                "domain": "business",
+                "candidateId": "business-r0c1",
+                "candidateTitle": "fitting service plan #15",
+                "variation": {
+                  "candidateId": "business-r0c1",
+                  "candidateTitle": "fitting service plan #15",
+                  "domain": "business",
+                  "baseline": {
+                    "ltv": 241.6793429612088,
+                    "ltvToCac": 4.143321455957116,
+                    "paybackMonths": 2.4308558445982764,
+                    "verdict": "healthy"
                   },
-                  outcomes: [
+                  "outcomes": [
                     {
-                      condition: {
-                        key: "cac-150",
-                        label: "acquisition cost 50% higher",
-                        kind: "supply",
-                        basis: "paid acquisition prices move with auction competition, and a 50% rise within a year is unremarkable.",
+                      "condition": {
+                        "key": "cac-150",
+                        "label": "acquisition cost 50% higher",
+                        "kind": "supply",
+                        "basis": "paid acquisition prices move with auction competition, and a 50% rise within a year is unremarkable."
                       },
-                      measured: {
-                        ltvToCac: 2.762214303971411,
-                        ltv: 241.6793429612088,
-                        paybackMonths: 3.6462837668974144,
-                        verdict: "risky",
+                      "measured": {
+                        "ltvToCac": 2.762214303971411,
+                        "ltv": 241.6793429612088,
+                        "paybackMonths": 3.6462837668974144,
+                        "verdict": "risky"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 2.762214303971411,
-                          changePct: -33.3,
-                          broke: true,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 2.762214303971411,
+                          "changePct": -33.3,
+                          "broke": true,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 241.6793429612088,
-                          changePct: 0,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 241.6793429612088,
+                          "changePct": 0,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 3.6462837668974144,
-                          changePct: 50,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 3.6462837668974144,
+                          "changePct": 50,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "breaks",
+                      "ruling": "broke",
+                      "verdict": "breaks"
                     },
                     {
-                      condition: {
-                        key: "cac-200",
-                        label: "acquisition cost doubled",
-                        kind: "supply",
-                        basis: "the case that finds where the lab's own verdict turns over.",
+                      "condition": {
+                        "key": "cac-200",
+                        "label": "acquisition cost doubled",
+                        "kind": "supply",
+                        "basis": "the case that finds where the lab's own verdict turns over."
                       },
-                      measured: {
-                        ltvToCac: 2.071660727978558,
-                        ltv: 241.6793429612088,
-                        paybackMonths: 4.861711689196553,
-                        verdict: "risky",
+                      "measured": {
+                        "ltvToCac": 2.071660727978558,
+                        "ltv": 241.6793429612088,
+                        "paybackMonths": 4.861711689196553,
+                        "verdict": "risky"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 2.071660727978558,
-                          changePct: -50,
-                          broke: true,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 2.071660727978558,
+                          "changePct": -50,
+                          "broke": true,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 241.6793429612088,
-                          changePct: 0,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 241.6793429612088,
+                          "changePct": 0,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 4.861711689196553,
-                          changePct: 100,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 4.861711689196553,
+                          "changePct": 100,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "breaks",
+                      "ruling": "broke",
+                      "verdict": "breaks"
                     },
                     {
-                      condition: {
-                        key: "churn-150",
-                        label: "churn 50% worse",
-                        kind: "load",
-                        basis: "the real load on a subscription. Expected lifetime is 1/churn, so this shortens it by a third.",
+                      "condition": {
+                        "key": "churn-150",
+                        "label": "churn 50% worse",
+                        "kind": "load",
+                        "basis": "the real load on a subscription. Expected lifetime is 1/churn, so this shortens it by a third."
                       },
-                      measured: {
-                        ltvToCac: 2.762214303971411,
-                        ltv: 161.1195619741392,
-                        paybackMonths: 2.4308558445982764,
-                        verdict: "risky",
+                      "measured": {
+                        "ltvToCac": 2.762214303971411,
+                        "ltv": 161.1195619741392,
+                        "paybackMonths": 2.4308558445982764,
+                        "verdict": "risky"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 2.762214303971411,
-                          changePct: -33.3,
-                          broke: true,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 2.762214303971411,
+                          "changePct": -33.3,
+                          "broke": true,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 161.1195619741392,
-                          changePct: -33.3,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 161.1195619741392,
+                          "changePct": -33.3,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 2.4308558445982764,
-                          changePct: 0,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 2.4308558445982764,
+                          "changePct": 0,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "breaks",
+                      "ruling": "broke",
+                      "verdict": "breaks"
                     },
                     {
-                      condition: {
-                        key: "churn-200",
-                        label: "churn doubled",
-                        kind: "load",
-                        basis: "the same load, pushed until something gives.",
+                      "condition": {
+                        "key": "churn-200",
+                        "label": "churn doubled",
+                        "kind": "load",
+                        "basis": "the same load, pushed until something gives."
                       },
-                      measured: {
-                        ltvToCac: 2.071660727978558,
-                        ltv: 120.8396714806044,
-                        paybackMonths: 2.4308558445982764,
-                        verdict: "risky",
+                      "measured": {
+                        "ltvToCac": 2.071660727978558,
+                        "ltv": 120.8396714806044,
+                        "paybackMonths": 2.4308558445982764,
+                        "verdict": "risky"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 2.071660727978558,
-                          changePct: -50,
-                          broke: true,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 2.071660727978558,
+                          "changePct": -50,
+                          "broke": true,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 120.8396714806044,
-                          changePct: -50,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 120.8396714806044,
+                          "changePct": -50,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 2.4308558445982764,
-                          changePct: 0,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 2.4308558445982764,
+                          "changePct": 0,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "breaks",
+                      "ruling": "broke",
+                      "verdict": "breaks"
                     },
                     {
-                      condition: {
-                        key: "price-down",
-                        label: "10% price cut",
-                        kind: "tolerance",
-                        basis: "the ordinary spread between list price and what customers actually pay after discounts and promotions.",
+                      "condition": {
+                        "key": "price-down",
+                        "label": "10% price cut",
+                        "kind": "tolerance",
+                        "basis": "the ordinary spread between list price and what customers actually pay after discounts and promotions."
                       },
-                      measured: {
-                        ltvToCac: 3.728989310361404,
-                        ltv: 217.51140866508788,
-                        paybackMonths: 2.700950938442529,
-                        verdict: "healthy",
+                      "measured": {
+                        "ltvToCac": 3.728989310361404,
+                        "ltv": 217.51140866508788,
+                        "paybackMonths": 2.700950938442529,
+                        "verdict": "healthy"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 3.728989310361404,
-                          changePct: -10,
-                          broke: false,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 3.728989310361404,
+                          "changePct": -10,
+                          "broke": false,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 217.51140866508788,
-                          changePct: -10,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 217.51140866508788,
+                          "changePct": -10,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 2.700950938442529,
-                          changePct: 11.1,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 2.700950938442529,
+                          "changePct": 11.1,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "degrades",
+                      "ruling": "degraded",
+                      "verdict": "degrades"
                     },
                     {
-                      condition: {
-                        key: "margin-down",
-                        label: "gross margin 5 points lower",
-                        kind: "material",
-                        basis: "the cost-of-goods equivalent of a supply substitution: a worse rate from the manufacturer or fulfilment partner.",
+                      "condition": {
+                        "key": "margin-down",
+                        "label": "gross margin 5 points lower",
+                        "kind": "material",
+                        "basis": "the cost-of-goods equivalent of a supply substitution: a worse rate from the manufacturer or fulfilment partner."
                       },
-                      measured: {
-                        ltvToCac: 3.8849920486298215,
-                        ltv: 226.6110258890069,
-                        paybackMonths: 2.5924936399329246,
-                        verdict: "healthy",
+                      "measured": {
+                        "ltvToCac": 3.8849920486298215,
+                        "ltv": 226.6110258890069,
+                        "paybackMonths": 2.5924936399329246,
+                        "verdict": "healthy"
                       },
-                      deltas: [
+                      "deltas": [
                         {
-                          key: "ltvToCac",
-                          label: "lifetime value over acquisition cost",
-                          baseline: 4.143321455957116,
-                          varied: 3.8849920486298215,
-                          changePct: -6.2,
-                          broke: false,
-                          standard: "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that",
+                          "key": "ltvToCac",
+                          "label": "lifetime value over acquisition cost",
+                          "baseline": 4.143321455957116,
+                          "varied": 3.8849920486298215,
+                          "changePct": -6.2,
+                          "broke": false,
+                          "standard": "the lab calls it healthy at 3x or better with payback inside 18 months, risky at 1.5x, underwater below that"
                         },
                         {
-                          key: "ltv",
-                          label: "lifetime value",
-                          baseline: 241.6793429612088,
-                          varied: 226.6110258890069,
-                          changePct: -6.2,
-                          broke: null,
-                          standard: "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict",
+                          "key": "ltv",
+                          "label": "lifetime value",
+                          "baseline": 241.6793429612088,
+                          "varied": 226.6110258890069,
+                          "changePct": -6.2,
+                          "broke": null,
+                          "standard": "no pass/fail line of its own; it is the ratio to acquisition cost that carries the verdict"
                         },
                         {
-                          key: "paybackMonths",
-                          label: "payback period",
-                          baseline: 2.4308558445982764,
-                          varied: 2.5924936399329246,
-                          changePct: 6.6,
-                          broke: null,
-                          standard: "the lab requires payback inside 18 months for a healthy verdict",
-                        },
+                          "key": "paybackMonths",
+                          "label": "payback period",
+                          "baseline": 2.4308558445982764,
+                          "varied": 2.5924936399329246,
+                          "changePct": 6.6,
+                          "broke": null,
+                          "standard": "the lab requires payback inside 18 months for a healthy verdict"
+                        }
                       ],
-                      verdict: "holds",
-                    },
+                      "ruling": "held",
+                      "verdict": "holds"
+                    }
                   ],
-                  notModelled: [
+                  "notModelled": [
                     {
-                      key: "temperature",
-                      label: "temperature",
-                      why: "a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for.",
+                      "key": "temperature",
+                      "label": "temperature",
+                      "why": "a subscription has no operating temperature, and no tool here models weather, seasonality or anything else that temperature could stand in for."
                     },
                     {
-                      key: "load",
-                      label: "mechanical load",
-                      why: "nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn.",
-                    },
+                      "key": "load",
+                      "label": "mechanical load",
+                      "why": "nothing mechanical is being loaded. The nearest real question -- what happens when retention gets worse -- is measured below as churn."
+                    }
                   ],
-                  survived: ["lifetime value", "payback period"],
-                  broke: [
-                    {
-                      label: "lifetime value over acquisition cost",
-                      underConditions: ["acquisition cost 50% higher", "acquisition cost doubled", "churn 50% worse", "churn doubled"],
-                    },
+                  "survived": [
+                    "lifetime value",
+                    "payback period"
                   ],
-                  subsystems: [{ key: "unitEconomics", label: "unit economics", measured: 6 }],
+                  "broke": [
+                    {
+                      "label": "lifetime value over acquisition cost",
+                      "underConditions": [
+                        "acquisition cost 50% higher",
+                        "acquisition cost doubled",
+                        "churn 50% worse",
+                        "churn doubled"
+                      ]
+                    }
+                  ],
+                  "subsystems": [
+                    {
+                      "key": "unitEconomics",
+                      "label": "unit economics",
+                      "measured": 6
+                    }
+                  ]
                 },
-                redesign: {
-                  candidateId: "business-r0c1",
-                  candidateTitle: "fitting service plan #15",
-                  attempted: true,
-                  attempts: [
+                "redesign": {
+                  "candidateId": "business-r0c1",
+                  "candidateTitle": "fitting service plan #15",
+                  "attempted": true,
+                  "attempts": [
                     {
-                      lever: "lower-acquisition-cost",
-                      label: "20% lower acquisition cost",
-                      subsystem: "business",
-                      variable: "unitEconomics.cac",
-                      from: 58.32985577639192,
-                      to: 46.663885,
-                      breaksBefore: 4,
-                      breaksAfter: 2,
-                      fixed: [],
-                      regressed: [],
-                      verdict: "kept",
-                    },
+                      "lever": "lower-acquisition-cost",
+                      "label": "20% lower acquisition cost",
+                      "subsystem": "business",
+                      "variable": "unitEconomics.cac",
+                      "from": 58.32985577639192,
+                      "to": 46.663885,
+                      "breaksBefore": 4,
+                      "breaksAfter": 2,
+                      "fixed": [],
+                      "regressed": [],
+                      "verdict": "kept"
+                    }
                   ],
-                  kept: {
-                    lever: "lower-acquisition-cost",
-                    label: "20% lower acquisition cost",
-                    variable: "unitEconomics.cac",
-                    from: 58.32985577639192,
-                    to: 46.663885,
-                    breaksBefore: 4,
-                    breaksAfter: 2,
-                    fixed: [],
-                    regressed: [],
-                  },
+                  "kept": {
+                    "lever": "lower-acquisition-cost",
+                    "label": "20% lower acquisition cost",
+                    "variable": "unitEconomics.cac",
+                    "from": 58.32985577639192,
+                    "to": 46.663885,
+                    "breaksBefore": 4,
+                    "breaksAfter": 2,
+                    "fixed": [],
+                    "regressed": []
+                  }
                 },
-                margin: {
-                  candidateId: "business-r0c1",
-                  candidateTitle: "fitting service plan #15",
-                  domain: "business",
-                  attempted: true,
-                  margins: [
+                "margin": {
+                  "candidateId": "business-r0c1",
+                  "candidateTitle": "fitting service plan #15",
+                  "domain": "business",
+                  "attempted": true,
+                  "margins": [
                     {
-                      axis: "cac",
-                      label: "cost of acquiring a customer",
-                      subsystem: "unitEconomics",
-                      variable: "unitEconomics.cac",
-                      direction: "up",
-                      basis: "acquisition cost is the figure that moves most between a plan and a real channel.",
-                      nominalVerdict: "healthy",
-                      labCalls: 8,
-                      nominalValue: 46.663885,
-                      flipFactor: 1.726563,
-                      flipValue: 80.568137,
-                      flipVerdict: "risky",
-                      headroomPct: 72.6563,
+                      "axis": "cac",
+                      "label": "cost of acquiring a customer",
+                      "subsystem": "unitEconomics",
+                      "variable": "unitEconomics.cac",
+                      "direction": "up",
+                      "basis": "acquisition cost is the figure that moves most between a plan and a real channel.",
+                      "nominalVerdict": "healthy",
+                      "labCalls": 8,
+                      "nominalValue": 46.663885,
+                      "flipFactor": 1.726563,
+                      "flipValue": 80.568137,
+                      "flipVerdict": "risky",
+                      "headroomPct": 72.6563
                     },
                     {
-                      axis: "churn",
-                      label: "monthly churn",
-                      subsystem: "unitEconomics",
-                      variable: "unitEconomics.churnPerMonth",
-                      direction: "up",
-                      basis: "churn sets lifetime value, and early estimates of it are usually optimistic.",
-                      nominalVerdict: "healthy",
-                      labCalls: 8,
-                      nominalValue: 0.09928694915724917,
-                      flipFactor: 1.726563,
-                      flipValue: 0.171425,
-                      flipVerdict: "risky",
-                      headroomPct: 72.6563,
-                    },
+                      "axis": "churn",
+                      "label": "monthly churn",
+                      "subsystem": "unitEconomics",
+                      "variable": "unitEconomics.churnPerMonth",
+                      "direction": "up",
+                      "basis": "churn sets lifetime value, and early estimates of it are usually optimistic.",
+                      "nominalVerdict": "healthy",
+                      "labCalls": 8,
+                      "nominalValue": 0.09928694915724917,
+                      "flipFactor": 1.726563,
+                      "flipValue": 0.171425,
+                      "flipVerdict": "risky",
+                      "headroomPct": 72.6563
+                    }
                   ],
-                  combined: [
+                  "combined": [
                     {
-                      axes: ["cac", "churn"],
-                      label: "cost of acquiring a customer and monthly churn together",
-                      fractionOfEachMargin: 0.5,
-                      factors: [1.363282, 1.363282],
-                      verdict: "risky",
-                      failedTogether: true,
-                      note: "Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\".",
-                    },
-                  ],
-                  stoppedBecause: "complete",
-                },
-                stressMix: {
-                  candidateId: "business-r0c1",
-                  candidateTitle: "fitting service plan #15",
-                  attempted: true,
-                  subsystems: [
-                    {
-                      subsystem: "unitEconomics",
-                      label: "unit economics",
-                      nominalVerdict: "healthy",
-                      axes: [
-                        {
-                          axis: "cac",
-                          label: "cost of acquiring a customer",
-                          variable: "unitEconomics.cac",
-                          direction: "up",
-                          minFactor: 1,
-                          maxFactor: 4,
-                          worstFactor: 1.726563,
-                          basis: "acquisition cost is the figure that moves most between a plan and a real channel.",
-                        },
-                        {
-                          axis: "churn",
-                          label: "monthly churn",
-                          variable: "unitEconomics.churnPerMonth",
-                          direction: "up",
-                          minFactor: 1,
-                          maxFactor: 4,
-                          worstFactor: 1.726563,
-                          basis: "churn sets lifetime value, and early estimates of it are usually optimistic.",
-                        },
+                      "axes": [
+                        "cac",
+                        "churn"
                       ],
-                      labCalls: 25,
-                      corner: {
-                        factors: { cac: 1.726563, churn: 1.726563 },
-                        verdict: "risky",
-                        held: false,
-                        note: "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed.",
-                      },
-                      sample: {
-                        seed: 2726340040,
-                        trials: 24,
-                        held: 10,
-                        broke: 14,
-                        share: 0.416667,
-                        wilsonLow: 0.244673,
-                        wilsonHigh: 0.611657,
-                        label: "share of sampled combinations within these ranges",
-                      },
-                    },
+                      "label": "cost of acquiring a customer and monthly churn together",
+                      "fractionOfEachMargin": 0.5,
+                      "factors": [
+                        1.363282,
+                        1.363282
+                      ],
+                      "verdict": "risky",
+                      "failedTogether": true,
+                      "note": "Each is inside its own measured room at this point, and together they are not: the lab calls this \"risky\"."
+                    }
                   ],
-                  stoppedBecause: "complete",
+                  "stoppedBecause": "complete"
                 },
-              },
+                "stressMix": {
+                  "candidateId": "business-r0c1",
+                  "candidateTitle": "fitting service plan #15",
+                  "attempted": true,
+                  "subsystems": [
+                    {
+                      "subsystem": "unitEconomics",
+                      "label": "unit economics",
+                      "nominalVerdict": "healthy",
+                      "axes": [
+                        {
+                          "axis": "cac",
+                          "label": "cost of acquiring a customer",
+                          "variable": "unitEconomics.cac",
+                          "direction": "up",
+                          "minFactor": 1,
+                          "maxFactor": 4,
+                          "worstFactor": 1.726563,
+                          "basis": "acquisition cost is the figure that moves most between a plan and a real channel."
+                        },
+                        {
+                          "axis": "churn",
+                          "label": "monthly churn",
+                          "variable": "unitEconomics.churnPerMonth",
+                          "direction": "up",
+                          "minFactor": 1,
+                          "maxFactor": 4,
+                          "worstFactor": 1.726563,
+                          "basis": "churn sets lifetime value, and early estimates of it are usually optimistic."
+                        }
+                      ],
+                      "labCalls": 25,
+                      "corner": {
+                        "factors": {
+                          "cac": 1.726563,
+                          "churn": 1.726563
+                        },
+                        "verdict": "risky",
+                        "held": false,
+                        "note": "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed."
+                      },
+                      "sample": {
+                        "seed": 2726340040,
+                        "trials": 24,
+                        "held": 10,
+                        "broke": 14,
+                        "share": 0.416667,
+                        "wilsonLow": 0.244673,
+                        "wilsonHigh": 0.611657,
+                        "label": "share of sampled combinations within these ranges"
+                      }
+                    }
+                  ],
+                  "stoppedBecause": "complete"
+                },
+                "hardening": {
+                  "candidateId": "business-r0c1",
+                  "candidateTitle": "fitting service plan #15",
+                  "attempted": true,
+                  "subsystems": [
+                    {
+                      "subsystem": "unitEconomics",
+                      "label": "unit economics",
+                      "trigger": "the worst-case corner broke (risky)",
+                      "beforeCorner": {
+                        "factors": {
+                          "cac": 1.726563,
+                          "churn": 1.726563
+                        },
+                        "verdict": "risky",
+                        "held": false,
+                        "note": "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed."
+                      },
+                      "beforeSample": {
+                        "seed": 2726340040,
+                        "trials": 24,
+                        "held": 10,
+                        "broke": 14,
+                        "share": 0.416667,
+                        "wilsonLow": 0.244673,
+                        "wilsonHigh": 0.611657,
+                        "label": "share of sampled combinations within these ranges"
+                      },
+                      "attempts": [
+                        {
+                          "lever": "lower-acquisition-cost",
+                          "label": "20% lower acquisition cost",
+                          "variable": "unitEconomics.cac",
+                          "from": 46.663885,
+                          "to": 37.331108,
+                          "corner": {
+                            "factors": {
+                              "cac": 1.726563,
+                              "churn": 1.726563
+                            },
+                            "verdict": "risky",
+                            "held": false,
+                            "note": "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed."
+                          },
+                          "sample": {
+                            "seed": 2726340040,
+                            "trials": 24,
+                            "held": 18,
+                            "broke": 6,
+                            "share": 0.75,
+                            "wilsonLow": 0.551002,
+                            "wilsonHigh": 0.880008,
+                            "label": "share of sampled combinations within these ranges"
+                          },
+                          "verdict": "rejected",
+                          "reason": "The corner still breaks (risky) and the two 95% intervals overlap, so this change is not shown to help.",
+                          "intervalsOverlap": true,
+                          "labCalls": 25
+                        },
+                        {
+                          "lever": "lower-churn",
+                          "label": "20% lower monthly churn",
+                          "variable": "unitEconomics.churnPerMonth",
+                          "from": 0.09928694915724917,
+                          "to": 0.07943,
+                          "corner": {
+                            "factors": {
+                              "cac": 1.726563,
+                              "churn": 1.726563
+                            },
+                            "verdict": "risky",
+                            "held": false,
+                            "note": "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed."
+                          },
+                          "sample": {
+                            "seed": 2726340040,
+                            "trials": 24,
+                            "held": 18,
+                            "broke": 6,
+                            "share": 0.75,
+                            "wilsonLow": 0.551002,
+                            "wilsonHigh": 0.880008,
+                            "label": "share of sampled combinations within these ranges"
+                          },
+                          "verdict": "rejected",
+                          "reason": "The corner still breaks (risky) and the two 95% intervals overlap, so this change is not shown to help.",
+                          "intervalsOverlap": true,
+                          "labCalls": 25
+                        },
+                        {
+                          "lever": "higher-price",
+                          "label": "10% higher price",
+                          "variable": "unitEconomics.arpuPerMonth",
+                          "from": 29.92174462066032,
+                          "to": 32.913919,
+                          "corner": {
+                            "factors": {
+                              "cac": 1.726563,
+                              "churn": 1.726563
+                            },
+                            "verdict": "risky",
+                            "held": false,
+                            "note": "Every axis at its worst together and the lab calls it \"risky\", against \"healthy\" as proposed."
+                          },
+                          "sample": {
+                            "seed": 2726340040,
+                            "trials": 24,
+                            "held": 13,
+                            "broke": 11,
+                            "share": 0.541667,
+                            "wilsonLow": 0.350746,
+                            "wilsonHigh": 0.721089,
+                            "label": "share of sampled combinations within these ranges"
+                          },
+                          "verdict": "rejected",
+                          "reason": "The corner still breaks (risky) and the two 95% intervals overlap, so this change is not shown to help.",
+                          "intervalsOverlap": true,
+                          "labCalls": 25
+                        }
+                      ],
+                      "labCalls": 75
+                    }
+                  ],
+                  "stoppedBecause": "complete"
+                }
+              }
             ],
-            buildRoute: {
-              candidateId: "r0c2",
-              candidateTitle: "folded oak bracket #2",
-              prediction: false,
-              steps: [],
-              measured: [
-                { key: "deflectionMm", label: "maximum deflection", value: "0.219204 mm" },
-                { key: "eulerCriticalLoadKN", label: "Euler critical buckling load", value: "633.818 kN" },
-                { key: "heatFlowW", label: "conductive heat flow", value: "2.7067 W" },
-                { key: "materialDensity", label: "material density", value: "750 kg/m³" },
-                { key: "safetyFactor", label: "safety factor", value: "10.8551" },
-                { key: "stressMPa", label: "maximum bending stress", value: "4.60614 MPa" },
+            "buildRoute": {
+              "candidateId": "r0c2",
+              "candidateTitle": "folded oak bracket #2",
+              "prediction": false,
+              "steps": [],
+              "measured": [
+                {
+                  "key": "deflectionMm",
+                  "label": "maximum deflection",
+                  "value": "0.219204 mm"
+                },
+                {
+                  "key": "eulerCriticalLoadKN",
+                  "label": "Euler critical buckling load",
+                  "value": "633.818 kN"
+                },
+                {
+                  "key": "heatFlowW",
+                  "label": "conductive heat flow",
+                  "value": "2.7067 W"
+                },
+                {
+                  "key": "materialDensity",
+                  "label": "material density",
+                  "value": "750 kg/m\u00b3"
+                },
+                {
+                  "key": "safetyFactor",
+                  "label": "safety factor",
+                  "value": "10.8551"
+                },
+                {
+                  "key": "stressMPa",
+                  "label": "maximum bending stress",
+                  "value": "4.60614 MPa"
+                }
               ],
-              unmeasured: [],
-              constraints: {
-                money: { status: "unstated" },
-                time: { status: "unstated" },
-                equipment: { status: "unstated" },
-                skills: { status: "unstated" },
-                jurisdiction: { status: "unstated" },
-                other: ["Under 1 kg", "Safety factor of at least 2"],
-                stated: [],
-                unstated: ["money", "time", "equipment", "skills", "jurisdiction"],
+              "unmeasured": [],
+              "constraints": {
+                "money": {
+                  "status": "unstated"
+                },
+                "time": {
+                  "status": "unstated"
+                },
+                "equipment": {
+                  "status": "unstated"
+                },
+                "skills": {
+                  "status": "unstated"
+                },
+                "jurisdiction": {
+                  "status": "unstated"
+                },
+                "other": [
+                  "Under 1 kg",
+                  "Safety factor of at least 2"
+                ],
+                "stated": [],
+                "unstated": [
+                  "money",
+                  "time",
+                  "equipment",
+                  "skills",
+                  "jurisdiction"
+                ]
               },
-              verdict: "blocked",
-              blockingConstraint: "The build route came back with no steps.",
-              constraintViolations: [],
-              constraintGaps: [],
-              cheapestStepOrder: [],
-              totalEstimatedCostUsd: null,
-              totalEstimatedTimeDays: null,
-              error: "The build route came back with no steps.",
-            },
-          },
+              "verdict": "blocked",
+              "blockingConstraint": "The build route came back with no steps.",
+              "constraintViolations": [],
+              "constraintGaps": [],
+              "cheapestStepOrder": [],
+              "totalEstimatedCostUsd": null,
+              "totalEstimatedTimeDays": null,
+              "error": "The build route came back with no steps."
+            }
+          }
         },
-        criticalReview: {
-          reviewers: ["Sample reviewer"],
-          objections: [
-            {
-              claim: "The battery-life target depends on an average current that has not been measured on real hardware.",
-              severity: "serious",
-              ruling: "Stands. The numerical test shows the target is missed in a large share of trials. Sample text shown in demo mode.",
-              stands: true,
-            },
-            {
-              claim: "Similar monitors are already on sale, so the idea competes on price alone.",
-              severity: "minor",
-              ruling: "Partly stands. Sample text shown in demo mode.",
-              stands: true,
-            },
+        "criticalReview": {
+          "reviewers": [
+            "Sample reviewer"
           ],
-          adjustments: {},
-          conclusion: "Sample conclusion. A real analysis has an independent reviewer attack the result and an adjudicator decide what survives.",
-          decisiveTests: ["Measure average current on a breadboard prototype for 48 hours."],
-        },
-      },
-    ],
+          "objections": [
+            {
+              "claim": "The battery-life target depends on an average current that has not been measured on real hardware.",
+              "severity": "serious",
+              "ruling": "Stands. The numerical test shows the target is missed in a large share of trials. Sample text shown in demo mode.",
+              "stands": true
+            },
+            {
+              "claim": "Similar monitors are already on sale, so the idea competes on price alone.",
+              "severity": "minor",
+              "ruling": "Partly stands. Sample text shown in demo mode.",
+              "stands": true
+            }
+          ],
+          "adjustments": {},
+          "conclusion": "Sample conclusion. A real analysis has an independent reviewer attack the result and an adjudicator decide what survives.",
+          "decisiveTests": [
+            "Measure average current on a breadboard prototype for 48 hours."
+          ]
+        }
+      }
+    ]
   },
-
-  // ---- (d) failure paths
   "d.labRunner.spawn": {
     outcome: { resolved: { safety_factor: 10.42, safety_verdict: "safe" } },
     command: "<python>",

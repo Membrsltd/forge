@@ -13,6 +13,14 @@ import { labFetch } from "./lab-fetch.js";
 
 type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>;
 
+/*
+ * Read from the global when it is called, not captured at import. Tests swap
+ * globalThis.fetch after this module is loaded -- "reads a real reply, through
+ * whatever fetch is in place when it is called" -- and a captured reference
+ * would hold the one that was there first.
+ */
+
+
 /** One row of a World Bank indicator series; null value means no figure that year. */
 type WorldBankRow = { value?: unknown; date?: unknown; country?: { value?: unknown }; indicator?: { value?: unknown } } | null;
 /** The fields of an EDGAR full-text search hit's _source that are read. */
@@ -158,15 +166,26 @@ export const fetchOpenFda = async (
         }
         const body = (await response.json()) as { results?: { term: string; count: number }[]; meta?: { results?: { total?: number } } };
         const totalResponse = await fetchImpl(`https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&limit=1`, { signal: options?.signal });
-        // The reaction counts above are still worth keeping when only the
-        // total fails, so this one is reported rather than thrown; the total
-        // stays 0 exactly as before.
-        if (!totalResponse.ok && !options?.signal?.aborted && !(await isOpenFdaNoMatch(totalResponse))) {
+        /*
+         * The reaction counts above are worth keeping when only the total
+         * fails, so this one is reported rather than thrown. The two ways it
+         * can come back without a number are not the same thing:
+         *
+         *   - openFDA answers NOT_FOUND when nothing matched. That is an
+         *     answer, and the answer is none, so the count is 0.
+         *   - any other failure means the count is unknown. It is left out
+         *     rather than set to 0, because 0 would tell the explorer the drug
+         *     has no adverse-event reports at all. explorer.ts sets
+         *     faersReports only when this is defined.
+         */
+        const noMatch = !totalResponse.ok && (await isOpenFdaNoMatch(totalResponse));
+        if (!totalResponse.ok && !noMatch && !options?.signal?.aborted) {
           options?.onFailure?.({ source: "openFDA", kind: "http", status: totalResponse.status, message: `HTTP ${totalResponse.status}` });
         }
         const totalBody = totalResponse.ok ? ((await totalResponse.json()) as { meta?: { results?: { total?: number } } }) : undefined;
         const readTotal = totalBody?.meta?.results?.total;
-        const total = typeof readTotal === "number" && Number.isFinite(readTotal) ? readTotal : undefined;
+        const total =
+          typeof readTotal === "number" && Number.isFinite(readTotal) ? readTotal : noMatch ? 0 : undefined;
         const top = (body.results ?? []).map((row) => ({ term: String(row.term).slice(0, 80), count: Number(row.count) })).slice(0, 8);
         return {
           ...(total === undefined ? {} : { totalReports: total }),

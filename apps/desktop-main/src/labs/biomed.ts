@@ -19,7 +19,13 @@ type FetchLike = (url: string, init?: { signal?: AbortSignal; method?: string; h
   json: () => Promise<unknown>;
 }>;
 
-const defaultFetch: FetchLike = fetch as unknown as FetchLike;
+/*
+ * Read from the global when it is called, not captured at import. Tests swap
+ * globalThis.fetch after this module is loaded -- "reads a real reply, through
+ * whatever fetch is in place when it is called" -- and a captured reference
+ * would hold the one that was there first.
+ */
+
 
 const unique = <T>(items: T[], key: (item: T) => string): T[] => {
   const seen = new Set<string>();
@@ -48,7 +54,7 @@ export const fetchChemblBioactivity = async (
   compoundName: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<ChemblBioactivity | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const lookup = await guardedRequest(
     "ChEMBL",
     async () => {

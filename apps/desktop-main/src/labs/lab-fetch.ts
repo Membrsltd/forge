@@ -57,9 +57,20 @@ export const labFetch =
     aborted.catch(() => undefined);
     try {
       const response = await Promise.race([impl(url, { ...init, signal: controller.signal }), aborted]);
-      const body = response.text
-        ? await Promise.race([response.text(), aborted])
-        : JSON.stringify(await Promise.race([response.json!(), aborted]));
+      /*
+       * One read of the body, within the time limit. text() is preferred
+       * because it works for a reply that is not JSON, but a reply that gives
+       * an empty text and a real json() is read through json() instead: stubs
+       * written against a caller that only ever calls json() look like that,
+       * and a real empty body parses to nothing by either route.
+       */
+      const readText = response.text ? await Promise.race([response.text(), aborted]) : null;
+      const body =
+        readText !== null && readText !== ""
+          ? readText
+          : response.json
+            ? JSON.stringify(await Promise.race([response.json(), aborted]))
+            : (readText ?? "");
       return {
         ok: response.ok,
         status: response.status,

@@ -94,7 +94,14 @@ const empty = async (url: string): Promise<Reply> => {
       : url.includes("opentargets")
         ? { data: { search: { hits: [] } } }
         : { results: [] };
-  return { ok: true, status: 200, json: async () => body, text: async () => "<feed></feed>" };
+  /*
+   * The text has to agree with the json: the lookups read the body once, and
+   * only arXiv's is XML. Answering every service with "<feed></feed>" made the
+   * JSON ones report a reply they could not read -- which is a real note, and
+   * this test's claim is that everything answered.
+   */
+  const text = url.includes("arxiv") ? "<feed></feed>" : JSON.stringify(body);
+  return { ok: true, status: 200, json: async () => body, text: async () => text };
 };
 
 const BIOLOGY = JSON.stringify({ domain: "biology", data: { disease: "asthma", protein_query: "ADRB2" } });

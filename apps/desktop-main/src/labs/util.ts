@@ -167,8 +167,21 @@ export type LabChatClient = {
  * A finite number as given, or the fallback. Unlike num, a numeric string is
  * not coerced: "72" gives the fallback.
  */
-export const toNumber = (value: unknown, fallback: number) =>
-  typeof value === "number" && Number.isFinite(value) ? value : fallback;
+/**
+ * A number from an external reply, else `fallback`.
+ *
+ * Text that reads as a number counts (QA-066): the simulation engine sends
+ * "40" as often as 40, and refusing it scored a real reply as zero. Text that
+ * does not read as a number still falls back, as does anything else.
+ */
+export const toNumber = (value: unknown, fallback: number) => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  return fallback;
+};
 
 /** Clamp to [low, high], 0–100 by default, without rounding (see clampScore). */
 export const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math.max(low, value));
