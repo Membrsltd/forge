@@ -1,3 +1,4 @@
+import { delay } from "../labs/util.js";
 type RetryOptions = {
   retries?: number;
   timeoutMs?: number;
@@ -11,23 +12,6 @@ type RetryOptions = {
 
 const createAbortError = () => new DOMException("The operation was aborted.", "AbortError");
 
-/** Waits, but stops the moment the signal aborts: a cancel must not sit out a backoff. */
-const delay = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(createAbortError());
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(createAbortError());
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 
 /** Retry-After in milliseconds, from seconds or an HTTP date; undefined when absent or unreadable. */
 const retryAfterMs = (response: Response): number | undefined => {

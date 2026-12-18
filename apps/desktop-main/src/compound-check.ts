@@ -8,6 +8,8 @@
 //
 // Only the compound's name is sent to PubChem.
 
+import { num } from "./labs/util.js";
+
 export type CompoundCheck = {
   name: string;
   found: boolean;
@@ -78,10 +80,6 @@ const collectHazards = (node: unknown, into: Map<string, string>) => {
   Object.values(record).forEach((value) => collectHazards(value, into));
 };
 
-const number = (value: unknown) => {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
 
 export const checkCompounds = async (
   names: string[],
@@ -98,7 +96,7 @@ export const checkCompounds = async (
       }
       const body = (await response.json()) as { PropertyTable?: { Properties?: Record<string, unknown>[] } };
       const row = body.PropertyTable?.Properties?.[0];
-      const cid = number(row?.CID);
+      const cid = num(row?.CID);
       if (!row || !cid) {
         results.push({ name, found: false });
         continue;
@@ -108,12 +106,12 @@ export const checkCompounds = async (
         found: true,
         cid,
         formula: row.MolecularFormula ? String(row.MolecularFormula) : undefined,
-        molecularWeight: number(row.MolecularWeight),
-        logP: number(row.XLogP),
-        hBondDonors: number(row.HBondDonorCount),
-        hBondAcceptors: number(row.HBondAcceptorCount),
-        polarSurfaceArea: number(row.TPSA),
-        rotatableBonds: number(row.RotatableBondCount),
+        molecularWeight: num(row.MolecularWeight),
+        logP: num(row.XLogP),
+        hBondDonors: num(row.HBondDonorCount),
+        hBondAcceptors: num(row.HBondAcceptorCount),
+        polarSurfaceArea: num(row.TPSA),
+        rotatableBonds: num(row.RotatableBondCount),
         smiles: (row.SMILES ? String(row.SMILES) : row.IsomericSMILES ? String(row.IsomericSMILES) : row.CanonicalSMILES ? String(row.CanonicalSMILES) : undefined),
         url: `https://pubchem.ncbi.nlm.nih.gov/compound/${cid}`,
       };

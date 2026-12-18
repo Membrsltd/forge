@@ -83,9 +83,11 @@ import {
   registerManagedPython,
 } from "./labs/lab-runner.js";
 import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
+import { gpuDetectReply } from "./labs/gpu-runtime-status.js";
 import { readErrorBody, readJson, requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { clampRounded, inferPrimitive as inferPrimitiveOf, parseDimensions as parseDimensionsOf, parseJsonFromResponse } from "./labs/util.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
 import {
   browserReadPage,
@@ -500,67 +502,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
 </svg>`;
   };
 
-  const inferPrimitive = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    if (!parsed) {
-      return "box";
-    }
-    const text = [parsed.title, parsed.summary, ...(parsed.constraints ?? [])]
-      .join(" ")
-      .toLowerCase();
-    if (/(cylinder|tube|pipe|bottle|rod|column)/.test(text)) {
-      return "cylinder";
-    }
-    if (/(sphere|ball|dome|orb|bubble)/.test(text)) {
-      return "sphere";
-    }
-    if (/(panel|plate|sheet|screen|slab)/.test(text)) {
-      return "plate";
-    }
-    return "box";
-  };
+  // The shape helpers, keyed by project: one read of the parsed idea each, as before.
+  const inferPrimitive = (projectId: string) => inferPrimitiveOf(getParsedIdea(db, projectId));
 
-  const parseDimensions = (projectId: string) => {
-    const parsed = getParsedIdea(db, projectId);
-    const fallback = { width: 100, height: 60, depth: 40, unit: "mm" };
-    if (!parsed) {
-      return fallback;
-    }
-    const text = [parsed.summary, ...(parsed.constraints ?? [])].join(" ");
-    const regex = /(\d+(?:\.\d+)?)\s*(mm|cm|m)/gi;
-    const values: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text))) {
-      const raw = Number.parseFloat(match[1]);
-      const unit = match[2].toLowerCase();
-      if (Number.isNaN(raw)) {
-        continue;
-      }
-      const scale = unit === "m" ? 1000 : unit === "cm" ? 10 : 1;
-      values.push(raw * scale);
-    }
-    if (values.length === 0) {
-      return fallback;
-    }
-    const clamp = (value: number) =>
-      Math.max(20, Math.min(500, Math.round(value)));
-    if (values.length === 1) {
-      const size = clamp(values[0]);
-      return { width: size, height: size, depth: size, unit: "mm" };
-    }
-    if (values.length === 2) {
-      const width = clamp(values[0]);
-      const height = clamp(values[1]);
-      const depth = clamp((width + height) / 2);
-      return { width, height, depth, unit: "mm" };
-    }
-    return {
-      width: clamp(values[0]),
-      height: clamp(values[1]),
-      depth: clamp(values[2]),
-      unit: "mm",
-    };
-  };
+  const parseDimensions = (projectId: string) => parseDimensionsOf(getParsedIdea(db, projectId));
 
   const wrapText = (text: string, maxLen: number) => {
     const words = text.split(/\s+/).filter(Boolean);
@@ -717,15 +662,6 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     return { available: false, error: error || "OpenSCAD not found" };
   };
 
-  const extractJsonBlock = (text: string) => {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start === -1 || end === -1 || end <= start) {
-      return null;
-    }
-    return text.slice(start, end + 1);
-  };
-
   const generateBlueprintSpecWithAI = async (
     projectId: string,
     dims: { width: number; height: number; depth: number; unit: string },
@@ -777,15 +713,14 @@ ${materialText}`;
       },
       { role: "user", content: prompt },
     ]);
-    const jsonText = extractJsonBlock(response) ?? response;
     try {
-      const parsedJson = JSON.parse(jsonText) as {
+      const parsedJson = parseJsonFromResponse<{
         title?: string;
         dimensions?: { width?: number; height?: number; depth?: number; unit?: string };
         primitive?: string;
         callouts?: string[];
         notes?: string[];
-      };
+      }>(response);
       const safe = buildBlueprintSpec({
         title: parsedJson.title ?? parsed.title,
         dimensions: {
@@ -1794,13 +1729,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     }
   };
 
-  const clampNumber = (value: unknown, min: number, max: number, fallback: number) => {
-    const numeric = typeof value === "number" ? value : Number(value);
-    if (!Number.isFinite(numeric)) {
-      return fallback;
-    }
-    return Math.min(max, Math.max(min, Math.round(numeric)));
-  };
+  const clampNumber = (value: unknown, min: number, max: number, fallback: number) =>
+    clampRounded(value, min, max, fallback);
 
   const normalizeConfig = (config?: AppConfig): AppConfig => {
     const llmProvider =
@@ -2060,14 +1990,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   ipcMain.handle("gpu:detect", async () => {
     const config = loadConfig();
-    try {
-      const report = await detectGpu({ pythonPath: config.pythonPath });
-      const state = await readRuntimeState(app.getPath("userData"));
-      const diskBytes = await runtimeDiskUsage(app.getPath("userData"));
-      return { report, state, diskBytes };
-    } catch (error) {
-      return { error: error instanceof Error ? error.message : "GPU detection failed", state: null, diskBytes: 0 };
-    }
+    // Tested in gpu-runtime-wiring.test.ts: stateProblem is present only when
+    // the state file is there but unusable.
+    return gpuDetectReply(app.getPath("userData"), config.pythonPath);
   });
 
   let gpuProvisionAbort: AbortController | null = null;

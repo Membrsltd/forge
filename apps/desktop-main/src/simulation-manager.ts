@@ -1,8 +1,8 @@
 import { createOpenAIClient, testOpenAIConnection } from "./integrations/openai.js";
 import { createLLMClient, resolveLlm, testLLMConnection, type LLMProvider } from "./integrations/llm.js";
 import { runExternalSimulation } from "./integrations/simulationExternal.js";
-import crypto from "node:crypto";
 import type { ParsedIdeaInput, SimulationSummary } from "./db.js";
+import { buildAttemptSignature, clampScore, delay, parseJsonFromResponse } from "./labs/util.js";
 
 export type SimulationEngineId = "auto" | "openai" | "mock" | "external" | "disabled";
 export type SimulationProfile =
@@ -54,9 +54,6 @@ type SimulationMaterial = {
   criticality?: "low" | "medium" | "high";
 };
 
-const clampConfidence = (value: number) =>
-  Math.max(0, Math.min(100, Math.round(value)));
-
 const truncate = (value: string, max: number) => {
   if (!value) {
     return "";
@@ -86,21 +83,6 @@ const cancelled = () => Object.assign(new Error("The simulation was cancelled.")
 const isAbortError = (error: unknown) =>
   Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "AbortError");
 
-/** A pause that a cancel ends at once (it used to run to the end, up to 9 seconds). */
-const delay = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) return reject(cancelled());
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(cancelled());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-
 const isNetworkError = (error: unknown) => {
   if (!error || typeof error !== "object") {
     return false;
@@ -115,15 +97,6 @@ const isNetworkError = (error: unknown) => {
   );
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const extractFindings = (text: string) => {
   const lines = text
@@ -179,10 +152,6 @@ const buildFallbackSimulation = (response: string): SimulationSummary => {
   };
 };
 
-const buildAttemptSignature = (label: string, approach: string) => {
-  const normalized = `${label}::${approach}`.toLowerCase().trim();
-  return crypto.createHash("sha256").update(normalized).digest("hex");
-};
 
 const runSimulationWithLLM = async (
   parsed: ParsedIdeaInput,
@@ -732,9 +701,9 @@ const runSimulationWithLLM = async (
         (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
         0
       );
-      const riskScore = clampConfidence(blockerCount * 15 + (100 - avgViability) * 0.4);
+      const riskScore = clampScore(blockerCount * 15 + (100 - avgViability) * 0.4);
       rows.push(category.name);
-      values.push([clampConfidence(avgViability), clampConfidence(riskScore)]);
+      values.push([clampScore(avgViability), clampScore(riskScore)]);
     }
     if (rows.length === 0) {
       return undefined;
@@ -759,7 +728,7 @@ const runSimulationWithLLM = async (
       (sum, attempt) => sum + (attempt.blockers?.length ?? 0),
       0
     );
-    const score = clampConfidence(
+    const score = clampScore(
       inputs.assumptions.length * 6 +
         inputs.risks.length * 7 +
         blockersCount * 5 +
@@ -876,7 +845,7 @@ Environment: ${environmentText || "none"}`;
   const previousAttempts = options?.previousAttempts ?? [];
   const previousSignatures = new Set(previousAttempts.map((item) => item.signature));
   const searchMode = guaranteeMode ? "extended" : options?.searchMode ?? "bounded";
-  const targetConfidence = clampConfidence(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
+  const targetConfidence = clampScore(options?.targetConfidence ?? options?.viabilityThreshold ?? 90);
   const viabilityThreshold = targetConfidence;
   const startedAt = Date.now();
   const maxAttempts = searchMode === "extended" ? (guaranteeMode ? 60 : 20) : attemptsToRun.length;
@@ -1066,7 +1035,7 @@ Environment: ${environmentText || "none"}`;
     if (parsedAttempt && Number.isFinite(Number(parsedAttempt.viability))) {
       usableAttempts += 1;
     }
-    const viability = clampConfidence(Number(parsedAttempt?.viability ?? 45));
+    const viability = clampScore(Number(parsedAttempt?.viability ?? 45));
     const attemptRecord = {
       label: parsedAttempt?.label ?? seed.label,
       hypothesis:
@@ -1186,7 +1155,7 @@ Environment: ${environmentText || "none"}`;
             : "."
         }`,
     findings,
-    confidence: clampConfidence(best.viability),
+    confidence: clampScore(best.viability),
     attempts,
     success,
     recommendedPath: success ? best.approach : undefined,

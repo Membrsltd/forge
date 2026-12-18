@@ -7,6 +7,7 @@
 // "web" adds a general web search through Tavily with the person's own key.
 
 import crypto from "node:crypto";
+import { significantWords as words } from "./labs/util.js";
 
 export type ResearchMode = "off" | "basic" | "browser" | "web";
 
@@ -54,11 +55,6 @@ const clean = (value: unknown, limit = 320): string =>
 const hitId = (url: string, title: string) =>
   crypto.createHash("sha1").update(`${url}|${title}`).digest("hex").slice(0, 16);
 
-const words = (text: string) =>
-  text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word.length > 3);
 
 /** Keeps phrases short and free of anything that looks like personal detail. */
 export const tidyQueries = (queries: string[], limit = 3): string[] => {

@@ -1,73 +1,17 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
-
-const REPO_ROOT = resolve(__dirname, "..", "..", "..", "..");
-const GLOBAL_DTS = resolve(REPO_ROOT, "apps", "desktop-renderer", "src", "global.d.ts");
-const VARIATION_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "variation.ts");
-const REDESIGN_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "redesign.ts");
-const REDESIGN_PATH_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "redesign-path.ts");
-const MARGIN_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "labs", "margin.ts");
-const DB_TS = resolve(REPO_ROOT, "apps", "desktop-main", "src", "db.ts");
-
-const ALL_FILES = [GLOBAL_DTS, VARIATION_TS, REDESIGN_TS, REDESIGN_PATH_TS, MARGIN_TS, DB_TS];
-
-const COMPILER_OPTIONS: ts.CompilerOptions = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.NodeNext,
-  moduleResolution: ts.ModuleResolutionKind.NodeNext,
-  strict: true,
-  skipLibCheck: true,
-  noEmit: true,
-  esModuleInterop: true,
-  types: ["node"],
-};
-
-type ContractContext = {
-  program: ts.Program;
-  checker: ts.TypeChecker;
-};
-
-const createContractProgram = (overrides?: Record<string, string>): ContractContext => {
-  const normalizedOverrides = new Map<string, string>();
-  if (overrides) {
-    for (const [filePath, content] of Object.entries(overrides)) {
-      normalizedOverrides.set(resolve(filePath), content);
-    }
-  }
-
-  const baseHost = ts.createCompilerHost(COMPILER_OPTIONS);
-  const host: ts.CompilerHost = {
-    ...baseHost,
-    fileExists: (fileName) => {
-      const normalized = resolve(fileName);
-      return normalizedOverrides.has(normalized) || baseHost.fileExists(fileName);
-    },
-    readFile: (fileName) => {
-      const normalized = resolve(fileName);
-      if (normalizedOverrides.has(normalized)) {
-        return normalizedOverrides.get(normalized);
-      }
-      return baseHost.readFile(fileName);
-    },
-    getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
-      const normalized = resolve(fileName);
-      const overrideContent = normalizedOverrides.get(normalized);
-      if (overrideContent !== undefined) {
-        return ts.createSourceFile(fileName, overrideContent, languageVersionOrOptions);
-      }
-      return baseHost.getSourceFile(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile);
-    },
-  };
-
-  const program = ts.createProgram(ALL_FILES, COMPILER_OPTIONS, host);
-  for (const filePath of ALL_FILES) {
-    if (!program.getSourceFile(filePath)) {
-      throw new Error(`Failed to load source file into TypeScript program: ${filePath}`);
-    }
-  }
-  return { program, checker: program.getTypeChecker() };
-};
+import {
+  REPO_ROOT,
+  GLOBAL_DTS,
+  VARIATION_TS,
+  REDESIGN_TS,
+  REDESIGN_PATH_TS,
+  MARGIN_TS,
+  DB_TS,
+  createContractProgram,
+  type ContractContext,
+} from "./helpers/contract-program.js";
 
 const findDeclaredType = (ctx: ContractContext, filePath: string, name: string): ts.Type => {
   const matched = tryFindDeclaredType(ctx, filePath, name);

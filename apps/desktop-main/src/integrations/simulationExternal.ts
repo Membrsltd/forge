@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { readErrorBody, readJson, redactSecrets, requestWithRetry } from "./http.js";
 import type { ParsedIdeaInput, SimulationSummary } from "../db.js";
+import { toNumber } from "../labs/util.js";
 
 export type ExternalSimulationConfig = {
   baseUrl: string;
@@ -28,17 +29,6 @@ type ExternalSimulationRequest = {
 };
 
 const normalizeBaseUrl = (value: string) => (value.endsWith("/") ? value.slice(0, -1) : value);
-
-// Engines that write their numbers as text ("40") are read too (QA-066); text
-// that is not a number still falls back.
-const toNumber = (value: unknown, fallback: number) => {
-  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : fallback;
-  }
-  return fallback;
-};
 
 const parseAttempts = (value: unknown) => {
   if (!Array.isArray(value)) {

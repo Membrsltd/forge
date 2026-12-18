@@ -9,6 +9,7 @@ import {
   type VariationLabs,
   type VariationReport,
 } from "./variation.js";
+import { num, tidy } from "./util.js";
 
 /**
  * One design change, tried against the real tools.
@@ -151,13 +152,7 @@ export type RedesignReport = {
   error?: string;
 };
 
-const num = (value: unknown): number | undefined => {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
 
-/** Rounds to a sane number of places so a report does not print 0.10500000000000001. */
-const tidy = (value: number): number => Number(value.toFixed(6));
 
 /**
  * Bounds on how far one variable may move.

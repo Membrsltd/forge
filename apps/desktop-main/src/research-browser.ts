@@ -27,6 +27,7 @@ import path from "node:path";
 import type { ResearchHit } from "./research.js";
 import { extractPageText, looksLikeChallenge, normUrl, parseSearchHtml, type ParsedResult } from "./research-parse.js";
 import { PERSON_WAIT_MS, SELF_CLEAR_MS, createPersonPolicy, waitForClear } from "./research-challenge.js";
+import { delay as sleep } from "./labs/util.js";
 
 type LoadOptions = { ready?: (html: string) => boolean; settleMs?: number; signal?: AbortSignal };
 type PageLoader = {
@@ -48,7 +49,6 @@ type PageLoader = {
   busyOnScreen?: () => boolean;
 };
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min));
 
 // Search engines tried in order until enough relevant results are found.

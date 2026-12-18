@@ -6,6 +6,7 @@ import {
   type VariationLabs,
 } from "./variation.js";
 import type { CircuitComponent, DynamicsArgs } from "./lab-runner.js";
+import { num, tidy } from "./util.js";
 
 /**
  * How much room a design has before it breaks, and what breaks it together.
@@ -52,12 +53,7 @@ export const MIN_FACTOR = 0.1;
 const SAFETY_RANK: Record<string, number> = { safe: 2, marginal: 1, fails: 0 };
 const ECONOMICS_RANK: Record<string, number> = { healthy: 2, risky: 1, underwater: 0 };
 
-const num = (value: unknown): number | undefined => {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
 
-const tidy = (value: number): number => Number(value.toFixed(6));
 
 /**
  * One thing that can go wrong, and how to make it worse.

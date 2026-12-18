@@ -13,6 +13,10 @@ import {
   type MarginResult,
   type VerdictReader,
 } from "./margin.js";
+import { makeRandom, seedFromId, tidy } from "./util.js";
+
+// Moved to util.ts; re-exported so stress-mix's importers stay unchanged.
+export { makeRandom, seedFromId };
 
 /**
  * Everything going wrong at once, and how often that matters.
@@ -54,7 +58,6 @@ export const SHARE_LABEL = "share of sampled combinations within these ranges";
 /** 95%, two-sided. */
 const Z = 1.96;
 
-const tidy = (value: number): number => Number(value.toFixed(6));
 
 const SUBSYSTEM_LABELS: Record<string, string> = {
   beam: "beam bending",
@@ -136,34 +139,6 @@ export type StressMixReport = {
   notReached?: string[];
   noAxes?: { domain: string; why: string };
   error?: string;
-};
-
-/**
- * A seed from the candidate's id.
- *
- * FNV-1a, so the same candidate always samples the same points and a reviewer
- * can rerun exactly what was reported. Deriving it from the id rather than the
- * clock is the whole point: a sample nobody can reproduce is an anecdote.
- */
-export const seedFromId = (id: string): number => {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < id.length; index += 1) {
-    hash ^= id.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash >>> 0;
-};
-
-/** mulberry32: small, fast, and the same everywhere this runs. */
-export const makeRandom = (seed: number): (() => number) => {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 };
 
 /**
@@ -514,6 +489,12 @@ export const runStressMix = async (args: {
     let broke = 0;
     let notRun = 0;
     let ran = 0;
+    /*
+     * The first refusal's own message. Only the all-refused error below
+     * carries it: a sample with some refusals keeps its record exactly as it
+     * was (counts, no reason field), because that record is pinned.
+     */
+    let firstRefusal: string | undefined;
 
     for (let trial = 0; trial < trials; trial += 1) {
       if (args.signal?.aborted) {
@@ -535,8 +516,9 @@ export const runStressMix = async (args: {
         if ("skipped" in measured) notRun += 1;
         else if (measured.held) held += 1;
         else broke += 1;
-      } catch {
+      } catch (error) {
         notRun += 1;
+        firstRefusal ??= error instanceof Error ? error.message.slice(0, 140) : "failed";
       }
     }
 
@@ -552,7 +534,9 @@ export const runStressMix = async (args: {
      */
     const judged = held + broke;
     if (ran > 0 && judged === 0) {
-      entry.error = `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.`;
+      entry.error =
+        `The lab refused all ${ran} sampled combination${ran === 1 ? "" : "s"}, so there is no share to report.` +
+        (firstRefusal ? ` The lab said: ${firstRefusal}.` : "");
     }
 
     if (ran > 0 && judged > 0) {

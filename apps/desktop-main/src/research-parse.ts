@@ -7,6 +7,8 @@
 // the text that follows, then keeps only those that mention the words searched
 // for. A redesign of a results page therefore does not break it.
 
+import { significantWords as queryWords } from "./labs/util.js";
+
 export type ParsedResult = { title: string; url: string; snippet: string };
 
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", pound: "£", euro: "€" };
@@ -22,11 +24,6 @@ export const stripTags = (html: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const queryWords = (value: string) =>
-  value
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((word) => word.length > 3);
 
 /** True when the text mentions at least two of the words searched for (or a close form: sensor / sensors). */
 export const isRelevant = (query: string, resultText: string, minMatches = 2) => {

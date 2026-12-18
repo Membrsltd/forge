@@ -43,6 +43,8 @@
  * other input to these numbers is something the app actually ran.
  */
 
+import { clamp, round1 } from "./labs/util.js";
+
 /** A component of a score, carrying the numbers that produced it. */
 export type ScoreComponent = {
   /** Short name, e.g. "requirement satisfaction". */
@@ -138,8 +140,6 @@ const SOURCES_FOR_FULL_MARKS = 10;
  */
 const LABS_FOR_FULL_MARKS = 3;
 
-const clamp = (value: number, low = 0, high = 100) => Math.min(high, Math.max(low, value));
-const round1 = (value: number) => Math.round(value * 10) / 10;
 
 /**
  * Can this be made real?

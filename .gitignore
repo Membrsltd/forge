@@ -34,3 +34,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Benchmark output (apps/desktop-main run bench)
+.bench/

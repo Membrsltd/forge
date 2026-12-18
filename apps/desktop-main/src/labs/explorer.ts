@@ -34,9 +34,92 @@ import {
   runUniprotSequence,
   type DynamicsArgs,
   type TargetSite,
+  type CircuitComponent,
+  type MathSolution,
+  type NgspiceComponent,
 } from "./lab-runner.js";
+import { clampScore, extractJsonObject as parseJsonLoose, type LabChatClient } from "./util.js";
 
-type LLMClient = { chat: (messages: any, options?: any) => Promise<string> };
+type LLMClient = LabChatClient;
+
+/** A low / likely / high estimate, as the market-size lab takes it. */
+type ProposalRange = { low: number; likely: number; high: number };
+/** A netlist element: the DC solver's kinds plus the AC/transient solver's `ac`. */
+type ProposalComponent = CircuitComponent | NgspiceComponent;
+/** The AC/transient solver's analysis settings, as runCircuitDynamic takes them. */
+type ProposalAnalysis = Parameters<typeof runCircuitDynamic>[0]["analysis"];
+
+/** A market lab's SOM or TAM summary, of which only the median is read. */
+type MedianSummary = { median?: unknown };
+
+/**
+ * One candidate as the model wrote it: every field the explorer reads, by
+ * domain. Fields read through String(), Number(), typeof or a truthiness check
+ * are `unknown`, because the model may send anything and those reads already
+ * cope. Fields handed straight to a lab carry that lab's parameter type.
+ */
+interface ModelProposal {
+  // Every domain: how the candidate is described and scored.
+  title?: unknown;
+  rationale?: unknown;
+  smiles?: unknown;
+  /** True (or "true") when the model invented the structure; see isInvented. */
+  novel?: unknown;
+  /** Refinement rounds: the seed this candidate refines. */
+  parent_title?: unknown;
+  /** Crossover: what each parent contributed. */
+  from_a?: unknown;
+  from_b?: unknown;
+  // drug, biology, chemistry
+  name?: unknown;
+  receptor_key?: unknown;
+  alphafold_target?: unknown;
+  uniprot?: unknown;
+  protein?: unknown;
+  disease?: unknown;
+  /** chemistry and engineering: a material name to look up. */
+  material?: unknown;
+  // physics
+  formula?: unknown;
+  substitutions?: unknown;
+  target?: string;
+  /**
+   * physics and engineering: a dynamics block the model proposed, measured by
+   * the dynamics lab (docs/dynamics-lab.md). Typing this interface left it out,
+   * and the code below reads it in four places.
+   */
+  dynamics?: unknown;
+  // circuit
+  /** AC or transient settings; another type, or none, means a DC operating point. */
+  analysis?: ProposalAnalysis | { type?: unknown };
+  measure_nodes?: string[];
+  vout_node?: unknown;
+  netlist?: ProposalComponent[];
+  target_voltage?: unknown;
+  // business
+  competitors_search_term?: unknown;
+  market?: {
+    population?: ProposalRange;
+    addressable_share?: ProposalRange;
+    spend_per_user_per_year?: ProposalRange;
+    sam_share?: ProposalRange;
+    som_share?: ProposalRange;
+    currency?: unknown;
+  };
+  unit_economics?: { arpu_per_month?: unknown; gross_margin_pct?: unknown; churn_per_month?: unknown; cac?: unknown };
+  // math
+  solve?: { equation?: unknown; unknown?: unknown };
+  conjecture?: unknown;
+  claim?: unknown;
+  conjecture_ranges?: unknown;
+  integer_only?: unknown;
+  observations?: { x?: unknown; y?: unknown };
+  sample_size_per_arm?: unknown;
+  // engineering
+  beam?: { length_m?: unknown; width_m?: unknown; height_m?: unknown; load_N_per_m?: unknown; youngsModulusPa?: unknown; yieldStrengthPa?: unknown };
+  column?: { length_m?: unknown; width_m?: unknown; height_m?: unknown; youngsModulusPa?: unknown; end_conditions?: unknown };
+  heat?: { thermalConductivityWPerMK?: unknown; area_m2?: unknown; thickness_m?: unknown; delta_T_K?: unknown };
+}
 
 /**
  * Everything the explorer reaches for outside itself: the Python labs and the
@@ -199,13 +282,7 @@ export type ExplorerReport = {
   }[];
 };
 
-const parseJsonLoose = <T>(reply: string): T => {
-  const match = reply.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("No JSON in reply");
-  return JSON.parse(match[0]) as T;
-};
 
-const clampScore = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
 
 const idOf = (round: number, index: number) => `r${round}c${index + 1}`;
 
@@ -435,7 +512,7 @@ const raceAbort = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => 
 };
 
 const runLabsForCandidate = async (
-  candidate: { data: any; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
+  candidate: { data: ModelProposal; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
   options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
 ): Promise<{ real: Record<string, unknown>; failures: string[]; aborted?: boolean }> => {
   const real: Record<string, unknown> = {};
@@ -667,7 +744,8 @@ const runLabsForCandidate = async (
         const voutNode = String(candidate.data?.vout_node ?? "out").toLowerCase();
         try {
           const out = await runCircuitDynamic(
-            { netlist: candidate.data.netlist ?? [], analysis, measure_nodes: measureNodes },
+            // analysisType is "tran" or "ac" here, so analysis holds the solver's settings.
+            { netlist: (candidate.data.netlist ?? []) as NgspiceComponent[], analysis: analysis as ProposalAnalysis, measure_nodes: measureNodes },
             { pythonPath: options.pythonPath, signal: options.signal }
           );
           real.circuitBackend = out.backend;
@@ -693,7 +771,7 @@ const runLabsForCandidate = async (
         }
       } else {
         try {
-          const circuit = await runCircuit(candidate.data.netlist ?? [], { pythonPath: options.pythonPath, signal: options.signal });
+          const circuit = await runCircuit((candidate.data.netlist ?? []) as CircuitComponent[], { pythonPath: options.pythonPath, signal: options.signal });
           real.nodeVoltages = circuit.nodeVoltages;
           real.totalPowerW = circuit.totalResistorPowerW;
           real.circuitBackend = "mna-dc";
@@ -733,8 +811,8 @@ const runLabsForCandidate = async (
             somShare: market.som_share ?? { low: 0.005, likely: 0.02, high: 0.05 },
             currency: String(market.currency ?? "GBP"),
           }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.somMedian = (out.som as any)?.median;
-          real.tamMedian = (out.tam as any)?.median;
+          real.somMedian = (out.som as MedianSummary | undefined)?.median;
+          real.tamMedian = (out.tam as MedianSummary | undefined)?.median;
           real.currency = out.currency;
         } catch (error) {
           if (error instanceof ExplorerAbortedError) throw error;
@@ -763,7 +841,7 @@ const runLabsForCandidate = async (
       if (solve?.equation) {
         try {
           const out = await runMathSolve({ equation: String(solve.equation), unknown: String(solve.unknown ?? "x") }, { pythonPath: options.pythonPath, signal: options.signal });
-          const solutions = (out.solutions as any[]) ?? [];
+          const solutions = (out.solutions as MathSolution[] | undefined) ?? [];
           real.solved = solutions.length > 0;
           real.solutions = solutions.map((item) => item.numeric ?? item.exact);
         } catch (error) {
@@ -1029,8 +1107,90 @@ const materialKeyOf = (candidate: ExplorerCandidate): string | null => {
 };
 
 /**
+ * Everything candidateDistance reads from one candidate, computed once.
+ *
+ * Distance used to re-tokenise both titles and rationales, rebuild both SMILES
+ * trigram sets and re-normalise every categorical value on every call, and
+ * selectDiverseSeeds calls it once per (remaining, already-picked) pair on
+ * every pick. Precomputing per candidate keeps the arithmetic identical (same
+ * parts, same order, same left-to-right sums) and does the string work once.
+ *
+ * Valid only while the candidate is unchanged: build it at the start of an
+ * operation and do not keep it across one.
+ */
+export type DistanceFeatures = {
+  tokens: Set<string>;
+  /** Trigrams of the SMILES, or null when the candidate has none. */
+  smilesTrigrams: Set<string> | null;
+  categorical: (string | null)[];
+  materialKey: string | null;
+  /** The candidate's own finite numeric measurements, in entry order. */
+  numeric: [string, number][];
+  /** Looked up by key when this candidate is the second argument. */
+  realNumbers: Record<string, unknown>;
+};
+
+/** @internal Exported for explorer-seed-equivalence.test.ts only. */
+export const distanceFeatures = (candidate: ExplorerCandidate): DistanceFeatures => {
+  const numeric: [string, number][] = [];
+  for (const [key, raw] of Object.entries(candidate.realNumbers)) {
+    if (typeof raw === "number" && Number.isFinite(raw)) numeric.push([key, raw]);
+  }
+  return {
+    tokens: tokenize(`${candidate.title} ${candidate.rationale}`),
+    smilesTrigrams: candidate.smiles ? trigrams(candidate.smiles) : null,
+    categorical: CATEGORICAL_MECHANISM_KEYS.map((key) => categoricalValue(candidate, key)),
+    materialKey: materialKeyOf(candidate),
+    numeric,
+    realNumbers: candidate.realNumbers,
+  };
+};
+
+/**
+ * candidateDistance on precomputed features, for callers that measure the
+ * same candidates many times. Must stay exactly equal to candidateDistance.
+ * Not symmetric in its numeric part: `a` drives the summation order.
+ * @internal Exported for explorer-seed-equivalence.test.ts only.
+ */
+export const featureDistance = (a: DistanceFeatures, b: DistanceFeatures): number => {
+  const parts: number[] = [];
+
+  parts.push(jaccardDistance(a.tokens, b.tokens));
+
+  if (a.smilesTrigrams && b.smilesTrigrams) {
+    parts.push(jaccardDistance(a.smilesTrigrams, b.smilesTrigrams));
+  }
+
+  for (let i = 0; i < CATEGORICAL_MECHANISM_KEYS.length; i += 1) {
+    const va = a.categorical[i]!;
+    const vb = b.categorical[i]!;
+    if (va !== null && vb !== null) parts.push(va === vb ? 0 : 1);
+  }
+  if (a.materialKey !== null && b.materialKey !== null) parts.push(a.materialKey === b.materialKey ? 0 : 1);
+
+  const numericDiffs: number[] = [];
+  for (const [key, rawA] of a.numeric) {
+    const rawB = b.realNumbers[key];
+    if (typeof rawB === "number" && Number.isFinite(rawB)) {
+      numericDiffs.push(Math.abs(rawA - rawB) / (Math.abs(rawA) + Math.abs(rawB) + 1e-9));
+    }
+  }
+  if (numericDiffs.length > 0) {
+    parts.push(numericDiffs.reduce((sum, value) => sum + value, 0) / numericDiffs.length);
+  }
+
+  const mean = parts.reduce((sum, value) => sum + value, 0) / parts.length;
+  return Math.max(0, Math.min(1, mean));
+};
+
+/**
  * Normalised [0, 1] dissimilarity between two candidates across mechanism text,
  * chemical structure (when present), and measured lab characteristics.
+ *
+ * Kept as the direct, one-off form: for a single pair, building two feature
+ * records costs more than it saves. featureDistance must return exactly what
+ * this returns; explorer-seed-equivalence.test.ts checks both against a copy
+ * of the original algorithm.
  */
 export const candidateDistance = (a: ExplorerCandidate, b: ExplorerCandidate): number => {
   const parts: number[] = [];
@@ -1090,26 +1250,38 @@ export const selectDiverseSeeds = (
     return (candidate.tested.completeness + 1) / (bestCompleteness + 1);
   };
 
+  /*
+   * Each remaining candidate carries its distance to the nearest seed picked
+   * so far. A pick only adds one seed, so the minimum is brought up to date
+   * with that seed alone instead of being recomputed against all of them.
+   * The comparisons happen in the same seed order as a full recomputation
+   * would make them, so every minimum, objective and tie-break is identical.
+   */
   const selected: ExplorerCandidate[] = [best];
-  const remaining = ranked.slice(1).map((candidate, index) => ({ candidate, index }));
+  const remaining = ranked.slice(1).map((candidate) => ({
+    candidate,
+    features: distanceFeatures(candidate),
+    quality: quality(candidate),
+    minDist: Infinity,
+  }));
+  let lastPicked = distanceFeatures(best);
 
   while (selected.length < limit && remaining.length > 0) {
     let bestPickIdx = 0;
     let bestObjective = -Infinity;
     for (let i = 0; i < remaining.length; i += 1) {
-      const candidate = remaining[i]!.candidate;
-      let minDist = Infinity;
-      for (const picked of selected) {
-        const dist = candidateDistance(candidate, picked);
-        if (dist < minDist) minDist = dist;
-      }
-      const objective = quality(candidate) * (1 - weight + weight * minDist);
+      const entry = remaining[i]!;
+      const dist = featureDistance(entry.features, lastPicked);
+      if (dist < entry.minDist) entry.minDist = dist;
+      const objective = entry.quality * (1 - weight + weight * entry.minDist);
       if (objective > bestObjective + 1e-9) {
         bestObjective = objective;
         bestPickIdx = i;
       }
     }
-    selected.push(remaining.splice(bestPickIdx, 1)[0]!.candidate);
+    const picked = remaining.splice(bestPickIdx, 1)[0]!;
+    selected.push(picked.candidate);
+    lastPicked = picked.features;
   }
 
   return selected;
@@ -1322,8 +1494,8 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
    * flushing logs in deterministic proposal order.
    */
   const measureBatch = async (
-    proposals: any[],
-    evaluate: (proposal: any, index: number) => Promise<{ candidate: ExplorerCandidate; logLine: string } | null>
+    proposals: ModelProposal[],
+    evaluate: (proposal: ModelProposal, index: number) => Promise<{ candidate: ExplorerCandidate; logLine: string } | null>
   ): Promise<ExplorerCandidate[]> => {
     const results: Array<{ candidate: ExplorerCandidate; logLine: string } | null | undefined> = new Array(proposals.length);
     let nextIndex = 0;
@@ -1407,7 +1579,7 @@ You may propose molecules that do not exist yet, and you should when an existing
         : `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nThese top-scoring approaches already ran:\n${seeds.map((seed) => `- ${seed.title}: ${seed.unscored ? formatScoreTag(seed) : `scored ${seed.score}/100`}, outcomes: ${seed.outcomes.slice(0, 3).join("; ")}`).join("\n")}\n\nGenerate ${candidatesPerRound} REFINED variants of the top ones, keeping what worked and changing one thing per variant (different compound, different receptor, different numbers, different delivery route, etc.).${diversityGuidance}`;
       const prompt = `${basePrompt}\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate:\n${args.schema}\n\nReturn ONLY JSON: {"candidates": [ ...candidatesPerRound entries conforming to the schema... ]}`;
 
-      let proposals: any[] = [];
+      let proposals: ModelProposal[] = [];
       try {
         const reply = await raceAbort(
           inputs.client!.chat(
@@ -1419,7 +1591,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           ),
           inputs.signal
         );
-        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        const parsed = parseJsonLoose<{ candidates?: ModelProposal[] }>(String(reply));
         proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, candidatesPerRound) : [];
       } catch (error) {
         if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {
@@ -1566,7 +1738,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           .join("\n");
       const prompt = `Idea: "${inputs.parsedIdea.title}"\n${inputs.parsedIdea.summary.slice(0, 400)}\n\nTwo approaches scored highest when tested with real tools:\n\n${describeParent(first, "A")}\n\n${describeParent(second, "B")}\n\nPropose ${crossoverCount} approach${crossoverCount === 1 ? "" : "es"} that combine${crossoverCount === 1 ? "s" : ""} them: take a specific, named feature from A and a specific, named feature from B, and make something that is neither. Do not average them and do not restate one of them with a new title. For a molecule this means a structure that carries a fragment or substitution from each parent, as valid SMILES a cheminformatics toolkit will parse; for anything else it means a mechanism, layout or model that uses a concrete element of each.\n\nFor each, also return "from_a" and "from_b": one short phrase each, naming exactly what you took from that parent.\n\nReceptor allowlist (for the drug domain):\n${receptorList || "(none)"}\n\nSchema per candidate (plus from_a and from_b):\n${schema}\n\nReturn ONLY JSON: {"candidates": [ ... ]}`;
 
-      let proposals: any[] = [];
+      let proposals: ModelProposal[] = [];
       try {
         const reply = await raceAbort(
           inputs.client.chat(
@@ -1578,7 +1750,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           ),
           inputs.signal
         );
-        const parsed = parseJsonLoose<{ candidates?: any[] }>(String(reply));
+        const parsed = parseJsonLoose<{ candidates?: ModelProposal[] }>(String(reply));
         proposals = Array.isArray(parsed.candidates) ? parsed.candidates.slice(0, crossoverCount) : [];
       } catch (error) {
         if (error instanceof ExplorerAbortedError || inputs.signal?.aborted) {

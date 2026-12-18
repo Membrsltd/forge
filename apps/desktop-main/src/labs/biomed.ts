@@ -10,6 +10,7 @@
 // Only short, named terms are sent (compound name, target gene symbol, disease
 // EFO id) - never the full idea.
 
+import { guardedRequest, HttpStatusError, type OnSourceFailure } from "./source-failure.js";
 import { labFetch } from "./lab-fetch.js";
 
 type FetchLike = (url: string, init?: { signal?: AbortSignal; method?: string; headers?: Record<string, string>; body?: string }) => Promise<{
@@ -18,13 +19,7 @@ type FetchLike = (url: string, init?: { signal?: AbortSignal; method?: string; h
   json: () => Promise<unknown>;
 }>;
 
-const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
-  try {
-    return await fn();
-  } catch {
-    return fallback;
-  }
-};
+const defaultFetch: FetchLike = fetch as unknown as FetchLike;
 
 const unique = <T>(items: T[], key: (item: T) => string): T[] => {
   const seen = new Set<string>();
@@ -51,33 +46,37 @@ export type ChemblBioactivity = {
 
 export const fetchChemblBioactivity = async (
   compoundName: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<ChemblBioactivity | null> => {
-  const fetchImpl = labFetch(options?.fetchImpl);
-  const lookup = await safe(
+  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const lookup = await guardedRequest(
+    "ChEMBL",
     async () => {
       const response = await fetchImpl(
         `https://www.ebi.ac.uk/chembl/api/data/molecule/search.json?q=${encodeURIComponent(compoundName)}&limit=1`,
         { signal: options?.signal }
       );
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { molecules?: { molecule_chembl_id?: string; pref_name?: string }[] };
       return body.molecules?.[0] ?? null;
     },
-    null
+    null,
+    options
   );
   if (!lookup?.molecule_chembl_id) return null;
   const chemblId = String(lookup.molecule_chembl_id);
-  const activities = await safe(
+  const activities = await guardedRequest(
+    "ChEMBL",
     async () => {
       // Pull a strong signal first: IC50 / Ki / EC50 measurements.
       const url = `https://www.ebi.ac.uk/chembl/api/data/activity.json?molecule_chembl_id=${chemblId}&standard_type__in=IC50,Ki,EC50,Kd&limit=25`;
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return [];
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { activities?: Record<string, unknown>[] };
       return body.activities ?? [];
     },
-    [] as Record<string, unknown>[]
+    [] as Record<string, unknown>[],
+    options
   );
   const topTargets = unique(
     activities
@@ -119,7 +118,7 @@ export type ClinicalTrialsSummary = {
 
 export const fetchClinicalTrials = async (
   terms: string[],
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure; limit?: number }
 ): Promise<ClinicalTrialsSummary | null> => {
   const fetchImpl = labFetch(options?.fetchImpl);
   const clean = terms.filter(Boolean).map((term) => term.trim()).filter((term) => term.length > 0 && term.length < 80);
@@ -127,10 +126,11 @@ export const fetchClinicalTrials = async (
   const query = clean.map((term) => `"${term}"`).join(" AND ");
   const limit = Math.min(Math.max(options?.limit ?? 6, 1), 15);
   const url = `https://clinicaltrials.gov/api/v2/studies?query.term=${encodeURIComponent(query)}&pageSize=${limit}&countTotal=true&format=json`;
-  return await safe(
+  return await guardedRequest(
+    "ClinicalTrials.gov",
     async () => {
       const response = await fetchImpl(url, { signal: options?.signal });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as {
         totalCount?: number;
         studies?: { protocolSection?: Record<string, Record<string, unknown>> }[];
@@ -160,7 +160,8 @@ export const fetchClinicalTrials = async (
         queryUrl: `https://clinicaltrials.gov/search?term=${encodeURIComponent(query)}`,
       };
     },
-    null
+    null,
+    options
   );
 };
 
@@ -184,11 +185,12 @@ const OT_URL = "https://api.platform.opentargets.org/api/v4/graphql";
 
 export const fetchDiseaseTargets = async (
   diseaseName: string,
-  options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
+  options?: { fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<DiseaseResolution | null> => {
   const fetchImpl = labFetch(options?.fetchImpl);
   const searchQuery = `query($q: String!){ search(queryString: $q, entityNames: ["disease"]) { hits { id name entity } } }`;
-  const search = await safe(
+  const search = await guardedRequest(
+    "Open Targets",
     async () => {
       const response = await fetchImpl(OT_URL, {
         method: "POST",
@@ -196,16 +198,18 @@ export const fetchDiseaseTargets = async (
         body: JSON.stringify({ query: searchQuery, variables: { q: diseaseName } }),
         signal: options?.signal,
       });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as { data?: { search?: { hits?: { id: string; name: string }[] } } };
       return body.data?.search?.hits?.[0] ?? null;
     },
-    null
+    null,
+    options
   );
   if (!search?.id) return null;
   const efoId = search.id;
   const targetsQuery = `query($id: String!){ disease(efoId: $id){ name associatedTargets(page:{index:0,size:8}){ count rows { target { approvedSymbol approvedName } score } } } }`;
-  return await safe(
+  return await guardedRequest(
+    "Open Targets",
     async () => {
       const response = await fetchImpl(OT_URL, {
         method: "POST",
@@ -213,7 +217,7 @@ export const fetchDiseaseTargets = async (
         body: JSON.stringify({ query: targetsQuery, variables: { id: efoId } }),
         signal: options?.signal,
       });
-      if (!response.ok) return null;
+      if (!response.ok) throw new HttpStatusError(response.status);
       const body = (await response.json()) as {
         data?: {
           disease?: {
@@ -242,6 +246,7 @@ export const fetchDiseaseTargets = async (
         url: `https://platform.opentargets.org/disease/${efoId}/associations`,
       };
     },
-    null
+    null,
+    options
   );
 };

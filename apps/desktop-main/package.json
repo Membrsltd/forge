@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "concurrently -k \"tsc -p tsconfig.json --watch\" \"wait-on dist/main.js tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "build": "tsc -p tsconfig.json",
-    "test": "jest"
+    "test": "jest",
+    "bench": "jest -c jest.bench.config.cjs --runInBand"
   },
   "devDependencies": {
     "@types/node": "^20.12.7",

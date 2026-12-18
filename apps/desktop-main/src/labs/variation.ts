@@ -44,6 +44,7 @@ import {
   type DynamicsKind,
 } from "./lab-runner.js";
 import type { LabResults } from "../db.js";
+import { num } from "./util.js";
 
 /**
  * The lab tools this module needs, injectable the same way the explorer's are,
@@ -219,21 +220,6 @@ export type VariationReport = {
   error?: string;
 };
 
-const num = (value: unknown): number | undefined => {
-  /*
-   * null is the dynamics lab's way of saying "the event was not reached"
-   * (docs/dynamics-lab.md), and Number(null) is 0, so an unreached flight time
-   * or settling time used to enter the report as a measured zero that held
-   * through every condition. A figure the lab declined to produce is not a
-   * figure worth 0.
-   *
-   * Nothing else loses a real zero by this: a grounded node really is 0 V and
-   * arrives as the number 0, not as null.
-   */
-  if (value === null) return undefined;
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
 
 const changePct = (baseline: number, varied: number): number => {
   if (baseline === 0) return varied === 0 ? 0 : Infinity;
@@ -1030,6 +1016,33 @@ export const runVariations = async (args: {
   };
 
   /*
+   * A lab that throws while one subsystem is measured fails that subsystem,
+   * not the whole report.
+   *
+   * A lab that answered with an error was already contained to its subsystem;
+   * one that threw (a timeout, a crash, a spawn failure) went straight to the
+   * catch at the bottom, and every other subsystem -- measured already, or
+   * not yet reached -- was thrown away with it. Now the throw becomes that
+   * subsystem's error and the rest are still measured.
+   *
+   * Two cases keep exactly the old report. A cancelled run still ends the
+   * whole run, as before. And when no subsystem measured anything, the report
+   * is the one the first throw used to produce, taken as it stood at that
+   * moment, so nothing changes for a candidate with nothing else to show.
+   */
+  let firstThrow: { report: VariationReport; message: string } | undefined;
+  const guardSubsystem = async (measure: () => Promise<string | undefined>): Promise<string | undefined> => {
+    try {
+      return await measure();
+    } catch (error) {
+      if (args.signal?.aborted) throw error;
+      const message = error instanceof Error ? error.message.slice(0, 140) : "unknown error";
+      firstThrow ??= { report: { ...base, baseline: { ...base.baseline }, outcomes: [...base.outcomes] }, message };
+      return `The lab failed while measuring this subsystem: ${message}.`;
+    }
+  };
+
+  /*
    * Figures are named for their subsystem only when more than one was
    * measured. With a single subsystem there is nothing to disambiguate, so the
    * output stays exactly as it was; with two, "safety factor" alone would be
@@ -1112,7 +1125,7 @@ export const runVariations = async (args: {
 
   try {
     if (domain === "engineering" && args.inputs.beam) {
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       const beam = args.inputs.beam as Record<string, unknown>;
       const baseReply = (await labs.runBeamBending(beam as Record<string, number>, options)) as Record<string, unknown>;
       if (baseReply.error) return `The beam lab rejected the candidate's own figures: ${String(baseReply.error)}.`;
@@ -1221,12 +1234,12 @@ export const runVariations = async (args: {
         );
       }
         return undefined;
-      })();
+      });
       takeSubsystem("beam", "beam bending", subsystemError);
     }
 
     if (domain === "engineering" && args.inputs.column) {
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       const column = args.inputs.column as Record<string, unknown>;
       const axialLoadKN = num(column.axial_load_kN ?? column.axialLoadKN);
       const COLUMN_WATCHED = columnWatched(axialLoadKN);
@@ -1247,12 +1260,12 @@ export const runVariations = async (args: {
         })
       );
         return undefined;
-      })();
+      });
       takeSubsystem("column", "column buckling", subsystemError);
     }
 
     if (domain === "engineering" && args.inputs.conduction) {
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       // Temperature is genuinely an input here -- Fourier's law takes the
       // temperature difference across the wall -- so unlike every other
       // domain, this one can really be measured hot.
@@ -1281,7 +1294,7 @@ export const runVariations = async (args: {
         );
       }
         return undefined;
-      })();
+      });
       takeSubsystem("conduction", "heat path", subsystemError);
     }
 
@@ -1381,7 +1394,7 @@ export const runVariations = async (args: {
     }
 
     if (domain === "business" && args.inputs.unitEconomics) {
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       /*
        * The physical axes do not all exist for a business model, and pretending
        * otherwise would be the fiction this module is built to avoid. There is
@@ -1496,12 +1509,12 @@ export const runVariations = async (args: {
         );
       }
         return undefined;
-      })();
+      });
       takeSubsystem("unitEconomics", "unit economics", subsystemError);
     }
 
     if (domain === "circuit" && Array.isArray(args.inputs.netlist)) {
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       const netlist = args.inputs.netlist as CircuitComponent[];
       /*
        * The solver reports voltages and currents and draws no line of its own,
@@ -1637,14 +1650,14 @@ export const runVariations = async (args: {
         );
       }
         return undefined;
-      })();
+      });
       takeSubsystem("circuit", "circuit", subsystemError);
     }
 
     if ((domain === "drug" || domain === "biology") && args.candidate.smiles) {
       // Captured at the guard: the closure below cannot carry the narrowing.
       const smiles = args.candidate.smiles;
-      const subsystemError = await (async (): Promise<string | undefined> => {
+      const subsystemError = await guardSubsystem(async (): Promise<string | undefined> => {
       const receptor = String(args.inputs.receptor_key ?? args.inputs.receptorKey ?? "");
       if (!receptor) return "No receptor was recorded for this candidate, so there is nothing to re-dock against.";
       const baseDock = await labs.runDock(smiles, receptor, options);
@@ -1685,11 +1698,14 @@ export const runVariations = async (args: {
         })
       );
         return undefined;
-      })();
+      });
       takeSubsystem("docking", "docking", subsystemError);
     }
 
     // At least one subsystem matched, whether or not its lab answered.
+    if (firstThrow && subsystems.every((entry) => entry.outcomes.length === 0)) {
+      return { ...firstThrow.report, error: `Varying the conditions failed: ${firstThrow.message}.` };
+    }
     if (subsystems.length > 0) return mergeSubsystems();
 
     return {

@@ -1,4 +1,4 @@
-import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers } from "./quant-sim.js";
+import { normaliseModel, runSimulation as runNumericalModel, diagnose, findLevers, type SimResult } from "./quant-sim.js";
 import type { CriticalReview, NumericalTests } from "./db.js";
 import { checkCompounds, describeCompounds, tidyCompoundNames, type CompoundCheck } from "./compound-check.js";
 import { runLabAgent, describeLabResults, realLabTools } from "./labs/agent.js";
@@ -29,6 +29,7 @@ import type { DraftRecord, ParsedIdeaInput } from "./db.js";
 import { loadConfig } from "./env.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
+import { clampRounded, parseJsonFromResponse } from "./labs/util.js";
 
 /**
  * POLICY. Temperature for the stages whose output is numbers.
@@ -298,10 +299,70 @@ const describeNumericalTests = (tests: NumericalTests | null): string => {
   return parts.join("\n");
 };
 
-const clampInt = (value: unknown, low: number, high: number) => {
-  const number = Math.round(Number(value));
-  return Number.isFinite(number) ? Math.min(Math.max(number, low), high) : 0;
+/**
+ * The sample model shown when no LLM is available (demo mode, or no key).
+ *
+ * Its inputs are constants and runSimulation is seeded, so every pipeline run
+ * used to simulate the same 20,000 trials to the same answer -- most of a
+ * demo run's CPU time. It is simulated once per process instead.
+ *
+ * Each caller gets its own deep copy of that one result, never the result
+ * itself: the stages and the report builder are free to change what they are
+ * handed, and nothing they do may reach the next run.
+ */
+let sampleNumericalResult: SimResult | undefined;
+const sampleNumericalModel = (): SimResult => {
+  sampleNumericalResult ??= runNumericalModel(
+    normaliseModel({
+      title: "Sample model: unit cost and battery life",
+      inputs: [
+        { name: "parts_cost", label: "Cost of parts per unit", unit: "£", low: 6, likely: 9, high: 15, basis: "Sample figures" },
+        { name: "assembly_cost", label: "Assembly and test per unit", unit: "£", low: 2, likely: 3.5, high: 7, basis: "Sample figures" },
+        { name: "capacity_mAh", label: "Usable battery capacity", unit: "mAh", low: 1500, likely: 2200, high: 2600, basis: "Sample figures" },
+        { name: "draw_mA", label: "Average current draw", unit: "mA", low: 0.15, likely: 0.3, high: 0.8, basis: "Sample figures" },
+      ],
+      outputs: [
+        { name: "unit_cost", label: "Unit cost", unit: "£", formula: "parts_cost + assembly_cost" },
+        { name: "life_days", label: "Battery life", unit: "days", formula: "capacity_mAh / draw_mA / 24" },
+      ],
+      requirements: [
+        { label: "Unit cost stays under £15", output: "unit_cost", op: "<=", target: 15 },
+        { label: "Runs for six months on one charge", output: "life_days", op: ">=", target: 180 },
+      ],
+    })
+  );
+  return copyPlainData(sampleNumericalResult);
 };
+
+/**
+ * A deep copy of plain data (objects, arrays, primitives) that a caller cannot
+ * tell from the original.
+ *
+ * Not a JSON round trip: the sample result has keys holding undefined and a
+ * mainDriver that is the same object as its drivers[0], and JSON would drop
+ * the one and split the other. Not structuredClone either: it builds its copy
+ * in the realm that owns it, so under a test VM the copy's objects carry a
+ * different Object.prototype. This keeps key order, undefined-valued keys and
+ * every shared reference, and builds each object here.
+ */
+const copyPlainData = <T>(value: T, copies = new Map<object, unknown>()): T => {
+  if (value === null || typeof value !== "object") return value;
+  const known = copies.get(value);
+  if (known !== undefined) return known as T;
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    copies.set(value, out);
+    for (const item of value) out.push(copyPlainData(item, copies));
+    return out as T;
+  }
+  const out: Record<string, unknown> = {};
+  copies.set(value, out);
+  for (const key of Object.keys(value)) out[key] = copyPlainData((value as Record<string, unknown>)[key], copies);
+  return out as T;
+};
+
+const clampInt = (value: unknown, low: number, high: number) =>
+  clampRounded(value, low, high, 0);
 
 const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Claude",
@@ -322,15 +383,6 @@ const fetchEvidence = async (
   return client.search(summary, { signal });
 };
 
-const parseJsonFromResponse = <T>(response: string): T => {
-  let parsedJson = response;
-  const firstBrace = response.indexOf("{");
-  const lastBrace = response.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-    parsedJson = response.slice(firstBrace, lastBrace + 1);
-  }
-  return JSON.parse(parsedJson) as T;
-};
 
 const buildMockEvidenceHits = (parsedIdea: ParsedIdeaInput): EvidenceHit[] => {
   const base = parsedIdea.title || parsedIdea.summary || "Concept";
@@ -1933,25 +1985,7 @@ Aim for 5–8 steps covering: materials sourcing, initial build, core function t
     if (!parsedIdea) return { message: "Numerical tests were not run: the idea brief is missing.", skipped: true };
     const llm = resolveLlm(config);
     if (useMock || !llm) {
-      const sample = runNumericalModel(
-        normaliseModel({
-          title: "Sample model: unit cost and battery life",
-          inputs: [
-            { name: "parts_cost", label: "Cost of parts per unit", unit: "£", low: 6, likely: 9, high: 15, basis: "Sample figures" },
-            { name: "assembly_cost", label: "Assembly and test per unit", unit: "£", low: 2, likely: 3.5, high: 7, basis: "Sample figures" },
-            { name: "capacity_mAh", label: "Usable battery capacity", unit: "mAh", low: 1500, likely: 2200, high: 2600, basis: "Sample figures" },
-            { name: "draw_mA", label: "Average current draw", unit: "mA", low: 0.15, likely: 0.3, high: 0.8, basis: "Sample figures" },
-          ],
-          outputs: [
-            { name: "unit_cost", label: "Unit cost", unit: "£", formula: "parts_cost + assembly_cost" },
-            { name: "life_days", label: "Battery life", unit: "days", formula: "capacity_mAh / draw_mA / 24" },
-          ],
-          requirements: [
-            { label: "Unit cost stays under £15", output: "unit_cost", op: "<=", target: 15 },
-            { label: "Runs for six months on one charge", output: "life_days", op: ">=", target: 180 },
-          ],
-        })
-      );
+      const sample = sampleNumericalModel();
       return {
         message: `Sample numerical tests run (${sample.trials} trials).`,
         numericalTests: { ...sample, sample: true },
