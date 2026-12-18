@@ -245,6 +245,33 @@ describe("a material that cannot be resolved", () => {
     expect(columnCalls(calls)).toEqual([]);
   });
 
+  it("says untested the same way when only one subsystem is unresolved", async () => {
+    /*
+     * A material the table knows only half of: pine has a modulus here and no
+     * yield strength, so the beam cannot be judged while the column still can.
+     * The mix therefore runs, and the beam's entry comes through the
+     * per-subsystem path rather than the all-refused one -- which used to
+     * report the same state in different words.
+     */
+    const { inputs } = resolveEngineeringInputs(
+      { ...PROPOSAL, material: "pine" },
+      { material: { key: "pine", query: "pine", source: "curated", youngsModulusPa: 9e9 } }
+    );
+    const calls: Call[] = [];
+
+    const report = await runStressMix({ candidate, inputs, labs: recordingLabs(calls), trials: 6 });
+
+    const beam = report.subsystems.find((entry) => entry.subsystem === "beam");
+    const column = report.subsystems.find((entry) => entry.subsystem === "column");
+    // The column was measured, so this is not the everything-refused path.
+    expect(column?.corner).toBeTruthy();
+    expect(columnCalls(calls).length).toBeGreaterThan(0);
+    // And the beam says untested, in the same words the other path uses.
+    expect(beam?.noLine ?? "").toMatch(/^Untested: /);
+    expect(beam?.noLine ?? "").toMatch(/pine/);
+    expect(beamCalls(calls)).toEqual([]);
+  });
+
   it("does not claim a hardening pass over an untested design", async () => {
     const { inputs } = resolveEngineeringInputs(UNKNOWN, { material: null, error: "" });
     const stressMix = await runStressMix({ candidate, inputs, labs: recordingLabs([]), trials: 6 });
@@ -453,6 +480,130 @@ describe("the stronger-material lever through the hardening", () => {
       expect((followed.column as Record<string, unknown>).youngs_modulus_Pa).toBe(113.8e9);
     }
   );
+
+  it("moves the name on every block that carries one, and adds it to none that does not", async () => {
+    /*
+     * Figures and labels have to agree. The lever renames the proposal and the
+     * beam, so a column still labelled with the material it was made of while
+     * carrying the modulus of the one it is now made of is the same
+     * disagreement as a stale figure, with the halves swapped.
+     */
+    const before = resolveEngineeringInputs(
+      {
+        ...STEEL_PROPOSAL,
+        beam: { ...STEEL_PROPOSAL.beam, material: "steel_s275" },
+        column: { ...STEEL_PROPOSAL.column, material: "steel_s275" },
+        heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30, material: "steel_s275" },
+      },
+      {
+        material: {
+          key: "steel_s275",
+          query: "steel_s275",
+          source: "curated",
+          youngsModulusPa: 200e9,
+          yieldStrengthPa: 275e6,
+          thermalConductivityWPerMK: 50,
+        },
+      }
+    ).inputs;
+    const swapped = {
+      ...before,
+      material: "aluminium 6061-t6",
+      beam: { ...(before.beam as Record<string, unknown>), material: "aluminium 6061-t6", youngs_modulus_Pa: 68.9e9, yield_strength_Pa: 276e6 },
+    };
+
+    const followed = await withMaterialFollowedThrough(before, swapped, "engineering", {
+      runMaterialLookup: async () => ({
+        key: "aluminium 6061-t6",
+        query: "Al",
+        source: "curated",
+        youngsModulusPa: 68.9e9,
+        yieldStrengthPa: 276e6,
+        thermalConductivityWPerMK: 167,
+      }),
+    } as unknown as VariationLabs, {});
+
+    for (const key of ["beam", "column", "conduction", "heat"]) {
+      expect((followed[key] as Record<string, unknown>).material).toBe("aluminium 6061-t6");
+    }
+
+    // A block that never named a material does not acquire one here.
+    const unlabelled = await withMaterialFollowedThrough(
+      before,
+      { ...swapped, column: { ...STEEL_PROPOSAL.column, youngs_modulus_Pa: 200e9 } },
+      "engineering",
+      {
+        runMaterialLookup: async () => ({
+          key: "aluminium 6061-t6",
+          query: "Al",
+          source: "curated",
+          youngsModulusPa: 68.9e9,
+          yieldStrengthPa: 276e6,
+          thermalConductivityWPerMK: 167,
+        }),
+      } as unknown as VariationLabs,
+      {}
+    );
+    expect(unlabelled.column).not.toHaveProperty("material");
+    // It still follows the material by its figures, which is the point.
+    expect((unlabelled.column as Record<string, unknown>).youngs_modulus_Pa).toBe(68.9e9);
+  });
+
+  it.each([
+    ["the table knows the conductivity", 167, 167],
+    ["it does not", null, undefined],
+  ])("keeps the heat block the proposal wrote level with the conduction block the labs read, when %s", async (_label, tableK, expected) => {
+    /*
+     * Two spellings of one thing. `conduction` is what the labs are sent and
+     * `heat` is what the proposal wrote, so a conductivity dropped from one
+     * and resolved on the other leaves the record saying the proposal stated
+     * none -- and, when it could not be resolved, leaves `heat` with no reason
+     * at all while `conduction` carries one.
+     */
+    const before = resolveEngineeringInputs(
+      { ...STEEL_PROPOSAL, heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30 } },
+      {
+        material: {
+          key: "steel_s275",
+          query: "steel_s275",
+          source: "curated",
+          youngsModulusPa: 200e9,
+          yieldStrengthPa: 275e6,
+          thermalConductivityWPerMK: 50,
+        },
+      }
+    ).inputs;
+    expect((before.heat as Record<string, unknown>).thermal_conductivity_W_per_mK).toBeUndefined();
+
+    const followed = await withMaterialFollowedThrough(
+      before,
+      {
+        ...before,
+        material: "aluminium 6061-t6",
+        beam: { ...(before.beam as Record<string, unknown>), youngs_modulus_Pa: 68.9e9, yield_strength_Pa: 276e6 },
+      },
+      "engineering",
+      {
+        runMaterialLookup: async () => ({
+          key: "aluminium 6061-t6",
+          query: "Al",
+          source: "curated",
+          youngsModulusPa: 68.9e9,
+          yieldStrengthPa: 276e6,
+          thermalConductivityWPerMK: tableK,
+        }),
+      } as unknown as VariationLabs,
+      {}
+    );
+
+    const heat = followed.heat as Record<string, unknown>;
+    const conduction = followed.conduction as Record<string, unknown>;
+    expect(heat.thermal_conductivity_W_per_mK).toBe(expected);
+    expect(heat.thermal_conductivity_W_per_mK).toBe(conduction.thermal_conductivity_W_per_mK);
+    // Never the material it moved away from.
+    expect(heat.thermal_conductivity_W_per_mK).not.toBe(50);
+    expect(heat.materialUnresolved).toBe(conduction.materialUnresolved);
+  });
 
   it("says a lookup failed when it failed, instead of blaming the table", async () => {
     const before = resolveEngineeringInputs(

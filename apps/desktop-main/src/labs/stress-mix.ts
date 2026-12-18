@@ -14,7 +14,7 @@ import {
   type VerdictReader,
 } from "./margin.js";
 import { makeRandom, seedFromId, tidy } from "./util.js";
-import { untestedForMaterial, untestedLine } from "./engineering-inputs.js";
+import { materialUnresolvedReason, untestedForMaterial, untestedLine } from "./engineering-inputs.js";
 
 // Moved to util.ts; re-exported so stress-mix's importers stay unchanged.
 export { makeRandom, seedFromId };
@@ -370,7 +370,22 @@ export const runStressMix = async (args: {
       byAxis.set(axis.key, axis);
     }
 
-    const noLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
+    const rawNoLineReason = margin.margins.find((entry) => entry.subsystem === key && entry.noLine)?.noLine;
+    /*
+     * One spelling for "untested", whichever path reaches it.
+     *
+     * A subsystem can arrive here with a material reason while another is
+     * still measurable -- a pine beam with a modulus and no yield strength
+     * beside a column the lab can judge -- and that read as a bare sentence
+     * while the all-refused path above said "Untested:". Only a material
+     * reason gets the prefix: the other reasons that come through here are
+     * about a missing limit or a lab that failed, which are not this.
+     */
+    const materialReason = materialUnresolvedReason(args.inputs[key]);
+    const noLineReason =
+      rawNoLineReason && materialReason && rawNoLineReason === materialReason
+        ? untestedLine(rawNoLineReason)
+        : rawNoLineReason;
     if (ranges.length === 0) {
       /*
        * Why there is nothing to combine, from what actually happened. A
