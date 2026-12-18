@@ -45,15 +45,33 @@ export type SimLabSeedFigure =
   | { name: string; value: null; unit: string; provenance: SimLabNotMeasured };
 
 /** What the hunt has to respect without aiming at it. */
-export type SimLabSeedContextKind = "cost" | "prior-art";
+export type SimLabSeedContextKind = "cost";
 
 export type SimLabSeedContext = {
   kind: SimLabSeedContextKind;
-  /** The budget line, margin or piece of prior art, named as the report names it. */
+  /** The budget line, margin or route finding, named as the report names it. */
   label: string;
   /** What it says, in words a reader can check against the report. */
   detail: string;
   measurement: SimLabSeedFigure;
+};
+
+/**
+ * Ground already taken. A piece of prior art is not a target: overlap has no
+ * numeric threshold, and "must not read on this claim" is not something a
+ * target can say. It is a constraint the hunt routes around, with the overlap
+ * level as a field a screening step can key on rather than prose it would have
+ * to parse. This is the novelty assessment's own rating, not a patentability
+ * or freedom-to-operate opinion.
+ */
+export type SimLabSeedDesignConstraint = {
+  /** The conflicting work, titled as the report titles it. */
+  source: string;
+  overlap: "low" | "medium" | "high";
+  /** What the novelty assessment said about the conflict. */
+  detail: string;
+  /** What a change must not read on, in words an attempt can be judged against. */
+  routeAround: string;
 };
 
 /** One blocking constraint, with how far the best case fell short of it. */
@@ -63,8 +81,15 @@ export type SimLabSeedBlocker = {
   metric: string;
   /** The model's best case for this metric, or null when it reported none. */
   bestCase: number | null;
-  /** How far that best case fell short, or null when the model reported none. */
-  shortBy: number | null;
+  /**
+   * How many times short the best case is, as the numerical model computes it:
+   * best/target for a "<=" target, target/best for a ">=" one, where 1 is
+   * exactly on target. A multiple, not a difference — it is not a distance in
+   * the target's unit and must not be read as one. Null when the model
+   * reported no finite multiple, which includes a mechanism failure, where it
+   * reports an infinite one.
+   */
+  shortByMultiple: number | null;
 };
 
 export type SimLabSeedResult =
@@ -75,6 +100,15 @@ export type SimLabSeedResult =
       targets: SimLabTarget[];
       blockers: SimLabSeedBlocker[];
       context: SimLabSeedContext[];
+      designConstraints: SimLabSeedDesignConstraint[];
+      /**
+       * What the build route's steps were estimated to cost, in the route's own
+       * currency: the figure an attempt's cost band is measured from. Never a
+       * second ceiling, and never converted into the budget's currency — there
+       * is no rate here that would not be invented. Null when no route priced
+       * its steps.
+       */
+      costBaseline: SimLabSeedFigure | null;
     }
   | {
       kind: "nothing-to-hunt";
@@ -83,6 +117,8 @@ export type SimLabSeedResult =
       /** Why there is nothing for a run to aim at. */
       reason: string;
       context: SimLabSeedContext[];
+      designConstraints: SimLabSeedDesignConstraint[];
+      costBaseline: SimLabSeedFigure | null;
     };
 
 /** Worst overlap first, and otherwise the order the report listed them in. */
@@ -165,11 +201,21 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
   }
 
   const route = report.labResults?.explorer?.buildRoute;
-  if (route?.blockingConstraint) {
+  const gaps = route?.constraintGaps ?? [];
+  // A route can block without naming one constraint: its verdict can be
+  // "blocked", or it can list what it could not price or source. Any of those
+  // is part of the cost picture, as is a priced total on its own.
+  const routeBlocks =
+    Boolean(route) &&
+    (Boolean(route?.blockingConstraint) ||
+      route?.verdict === "blocked" ||
+      gaps.length > 0 ||
+      (typeof route?.totalEstimatedCostUsd === "number" && Number.isFinite(route.totalEstimatedCostUsd)));
+  if (route && routeBlocks) {
     context.push({
       kind: "cost",
       label: "Blocking constraint on the build route",
-      detail: route.blockingConstraint,
+      detail: route.blockingConstraint ?? (gaps.length > 0 ? gaps.join("; ") : `Build route verdict: ${route.verdict ?? "unknown"}`),
       measurement: figure(
         "total estimated cost",
         route.totalEstimatedCostUsd,
@@ -183,26 +229,47 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
   return context;
 };
 
-/** The prior art the report found: what ground is already taken. */
-const priorArtContext = (report: ReportPayload): SimLabSeedContext[] => {
+/** The prior art the report found, worst overlap first: what ground is taken. */
+const designConstraintsOf = (report: ReportPayload): SimLabSeedDesignConstraint[] => {
   const novelty = report.novelty;
   if (!novelty?.conflictsFound?.length) return [];
   return novelty.conflictsFound
     .map((conflict, order) => ({ conflict, order }))
     .sort((a, b) => OVERLAP_ORDER[a.conflict.overlapLevel] - OVERLAP_ORDER[b.conflict.overlapLevel] || a.order - b.order)
     .map(({ conflict }) => ({
-      kind: "prior-art" as const,
-      label: conflict.title,
+      source: conflict.title,
+      overlap: conflict.overlapLevel,
       detail: `${conflict.overlapLevel} overlap: ${conflict.note}`,
-      measurement: {
-        name: "overlap",
-        value: null,
-        unit: "",
-        // Overlap is a judgement in the novelty assessment, not a measurement,
-        // and this is not a freedom-to-operate opinion.
-        provenance: notMeasured(`the novelty assessment rated the overlap "${conflict.overlapLevel}", which is not a measurement`),
-      },
+      routeAround: `Must not read on "${conflict.title}": ${conflict.note}`,
     }));
+};
+
+/**
+ * The stated build budget ceiling as a target the run aims at, so the cost of
+ * a change is measured the way every other target is measured. Only a figure
+ * the report states becomes one; a budget with no figure does not, and a
+ * currency the report omits leaves the unit empty rather than guessing one.
+ */
+const budgetTarget = (report: ReportPayload): SimLabTarget | null => {
+  const budget = report.buildBudget;
+  if (!budget) return null;
+  const ceiling = budget.high ?? budget.medium ?? budget.low;
+  if (typeof ceiling !== "number" || !Number.isFinite(ceiling)) return null;
+  return {
+    id: "cost-budget",
+    metric: "Build cost",
+    comparator: "<=",
+    value: ceiling,
+    unit: budget.currency ?? "",
+    seededFrom: "the report's stated build budget ceiling",
+  };
+};
+
+/** The build route's priced total: the baseline a cost band is measured from. */
+const costBaselineOf = (report: ReportPayload): SimLabSeedFigure | null => {
+  const total = report.labResults?.explorer?.buildRoute?.totalEstimatedCostUsd;
+  if (typeof total !== "number" || !Number.isFinite(total)) return null;
+  return { name: "build route estimated cost", value: total, unit: "USD", provenance: "report: build route" };
 };
 
 /**
@@ -215,18 +282,26 @@ const priorArtContext = (report: ReportPayload): SimLabSeedContext[] => {
  * with the reason, so a caller never starts a run with nothing to aim at.
  */
 export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
-  const context = [...costContext(report), ...priorArtContext(report)];
+  const context = costContext(report);
+  const designConstraints = designConstraintsOf(report);
+  const costBaseline = costBaselineOf(report);
   const verdict = report.decision?.verdict ?? null;
+  const refused = { context, designConstraints, costBaseline };
 
   if (verdict === null) {
-    return { kind: "nothing-to-hunt", verdict, reason: "The report records no verdict to seed a run from.", context };
+    return {
+      kind: "nothing-to-hunt",
+      verdict,
+      reason: "The report records no verdict to seed a run from.",
+      ...refused,
+    };
   }
   if (verdict === "Go") {
     return {
       kind: "nothing-to-hunt",
       verdict,
       reason: "The verdict is Go: the analysis found nothing blocking to hunt for.",
-      context,
+      ...refused,
     };
   }
 
@@ -236,7 +311,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       kind: "nothing-to-hunt",
       verdict,
       reason: "The report ran no numerical model, so there is no blocking constraint to aim at.",
-      context,
+      ...refused,
     };
   }
 
@@ -246,7 +321,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       kind: "nothing-to-hunt",
       verdict,
       reason: "The numerical model found no blocking constraint, so there is nothing blocking to hunt for.",
-      context,
+      ...refused,
     };
   }
 
@@ -288,7 +363,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       targetId,
       metric: blocker.label,
       bestCase: Number.isFinite(blocker.bestCase) ? blocker.bestCase : null,
-      shortBy: Number.isFinite(blocker.shortBy) ? blocker.shortBy : null,
+      shortByMultiple: Number.isFinite(blocker.shortBy) ? blocker.shortBy : null,
     });
   });
 
@@ -298,8 +373,22 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       verdict,
       reason: "The numerical model named blocking constraints but put no threshold on any of them, so there is nothing to aim at.",
       context: seededContext,
+      designConstraints,
+      costBaseline,
     };
   }
 
-  return { kind: "seeded", verdict, targets, blockers, context: seededContext };
+  const cost = budgetTarget(report);
+  return {
+    kind: "seeded",
+    verdict,
+    // The cost ceiling is a target like any other, so the run loop measures a
+    // change's cost with the same machinery and the cost-climbing stop reason
+    // has a figure to climb against.
+    targets: cost ? [...targets, cost] : targets,
+    blockers,
+    context: seededContext,
+    designConstraints,
+    costBaseline,
+  };
 };

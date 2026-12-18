@@ -29,8 +29,8 @@ const diagnosis = {
   allPassBase: 0,
   allPassCeiling: 12,
   blocking: [
-    { label: "Peak surface temperature", target: 55, op: "<=" as const, bestCase: 61.2, shortBy: 6.2 },
-    { label: "Continuous output", target: 1800, op: ">=" as const, bestCase: 1540, shortBy: 260 },
+    { label: "Peak surface temperature", target: 55, op: "<=" as const, bestCase: 61.2, shortBy: 1.11 },
+    { label: "Continuous output", target: 1800, op: ">=" as const, bestCase: 1540, shortBy: 1.17 },
   ],
   verdict: "Two targets cannot be met together",
 };
@@ -79,6 +79,44 @@ const noGoReport = reportWith({
   numericalTests,
 });
 
+const withContext = reportWith({
+  decision: { verdict: "No-go", confidence: 22, rationale: "Cannot meet both targets", nextSteps: [] },
+  numericalTests,
+  buildBudget: { currency: "USD", low: 4000, high: 9000, notes: ["Excludes certification"] },
+  novelty: {
+    noveltyScore: 41,
+    ftoStatus: "caution",
+    differentiators: ["Phase-change buffer"],
+    conflictsFound: [
+      { title: "US9876543 Wall heater with conduction plate", overlapLevel: "high", note: "Same conduction path" },
+      { title: "EP1234567 Panel heater", overlapLevel: "low", note: "Different mounting" },
+    ],
+    rationale: "Close prior art on the conduction path",
+  },
+  labResults: {
+    compounds: [],
+    ran: {} as never,
+    unitEconomics: {
+      arpuPerMonth: 0,
+      grossMarginPct: -12,
+      churnPerMonth: 0,
+      cac: 0,
+      monthlyContributionMargin: -4,
+      expectedLifetimeMonths: 0,
+      ltv: 0,
+      paybackMonths: 0,
+      verdict: "underwater",
+    },
+  } as never,
+  technical: {
+    feasibilityScore: 40,
+    trlLevel: 3,
+    keySubproblems: [],
+    engineeringRisks: [],
+    rationale: "",
+  },
+});
+
 const targetFor = (targets: SimLabTarget[], metric: string) => targets.find((t) => t.metric === metric);
 
 describe("seeding a Simulator Lab run from a verdict", () => {
@@ -118,9 +156,15 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       const seeded = seedSimLabTargets(holdReport);
       if (seeded.kind !== "seeded") throw new Error("expected targets");
       expect(new Set(seeded.targets.map((t) => t.id)).size).toBe(seeded.targets.length);
-      expect(seeded.blockers.map((b) => ({ metric: b.metric, shortBy: b.shortBy, bestCase: b.bestCase }))).toEqual([
-        { metric: "Peak surface temperature", shortBy: 6.2, bestCase: 61.2 },
-        { metric: "Continuous output", shortBy: 260, bestCase: 1540 },
+      // shortBy is a multiple, not a difference: quant-sim reports best/target
+      // (or target/best), where 1 is exactly on target. Carried under a name
+      // that says so, so a run loop cannot read it as a distance in the
+      // target's own unit.
+      expect(
+        seeded.blockers.map((b) => ({ metric: b.metric, shortByMultiple: b.shortByMultiple, bestCase: b.bestCase }))
+      ).toEqual([
+        { metric: "Peak surface temperature", shortByMultiple: 1.11, bestCase: 61.2 },
+        { metric: "Continuous output", shortByMultiple: 1.17, bestCase: 1540 },
       ]);
     });
   });
@@ -170,44 +214,6 @@ describe("seeding a Simulator Lab run from a verdict", () => {
   });
 
   describe("cost blockers and prior art as context", () => {
-    const withContext = reportWith({
-      decision: { verdict: "No-go", confidence: 22, rationale: "Cannot meet both targets", nextSteps: [] },
-      numericalTests,
-      buildBudget: { currency: "USD", low: 4000, high: 9000, notes: ["Excludes certification"] },
-      novelty: {
-        noveltyScore: 41,
-        ftoStatus: "caution",
-        differentiators: ["Phase-change buffer"],
-        conflictsFound: [
-          { title: "US9876543 Wall heater with conduction plate", overlapLevel: "high", note: "Same conduction path" },
-          { title: "EP1234567 Panel heater", overlapLevel: "low", note: "Different mounting" },
-        ],
-        rationale: "Close prior art on the conduction path",
-      },
-      labResults: {
-        compounds: [],
-        ran: {} as never,
-        unitEconomics: {
-          arpuPerMonth: 0,
-          grossMarginPct: -12,
-          churnPerMonth: 0,
-          cac: 0,
-          monthlyContributionMargin: -4,
-          expectedLifetimeMonths: 0,
-          ltv: 0,
-          paybackMonths: 0,
-          verdict: "underwater",
-        },
-      } as never,
-      technical: {
-        feasibilityScore: 40,
-        trlLevel: 3,
-        keySubproblems: [],
-        engineeringRisks: [],
-        rationale: "",
-      },
-    });
-
     it("carries the cost blockers through as context, with their figures", () => {
       const seeded = seedSimLabTargets(withContext);
       if (seeded.kind !== "seeded") throw new Error("expected targets");
@@ -220,23 +226,29 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       expect(budget?.measurement).toMatchObject({ value: 9000, unit: "USD" });
     });
 
-    it("carries the prior art through as context, worst overlap first", () => {
+    it("carries each prior-art hit as a design constraint, worst overlap first, with a structured level", () => {
       const seeded = seedSimLabTargets(withContext);
       if (seeded.kind !== "seeded") throw new Error("expected targets");
 
-      const priorArt = seeded.context.filter((entry) => entry.kind === "prior-art");
-      expect(priorArt.map((entry) => entry.label)).toEqual([
+      expect(seeded.designConstraints.map((entry) => entry.source)).toEqual([
         "US9876543 Wall heater with conduction plate",
         "EP1234567 Panel heater",
       ]);
-      expect(priorArt[0].detail).toContain("Same conduction path");
+      // The overlap level is a field a screening step can key on, not prose.
+      expect(seeded.designConstraints.map((entry) => entry.overlap)).toEqual(["high", "low"]);
+      expect(seeded.designConstraints[0].detail).toContain("Same conduction path");
+      expect(seeded.designConstraints[0].routeAround).toContain("US9876543");
+      // Prior art is not a cost blocker.
+      expect(seeded.context.filter((entry) => entry.kind === "cost").length).toBeGreaterThan(0);
     });
 
-    it("does not turn context into targets", () => {
+    it("does not turn prior art or the margin into targets", () => {
       const seeded = seedSimLabTargets(withContext);
       if (seeded.kind !== "seeded") throw new Error("expected targets");
-      expect(seeded.targets).toHaveLength(2);
+      // Two blockers plus the one promoted cost ceiling, and nothing else.
+      expect(seeded.targets).toHaveLength(3);
       expect(seeded.targets.map((t) => t.metric)).not.toContain("US9876543 Wall heater with conduction plate");
+      expect(seeded.targets.map((t) => t.metric)).not.toContain("Gross margin");
     });
 
     it("still reports context when there is nothing to hunt", () => {
@@ -252,7 +264,124 @@ describe("seeding a Simulator Lab run from a verdict", () => {
         },
       }));
       if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
-      expect(seeded.context.map((entry) => entry.label)).toContain("US9876543");
+      expect(seeded.designConstraints.map((entry) => entry.source)).toContain("US9876543");
+    });
+  });
+
+  describe("the cost ceiling as a target", () => {
+    it("promotes the stated build budget ceiling to a target the run aims at", () => {
+      const seeded = seedSimLabTargets(withContext);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const cost = seeded.targets.find((target) => target.id === "cost-budget");
+      expect(cost).toMatchObject({ comparator: "<=", value: 9000, unit: "USD" });
+      expect(cost?.seededFrom).toMatch(/budget/i);
+      expect(new Set(seeded.targets.map((t) => t.id)).size).toBe(seeded.targets.length);
+    });
+
+    it("does not promote a budget with no figure, and does not invent a currency", () => {
+      const noFigure = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        buildBudget: { currency: "USD", notes: ["No figures yet"] },
+      }));
+      if (noFigure.kind !== "seeded") throw new Error("expected targets");
+      expect(noFigure.targets.map((t) => t.id)).not.toContain("cost-budget");
+
+      // A figure with no currency is still a ceiling, but its unit stays empty.
+      const noCurrency = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        buildBudget: { high: 9000 },
+      }));
+      if (noCurrency.kind !== "seeded") throw new Error("expected targets");
+      expect(noCurrency.targets.find((t) => t.id === "cost-budget")).toMatchObject({ value: 9000, unit: "" });
+    });
+
+    it("keeps the build route's estimated cost as a baseline, in its own currency, not as a target", () => {
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        buildBudget: { currency: "GBP", high: 7000 },
+        labResults: {
+          compounds: [],
+          ran: {} as never,
+          explorer: {
+            buildRoute: {
+              candidateId: "c1",
+              candidateTitle: "Conduction plate",
+              prediction: true,
+              steps: [],
+              measured: [],
+              unmeasured: [],
+              verdict: "blocked",
+              blockingConstraint: "Vacuum panels push the unit cost past the target",
+              totalEstimatedCostUsd: 41250,
+            },
+          },
+        } as never,
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      // The route is in USD and the budget in GBP: no rate, so no conversion
+      // and no merging. The route's figure is the baseline a cost band is
+      // measured from, never a second ceiling.
+      expect(seeded.costBaseline).toMatchObject({ value: 41250, unit: "USD" });
+      expect(seeded.targets.filter((t) => t.unit === "USD")).toEqual([]);
+      expect(seeded.targets.find((t) => t.id === "cost-budget")).toMatchObject({ value: 7000, unit: "GBP" });
+    });
+
+    it("has no baseline when no route priced its steps", () => {
+      const seeded = seedSimLabTargets(holdReport);
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.costBaseline).toBeNull();
+    });
+  });
+
+  describe("a build route that blocks without naming one constraint", () => {
+    const routeReport = (route: Record<string, unknown>) =>
+      reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        labResults: { compounds: [], ran: {} as never, explorer: { buildRoute: route } } as never,
+      });
+
+    it("reads a blocked verdict even with no blockingConstraint string", () => {
+      const seeded = seedSimLabTargets(routeReport({
+        candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+        verdict: "blocked", totalEstimatedCostUsd: 41250,
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const route = seeded.context.find((entry) => /route/i.test(entry.label));
+      expect(route).toBeDefined();
+      expect(route?.measurement).toMatchObject({ value: 41250, unit: "USD" });
+      expect(seeded.costBaseline).toMatchObject({ value: 41250 });
+    });
+
+    it("reads the route's constraint gaps as its detail when it names no single constraint", () => {
+      const seeded = seedSimLabTargets(routeReport({
+        candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+        verdict: "walkable-with-gaps",
+        constraintGaps: ["step 2 has no numeric cost estimate", "step 4 needs equipment the idea does not list"],
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const route = seeded.context.find((entry) => /route/i.test(entry.label));
+      expect(route?.detail).toContain("step 2 has no numeric cost estimate");
+      expect(route?.detail).toContain("step 4 needs equipment");
+      // Nothing priced the steps, so the figure says so rather than reading 0.
+      expect(route?.measurement.value).toBeNull();
+      expect(route?.measurement.provenance).toMatch(/^not measured: /);
+    });
+
+    it("carries no route entry for a walkable route with nothing blocking and nothing missing", () => {
+      const seeded = seedSimLabTargets(routeReport({
+        candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
+        verdict: "walkable",
+      }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.context.find((entry) => /route/i.test(entry.label))).toBeUndefined();
     });
   });
 
