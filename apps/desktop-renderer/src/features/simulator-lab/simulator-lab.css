@@ -113,3 +113,52 @@
   color: var(--color-warn);
   font-weight: var(--weight-semi);
 }
+
+/* Archive grid. The three cell states differ by border style, text and
+   type, not by colour alone. */
+.simlab__grid {
+  border-collapse: separate;
+  border-spacing: var(--space-xs);
+}
+.simlab__grid th {
+  text-align: left;
+  color: var(--color-ink-lo);
+}
+.simlab__cell,
+.simlab__swatch {
+  border-width: 2px;
+  padding: var(--space-xs);
+  vertical-align: top;
+}
+.simlab__swatch {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  padding: 0;
+  vertical-align: middle;
+}
+.simlab__legend [data-state="measured"] .simlab__swatch,
+.simlab__cell[data-state="measured"] {
+  border-style: solid;
+  border-color: var(--color-good);
+  color: var(--color-ink-hi);
+}
+.simlab__legend [data-state="not-measured"] .simlab__swatch,
+.simlab__cell[data-state="not-measured"] {
+  border-style: dashed;
+  border-color: var(--color-warn);
+  color: var(--color-ink-lo);
+  font-style: italic;
+}
+.simlab__legend [data-state="empty"] .simlab__swatch,
+.simlab__cell[data-state="empty"] {
+  border-style: dotted;
+  border-color: var(--color-stroke);
+  color: var(--color-ink-lo);
+}
+.simlab__legend {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--space-xs);
+}

@@ -1,6 +1,7 @@
 // The Simulator Lab panel. Its header says what the run is trying now, what
 // it has used against its budget, and which labs it can and cannot use; below
-// it, the best attempt so far against each target, then each attempt made.
+// it, the best attempt so far against each target, the archive grid, then
+// each attempt made.
 //
 // Copy rules:
 // 1. A measurement with no provenance reads "not measured: <reason>", never
@@ -12,7 +13,15 @@
 // It reads from a SimLabSource via subscribe and unsubscribes on unmount.
 // The source comes from the caller; no IPC is wired here yet.
 import { useEffect, useState } from "react";
-import type { SimLabAttempt, SimLabMeasurement, SimLabSource, SimLabStatus, SimLabTarget } from "./simlabContract.js";
+import type {
+  SimLabArchive,
+  SimLabAttempt,
+  SimLabMeasurement,
+  SimLabScreeningRejection,
+  SimLabSource,
+  SimLabStatus,
+  SimLabTarget,
+} from "./simlabContract.js";
 import {
   formatCap,
   formatDuration,
@@ -243,11 +252,151 @@ const BestSoFar = ({ status, targets }: { status: SimLabStatus; targets: SimLabT
   );
 };
 
+type CellView =
+  | { state: "measured"; value: string; source: string }
+  | { state: "not-measured"; reason: string }
+  | { state: "empty" };
+
+/**
+ * What one archive cell shows. Measured only when the attempt behind it has a
+ * value with a provenance for that blocker; the source's own "measured" mark
+ * is not enough on its own.
+ */
+const readCell = (status: SimLabStatus, blocker: string, column: string): CellView => {
+  const cell = status.archive.cells.find((c) => c.blocker === blocker && c.column === column);
+  if (!cell || cell.state === "empty") return { state: "empty" };
+  const attempt = status.attempts[cell.attemptIndex];
+  const m = attempt?.measurements.find((x) => x.name === blocker);
+  if (!m) {
+    return { state: "not-measured", reason: cell.state === "not-measured" ? cell.reason : "not measured: no lab reported it" };
+  }
+  const source = formatMeasurementSource(m);
+  return source === null
+    ? { state: "not-measured", reason: formatMeasurementValue(m) }
+    : { state: "measured", value: formatMeasurementValue(m), source };
+};
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const AXIS: Record<SimLabArchive["columnAxis"], [string, string]> = {
+  mechanism: ["mechanism", "mechanisms"],
+  "cost-band": ["cost band", "cost bands"],
+};
+
+const Cell = ({ blocker, column, view }: { blocker: string; column: string; view: CellView }) => {
+  const where = `${blocker}, ${column}`;
+  const common = { "data-state": view.state, "data-blocker": blocker, "data-column": column };
+  if (view.state === "measured") {
+    return (
+      <td {...common} className="simlab__cell simlab__cell--measured" aria-label={`${where}: measured, ${view.value} ${view.source}`}>
+        <strong className="simlab__value">{view.value}</strong> <span className="simlab__provenance">{view.source}</span>
+      </td>
+    );
+  }
+  if (view.state === "not-measured") {
+    return (
+      <td {...common} className="simlab__cell simlab__cell--not-measured" aria-label={`${where}: ${view.reason}`}>
+        {view.reason}
+      </td>
+    );
+  }
+  return (
+    <td {...common} className="simlab__cell simlab__cell--empty" aria-label={`${where}: empty, nothing tried yet`}>
+      empty
+    </td>
+  );
+};
+
+const Legend = () => (
+  <ul className="simlab__legend" aria-label="What the cells mean">
+    <li data-state="measured">
+      <span className="simlab__swatch" aria-hidden="true" /> measured: a value a lab produced, with the lab and run it came from
+    </li>
+    <li data-state="not-measured">
+      <span className="simlab__swatch" aria-hidden="true" /> {"not measured: <reason>"}: tried or predicted, but no lab
+      produced a value; not counted as filled
+    </li>
+    <li data-state="empty">
+      <span className="simlab__swatch" aria-hidden="true" /> empty: nothing tried yet
+    </li>
+  </ul>
+);
+
+const Screened = ({ rejections }: { rejections: SimLabScreeningRejection[] }) => (
+  <section className="simlab__screened">
+    <h4>Screened out before any lab ran</h4>
+    {rejections.length > 0 ? (
+      <ul>
+        {rejections.map((r, i) => (
+          <li key={i}>
+            {r.change} — predicted, never made. Screened out: {r.reason}; predicted margin {r.predictedMargin.value}{" "}
+            {r.predictedMargin.unit} on {r.predictedMargin.target} (a prediction, not a measurement).
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className="simlab__muted">No candidates screened out yet.</p>
+    )}
+  </section>
+);
+
+/**
+ * The archive as a grid: a row per blocker, a column per mechanism or cost
+ * band. "Filled" counts measured cells only.
+ */
+const ArchiveGrid = ({ status }: { status: SimLabStatus }) => {
+  const { blockers, columns, columnAxis } = status.archive;
+  const views = blockers.map((b) => columns.map((c) => readCell(status, b, c)));
+  const measured = views.flat().filter((v) => v.state === "measured").length;
+  const [one, many] = AXIS[columnAxis];
+  return (
+    <section className="simlab__archive">
+      <h3>Archive</h3>
+      {blockers.length === 0 || columns.length === 0 ? (
+        <p className="simlab__muted">The archive has no cells yet.</p>
+      ) : (
+        <>
+          <p className="simlab__archive-filled">
+            Archive cells filled: {measured} of {blockers.length * columns.length}
+          </p>
+          <table className="simlab__grid">
+            <caption>
+              Archive: {plural(blockers.length, "blocker", "blockers")} by {plural(columns.length, one, many)}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Blocker</th>
+                {columns.map((c) => (
+                  <th key={c} scope="col">
+                    {c}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {blockers.map((b, i) => (
+                <tr key={b}>
+                  <th scope="row">{b}</th>
+                  {columns.map((c, j) => (
+                    <Cell key={c} blocker={b} column={c} view={views[i]![j]!} />
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <Legend />
+      <Screened rejections={status.screeningRejections} />
+    </section>
+  );
+};
+
 /** The panel for one status. Pure: renders what it is given. */
 export const SimulatorLabView = ({ status, targets = [] }: { status: SimLabStatus; targets?: SimLabTarget[] }) => (
   <section className="simlab">
     <Header status={status} />
     <BestSoFar status={status} targets={targets} />
+    <ArchiveGrid status={status} />
     <Attempts attempts={status.attempts} />
   </section>
 );

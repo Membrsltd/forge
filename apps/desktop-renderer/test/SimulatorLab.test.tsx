@@ -5,7 +5,7 @@ import { describe, expect, it } from "@jest/globals";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { byClass, findAll, hasClass, render, text, type El } from "./html";
+import { byClass, find, findAll, hasClass, render, text, type El } from "./html";
 import { SimulatorLab, SimulatorLabView } from "../src/features/simulator-lab/SimulatorLab";
 import { createMockSimLabSource, type MockScheduler } from "../src/features/simulator-lab/mockSimLabSource";
 import type {
@@ -573,5 +573,170 @@ describe("Simulator Lab best-so-far", () => {
     const tree = readFileSync(join(__dirname, "../src/features/projects/CandidateTree.tsx"), "utf8");
     expect(tree).toContain("newly designed — predicted, never made");
     expect(tree).toContain("combined — predicted, never made");
+  });
+});
+
+describe("Simulator Lab archive grid", () => {
+  const grid = (status: SimLabStatus) => byClass(render(<SimulatorLabView status={status} />), "simlab__archive")!;
+  const table = (section: El) => find(section, (n) => n.tag === "table")!;
+  const cellsOf = (section: El) => findAll(section, (n) => n.tag === "td" && "data-state" in n.attrs);
+  const cellAt = (section: El, blocker: string, column: string) =>
+    cellsOf(section).find((c) => c.attrs["data-blocker"] === blocker && c.attrs["data-column"] === column)!;
+  const filled = (section: El) => text(byClass(section, "simlab__archive-filled")!);
+  // What a cell should be, worked out here from the source: measured only with a provenanced value.
+  const expectedCell = (s: SimLabStatus, blocker: string, column: string) => {
+    const c = s.archive.cells.find((x) => x.blocker === blocker && x.column === column);
+    if (!c || c.state === "empty") return { state: "empty" as const };
+    const m = s.attempts[c.attemptIndex]!.measurements.find((x) => x.name === blocker);
+    if (m && m.value !== null && typeof m.provenance === "object" && m.provenance) {
+      return { state: "measured" as const, value: `${m.value} ${m.unit}`, source: `from ${m.provenance.lab}, run ${m.provenance.runId}` };
+    }
+    const reason = m && typeof m.provenance === "string" ? m.provenance : c.state === "not-measured" ? c.reason : "not measured: no provenance recorded";
+    return { state: "not-measured" as const, reason };
+  };
+  const measuredCount = (s: SimLabStatus) =>
+    s.archive.blockers.flatMap((b) => s.archive.columns.map((c) => expectedCell(s, b, c))).filter((e) => e.state === "measured").length;
+
+  it("is a table with a caption, a header per column and per blocker, and one cell for each pair", () => {
+    const { source } = mockRun();
+    const s = source.getStatus();
+    const section = grid(s);
+    const t = table(section);
+    expect(text(find(t, (n) => n.tag === "caption")!)).toBe(
+      `Archive: ${s.archive.blockers.length} blockers by ${s.archive.columns.length} mechanisms`,
+    );
+    expect(findAll(t, (n) => n.tag === "th" && n.attrs.scope === "col").map(text)).toEqual(["Blocker", ...s.archive.columns]);
+    expect(findAll(t, (n) => n.tag === "th" && n.attrs.scope === "row").map(text)).toEqual(s.archive.blockers);
+    expect(cellsOf(section).length).toBe(s.archive.blockers.length * s.archive.columns.length);
+  });
+
+  it("matches getStatus() cell by cell as attempts arrive", () => {
+    const { source, tick } = mockRun();
+    for (let step = 0; step < 16; step++) {
+      const s = source.getStatus();
+      const section = grid(s);
+      for (const b of s.archive.blockers) {
+        for (const c of s.archive.columns) {
+          const td = cellAt(section, b, c);
+          const want = expectedCell(s, b, c);
+          expect(td.attrs["data-state"]).toBe(want.state);
+          if (want.state === "measured") {
+            expect(text(byClass(td, "simlab__value")!)).toBe(want.value);
+            expect(text(byClass(td, "simlab__provenance")!)).toBe(want.source);
+          } else if (want.state === "not-measured") {
+            expect(text(td)).toBe(want.reason);
+          } else {
+            expect(text(td)).toBe("empty");
+          }
+        }
+      }
+      expect(filled(section)).toBe(`Archive cells filled: ${measuredCount(s)} of ${s.archive.cells.length}`);
+      tick(1);
+    }
+  });
+
+  it("fills in through the container's subscription", () => {
+    const { source, tick } = mockRun();
+    const lab = mount(source);
+    expect(filled(grid(lab.shown()))).toBe("Archive cells filled: 0 of 12");
+    tick(2);
+    const section = grid(lab.shown());
+    expect(filled(section)).toBe("Archive cells filled: 1 of 12");
+    expect(cellAt(section, "peak stress", "rib").attrs["data-state"]).toBe("measured");
+    lab.unmount();
+  });
+
+  it("keeps not measured apart from empty and from measured, and out of the filled count", () => {
+    const { source, tick } = mockRun();
+    tick(30);
+    const s = source.getStatus();
+    const section = grid(s);
+    const notMeasured = cellAt(section, "unit cost", "wall thickness");
+    const empty = cellAt(section, "unit cost", "material");
+    const measured = cellAt(section, "peak stress", "rib");
+    expect([notMeasured, empty, measured].map((c) => c.attrs["data-state"])).toEqual(["not-measured", "empty", "measured"]);
+    for (const [a, b] of [[notMeasured, empty], [notMeasured, measured]] as const) {
+      expect(a.attrs["data-state"]).not.toBe(b.attrs["data-state"]);
+      expect(a.attrs.class).not.toBe(b.attrs.class);
+      expect(text(a)).not.toBe(text(b));
+      expect(a.attrs["aria-label"]!.split(": ").slice(1).join(": ")).not.toBe(b.attrs["aria-label"]!.split(": ").slice(1).join(": "));
+    }
+    expect(text(notMeasured)).toMatch(/^not measured: \S/);
+    expect(byClass(notMeasured, "simlab__value")).toBeUndefined();
+    expect(notMeasured.attrs["aria-label"]).toBe(`unit cost, wall thickness: ${text(notMeasured)}`);
+    expect(empty.attrs["aria-label"]).toBe("unit cost, material: empty, nothing tried yet");
+    expect(measured.attrs["aria-label"]).toMatch(/^peak stress, rib: measured, \d+ MPa from fea-static, run mock-run-\d+-fea$/);
+
+    const states = cellsOf(section).map((c) => c.attrs["data-state"]);
+    const nm = states.filter((x) => x === "not-measured").length;
+    expect(nm).toBeGreaterThan(0);
+    const m = states.filter((x) => x === "measured").length;
+    expect(filled(section)).toBe(`Archive cells filled: ${m} of ${states.length}`);
+    expect(m + nm).toBeGreaterThan(m);
+  });
+
+  it("does not trust a source cell marked measured whose value has no provenance", () => {
+    const { source, tick } = mockRun();
+    tick(2);
+    const s = source.getStatus();
+    expect(s.archive.cells.find((c) => c.blocker === "peak stress" && c.column === "rib")!.state).toBe("measured");
+    (s.attempts[0]!.measurements[0] as unknown as { provenance: unknown }).provenance = undefined;
+    const section = grid(s);
+    const td = cellAt(section, "peak stress", "rib");
+    expect(td.attrs["data-state"]).toBe("not-measured");
+    expect(text(td)).toBe("not measured: no provenance recorded");
+    expect(text(td)).not.toMatch(/168/);
+    expect(filled(section)).toBe("Archive cells filled: 0 of 12");
+  });
+
+  it("styles the three states differently, not by colour alone", () => {
+    const css = readFileSync(join(DIR, "simulator-lab.css"), "utf8");
+    const rule = (state: string) => css.match(new RegExp(`\\[data-state="${state}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    const style = (state: string) => rule(state).match(/border-style:\s*(\w+)/)?.[1];
+    expect([style("measured"), style("not-measured"), style("empty")]).toEqual(["solid", "dashed", "dotted"]);
+    expect(rule("not-measured")).toMatch(/font-style:\s*italic/);
+  });
+
+  it("has a legend that explains the three states", () => {
+    const { source } = mockRun();
+    const legend = byClass(grid(source.getStatus()), "simlab__legend")!;
+    const items = findAll(legend, (n) => "data-state" in n.attrs);
+    expect(items.map((i) => i.attrs["data-state"])).toEqual(["measured", "not-measured", "empty"]);
+    const t = text(legend);
+    expect(t).toMatch(/measured: a value a lab produced, with the lab and run it came from/);
+    expect(t).toMatch(/not measured: <reason>: tried or predicted, but no lab produced a value; not counted as filled/);
+    expect(t).toMatch(/empty: nothing tried yet/);
+  });
+
+  it("has an empty state when the archive has no cells", () => {
+    const { source } = mockRun();
+    const s = source.getStatus();
+    s.archive = { columnAxis: "cost-band", blockers: [], columns: [], cells: [] };
+    const section = grid(s);
+    expect(text(section)).toMatch(/The archive has no cells yet/);
+    expect(find(section, (n) => n.tag === "table")).toBeUndefined();
+  });
+
+  it("names the column axis, cost band as well as mechanism", () => {
+    const { source } = mockRun();
+    const s = source.getStatus();
+    s.archive.columnAxis = "cost-band";
+    expect(text(find(table(grid(s)), (n) => n.tag === "caption")!)).toBe("Archive: 3 blockers by 4 cost bands");
+  });
+
+  it("labels screened-out candidates 'predicted, never made', outside the grid", () => {
+    const { source, tick } = mockRun();
+    tick(30);
+    const s = source.getStatus();
+    const section = grid(s);
+    const screened = findAll(byClass(section, "simlab__screened")!, (n) => n.tag === "li");
+    expect(screened.length).toBe(s.screeningRejections.length);
+    s.screeningRejections.forEach((r, i) => {
+      const t = text(screened[i]!);
+      expect(t).toContain(`${r.change} — predicted, never made`);
+      expect(t).toContain(`Screened out: ${r.reason}`);
+      expect(t).toContain(`predicted margin ${r.predictedMargin.value} ${r.predictedMargin.unit} on ${r.predictedMargin.target} (a prediction, not a measurement)`);
+      expect(text(table(section))).not.toContain(r.change);
+    });
   });
 });
