@@ -98,7 +98,7 @@ import { fetchChemblCandidates, fetchChemblPotencyAgainst, fetchChemblTarget } f
 import { runCheminfo } from "./labs/lab-runner.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
-import type { SimLabProposer } from "./simlab/runner.js";
+import type { SimLabProposal, SimLabProposer } from "./simlab/runner.js";
 import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
@@ -2686,15 +2686,40 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   // controls are deliberately coarse — pause, resume, stop — because the point
   // is a run you can leave alone for hours and still trust afterwards.
 
-  const labsAvailable = (c: { canCheminfo: boolean; canDock: boolean }) =>
+  /*
+   * The labs a run may credit a measurement to.
+   *
+   * The id has to be the one a measurement actually carries, because the panel
+   * turns a value credited to a lab this list does not name into "not
+   * measured" — rightly, since a figure from a lab that did not run is worse
+   * than no figure. This listed the cascade stage "rdkit" while cheminfo
+   * measurements are filed, correctly, under the lab "cheminfo", so every
+   * property RDKit computed was thrown away at the last step and the panel
+   * said the lab was unavailable while the same panel listed it as available.
+   *
+   * ChEMBL is listed only when it actually answered. It is a public service
+   * over the network, and a run that could not reach it has no business
+   * claiming it as a source.
+   */
+  const labsAvailable = (c: { canCheminfo: boolean; canDock: boolean; chemblAnswered?: boolean }) =>
     [
       { id: "monte-carlo", name: "Monte-Carlo" },
-      ...(c.canCheminfo ? [{ id: "rdkit", name: "Cheminformatics (RDKit)" }] : []),
+      ...(c.canCheminfo ? [{ id: "cheminfo", name: "Cheminformatics (RDKit)" }] : []),
+      ...(c.chemblAnswered ? [{ id: "bioactivity", name: "Measured bioactivity (ChEMBL)" }] : []),
       ...(c.canDock ? [{ id: "docking", name: "Molecular docking" }] : []),
     ];
-  const labsMissing = (c: { canCheminfo: boolean; canDock: boolean }) =>
+  const labsMissing = (c: { canCheminfo: boolean; canDock: boolean; chemblAsked?: boolean; chemblAnswered?: boolean }) =>
     [
-      ...(c.canCheminfo ? [] : [{ id: "rdkit", name: "Cheminformatics (RDKit)", reason: "RDKit is not installed" }]),
+      ...(c.canCheminfo ? [] : [{ id: "cheminfo", name: "Cheminformatics (RDKit)", reason: "RDKit is not installed" }]),
+      ...(c.chemblAsked && !c.chemblAnswered
+        ? [
+            {
+              id: "bioactivity",
+              name: "Measured bioactivity (ChEMBL)",
+              reason: "ChEMBL returned no measurement for this target, or could not be reached",
+            },
+          ]
+        : []),
       ...(c.canDock ? [] : [{ id: "docking", name: "Molecular docking", reason: "AutoDock Vina is not installed" }]),
     ];
 
@@ -2814,6 +2839,16 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
 
       /*
+       * What the panel is told about its sources: the toolkits from the
+       * capability check, and ChEMBL from whether it actually answered.
+       */
+      const labState = {
+        ...capabilities,
+        chemblAsked: Boolean(gene && capabilities.canCheminfo),
+        chemblAnswered: candidates.length > 0,
+      };
+
+      /*
        * What a molecule has to clear. Potency is not among them: every
        * candidate is already past the bar the query asked for, so scoring it
        * again would reward the search for its own filter. These are the
@@ -2893,6 +2928,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       let committed: InputCommitment[] = [];
 
       const labPropose: SimLabProposer = ({ targets: unmetTargets, round }) => {
+        const out: SimLabProposal[] = [];
+
         /*
          * A molecule per round, most potent first, while any molecular target
          * is unmet. One per round rather than all at once because each costs
@@ -2906,25 +2943,35 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             const [proposal] = proposeMolecules([candidate], moleculeTargetName);
             if (proposal) {
               molecules.set(proposal.change, candidate);
-              return [
-                {
-                  change: proposal.change,
-                  why: proposal.why,
-                  cell: {
-                    blocker: `${moleculeTargetName} potency`,
-                    mechanism: candidate.chemblId,
-                    costBand: "low" as const,
-                  },
+              out.push({
+                change: proposal.change,
+                why: proposal.why,
+                cell: {
+                  blocker: `${moleculeTargetName} potency`,
+                  mechanism: candidate.chemblId,
+                  costBand: "low" as const,
                 },
-              ];
+              });
             }
           }
         }
-        if (!simModel) return [];
+
+        /*
+         * And the model moves, in the same round rather than after the
+         * molecules are done.
+         *
+         * Returning only molecules while any molecular target was unmet
+         * starved the other axis completely: selectivity here is unmeasured
+         * and can never be met, so "unmet" never cleared, and a run spent all
+         * its attempts on chemistry while onset and price went untouched and
+         * were reported as nothing having been measured. The two axes answer
+         * different questions and neither waits for the other.
+         */
+        if (!simModel) return out;
         const unmet = simModel.requirements.filter((r) =>
           unmetTargets.some((t) => t.metric === confidenceMetric(r.label))
         );
-        return proposeCommitments(simModel, unmet, round).map((raw) => {
+        const modelProposals = proposeCommitments(simModel, unmet, round).map((raw) => {
           // Anything already committed stays, unless this proposal speaks to
           // the same quantity, in which case the newer commitment wins.
           const merged = [
@@ -2949,6 +2996,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             },
           };
         });
+
+        return [...out, ...modelProposals];
       };
 
       const labStageRun: SimLabCascadeStageRun = async (stage, context) => {
@@ -3054,8 +3103,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
                   caps: PRESET_CAPS[preset],
                   budgetsUsed: state.budgetsUsed,
                   elapsedMs: state.budgetsUsed.wallClockMs,
-                  labsAvailable: labsAvailable(capabilities),
-                  labsMissing: labsMissing(capabilities),
+                  labsAvailable: labsAvailable(labState),
+                  labsMissing: labsMissing(labState),
                 })
               ),
           });
@@ -3077,8 +3126,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               caps: PRESET_CAPS[preset],
               budgetsUsed: result.budgetsUsed,
               elapsedMs: result.budgetsUsed.wallClockMs,
-              labsAvailable: labsAvailable(capabilities),
-              labsMissing: labsMissing(capabilities),
+              labsAvailable: labsAvailable(labState),
+              labsMissing: labsMissing(labState),
             })
           );
         } catch (error) {
