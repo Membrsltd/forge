@@ -1028,6 +1028,15 @@ export type LabResults = {
       designNote?: string;
       knownBreaks?: string[];
       verdict?: "walkable" | "walkable-with-gaps" | "blocked";
+      /**
+       * The typed constraints the route was judged against, parsed from the
+       * idea's own words. labs/build-route.ts has always assigned the whole
+       * evaluation onto the stored route, so these are already in saved
+       * reports; only this type left them undeclared, which hid the money cap
+       * a reader needs. A stated cap carries maxUsd alongside its own
+       * currency, converted where it was parsed, so reading it invents no rate.
+       */
+      constraints?: import("./labs/constraints.js").TypedConstraints;
       blockingConstraint?: string;
       constraintGaps?: string[];
       totalEstimatedCostUsd?: number | null;

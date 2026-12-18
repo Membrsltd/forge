@@ -44,8 +44,12 @@ export type SimLabSeedFigure =
   | { name: string; value: number; unit: string; provenance: SimLabSeedFigureProvenance }
   | { name: string; value: null; unit: string; provenance: SimLabNotMeasured };
 
-/** What the hunt has to respect without aiming at it. */
-export type SimLabSeedContextKind = "cost";
+/**
+ * What the hunt has to respect without aiming at it: a cost figure, or a
+ * blocker the model named without a threshold to aim at. The second is not a
+ * cost item, so a cost filter downstream does not sweep it up.
+ */
+export type SimLabSeedContextKind = "cost" | "unmeasurable-blocker";
 
 export type SimLabSeedContext = {
   kind: SimLabSeedContextKind;
@@ -205,12 +209,11 @@ const costContext = (report: ReportPayload): SimLabSeedContext[] => {
   // A route can block without naming one constraint: its verdict can be
   // "blocked", or it can list what it could not price or source. Any of those
   // is part of the cost picture, as is a priced total on its own.
+  // A priced route is not a blocked one: the price is the sum of its steps'
+  // own estimates, so every walkable route has one. The figure is carried as
+  // the cost baseline instead.
   const routeBlocks =
-    Boolean(route) &&
-    (Boolean(route?.blockingConstraint) ||
-      route?.verdict === "blocked" ||
-      gaps.length > 0 ||
-      (typeof route?.totalEstimatedCostUsd === "number" && Number.isFinite(route.totalEstimatedCostUsd)));
+    Boolean(route) && (Boolean(route?.blockingConstraint) || route?.verdict === "blocked" || gaps.length > 0);
   if (route && routeBlocks) {
     context.push({
       kind: "cost",
@@ -245,10 +248,36 @@ const designConstraintsOf = (report: ReportPayload): SimLabSeedDesignConstraint[
 };
 
 /**
+ * The money cap the build route was judged against, as a target the run aims
+ * at. This is the cap a cost-blocked route actually broke, which is the figure
+ * the hunt has to come back under. maxUsd was converted where the cap was
+ * parsed (labs/constraints.ts), so reading it invents no rate.
+ */
+const routeMoneyTarget = (report: ReportPayload): SimLabTarget | null => {
+  const money = report.labResults?.explorer?.buildRoute?.constraints?.money;
+  if (!money || money.status !== "stated" || !Number.isFinite(money.maxUsd)) return null;
+  const quoted = money.sources?.[0];
+  return {
+    id: "cost-route",
+    metric: "Build cost",
+    comparator: "<=",
+    value: money.maxUsd,
+    unit: "USD",
+    seededFrom: quoted
+      ? `the build route's stated money cap, read from "${quoted}"`
+      : "the build route's stated money cap",
+  };
+};
+
+/**
  * The stated build budget ceiling as a target the run aims at, so the cost of
  * a change is measured the way every other target is measured. Only a figure
  * the report states becomes one; a budget with no figure does not, and a
  * currency the report omits leaves the unit empty rather than guessing one.
+ *
+ * Used only when the route states no cap of its own. The roadmap writes this
+ * budget as an order-of-magnitude estimate (high = base * 4), so preferring it
+ * over a real cap would hand the run a ceiling it already sits under.
  */
 const budgetTarget = (report: ReportPayload): SimLabTarget | null => {
   const budget = report.buildBudget;
@@ -306,11 +335,21 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
   }
 
   const tests = report.numericalTests;
-  if (!tests?.diagnosis) {
+  if (!tests) {
     return {
       kind: "nothing-to-hunt",
       verdict,
       reason: "The report ran no numerical model, so there is no blocking constraint to aim at.",
+      ...refused,
+    };
+  }
+  if (!tests.diagnosis) {
+    // The model predates the diagnosis step, so it ran without one. Saying it
+    // never ran would be false.
+    return {
+      kind: "nothing-to-hunt",
+      verdict,
+      reason: "The numerical model ran but produced no diagnosis, so there is no blocking constraint to aim at.",
       ...refused,
     };
   }
@@ -347,7 +386,7 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
       // No finite threshold to aim at. Carried so the blocker is not lost,
       // with no number put in its place.
       seededContext.push({
-        kind: "cost",
+        kind: "unmeasurable-blocker",
         label: blocker.label,
         detail: `Reported as blocking by the numerical model, with no threshold to aim at: ${provenanceFor(tests, blocker.label)}`,
         measurement: {
@@ -378,7 +417,9 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
     };
   }
 
-  const cost = budgetTarget(report);
+  // One cost ceiling, not two: the route's own cap when it has one, and the
+  // report's build budget only when it does not.
+  const cost = routeMoneyTarget(report) ?? budgetTarget(report);
   return {
     kind: "seeded",
     verdict,

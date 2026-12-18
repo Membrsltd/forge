@@ -194,6 +194,22 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       expect(seeded.reason).toMatch(/no blocking constraint|nothing blocking/i);
     });
 
+    it("tells a model that produced no diagnosis apart from no model at all", () => {
+      // diagnosis arrived later than numericalTests, so reports saved by older
+      // builds have a full model and no diagnosis. Saying it ran no model
+      // would be false.
+      const { diagnosis: _dropped, ...withoutDiagnosis } = numericalTests;
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "No-go", confidence: 20, rationale: "x", nextSteps: [] },
+        numericalTests: withoutDiagnosis as typeof numericalTests,
+      }));
+
+      expect(seeded.kind).toBe("nothing-to-hunt");
+      if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
+      expect(seeded.reason).toMatch(/produced no diagnosis/i);
+      expect(seeded.reason).not.toMatch(/ran no numerical model/i);
+    });
+
     it("says so when the report ran no numerical model at all, naming that as the reason", () => {
       const seeded = seedSimLabTargets(reportWith({
         decision: { verdict: "No-go", confidence: 20, rationale: "Too early", nextSteps: [] },
@@ -375,13 +391,90 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       expect(route?.measurement.provenance).toMatch(/^not measured: /);
     });
 
-    it("carries no route entry for a walkable route with nothing blocking and nothing missing", () => {
+    it("carries no blocking entry for a priced walkable route with nothing blocking and nothing missing", () => {
+      // A real walkable route always has a price: it is the sum of its steps'
+      // own estimates. Being priced is not being blocked.
       const seeded = seedSimLabTargets(routeReport({
         candidateId: "c1", candidateTitle: "t", prediction: true, steps: [], measured: [], unmeasured: [],
-        verdict: "walkable",
+        verdict: "walkable", totalEstimatedCostUsd: 460,
       }));
       if (seeded.kind !== "seeded") throw new Error("expected targets");
-      expect(seeded.context.find((entry) => /route/i.test(entry.label))).toBeUndefined();
+      expect(seeded.context.find((entry) => /blocking constraint/i.test(entry.label))).toBeUndefined();
+      // The figure is not lost: it is still the baseline a cost band is measured from.
+      expect(seeded.costBaseline).toMatchObject({ value: 460, unit: "USD" });
+    });
+  });
+
+  describe("the build route's own money cap", () => {
+    /** A route the money constraint blocked, as labs/constraints.ts evaluates it. */
+    const blockedOnMoney = (extra: Record<string, unknown> = {}) => ({
+      candidateId: "c1",
+      candidateTitle: "Conduction plate",
+      prediction: true,
+      steps: [],
+      measured: [],
+      unmeasured: [],
+      verdict: "blocked",
+      blockingConstraint: "money: Step 1 estimated cost ($2,600) exceeds stated budget ($2,000)",
+      totalEstimatedCostUsd: 3500,
+      constraints: {
+        money: { status: "stated", maxAmount: 2000, currency: "USD", maxUsd: 2000, sources: ["Budget: $2,000 total"] },
+      },
+      ...extra,
+    });
+
+    const reportWithRoute = (route: Record<string, unknown>, budget?: Record<string, unknown>) =>
+      reportWith({
+        decision: { verdict: "No-go", confidence: 22, rationale: "x", nextSteps: [] },
+        numericalTests,
+        ...(budget ? { buildBudget: budget } : {}),
+        labResults: { compounds: [], ran: {} as never, explorer: { buildRoute: route } } as never,
+      });
+
+    it("makes the route's stated money cap a cost target, in USD, from the cap the repo already converted", () => {
+      const seeded = seedSimLabTargets(reportWithRoute(blockedOnMoney()));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      const cost = seeded.targets.find((target) => target.id === "cost-route");
+      expect(cost).toMatchObject({ metric: "Build cost", comparator: "<=", value: 2000, unit: "USD" });
+      // The cap the route actually broke, quoting the words it was read from.
+      expect(cost?.seededFrom).toContain("Budget: $2,000 total");
+      // And the spend that broke it is the baseline, not a second ceiling.
+      expect(seeded.costBaseline).toMatchObject({ value: 3500, unit: "USD" });
+    });
+
+    it("prefers the route's cap over the roadmap's build budget rather than carrying two ceilings", () => {
+      // The roadmap writes high = base * 4, orders of magnitude above the cap
+      // the route broke. Two "<=" cost targets that far apart would leave the
+      // cost dimension of the hunt satisfied from attempt zero.
+      const seeded = seedSimLabTargets(
+        reportWithRoute(blockedOnMoney(), { currency: "USD", low: 100000, medium: 200000, high: 400000 })
+      );
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+
+      expect(seeded.targets.map((t) => t.id)).toContain("cost-route");
+      expect(seeded.targets.map((t) => t.id)).not.toContain("cost-budget");
+      expect(seeded.targets.filter((t) => t.metric === "Build cost")).toHaveLength(1);
+    });
+
+    it("falls back to the build budget when the route states no money cap", () => {
+      const seeded = seedSimLabTargets(
+        reportWithRoute(
+          { ...blockedOnMoney(), constraints: { money: { status: "unstated" } } },
+          { currency: "USD", high: 9000 }
+        )
+      );
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.targets.map((t) => t.id)).toContain("cost-budget");
+      expect(seeded.targets.map((t) => t.id)).not.toContain("cost-route");
+    });
+
+    it("invents no cap when neither the route nor the report states one", () => {
+      const seeded = seedSimLabTargets(reportWithRoute({ ...blockedOnMoney(), constraints: undefined }));
+      if (seeded.kind !== "seeded") throw new Error("expected targets");
+      expect(seeded.targets.filter((t) => t.metric === "Build cost")).toEqual([]);
+      // The route's spend is still reported; it is just not a limit.
+      expect(seeded.costBaseline).toMatchObject({ value: 3500, unit: "USD" });
     });
   });
 
@@ -406,6 +499,10 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       const unmeasured = seeded.context.find((entry) => entry.label === "Certification");
       expect(unmeasured?.measurement.value).toBeNull();
       expect(unmeasured?.measurement.provenance).toMatch(/^not measured: /);
+      // A blocker with no threshold is not a cost item, so a cost filter
+      // downstream does not sweep it into the cost picture.
+      expect(unmeasured?.kind).toBe("unmeasurable-blocker");
+      expect(seeded.context.filter((entry) => entry.kind === "cost")).toEqual([]);
     });
 
     it("gives a blocker with no unit an empty unit rather than guessing one", () => {
