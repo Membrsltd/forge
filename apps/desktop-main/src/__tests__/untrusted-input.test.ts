@@ -14,9 +14,9 @@ import { resolve } from "node:path";
  *     reached every handler unauthenticated.
  *  3. The web adapter gave its session cookie to anything that asked.
  *
- * The first is exercised for real when a Python with SymPy is available, and
- * by reading the source otherwise, so the guard cannot be removed unnoticed on
- * a machine without the scientific stack.
+ * The first is exercised for real against a Python with SymPy and SciPy,
+ * which these tests now require, and by reading the source as well, so the
+ * guard cannot be removed unnoticed.
  */
 const root = resolve(__dirname, "..", "..", "..", "..");
 const labRunner = resolve(root, "tools", "lab-runner");
@@ -56,9 +56,15 @@ const parse = (python: string, expression: string) => {
 
 describe("formulas from the model are data, not code", () => {
   const python = pythonWithSympy();
-  const live = python ? it : it.skip;
+  // These ran only when a Python with SymPy and SciPy was found, and were
+  // skipped (not failed) otherwise. They now always run, and the first test
+  // says what is missing, so the guard is never checked by reading alone.
+  it("finds a Python with SymPy and SciPy to run them against", () => {
+    expect(python).not.toBeNull();
+  });
 
-  live("does not run a call disguised as a formula", () => {
+
+  it("does not run a call disguised as a formula", () => {
     // Harmless by construction: the payload only asks for the process id, which
     // is enough to tell "evaluated by Python" from "read as algebra".
     const result = parse(python!, "__import__(chr(111)+chr(115)).getpid()");
@@ -66,7 +72,7 @@ describe("formulas from the model are data, not code", () => {
     expect(String(result.value ?? "")).not.toContain(String(result.pid));
   });
 
-  live("reads the names of Python built-ins as ordinary symbols", () => {
+  it("reads the names of Python built-ins as ordinary symbols", () => {
     for (const text of ["open(x)", "eval(x)", "exec(x)", "print(x)", "chr(111)"]) {
       const result = parse(python!, text);
       // Either refused or turned into a product of letters; never a call.
@@ -74,13 +80,13 @@ describe("formulas from the model are data, not code", () => {
     }
   });
 
-  live("refuses attribute access and reserved names", () => {
+  it("refuses attribute access and reserved names", () => {
     for (const text of ["x.real", "(1).real", "_x + 1", "x__class__"]) {
       expect(parse(python!, text).ok).toBe(false);
     }
   });
 
-  live("still does the mathematics it is for", () => {
+  it("still does the mathematics it is for", () => {
     expect(parse(python!, "x^2 - 5x + 6").value).toBe("x**2 - 5*x + 6");
     expect(parse(python!, "sqrt(2)*pi").value).toBe("sqrt(2)*pi");
     expect(parse(python!, "5!").value).toBe("120");
@@ -97,7 +103,7 @@ describe("formulas from the model are data, not code", () => {
     expect(text.match(/parse_expr\(/g)).toHaveLength(1);
   });
 
-  live("does not run the escape through a function's own attributes (physics)", () => {
+  it("does not run the escape through a function's own attributes (physics)", () => {
     // The physics evaluator once called eval() with empty built-ins, which a
     // function's __builtins__ attribute walks straight back out of.
     const script = [
@@ -119,13 +125,13 @@ describe("formulas from the model are data, not code", () => {
     expect(out.real).toBeCloseTo(196.2, 3);
   });
 
-  live("refuses a dot after a name that ends in a digit", () => {
+  it("refuses a dot after a name that ends in a digit", () => {
     for (const text of ["atan2.diff", "factorial2.expand", "x1.diff"]) {
       expect(parse(python!, text).ok).toBe(false);
     }
   });
 
-  live("keeps a symbol with a digit in it whole", () => {
+  it("keeps a symbol with a digit in it whole", () => {
     // Read as a product, "v0" is v times zero and silently vanishes.
     expect(parse(python!, "x1 + v0*t2").value).toBe("t2*v0 + x1");
   });

@@ -856,7 +856,8 @@ export type MaterialRecord = {
 };
 
 export const runMaterialLookup = async (
-  args: { name: string },
+  /** offline: the curated table only, without asking Wikidata (research off). */
+  args: { name: string; offline?: boolean },
   options?: { pythonPath?: string; signal?: AbortSignal }
 ): Promise<MaterialRecord> => {
   const reply = (await runOneShot("material_lookup", args, options)) as MaterialReply;

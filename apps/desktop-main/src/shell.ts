@@ -7,6 +7,34 @@ import fs from "node:fs";
 import path from "node:path";
 
 export type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The address as an ordinary web page, or null. Only http: and https: may be
+ * handed to the system to open: file:, javascript:, data:, smb:, the app's own
+ * scheme and other apps' schemes would open a local file, run script or start
+ * another program instead.
+ */
+export const toWebUrl = (target: unknown): string | null => {
+  if (typeof target !== "string") return null;
+  try {
+    const url = new URL(target);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Opens a link with the given opener if it is a web page; anything else is ignored. True when opened. */
+export const openWebLink = async (target: unknown, open: (url: string) => Promise<unknown>): Promise<boolean> => {
+  const url = toWebUrl(target);
+  if (!url) return false;
+  try {
+    await open(url);
+    return true;
+  } catch {
+    return false;
+  }
+};
 export type ThemeChoice = "system" | "light" | "dark";
 
 export type ShellState = {

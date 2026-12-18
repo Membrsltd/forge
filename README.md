@@ -176,7 +176,10 @@ Two things worth knowing before you rely on it:
 - **Nothing leaves your machine, and Forge will not pretend otherwise.** If
   Local AI is selected with no address set, it refuses outright rather than
   quietly falling back to a public API. Online research is a separate switch;
-  with it off, no part of an analysis reaches the internet.
+  with it off, nothing is looked up online: no web search, patents, papers or
+  public databases. A service you set up yourself, such as an external
+  simulation engine, has its own switch, and research mode does not turn it
+  off.
 
 ### The science tools need Python
 
@@ -267,16 +270,36 @@ calls you configure yourself.
 
 ## What leaves your machine
 
-Short named terms only, never the full idea. Everything else stays local.
+The public databases and search services Forge looks things up in get short
+named terms only, never the full idea, and only while online research is on.
 
-Per service:
+Per lookup:
 compound names → PubChem/ChEMBL/openFDA; disease name → Open Targets; a research
 phrase → CrossRef/arXiv/EuropePMC; `GBR` + `SP.POP.TOTL` → World Bank; a
-company term → SEC EDGAR / GitHub Search. **The full idea text, your compound
-structures, your netlists, your numerical models — never transmitted to any
-API we call.** Only the AI provider you chose (Claude Code / OpenAI / Ollama)
-sees the actual analysis prompts, and that's your account acting on your
-behalf, not ours.
+company term → SEC EDGAR / GitHub Search. Your compound structures, netlists
+and numerical models are never sent to any of them.
+
+Services you choose and set up yourself get more, because their job needs it:
+
+- **The AI provider** (Claude Code / OpenAI / Ollama) sees the analysis
+  prompts, which carry the idea. That is your account acting on your behalf.
+- **Patent search**, if you set it up, is sent the idea's summary (only while
+  online research is on).
+- **An external simulation engine**, if you set one up, is sent the whole
+  parsed idea. Research mode does not switch it off; its own switch does.
+- **An image provider**, if you choose one, is sent a picture prompt built
+  from the idea.
+- **The public MSA server** (ColabFold), only while online research is on and
+  you allow it in Settings: Boltz-2 binding runs send it the protein sequence
+  they fold. Downloading the Boltz-2 weights sends it a short test protein,
+  so with research off the weights are not downloaded.
+
+Forge itself also asks GitHub for the latest release's version number when it
+starts, to tell you about an update; switch that off in Settings. It sends
+nothing about you or your ideas, and downloads nothing by itself. Installing
+the GPU runtime from Settings downloads its packages (PyPI, PyTorch, GitHub).
+
+Everything else stays local.
 
 ---
 

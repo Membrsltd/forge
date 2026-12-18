@@ -61,7 +61,7 @@ interface shows as they happen.
 | # | Stage id | Label | Notes |
 | --- | --- | --- | --- |
 | 1 | `parse` | Parsing | Structures the idea brief |
-| 2 | `evidence` | Evidence retrieval | Patent search API if configured, otherwise online research (web or the research browser). **Skipped** when research is switched off and no patent API key and base URL are set |
+| 2 | `evidence` | Evidence retrieval | Patent search API if configured, otherwise online research (web or the research browser). **Skipped** whenever research is switched off, even with patent search set up (QA-042) |
 | 3 | `technical` | Technical reasoning | Model call: physics and engineering feasibility, TRL, sub-problems, risks |
 | 4 | `novelty` | Novelty check | Model reasoning over the retrieved evidence, if any |
 | 5 | `modelling` | Numerical tests | The model writes a small quantitative model (inputs with ranges, formulas, targets quoted from the idea); the app runs it over 20,000 Monte-Carlo trials in `quant-sim.ts`. Also names compounds for PubChem lookup |
@@ -149,22 +149,32 @@ calls.
 
 ## Outbound network calls
 
-The complete list of destinations the main process can contact:
+The complete list of destinations the main process (and the lab runner it starts) can contact. With online research off, none of the lookups is contacted, and neither is patent search; the AI provider and the other services the person set up still are:
 
 | Destination | When |
 | --- | --- |
 | The selected AI provider (table above) | During analysis and AI-assisted features |
-| Patent search API (`patentBaseUrl`) | Evidence stage, only if key and URL are configured |
+| Patent search API (`patentBaseUrl`) | Evidence stage, only if key and URL are configured and online research is on (it is sent the idea's summary) |
+| Wikipedia and Crossref | Online research "basic" and above: short search phrases only |
+| Web search: the built-in research browser, or Tavily (`api.tavily.com`, the person's key) | Online research "browser" or "web" respectively |
+| The labs' public databases: UniProt, AlphaFold (EBI), openFDA, Crossref and arXiv, World Bank, SEC EDGAR, GitHub Search, Europe PMC, ChEMBL (EBI), ClinicalTrials.gov, Open Targets, Wikidata (material lookup) | Real-world stage and explorer, only while online research is on; short named terms only |
+| PubChem | Numerical stage, compound names only, only while online research is on |
+| The public MSA server (ColabFold) | Boltz-2, only while online research is on; this includes the weight download's warm-up prediction, which does not run with research off |
+| Boltz-2's model host (the weights, about 8 GB) | Only while online research is on: when the person downloads the weights from Settings (a warm-up prediction that also uses the MSA server), or on the first Boltz-2 run if they have not been downloaded and the MSA server is allowed |
+| Python package indexes (PyPI, `download.pytorch.org`) | Only when the person installs the GPU runtime from Settings (the lab runner itself installs nothing) |
+| GitHub downloads: the `uv` installer (`github.com/astral-sh/uv/releases`), a private CPython that `uv python install` fetches (python-build-standalone releases), and RFdiffusion (`git+https://github.com/RosettaCommons/RFdiffusion`) | Only when the person installs the GPU runtime from Settings |
+| GitHub releases API (`api.github.com/repos/…/releases/latest`) | Update check at startup, unless "check for updates" is switched off in Settings; it compares version numbers and offers a link, and downloads nothing |
 | OpenAI images API | Concept renders, only if OpenAI is the image provider |
 | Stable Diffusion WebUI (default `http://127.0.0.1:7860`) | Only if selected as image provider |
 | `nano-banana` CLI (spawned locally; it calls Google Gemini with the user's key) | Only if selected as image provider |
 | External simulation engine (`simulationBaseUrl`) | Only if the simulation engine is set to external |
 | Trellis adapter (`trellisBaseUrl`) | Only if Trellis is the CAD provider |
 
-There is no telemetry, analytics, crash reporting, licence activation server
-or automatic update check in the application. `electron-builder.yml` carries a
-GitHub `publish` block for release uploads; the app does not include an
-updater that reads it.
+There is no telemetry, analytics, crash reporting or licence activation server
+in the application. The update check above only reads the latest release's
+version number and shows a link; there is no updater that downloads or
+installs anything. `electron-builder.yml` carries a GitHub `publish` block for
+release uploads, which the app does not read.
 
 ## Local data
 

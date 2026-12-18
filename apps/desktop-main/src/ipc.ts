@@ -83,7 +83,7 @@ import {
   registerManagedPython,
 } from "./labs/lab-runner.js";
 import { detectGpu, provisionGpuRuntime, readRuntimeState, removeGpuRuntime, runtimeDiskUsage } from "./labs/gpu-runtime.js";
-import { requestWithRetry } from "./integrations/http.js";
+import { readErrorBody, readJson, requestWithRetry } from "./integrations/http.js";
 import { runSimulation } from "./simulation-manager.js";
 import { buildCadSummary } from "./cad-engine.js";
 import { effectiveResearchMode, researchOnline } from "./research.js";
@@ -100,6 +100,7 @@ import { buildBlueprintSpec, buildBlueprintSvg } from "./exports/blueprint.js";
 import { buildExportFiles, type ExportKind, type ExportSource } from "./exports/bundle.js";
 import { saveExportFiles } from "./export-save.js";
 import { checkForUpdate } from "./updates.js";
+import { toWebUrl } from "./shell.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
 import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
@@ -129,13 +130,207 @@ const withoutSecrets =
   };
 
 /**
- * Every channel below is registered through this, so its arguments are checked
- * against its rule in ipc-validate.ts before the handler runs, and a channel
- * with no rule fails at registration. Its reply and errors carry no key (SR-65).
+ * The largest text the renderer may send in one field. A whole idea brief is
+ * a few kilobytes; this leaves room for any real input while refusing a
+ * payload that would bloat the database or stall the main process.
+ */
+export const MAX_IPC_STRING_LENGTH = 1_000_000;
+/**
+ * The most text one request may carry in all, so seven fields just under the
+ * per-field limit (about 7 MB) are refused too. Binary data (a recorded
+ * video) is not counted; media:save-video limits it itself.
+ */
+export const MAX_IPC_TOTAL_TEXT = 2_000_000;
+const MAX_IPC_DEPTH = 32;
+
+/** Throws when anything in a request is too large or too deeply nested to be real input. */
+const assertReasonableIpcPayload = (
+  channel: string,
+  value: unknown,
+  depth = 0,
+  total = { text: 0 }
+): void => {
+  if (typeof value === "string") {
+    if (value.length > MAX_IPC_STRING_LENGTH) {
+      throw new Error(
+        `Request to ${channel} is too large: a text field is over ${MAX_IPC_STRING_LENGTH.toLocaleString("en-US")} characters.`
+      );
+    }
+    total.text += value.length;
+    if (total.text > MAX_IPC_TOTAL_TEXT) {
+      throw new Error(
+        `Request to ${channel} is too large: its text adds up to over ${MAX_IPC_TOTAL_TEXT.toLocaleString("en-US")} characters.`
+      );
+    }
+    return;
+  }
+  if (!value || typeof value !== "object" || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return;
+  if (depth >= MAX_IPC_DEPTH) throw new Error(`Request to ${channel} is too large: nested too deeply.`);
+  for (const [key, item] of Array.isArray(value) ? value.entries() : Object.entries(value)) {
+    if (typeof key === "string") assertReasonableIpcPayload(channel, key, depth + 1, total);
+    assertReasonableIpcPayload(channel, item, depth + 1, total);
+  }
+};
+
+// The event type, taken from whichever ipcMain this is built with: the web
+// build's shim has no Electron namespace, so Electron.IpcMainInvokeEvent does
+// not compile there.
+type IpcInvokeEvent = Parameters<Parameters<typeof electronIpcMain.handle>[1]>[0];
+
+/**
+ * ipcMain, with every request checked before its handler sees it. Both branches
+ * of this work wrote such a wrapper, each checking something the other did not,
+ * so this one does all three: the payload is capped first, then the arguments
+ * are checked against the channel's rule in ipc-validate.ts (a channel with no
+ * rule fails at registration), and the reply and any error carry no key (SR-65).
  */
 const ipcMain = {
-  handle: (channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
-    electronIpcMain.handle(channel, checkedHandler(channel, withoutSecrets(listener))),
+  handle: (
+    channel: string,
+    handler: (event: IpcInvokeEvent, ...args: any[]) => unknown
+  ) =>
+    electronIpcMain.handle(
+      channel,
+      checkedHandler(
+        channel,
+        withoutSecrets((event: IpcInvokeEvent, ...args: any[]) => {
+          assertReasonableIpcPayload(channel, args);
+          return handler(event, ...args);
+        })
+      )
+    ),
+};
+
+/** The largest recorded video the renderer may save. A simulation timelapse is a few megabytes. */
+export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The bytes of a video from the renderer: an ArrayBuffer (what it sends) or a
+ * typed array, or the same bytes as base64 text. Anything else, including a
+ * number that Uint8Array would turn into that many zero bytes, is refused.
+ */
+const readVideoBytes = (data: unknown): Buffer => {
+  let bytes: Buffer | null = null;
+  if (data instanceof ArrayBuffer) bytes = Buffer.from(new Uint8Array(data));
+  else if (ArrayBuffer.isView(data)) bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  else if (typeof data === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(data) && data.length % 4 === 0) {
+    bytes = Buffer.from(data, "base64");
+  }
+  if (!bytes || bytes.length === 0) {
+    throw new Error("The video must be sent as its bytes (an ArrayBuffer, or base64 text).");
+  }
+  if (bytes.length > MAX_VIDEO_BYTES) {
+    throw new Error(`The video is too large: over ${MAX_VIDEO_BYTES / 1024 / 1024} MB.`);
+  }
+  return bytes;
+};
+
+/** The statuses the pipeline records for a finished run (pipeline.ts). */
+const RUN_STATUSES: unknown[] = ["completed", "cancelled", "failed"];
+
+/** Settings held as text; anything else sent for one is refused by name. */
+const CONFIG_TEXT_FIELDS = [
+  "anthropicApiKey", "anthropicModel", "codexModel", "geminiApiKey", "imageBaseUrl",
+  "meridianBaseUrl", "meridianModel", "nanoBananaBin", "nanoBananaModel", "omnirouteApiKey",
+  "omnirouteBaseUrl", "omnirouteModel", "openaiApiKey", "openaiImageModel", "openaiModel",
+  "patentApiKey", "patentBaseUrl", "searchApiKey", "simulationApiKey", "simulationBaseUrl",
+  "simulationExternalProviderId", "simulationModel", "simulationParameterFocus",
+  "simulationParameterRanges", "trellisApiKey", "trellisBaseUrl", "trellisHfToken", "trellisModel",
+] as const;
+
+/** Every setting is text, a number or true/false; say which one is not, instead of failing inside. */
+const assertConfigValueTypes = (config: Record<string, unknown>) => {
+  for (const [field, value] of Object.entries(config)) {
+    if (value === undefined || value === null) continue;
+    if ((CONFIG_TEXT_FIELDS as readonly string[]).includes(field) && typeof value !== "string") {
+      throw new Error(`The setting ${field} must be text.`);
+    }
+    if (!["string", "number", "boolean"].includes(typeof value)) {
+      throw new Error(`The setting ${field} must be text, a number or true/false.`);
+    }
+  }
+};
+
+const DECISION_STATUSES: unknown[] = ["approved", "hold", "rejected", "needs-review"];
+const EXPERIMENT_STATUSES: unknown[] = ["planned", "running", "passed", "failed"];
+
+const DRAFT_FIELDS = ["title", "summary", "description", "constraints", "assumptions", "targetUsers", "environment"] as const;
+const PARSED_TEXT_FIELDS = ["title", "summary"] as const;
+const PARSED_LIST_FIELDS = ["constraints", "assumptions", "targetUsers", "environment", "risks"] as const;
+
+/** A draft from the renderer: an object whose seven fields are text. Anything else is refused. */
+const readDraftInput = (input: unknown): DraftInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record ? DRAFT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string") : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(`A draft must be an object whose fields are text${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`);
+  }
+  return Object.fromEntries(DRAFT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])) as DraftInput;
+};
+
+/** A parsed idea from the renderer: title and summary as text, the rest as lists of text. */
+const readParsedIdeaInput = (input: unknown): ParsedIdeaInput => {
+  const record = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const wrong = record
+    ? [
+        ...PARSED_TEXT_FIELDS.filter((field) => record[field] !== undefined && typeof record[field] !== "string"),
+        ...PARSED_LIST_FIELDS.filter(
+          (field) =>
+            record[field] !== undefined &&
+            !(Array.isArray(record[field]) && (record[field] as unknown[]).every((item) => typeof item === "string"))
+        ),
+      ]
+    : [];
+  if (!record || wrong.length > 0) {
+    throw new Error(
+      `A parsed idea must have text for title and summary and lists of text for the rest${wrong.length ? ` (not: ${wrong.join(", ")})` : ""}.`
+    );
+  }
+  return {
+    ...Object.fromEntries(PARSED_TEXT_FIELDS.map((field) => [field, (record[field] as string | undefined) ?? ""])),
+    ...Object.fromEntries(PARSED_LIST_FIELDS.map((field) => [field, (record[field] as string[] | undefined) ?? []])),
+  } as ParsedIdeaInput;
+};
+
+/** True when target is root itself or inside it, by path segments, not by string prefix. */
+const isInsideDirectory = (root: string, target: string) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (!!relative && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
+/**
+ * The one place a file name built from renderer input becomes a path. The
+ * resolved path must stay inside root, by path segments and by real path (so
+ * a symlinked folder cannot lead out), and must not be a symbolic link that a
+ * write would follow to somewhere else.
+ */
+export const confinedPath = (root: string, fileName: string) => {
+  const resolvedRoot = path.resolve(root);
+  const target = path.resolve(resolvedRoot, fileName);
+  if (target === resolvedRoot || !isInsideDirectory(resolvedRoot, target)) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  const realRoot = fs.existsSync(resolvedRoot) ? fs.realpathSync(resolvedRoot) : resolvedRoot;
+  let existing = path.dirname(target);
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
+  if (!isInsideDirectory(realRoot, fs.realpathSync(existing))) {
+    throw new Error(`Refusing to write outside ${resolvedRoot}.`);
+  }
+  let isLink = false;
+  try {
+    isLink = fs.lstatSync(target).isSymbolicLink();
+  } catch {
+    isLink = false; // nothing there yet
+  }
+  if (isLink) throw new Error(`Refusing to write through a symbolic link at ${target}.`);
+  return target;
+};
+
+/** Only an ordinary web address may be handed to the system to open (the rule lives in shell.ts). */
+const assertWebUrl = (target: unknown, what: string) => {
+  const url = toWebUrl(target);
+  if (!url) throw new Error(`${what} must be an http(s) address.`);
+  return url;
 };
 
 export type IpcHooks = {
@@ -151,6 +346,26 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     // Older databases without the jobs table: nothing to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
+  // Places the person chose in the export dialog this session. A bundle is
+  // written only there or to the app's own folder, never to a path the
+  // renderer made up, which could otherwise overwrite any file.
+  const pickedExportDestinations = new Set<string>();
+
+  /**
+   * Ids from the renderer end up in file names. Accept only a project and a
+   * job that exist and belong together: real ids are UUIDs made here, so
+   * nothing with "..", a separator or a drive letter can pass.
+   */
+  const requireProjectJob = (projectId: unknown, jobId: unknown) => {
+    if (typeof projectId !== "string" || !projectId || typeof jobId !== "string" || !jobId) {
+      throw new Error("Project and job id are required, as text.");
+    }
+    const job = getJobById(db, jobId);
+    if (!job || job.projectId !== projectId) {
+      throw new Error("Unknown project or job.");
+    }
+    return { projectId, jobId };
+  };
   const emitAnalysisStatus = (unscrubbed: AnalysisStatusPayload) => {
     // SR-65: a status line can quote a server's error; it goes to the renderer
     // and to notifications.
@@ -1408,12 +1623,19 @@ Keep code short and parametric. Use mm units.`;
     if (!projectId) {
       throw new Error("Project id is required");
     }
+    if (typeof name !== "string") {
+      // Coercing it to "Untitled project" silently lost the real name.
+      throw new Error("A project name must be text.");
+    }
     return renameProject(db, projectId, name);
   });
 
   ipcMain.handle("run:record", (_event, projectId: string, status: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
+    }
+    if (!RUN_STATUSES.includes(status)) {
+      throw new Error("A run status must be completed, cancelled or failed.");
     }
     return recordRun(db, projectId, status);
   });
@@ -1429,7 +1651,7 @@ Keep code short and parametric. Use mm units.`;
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveDraft(db, projectId, draft);
+    return saveDraft(db, projectId, readDraftInput(draft));
   });
 
   ipcMain.handle("idea:parse-freetext", async (_event, freetext: string) => {
@@ -1477,23 +1699,30 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
       throw new Error("Failed to parse idea from free text. Please try again.");
     }
-    const parsed = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as {
-      title?: string;
-      summary?: string;
-      description?: string;
-      constraints?: string;
-      assumptions?: string;
-      targetUsers?: string;
-      environment?: string;
-    };
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(response.slice(firstBrace, lastBrace + 1)) as unknown;
+      parsed = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    } catch {
+      // A reply with broken JSON is the same failure as one with none.
+      throw new Error("Failed to parse idea from free text. Please try again.");
+    }
+    // Models often answer a "comma-separated list" with a list: keep its text
+    // items. Anything else that is not text (a number, an object) is dropped.
+    const text = (value: unknown) =>
+      typeof value === "string"
+        ? value.trim()
+        : Array.isArray(value)
+          ? value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean).join(", ")
+          : "";
     return {
-      title: parsed.title?.trim() ?? "",
-      summary: parsed.summary?.trim() ?? "",
-      description: parsed.description?.trim() ?? "",
-      constraints: parsed.constraints?.trim() ?? "",
-      assumptions: parsed.assumptions?.trim() ?? "",
-      targetUsers: parsed.targetUsers?.trim() ?? "",
-      environment: parsed.environment?.trim() ?? "",
+      title: text(parsed.title),
+      summary: text(parsed.summary),
+      description: text(parsed.description),
+      constraints: text(parsed.constraints),
+      assumptions: text(parsed.assumptions),
+      targetUsers: text(parsed.targetUsers),
+      environment: text(parsed.environment),
     };
   });
 
@@ -1508,7 +1737,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (!projectId) {
       throw new Error("Project id is required");
     }
-    return saveParsedIdea(db, projectId, parsed);
+    return saveParsedIdea(db, projectId, readParsedIdeaInput(parsed));
   });
 
   ipcMain.handle("settings:get", (_event, projectId: string) => {
@@ -1519,8 +1748,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("settings:accept-disclaimer", (_event, projectId: string) => {
-    if (!projectId) {
-      throw new Error("Project id is required");
+    if (typeof projectId !== "string" || !projectId) {
+      throw new Error("Project id is required, as text.");
     }
     return acceptDisclaimer(db, projectId);
   });
@@ -1888,6 +2117,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const send = (progress: unknown) => {
       if (!event.sender.isDestroyed()) event.sender.send("gpu:progress", progress);
     };
+    // Boltz-2 has no download-only command: the weights come with a short
+    // warm-up prediction, which sends a test protein sequence to the public
+    // MSA server. With research off nothing is looked up online, so the
+    // warm-up does not run, and the person is told why.
+    if (effectiveResearchMode(loadConfig()) === "off") {
+      const message =
+        "Research is off in Settings, so the Boltz-2 weights were not downloaded: the download runs a short warm-up prediction that sends a test protein sequence to the public MSA server. Turn research on in Settings to download them.";
+      weightsAbort = null;
+      send({ phase: "skipped", message });
+      return { ok: false, skipped: true, message };
+    }
     send({ phase: "models", message: "Downloading the Boltz-2 model weights (about 8 GB)…", percent: 10 });
     try {
       const result = await boltz2DownloadWeights({}, { signal: weightsAbort.signal });
@@ -1928,6 +2168,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   });
 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("Settings must be sent as an object.");
+    }
+    assertConfigValueTypes(config as Record<string, unknown>);
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
     // Settings that name a program are not the renderer's to choose (SR-01).
@@ -2037,7 +2281,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     const login = await getCodexAppServer().startChatGptLogin();
     void login.completion.catch(() => undefined);
     try {
-      await shell.openExternal(login.authUrl);
+      // The address comes from the Codex app server, not from Forge. Hand the
+      // system only a web page: file:, javascript:, custom schemes and the
+      // like would open a local file or another app instead.
+      await shell.openExternal(assertWebUrl(login.authUrl, "The sign-in page"));
     } catch (error) {
       await getCodexAppServer().cancelLogin(login.loginId);
       throw error;
@@ -2127,6 +2374,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           return null;
         }
         exportGrants.allow(result.filePaths[0]);
+        pickedExportDestinations.add(path.resolve(result.filePaths[0]));
         return result.filePaths[0];
       }
       const result = await showSaveDialog({
@@ -2138,6 +2386,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         return null;
       }
       exportGrants.allow(result.filePath);
+      pickedExportDestinations.add(path.resolve(result.filePath));
       return result.filePath;
     }
   );
@@ -2165,10 +2414,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       { timeoutMs: 20000, retries: 1 }
     );
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await readErrorBody(response, [config.openaiApiKey]);
       throw new Error(`OpenAI models error: ${response.status} ${errorText}`);
     }
-    const data = (await response.json()) as { data?: { id?: string }[] };
+    const data = await readJson<{ data?: { id?: string }[] }>(response, "OpenAI");
     const models = (data.data ?? [])
       .map((item) => item.id)
       .filter((id): id is string => Boolean(id))
@@ -2369,9 +2618,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
 
       return generateReportImageInternal(db, {
         projectId,
@@ -2396,19 +2643,15 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
-      const data = payload?.data;
-      if (!data) {
-        throw new Error("Missing video payload.");
-      }
+      requireProjectJob(projectId, jobId);
+      const buffer = readVideoBytes(payload?.data);
 
       const mime = payload?.mime ?? "video/webm";
-      const buffer = Buffer.from(new Uint8Array(data));
-      const fileName = `simulation-${fileToken(jobId, "job id")}-${Date.now()}.webm`;
+      // The random part keeps two saves in the same millisecond apart, and
+      // "wx" refuses to replace a file that is already there.
+      const fileName = `simulation-${fileToken(jobId, "job id")}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.webm`;
       const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
-      fs.writeFileSync(filePath, buffer);
+      fs.writeFileSync(filePath, buffer, { flag: "wx" });
 
       return saveReportMedia(db, {
         projectId,
@@ -2426,9 +2669,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateSimulationInfographicMedia(projectId, jobId, payload?.label);
     }
   );
@@ -2441,9 +2682,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const report =
         getReportByJob(db, jobId) ??
         getLatestReport(db, projectId);
@@ -3421,9 +3660,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateBlueprintMedia(projectId, jobId, payload?.label);
     }
   );
@@ -3584,10 +3821,10 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       }
     );
     if (!response.ok) {
-      const text = await response.text();
+      const text = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       throw new Error(`Trellis error: ${response.status} ${text}`);
     }
-    const data = (await response.json()) as Record<string, unknown>;
+    const data = await readJson<Record<string, unknown>>(response, "Trellis");
     const meshBase64 =
       (typeof data.meshBase64 === "string" && data.meshBase64) ||
       (typeof data.mesh === "string" && data.mesh) ||
@@ -3788,9 +4025,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return exportPrototypeStlInternal(projectId, jobId, Boolean(payload?.forceOpenScad));
     }
   );
@@ -3845,9 +4080,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     async (_event, payload: { projectId: string; jobId: string; label?: string }) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       const preview = await generateCadPreviewMedia(projectId, jobId, payload?.label);
       if (!preview) {
         throw new Error("3D preview unavailable. Install OpenSCAD to enable preview renders.");
@@ -3877,7 +4110,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
           retries: 0,
         }
       );
-      const body = await response.text();
+      const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
       if (response.ok) {
         let message = body || "Trellis online.";
         try {
@@ -3932,7 +4165,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         retries: 0,
       }
     );
-    const body = await response.text();
+    const body = await readErrorBody(response, [config.trellisApiKey, config.trellisHfToken]);
     if (response.ok) {
       let message = "Token accepted.";
       let details = "";
@@ -3964,9 +4197,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project and job id are required.");
-      }
+      requireProjectJob(projectId, jobId);
       return generateTrellisMeshInternal(
         projectId,
         jobId,
@@ -4312,6 +4543,23 @@ ${evidenceList || "No evidence"}\n`;
       if (!payload?.projectId || !payload?.jobId || !payload?.id) {
         throw new Error("Project id, job id, and experiment id are required.");
       }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.id !== "string" ||
+        typeof payload.title !== "string" ||
+        !payload.title.trim() ||
+        !EXPERIMENT_STATUSES.includes(payload.status) ||
+        !(payload.costEstimate === undefined || (typeof payload.costEstimate === "number" && Number.isFinite(payload.costEstimate))) ||
+        !["hypothesis", "approach", "successCriteria", "outcome", "impact", "notes"].every((field) =>
+          isOptionalText((payload as Record<string, unknown>)[field])
+        )
+      ) {
+        throw new Error(
+          "An experiment needs a title, a status of planned, running, passed or failed, text for its notes, and a number for its cost."
+        );
+      }
       return saveExperiment(db, {
         id: payload.id,
         projectId: payload.projectId,
@@ -4356,6 +4604,19 @@ ${evidenceList || "No evidence"}\n`;
       if (!payload?.projectId || !payload?.jobId || !payload?.decision) {
         throw new Error("Project id, job id, and decision are required.");
       }
+      const isOptionalText = (value: unknown) => value === undefined || typeof value === "string";
+      if (
+        typeof payload.projectId !== "string" ||
+        typeof payload.jobId !== "string" ||
+        typeof payload.decision !== "string" ||
+        !isOptionalText(payload.owner) ||
+        !isOptionalText(payload.rationale) ||
+        !(payload.status === undefined || DECISION_STATUSES.includes(payload.status))
+      ) {
+        throw new Error(
+          "A decision needs text for the decision, owner and rationale, and a status of approved, hold, rejected or needs-review."
+        );
+      }
       return addDecisionLogEntry(db, {
         projectId: payload.projectId,
         jobId: payload.jobId,
@@ -4386,6 +4647,9 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      // The pack joins this job's report with the project's decisions and
+      // evidence: both must belong to the same project.
+      requireProjectJob(projectId, jobId);
       return exportCompliancePackInternal(projectId, jobId);
     }
   );
@@ -4401,6 +4665,7 @@ ${evidenceList || "No evidence"}\n`;
       if (!projectId || !jobId) {
         throw new Error("Project id and job id are required.");
       }
+      requireProjectJob(projectId, jobId);
       return exportRfqPackInternal(projectId, jobId, payload.costOverrides);
     }
   );
@@ -4419,8 +4684,12 @@ ${evidenceList || "No evidence"}\n`;
     ) => {
       const projectId = payload?.projectId ?? "";
       const jobId = payload?.jobId ?? "";
-      if (!projectId || !jobId) {
-        throw new Error("Project id and job id are required.");
+      requireProjectJob(projectId, jobId);
+      if (
+        payload.destination !== undefined &&
+        (typeof payload.destination !== "string" || !pickedExportDestinations.has(path.resolve(payload.destination)))
+      ) {
+        throw new Error("Choose the export destination in the save dialog first.");
       }
       return exportReportBundleInternal(db, {
         projectId,
@@ -4438,13 +4707,13 @@ ${evidenceList || "No evidence"}\n`;
       _event,
       payload: string | { projectId: string; forceReparse?: boolean }
     ) => {
-      const projectId =
+      const projectId: unknown =
         typeof payload === "string" ? payload : payload?.projectId ?? "";
       const forceReparse = Boolean(
         typeof payload === "object" && payload?.forceReparse
       );
-      if (!projectId) {
-        throw new Error("Project id is required");
+      if (typeof projectId !== "string" || !projectId) {
+        throw new Error("Project id is required, as text.");
       }
 
       const settings = getProjectSettings(db, projectId);
@@ -4643,15 +4912,20 @@ ${evidenceList || "No evidence"}\n`;
           }
         );
 
-        if (result.simulation.attempts?.length) {
-          saveSimulationAttempts(db, projectId, result.simulation.attempts);
-        }
-
         let cadSummaryResult: Awaited<ReturnType<typeof buildCadSummary>> | null = null;
         try {
           cadSummaryResult = await buildCadSummary(parsed, { signal: controller.signal });
         } catch {
           cadSummaryResult = null;
+        }
+        // A cancel during the CAD summary is a cancel, not a missing summary:
+        // nothing is saved over the report and the run ends cancelled.
+        controller.signal.throwIfAborted();
+
+        // Kept only once the run is not cancelled: the next run treats saved
+        // attempts as already tried and steers away from them.
+        if (result.simulation.attempts?.length) {
+          saveSimulationAttempts(db, projectId, result.simulation.attempts);
         }
         const latestReport = getLatestReport(db, projectId);
         const now = new Date().toISOString();
@@ -4822,6 +5096,10 @@ ${evidenceList || "No evidence"}\n`;
           log: doneLog,
         });
 
+        // The run is over: the artifact steps after it belong to a completed
+        // job, so a cancel now answers "not running" and logs nothing on it
+        // (QA-067).
+        activeJobs.delete(job.id);
         await ensureSimulationArtifacts();
       } catch (error) {
         if (controller.signal.aborted) {

@@ -28,6 +28,7 @@ import {
   type ShellCommand,
   type ShellState,
   type ThemeChoice,
+  openWebLink,
 } from "./shell.js";
 
 // This module's own folder: the preload sits next to it in the build. Jest runs
@@ -101,16 +102,12 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-// Only http(s) reaches the operating system's link handler (SR-64).
-const openExternalUrl = async (target: string) => {
-  const url = externalHttpUrl(target);
-  if (!url) return;
-  try {
-    await shell.openExternal(url);
-  } catch {
-    return;
-  }
-};
+// Links from the page, new-window requests and menu items: web pages only
+// (shell.ts). toWebUrl refuses anything but http(s), so nothing else reaches
+// the operating system's link handler (SR-64). The local copy of the
+// containment check that came with this went with it: that check belongs to
+// media-roots.ts, and security-paths.test.ts refuses a copy of it here.
+const openExternalUrl = (target: string) => openWebLink(target, (url) => shell.openExternal(url));
 
 // SR-31: every renderer sandboxed, and every web contents (including any no
 // window code set up) refuses window.open, <webview> and non-web navigation.

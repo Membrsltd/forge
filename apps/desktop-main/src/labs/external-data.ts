@@ -8,9 +8,9 @@
 //
 // Only short named terms leave the computer.
 
-type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>;
+import { labFetch } from "./lab-fetch.js";
 
-const defaultFetch: FetchLike = fetch as unknown as FetchLike;
+type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown>; text: () => Promise<string> }>;
 
 const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
   try {
@@ -36,7 +36,7 @@ export const fetchUniProtTarget = async (
   query: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
 ): Promise<UniProtTarget | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   // Prefer reviewed (SwissProt) human entries; fall back to any.
   const url = `https://rest.uniprot.org/uniprotkb/search?query=${encodeURIComponent(query)}+AND+reviewed:true&format=json&size=1&fields=accession,id,protein_name,gene_names,organism_name,length`;
   return await safe(
@@ -90,7 +90,7 @@ export const fetchOpenFda = async (
   compoundName: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
 ): Promise<OpenFdaSummary | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const name = compoundName.trim().toLowerCase().replace(/[^a-z0-9 ]/g, "").slice(0, 60);
   if (!name) return null;
   const encoded = encodeURIComponent(name);
@@ -126,7 +126,10 @@ export const fetchOpenFda = async (
         if (!response.ok) return null;
         const body = (await response.json()) as { results?: { term: string; count: number }[]; meta?: { results?: { total?: number } } };
         const totalResponse = await fetchImpl(`https://api.fda.gov/drug/event.json?search=patient.drug.openfda.generic_name:${encoded}&limit=1`, { signal: options?.signal });
-        const totalBody = totalResponse.ok ? ((await totalResponse.json()) as { meta?: { results?: { total?: number } } }) : undefined;
+        // A failed count is a failed lookup: reading it as 0 would tell the
+        // explorer the drug has no adverse-event reports at all.
+        if (!totalResponse.ok) return null;
+        const totalBody = (await totalResponse.json()) as { meta?: { results?: { total?: number } } };
         const total = Number(totalBody?.meta?.results?.total ?? 0);
         const top = (body.results ?? []).map((row) => ({ term: String(row.term).slice(0, 80), count: Number(row.count) })).slice(0, 8);
         return { totalReports: total, topReactions: top, queryUrl: `https://fis.fda.gov/extensions/FPD-QDE-FAERS/FPD-QDE-FAERS.html` } as OpenFdaAdverseEvents;
@@ -156,7 +159,7 @@ export const fetchScholarlyPapers = async (
   query: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
 ): Promise<ScholarPaper[]> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const limit = Math.min(Math.max(options?.limit ?? 4, 1), 10);
 
   const crossref = await safe(
@@ -234,7 +237,7 @@ export const fetchWorldBankIndicator = async (
   indicatorId: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal }
 ): Promise<WorldBankIndicator | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const country = countryIso3.trim().toUpperCase().slice(0, 3);
   const indicator = indicatorId.trim().toUpperCase().slice(0, 30);
   if (!/^[A-Z]{2,3}$/.test(country) || !/^[A-Z0-9.]+$/.test(indicator)) return null;
@@ -284,7 +287,7 @@ export const fetchSecEdgar = async (
   query: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
 ): Promise<SecEdgarSummary | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const quoted = `"${query.trim().replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 60)}"`;
   const limit = Math.min(Math.max(options?.limit ?? 6, 1), 15);
   const url = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(quoted)}`;
@@ -337,7 +340,7 @@ export const fetchGithubRepos = async (
   query: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
 ): Promise<{ total: number; repos: GithubRepo[] } | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
   const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=stars&per_page=${limit}`;
   return await safe(
@@ -373,7 +376,7 @@ export const fetchEuropePmc = async (
   query: string,
   options?: { fetchImpl?: FetchLike; signal?: AbortSignal; limit?: number }
 ): Promise<{ total: number; hits: EuropePmcHit[] } | null> => {
-  const fetchImpl = options?.fetchImpl ?? defaultFetch;
+  const fetchImpl = labFetch(options?.fetchImpl);
   const limit = Math.min(Math.max(options?.limit ?? 5, 1), 15);
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(query)}&resultType=lite&pageSize=${limit}&format=json`;
   return await safe(

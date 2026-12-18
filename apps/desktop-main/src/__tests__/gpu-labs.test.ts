@@ -75,9 +75,14 @@ describe("UniProt sequence lookup", () => {
       return false;
     }
   })();
-  const maybe = online ? it : it.skip;
+  // These ran only when the lookup answered (from the lab's cache, or online),
+  // and were skipped (not failed) otherwise. They now always run, and the test
+  // below says why they cannot pass.
+  it("gets an answer for COX-2 (P35354) from the lab's cache or UniProt", () => {
+    expect(online).toBe(true);
+  });
 
-  maybe("resolves COX-2 to its real sequence and length", () => {
+  it("resolves COX-2 to its real sequence and length", () => {
     const result = call("uniprot_sequence", { target: "P35354" });
     expect(result.uniprot).toBe("P35354");
     // UniProt gives 604 residues for human PTGS2; allow drift between releases.
@@ -88,7 +93,7 @@ describe("UniProt sequence lookup", () => {
     expect(result.label.toLowerCase()).toContain("synthase");
   });
 
-  maybe("rejects a target it cannot resolve rather than inventing one", () => {
+  it("rejects a target it cannot resolve rather than inventing one", () => {
     const result = call("uniprot_sequence", { target: "notarealproteinxyzzy" });
     expect(result.error).toBeTruthy();
     expect(result.sequence).toBeUndefined();

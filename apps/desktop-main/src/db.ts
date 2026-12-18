@@ -1366,9 +1366,23 @@ export const createDatabase = () => {
 
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  // Deleted or replaced rows are overwritten with zeros instead of left in free
+  // space, so a key removed while it was stored in plain text does not linger.
+  db.pragma("secure_delete = ON");
 
   runMigrations(db);
   verifySchema(db);
+  protectStoredProviderKeys(db);
+  const rebuilt = rebuildOnceForOlderBuildLeftovers(db);
+  // One checkpoint at every start. It moves the re-encrypted keys and the
+  // rebuilt file into forge.db, and also clears a secret's write that a crash
+  // left in the WAL before its own checkpoint. Logged, not thrown, if blocked.
+  const checkpointed = checkpointSecrets(db);
+  // Mark the rebuild done only once its pages are in forge.db; otherwise the
+  // next start rebuilds again.
+  if (rebuilt && checkpointed) {
+    db.pragma(`application_id = ${SECURE_DELETE_MARKER}`);
+  }
 
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     if (fs.existsSync(filePath)) fs.chmodSync(filePath, 0o600);
@@ -1600,6 +1614,86 @@ const runMigrations = (db: Database.Database) => {
   }
 };
 
+/**
+ * Writes the WAL back into forge.db and empties it. The app keeps the database
+ * open for its whole life and never closes it, so without this a page holding
+ * a secret's old value would stay in forge.db, and the new one in the WAL,
+ * until SQLite happened to checkpoint. Run after every change to a secret.
+ */
+const checkpointSecrets = (db: Database.Database): boolean => {
+  // SQLite does not throw when another connection's read keeps the checkpoint
+  // from finishing; it returns busy = 1. Report that rather than pretend the
+  // secret is out of the file. The save itself has already succeeded.
+  const [result] = db.pragma("wal_checkpoint(TRUNCATE)") as {
+    busy: number;
+    log: number;
+    checkpointed: number;
+  }[];
+  if (result && result.busy !== 0) {
+    console.warn(
+      "[db] checkpoint did not finish; a secret's old value may remain in forge.db or its WAL until the next one:",
+      result
+    );
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Marks, in the database file's header, that it has been rebuilt by a build
+ * that runs with secure_delete. Kept in the file, not in a table or beside it,
+ * so a restored older copy is cleaned again and no schema change is needed.
+ */
+const SECURE_DELETE_MARKER = 0x46524731; // "FRG1"
+
+/**
+ * Older builds deleted rows with secure_delete off, leaving their bytes, such
+ * as a provider key stored in plain text, in free pages. Turning secure_delete
+ * on only covers later deletes, so the first start after the upgrade rebuilds
+ * the file once with VACUUM. createDatabase then checkpoints and sets the
+ * marker only if the checkpoint finished. Neither a failed VACUUM nor a blocked checkpoint stops
+ * the app starting; both are logged and retried at the next start.
+ */
+const rebuildOnceForOlderBuildLeftovers = (db: Database.Database): boolean => {
+  if (db.pragma("application_id", { simple: true }) === SECURE_DELETE_MARKER) return false;
+  try {
+    db.exec("VACUUM");
+  } catch (error) {
+    // Another connection holding the file must not stop the app starting.
+    // The marker stays unset, so the next start tries again.
+    console.warn(
+      "[db] could not rebuild the database to clear older deleted data; will retry at next start:",
+      error instanceof Error ? error.message : error
+    );
+    return false;
+  }
+  // In WAL mode the rebuilt pages sit in the WAL until a checkpoint copies them
+  // over forge.db, so createDatabase marks the file only after its checkpoint.
+  return true;
+};
+
+/**
+ * Encrypts simulation provider keys that were saved in plain text, because the
+ * OS keychain was unavailable at the time, now that it is. config.json gets
+ * the same treatment in loadConfig. With secure_delete on (set on every open)
+ * and the checkpoint after, neither forge.db nor its WAL holds the old plain
+ * text once this returns.
+ */
+const protectStoredProviderKeys = (db: Database.Database) => {
+  const rows = db
+    .prepare("SELECT id, api_key FROM simulation_providers WHERE api_key IS NOT NULL AND api_key != ''")
+    .all() as { id: string; api_key: string }[];
+  const pending = rows
+    .map((row) => ({ id: row.id, stored: row.api_key, protectedKey: protectLocalSecret(row.api_key) }))
+    .filter((row) => row.protectedKey && row.protectedKey !== row.stored);
+  if (pending.length === 0) return;
+  const update = db.prepare("UPDATE simulation_providers SET api_key = ? WHERE id = ?");
+  db.transaction(() => {
+    for (const row of pending) update.run(row.protectedKey, row.id);
+  })();
+  // createDatabase checkpoints right after this, at every start.
+};
+
 export const applyMigrationsForTest = (db: Database.Database) => {
   runMigrations(db);
   verifySchema(db);
@@ -1813,19 +1907,43 @@ export const updateJobStage = (
   return { ...job, stages: nextStages };
 };
 
+/** The statuses a job can finish with. A finished job keeps its status. */
+const FINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
 export const completeJob = (
   db: Database.Database,
   jobId: string,
   status: string
 ): JobRecord => {
+  if (!FINAL_JOB_STATUSES.has(status)) {
+    throw new Error(`"${status}" is not a final status for a job (completed, failed or cancelled).`);
+  }
   const job = getJob(db, jobId);
+  // Once finished, a job is not rewritten. The pipeline finishes a job and then
+  // records and announces it in the same try; if that announcement threw, the
+  // catch used to turn a completed analysis, with its report saved, into a failed one.
+  if (FINAL_JOB_STATUSES.has(job.status)) {
+    return job;
+  }
   const now = new Date().toISOString();
-  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ? WHERE id = ?").run(
+  // A run that stopped short never reaches its later stages. Left as "pending",
+  // they read as still waiting to run, on a run that has ended.
+  const stages =
+    status === "completed"
+      ? job.stages
+      : Object.fromEntries(
+          Object.entries(job.stages).map(([stageId, stageStatus]) => [
+            stageId,
+            stageStatus === "pending" ? "skipped" : stageStatus,
+          ])
+        );
+  db.prepare("UPDATE analysis_jobs SET status = ?, ended_at = ?, stages_json = ? WHERE id = ?").run(
     status,
     now,
+    JSON.stringify(stages),
     jobId
   );
-  return { ...job, status, endedAt: now };
+  return { ...job, status, endedAt: now, stages };
 };
 
 /**
@@ -1834,13 +1952,16 @@ export const completeJob = (
  */
 export const failInterruptedJobs = (db: Database.Database): number => {
   const rows = db
-    .prepare("SELECT id, logs_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
-    .all() as { id: string; logs_json: string | null }[];
+    .prepare("SELECT id, logs_json, stages_json FROM analysis_jobs WHERE status IN ('running', 'queued')")
+    .all() as { id: string; logs_json: string | null; stages_json: string | null }[];
   const now = new Date().toISOString();
   for (const row of rows) {
     let logs: unknown[] = [];
     try {
-      logs = JSON.parse(row.logs_json ?? "[]");
+      const parsed = JSON.parse(row.logs_json ?? "[]") as unknown;
+      // A value that parses but is not a list would make push throw, and the
+      // jobs after this one would stay marked as running for ever.
+      logs = Array.isArray(parsed) ? parsed : [];
     } catch {
       logs = [];
     }
@@ -1850,11 +1971,25 @@ export const failInterruptedJobs = (db: Database.Database): number => {
       status: "failed",
       message: "The app was closed while this analysis was running. Run it again to finish.",
     });
-    db.prepare("UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ? WHERE id = ?").run(
-      now,
-      scrubSecrets(JSON.stringify(logs)),
-      row.id
+    // The stage it was in failed with it, and the ones it never reached will not
+    // run: as completeJob records for a run that stopped short (QA-056, QA-063).
+    let stages: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(row.stages_json ?? "{}") as unknown;
+      stages = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      stages = {};
+    }
+    const settled = Object.fromEntries(
+      Object.entries(stages).map(([stageId, stageStatus]) => [
+        stageId,
+        stageStatus === "running" ? "failed" : stageStatus === "pending" ? "skipped" : stageStatus,
+      ])
     );
+    db.prepare(
+      "UPDATE analysis_jobs SET status = 'failed', ended_at = ?, logs_json = ?, stages_json = ? WHERE id = ?"
+      // SR-65: the logs are still scrubbed on the way in.
+    ).run(now, scrubSecrets(JSON.stringify(logs)), JSON.stringify(settled), row.id);
   }
   return rows.length;
 };
@@ -1868,7 +2003,7 @@ export const getLatestJob = (
       `SELECT id, project_id, status, started_at, ended_at, logs_json, stages_json
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC
+       ORDER BY started_at DESC, rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -1899,7 +2034,7 @@ export const listJobs = (
       `SELECT id, project_id, status, started_at, ended_at
        FROM analysis_jobs
        WHERE project_id = ?
-       ORDER BY started_at DESC`
+       ORDER BY started_at DESC, rowid DESC`
     )
     .all(projectId) as {
     id: string;
@@ -1981,13 +2116,14 @@ const parseJobRow = (row: {
 
   try {
     // SR-65: also rows written before keys were scrubbed on the way in.
-    logs = JSON.parse(scrubSecrets(row.logs_json)) as JobLogEntry[];
+    const parsedLogs = JSON.parse(scrubSecrets(row.logs_json)) as unknown;
+    logs = Array.isArray(parsedLogs) ? (parsedLogs as JobLogEntry[]) : [];
   } catch {
     logs = [];
   }
 
   try {
-    stages = JSON.parse(row.stages_json) as Record<string, string>;
+    stages = asObject(JSON.parse(row.stages_json)) as Record<string, string>;
   } catch {
     stages = {};
   }
@@ -2001,6 +2137,20 @@ const parseJobRow = (row: {
     logs,
     stages,
   };
+};
+
+/** A parsed JSON value as a plain object, or an empty one if it is anything else. */
+const asObject = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
+/** A stored row's JSON as an object, or null when it cannot be read as one. */
+const parseRowJson = (dataJson: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(dataJson) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 };
 
 export const getDraft = (
@@ -2026,7 +2176,9 @@ export const getDraft = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as DraftInput;
+    // Merged over the defaults: a draft saved by an older build may lack fields
+    // added since, and DraftRecord promises every one of them as a string.
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as DraftInput;
   } catch {
     return null;
   }
@@ -2062,7 +2214,7 @@ export const getParsedIdea = (
   };
 
   try {
-    parsed = JSON.parse(row.data_json) as ParsedIdeaInput;
+    parsed = { ...parsed, ...asObject(JSON.parse(row.data_json)) } as ParsedIdeaInput;
   } catch {
     return null;
   }
@@ -2176,10 +2328,15 @@ export const getLatestReport = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      `SELECT id, job_id, data_json, created_at
-       FROM analysis_reports
-       WHERE project_id = ?
-       ORDER BY created_at DESC
+      // The project's latest report is the newest version of the report of
+      // its latest analysis. Re-saving an older analysis's report (a build plan
+      // added from run history) makes it newer, not the latest analysis.
+      `SELECT r.id, r.job_id, r.data_json, r.created_at
+       FROM analysis_reports r
+       LEFT JOIN analysis_jobs j ON j.id = r.job_id
+       WHERE r.project_id = ?
+       ORDER BY COALESCE(j.started_at, r.created_at) DESC, j.rowid DESC,
+                r.created_at DESC, r.rowid DESC
        LIMIT 1`
     )
     .get(projectId) as
@@ -2210,7 +2367,12 @@ export const getReportByJob = (
 ): ReportSnapshot | null => {
   const row = db
     .prepare(
-      "SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports WHERE job_id = ?"
+      // A job's report is updated by saving it again (build plan, SOPs,
+      // assumption map), which adds a row. The newest one is the report.
+      `SELECT id, project_id, job_id, data_json, created_at FROM analysis_reports
+       WHERE job_id = ?
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 1`
     )
     .get(jobId) as
     | {
@@ -2441,15 +2603,16 @@ export const listSimulationAttempts = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as {
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as {
       label: string;
       hypothesis: string;
       approach: string;
       viability: number;
       blockers: string[];
       nextSteps: string[];
-    };
+    } | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2577,6 +2740,7 @@ export const saveSimulationProvider = (
       (id, name, base_url, api_key, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(id, input.name, input.baseUrl, protectLocalSecret(input.apiKey) ?? null, createdAt, now);
+  checkpointSecrets(db);
   return {
     id,
     name: input.name,
@@ -2592,6 +2756,7 @@ export const deleteSimulationProvider = (db: Database.Database, id: string) => {
     return;
   }
   db.prepare(`DELETE FROM simulation_providers WHERE id = ?`).run(id);
+  checkpointSecrets(db);
 };
 
 export const listExperiments = (
@@ -2617,11 +2782,12 @@ export const listExperiments = (
     created_at: string;
     updated_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       ExperimentEntry,
       "id" | "projectId" | "jobId" | "createdAt" | "updatedAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2699,11 +2865,12 @@ export const listDecisionLog = (
     data_json: string;
     created_at: string;
   }[];
-  return rows.map((row) => {
-    const parsed = JSON.parse(row.data_json) as Omit<
+  return rows.flatMap((row) => {
+    const parsed = parseRowJson(row.data_json) as Omit<
       DecisionLogEntry,
       "id" | "projectId" | "jobId" | "createdAt"
-    >;
+    > | null;
+    if (!parsed) return [];
     return {
       id: row.id,
       projectId: row.project_id,
@@ -2783,6 +2950,7 @@ export const savePatentCache = (
      VALUES (?, ?, ?, ?)
      ON CONFLICT(query) DO UPDATE SET
        results_json = excluded.results_json,
+       created_at = excluded.created_at,
        last_used_at = excluded.last_used_at`
   ).run(query, data, now, now);
 };
@@ -2877,9 +3045,10 @@ export const saveDraft = (
   // JSON.stringify(undefined) is undefined, not "undefined", so a missing input
   // used to reach SQLite as a absent bind parameter and surface the driver's
   // "Too few parameter values were provided" — a message that points at the
-  // database rather than at the caller's mistake.
+  // database rather than at the caller's mistake. It names a draft's fields,
+  // not a parsed idea's (QA-062).
   if (!input || typeof input !== "object") {
-    throw new Error("A parsed idea object is required (title, summary, constraints, assumptions, targetUsers, environment, risks).");
+    throw new Error("A draft object is required (title, summary, description, constraints, assumptions, targetUsers, environment).");
   }
   const dataJson = JSON.stringify(input);
 

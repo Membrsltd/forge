@@ -45,6 +45,39 @@ const csrfToken = crypto.randomBytes(32).toString("base64url");
 const launchKey =
   process.env.FORGE_WEB_LAUNCH_KEY?.trim() || crypto.randomBytes(24).toString("base64url");
 const LAUNCH_HEADER = "x-forge-launch";
+const LAUNCH_NOTICE =
+  "Open Forge from the address printed when it started. That address carries a key " +
+  "that proves the browser was opened from this computer's own Forge.";
+
+/**
+ * All a browser without a session is given: no app shell, no app code, no app
+ * files. Opening the printed address loads this page too, as a browser never
+ * sends the fragment that carries the key. Its one script trades the key in
+ * the address for the session cookie, then takes the key out of the address
+ * and reloads, and the reload is served the app. The key stays in the address
+ * until the session is given, so a failed request can be retried by reloading.
+ * It also listens for the address's fragment changing: pasting the printed
+ * address into a tab already showing this page changes only the fragment,
+ * which does not reload the page. Its content security policy lets that
+ * script, and nothing else, run, and lets it talk only to this server.
+ */
+const NOTICE_SCRIPT =
+  "(function(){function go(){var f=new URLSearchParams(location.hash.replace(/^#/,\"\"));var k=f.get(\"k\");if(!k)return;" +
+  'fetch("/api/session",{credentials:"same-origin",cache:"no-store",headers:{"X-Forge-Launch":k}})' +
+  '.then(function(s){if(!s.ok)return;f.delete("k");var r=f.toString();' +
+  'history.replaceState(null,"",location.pathname+location.search+(r?"#"+r:""));location.reload();},function(){});}' +
+  'if(typeof addEventListener==="function")addEventListener("hashchange",go);go();})();';
+const NOTICE_PAGE =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Forge</title>' +
+  '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+  "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;" +
+  "padding:24px;font:16px/1.5 system-ui,sans-serif;text-align:center}main{max-width:520px}" +
+  "strong{display:block;font-size:20px;margin-bottom:10px}</style></head><body>" +
+  `<main role="alert"><strong>Open Forge from its own address</strong><p>${LAUNCH_NOTICE}</p></main>` +
+  `<script>${NOTICE_SCRIPT}</script></body></html>`;
+const NOTICE_CSP =
+  `default-src 'none'; script-src 'sha256-${crypto.createHash("sha256").update(NOTICE_SCRIPT).digest("base64")}'; ` +
+  "style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 if (!LOOPBACK_HOSTS.has(HOST.toLowerCase())) {
   throw new Error("Forge web must bind to a loopback host.");
@@ -137,9 +170,18 @@ fastify.addHook("onRequest", async (request, reply) => {
   const rawPath = request.raw.url?.split("?", 1)[0] ?? "";
   const isProtected =
     (route.startsWith("/api/") && route !== "/api/session") || route.startsWith("/media");
-  if (isProtected) {
-    // The fixed part of a protected route is never legitimately encoded. Refuse
-    // rather than guess, so no later check can be handed a disguised path.
+  // Everything else is the app itself (its shell, its code and files, and any
+  // path the app's router handles): none of it without a session.
+  const isAppFile = !route.startsWith("/api/") && !route.startsWith("/media");
+  if (isAppFile && !hasValidSession(request)) {
+    reply.header("Cache-Control", "no-store");
+    reply.header("Content-Security-Policy", NOTICE_CSP);
+    return reply.code(401).type("text/html; charset=utf-8").send(NOTICE_PAGE);
+  }
+  if (isProtected || route === "/api/session") {
+    // The fixed part of a protected route, or of the session route, is never
+    // legitimately encoded. Refuse rather than guess, so no later check can be
+    // handed a disguised path.
     const literalPrefix = route.split(/[:*]/, 1)[0];
     if (!rawPath.startsWith(literalPrefix)) {
       return reply.code(400).send({ error: "encoded route path refused" });
@@ -252,11 +294,7 @@ fastify.get("/api/session", async (request, reply) => {
   const launched = tokensMatch(typeof offered === "string" ? offered : undefined, launchKey);
   if (!launched && !hasValidSession(request)) {
     reply.header("Cache-Control", "no-store");
-    return reply.code(401).send({
-      error:
-        "Open Forge from the address printed when it started. That address carries a key " +
-        "that proves the browser was opened from this computer's own Forge.",
-    });
+    return reply.code(401).send({ error: LAUNCH_NOTICE });
   }
   reply.header(
     "Set-Cookie",
