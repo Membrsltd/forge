@@ -37,6 +37,7 @@ const linuxEverything: LabCapabilities = {
   canBoltz2: true,
   canRfdiffusion: false,
   canDynamics: true,
+  canMaterials: true,
 };
 
 /** Windows: everything installs except Vina, which has no Windows build. */
@@ -71,12 +72,12 @@ describe("simLabLabsFromProbe", () => {
     expect(reasonFor(labs, "docking")).toBe(DOCKING_NO_WINDOWS_BUILD);
     expect(DOCKING_NO_WINDOWS_BUILD).toMatch(/AutoDock Vina has no Windows build/);
     expect(DOCKING_NO_WINDOWS_BUILD).toMatch(/Linux.*macOS/);
-    expect(labs.labsAvailable).toEqual(["cheminfo", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
+    expect(labs.labsAvailable).toEqual(["cheminfo", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2", "materials"]);
   });
 
   it("Linux with everything: every probed lab is available and none is missing", () => {
     const labs = simLabLabsFromProbe(linuxEverything, "linux");
-    expect(labs.labsAvailable).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
+    expect(labs.labsAvailable).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2", "materials"]);
     expect(labs.labsMissing).toEqual([]);
   });
 
@@ -87,7 +88,7 @@ describe("simLabLabsFromProbe", () => {
     expect(reasonFor(labs, "docking")).toBe("rdkit not installed (No module named 'rdkit')");
     // Not a Windows machine, so the Windows explanation must not be given.
     expect(reasonFor(labs, "docking")).not.toMatch(/Windows/);
-    expect(labs.labsAvailable).toEqual(["circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
+    expect(labs.labsAvailable).toEqual(["circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2", "materials"]);
   });
 
   it("no lab runner or Python at all: every lab is missing, with the probe's own hint as the reason", () => {
@@ -107,16 +108,17 @@ describe("simLabLabsFromProbe", () => {
       canBoltz2: false,
       canRfdiffusion: false,
       canDynamics: false,
+      canMaterials: false,
       installHint: hint,
     };
     const labs = simLabLabsFromProbe(none, "linux");
     expect(labs.labsAvailable).toEqual([]);
-    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2", "materials"]);
     for (const missing of labs.labsMissing) expect(missing.reason).toBe(hint);
   });
 });
 
-describe("the other probed labs: stats, business, dynamics, ngspice, Boltz-2", () => {
+describe("the other probed labs: stats, business, dynamics, ngspice, Boltz-2, materials", () => {
   it("scipy missing: stats and dynamics are missing with the package as the reason; business still runs on numpy", () => {
     const noScipy: LabCapabilities = { ...linuxEverything, scipy: undefined, canStats: false, canDynamics: false, canPhysics: false };
     const labs = simLabLabsFromProbe(noScipy, "linux");
@@ -143,11 +145,21 @@ describe("the other probed labs: stats, business, dynamics, ngspice, Boltz-2", (
     expect(reasonFor(labs, "boltz2")).toBe("boltz2 not installed (probeLabs reports only that its check failed, with no error text)");
   });
 
-  it("materials is not reported at all, because probeLabs does not expose it", () => {
+  it("materials comes from probeLabs' canMaterials: available, its bundled table named as the tool", () => {
     const labs = simLabLabsFromProbe(linuxEverything, "linux");
-    expect(labs.labsAvailable).not.toContain("materials");
-    expect(labs.labsMissing.map((m) => m.lab)).not.toContain("materials");
-    expect(labs.labTools.map((t) => t.lab)).not.toContain("materials");
+    expect(labs.labsAvailable).toContain("materials");
+    expect(labs.labTools.find((t) => t.lab === "materials")?.tools).toEqual([
+      { name: "materials table (bundled)", version: "version not reported" },
+    ]);
+  });
+
+  it("materials off: missing, and a materials figure is not measured", () => {
+    const off: LabCapabilities = { ...linuxEverything, canMaterials: false };
+    const labs = simLabLabsFromProbe(off, "linux");
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["materials"]);
+    expect(reasonFor(labs, "materials")).toBe("materials not installed (probeLabs reports only that its check failed, with no error text)");
+    const m = measurementOrNotInstalled(labs, { name: "yield strength", tool: "materials", value: 250, unit: "MPa" });
+    expect(m).toEqual({ measured: false, name: "yield strength", provenance: "not measured: materials not installed" });
   });
 });
 

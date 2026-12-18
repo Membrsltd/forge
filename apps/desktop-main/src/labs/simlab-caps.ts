@@ -11,16 +11,15 @@
  * Only labs the probe actually checks are reported: cheminfo, docking,
  * circuit, physics, math, engineering, stats, the business lab (its two tools,
  * market and unitEconomics, which agent.ts gates on canBusiness), dynamics,
- * ngspice and Boltz-2. Not reported:
- * - materials: runner.py says can_materials, but probeLabs() drops it, so
- *   there is no probe answer to read;
- * - the web-service labs (papers, trials and the rest): not probed at all.
- * Nothing is claimed about those, available or not.
+ * ngspice, Boltz-2 and materials (probeLabs' canMaterials, runner.py's
+ * can_materials). The web-service labs (papers, trials and the rest) are not
+ * probed at all, so nothing is claimed about them, available or not.
  *
  * Beside the shared slots, `labTools` names the tool behind each lab and the
  * version the probe reported. probeLabs() gives versions for the Python
- * packages and Python itself, but none for ngspice or Boltz-2, so those say
- * "version not reported" rather than a made-up one.
+ * packages and Python itself, but none for ngspice, Boltz-2 or the bundled
+ * materials table, so those say "version not reported" rather than a made-up
+ * one.
  *
  * AutoDock Vina has no Windows build, so docking is Linux/macOS-only in
  * practice. On Windows, docking is reported missing for that reason rather
@@ -64,13 +63,16 @@ const PACK_ERROR: Partial<Record<Pack, keyof LabCapabilities>> = {
 
 const PACKS: Pack[] = ["rdkit", "openbabel", "vina", "sympy", "scipy", "numpy"];
 
+/** A tool named on its own, with no Python package version behind it. */
+type BareTool = "python" | "ngspice" | "boltz2" | "materials table (bundled)";
+
 /**
  * Each probed lab: the probe flag that decides it, the packages that flag
  * needs (the same rules as runner.py's probe), and the tool to name when it
  * needs no package (`bare`: python for engineering, or a tool the probe only
  * answers yes or no for).
  */
-const PROBED_LABS: { lab: SimLabProbedLab; flag: keyof LabCapabilities; needs: Pack[]; bare?: "python" | "ngspice" | "boltz2" }[] = [
+const PROBED_LABS: { lab: SimLabProbedLab; flag: keyof LabCapabilities; needs: Pack[]; bare?: BareTool }[] = [
   { lab: "cheminfo", flag: "canCheminfo", needs: ["rdkit"] },
   { lab: "docking", flag: "canDock", needs: ["rdkit", "openbabel", "vina"] },
   { lab: "circuit", flag: "canCircuit", needs: ["numpy"] },
@@ -83,9 +85,10 @@ const PROBED_LABS: { lab: SimLabProbedLab; flag: keyof LabCapabilities; needs: P
   { lab: "dynamics", flag: "canDynamics", needs: ["numpy", "scipy"] },
   { lab: "ngspice", flag: "canNgspice", needs: [], bare: "ngspice" },
   { lab: "boltz2", flag: "canBoltz2", needs: [], bare: "boltz2" },
+  { lab: "materials", flag: "canMaterials", needs: [], bare: "materials table (bundled)" },
 ];
 
-const toolsFor = (probe: LabCapabilities, needs: Pack[], bare: "python" | "ngspice" | "boltz2" | undefined): SimLabLabTool[] => {
+const toolsFor = (probe: LabCapabilities, needs: Pack[], bare: BareTool | undefined): SimLabLabTool[] => {
   if (bare === "python") return [{ name: "python", version: probe.pythonVersion ?? "version not reported" }];
   if (bare) return [{ name: bare, version: "version not reported" }];
   return needs.map((p) => ({ name: p, version: probe[p] ?? "not installed" }));
@@ -109,7 +112,7 @@ const reasonMissing = (probe: LabCapabilities, lab: SimLabProbedLab, needs: Pack
       .join("; ");
   }
   // Python answered and every package is there, but the check still said no
-  // (ngspice, Boltz-2): the probe gives a bare false and nothing more.
+  // (ngspice, Boltz-2, materials): the probe gives a bare false and nothing more.
   return `${lab} not installed (probeLabs reports only that its check failed, with no error text)`;
 };
 
