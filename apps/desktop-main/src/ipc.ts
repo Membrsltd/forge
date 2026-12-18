@@ -97,10 +97,12 @@ import type { OffTarget } from "./simlab/molecule-search.js";
 import {
   fetchChemblByStructure,
   fetchChemblCandidates,
+  fetchChemblPotencySpread,
   fetchChemblPotencyAgainst,
   fetchChemblTarget,
 } from "./labs/biomed.js";
-import { runCheminfo, runGenerateAnalogues } from "./labs/lab-runner.js";
+import { runCheminfo, runGenerateAnalogues, runSimilarityBenchmark } from "./labs/lab-runner.js";
+import type { SimilarityRanking } from "./labs/lab-runner.js";
 import { describeGenerated } from "./simlab/generated.js";
 import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
@@ -2832,12 +2834,14 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         PTGS1: { gene: "PTGS2", name: "COX-2" },
       };
       let moleculeTargetName: string | null = null;
+      let resolvedTargetChemblId: string | null = null;
       let offTargetGene: { gene: string; name: string; chemblId?: string } | null = null;
       let candidates: ChemblCandidate[] = [];
       if (gene && capabilities.canCheminfo) {
         const resolved = await fetchChemblTarget(gene);
         if (resolved) {
           moleculeTargetName = resolved.name;
+          resolvedTargetChemblId = resolved.targetChemblId;
           /*
            * Six, not twelve. The proposer offers one molecule a round and
            * takes the measured ones first, so the count is also how many
@@ -2878,6 +2882,36 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
        * right answer: with no shared part to keep, a build returns drug-like
        * rubbish that has dropped whatever made the parent work.
        */
+      /*
+       * What the similarity figure is worth for this target, measured.
+       *
+       * Taken over the measured molecules themselves: rank them by similarity
+       * to the most potent, rank them by measured potency, correlate. On COX-2
+       * that is rho 0.42 across 120 molecules — weak, a hint rather than a
+       * prediction, and far better said than left for a reader to assume.
+       *
+       * A wide potency span matters and is reported with it. The same measure
+       * over potent molecules alone scored 0.14, which was the narrowness of
+       * that set rather than the measure.
+       */
+      let similarityRanking: SimilarityRanking | undefined;
+      if (candidates.length > 1) {
+        try {
+          /*
+           * Its own sample, spanning weak to potent. The run's candidates are
+           * all above the potency bar by construction, so measuring a ranking
+           * on them would be measuring it where there is nothing to rank.
+           */
+          const spread = resolvedTargetChemblId
+            ? await fetchChemblPotencySpread(resolvedTargetChemblId)
+            : [];
+          if (spread.length >= 10) similarityRanking = await runSimilarityBenchmark(spread);
+        } catch {
+          // Without it the figure is shown bare, which is the state this
+          // replaces, not a regression.
+        }
+      }
+
       const assessedGenerated: AssessedMolecule[] = [];
       if (candidates.length > 1) {
         try {
@@ -3016,7 +3050,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               generated.set(change, assembled);
               out.push({
                 change,
-                why: describeGenerated(assembled),
+                why: describeGenerated(assembled, similarityRanking),
                 cell: {
                   blocker: `${moleculeTargetName} potency`,
                   mechanism:

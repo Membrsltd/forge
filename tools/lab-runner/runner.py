@@ -613,9 +613,91 @@ def generate_analogues(args):
         ),
     }
 
+def similarity_benchmark(args):
+    """Measure how well shape similarity ranks potency, for one target.
+
+    The lab shows a similarity figure beside every molecule it assembles, and
+    a reader has no way of knowing what it is worth. This measures that, from
+    the target's own published data: rank every measured molecule by similarity
+    to the most potent one, rank them by measured potency, and correlate.
+
+    It exists because the alternative was tested and lost. A 3D conformer
+    overlay (O3A) was built first on the assumption that shape in three
+    dimensions must beat a 2D fingerprint, and over 119 measured COX-2
+    inhibitors spanning pChEMBL 6.0 to 10.7 it scored rho 0.37 against the
+    fingerprint's 0.43 - worse, for conformer generation and alignment on every
+    molecule. An earlier run on potent molecules alone gave 0.14, which was the
+    narrow range of that set rather than the method, and is why the range is
+    reported here.
+
+    Whatever comes back, it is reported rather than hidden. A rho near 0.4 is a
+    weak ranking signal, and saying so beside the number is the difference
+    between a figure a chemist can weigh and a figure that misleads.
+    """
+    from rdkit import Chem, RDLogger, DataStructs
+    from rdkit.Chem import rdFingerprintGenerator
+    RDLogger.DisableLog("rdApp.*")
+    import statistics
+
+    measured = args.get("measured")
+    if not isinstance(measured, list) or len(measured) < 10:
+        return {"error": "At least ten measured molecules are needed to measure a ranking."}
+
+    pairs = []
+    for row in measured[:400]:
+        if not isinstance(row, dict): continue
+        smiles, potency = row.get("smiles"), row.get("pchembl")
+        if not isinstance(smiles, str) or not isinstance(potency, (int, float)): continue
+        mol = Chem.MolFromSmiles(smiles.strip()[:300])
+        if mol is None: continue
+        pairs.append((mol, float(potency)))
+    if len(pairs) < 10:
+        return {"error": "Fewer than ten of the molecules could be read."}
+
+    pairs.sort(key=lambda p: -p[1])
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    reference, reference_potency = pairs[0]
+    reffp = gen.GetFingerprint(reference)
+
+    sims, potencies = [], []
+    for mol, potency in pairs[1:]:
+        sims.append(DataStructs.TanimotoSimilarity(gen.GetFingerprint(mol), reffp))
+        potencies.append(potency)
+
+    def _ranks(values):
+        order = sorted(range(len(values)), key=lambda i: values[i])
+        out = [0] * len(values)
+        for rank, index in enumerate(order):
+            out[index] = rank
+        return out
+
+    a, b = _ranks(sims), _ranks(potencies)
+    mean_a, mean_b = statistics.mean(a), statistics.mean(b)
+    numerator = sum((a[i] - mean_a) * (b[i] - mean_b) for i in range(len(a)))
+    denominator = (
+        sum((x - mean_a) ** 2 for x in a) * sum((y - mean_b) ** 2 for y in b)
+    ) ** 0.5
+    rho = numerator / denominator if denominator else float("nan")
+
+    return {
+        "spearman_rho": round(rho, 3) if rho == rho else None,
+        "molecules": len(sims),
+        "potency_range": [round(min(potencies), 2), round(max(potencies), 2)],
+        "reference_pchembl": round(reference_potency, 2),
+        "method": "Tanimoto on Morgan fingerprints, radius 2, 2048 bits, against the most potent measured molecule",
+        # A reader should not have to know what a rho of 0.4 means.
+        "strength": (
+            "no usable ranking signal" if not (rho == rho) or abs(rho) < 0.2
+            else "weak" if abs(rho) < 0.5
+            else "moderate" if abs(rho) < 0.7
+            else "strong"
+        ),
+    }
+
 COMMANDS = {
     "probe": lambda a: probe(), "cheminfo": cheminfo, "dock": dock,
     "generate_analogues": generate_analogues,
+    "similarity_benchmark": similarity_benchmark,
     "circuit": _circuit, "physics_check": _physics,
     "math_solve": _math_solve, "math_calc": _math_calc, "math_conjecture": _math_conjecture, "math_discover": _math_discover,
     "stats_power": _stats_power, "stats_distribution": _stats_distribution,

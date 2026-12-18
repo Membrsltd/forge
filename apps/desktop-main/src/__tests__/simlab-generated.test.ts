@@ -1,6 +1,6 @@
 import { describeGenerated, rankGenerated, rediscoveryRate } from "../simlab/generated.js";
 import type { AssessedMolecule } from "../simlab/generated.js";
-import type { GeneratedMolecule } from "../labs/lab-runner.js";
+import type { GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
 
 const molecule = (over: Partial<GeneratedMolecule> = {}): GeneratedMolecule => ({
   smiles: "NS(=O)(=O)c1ccc(-c2[nH]c3ccccc3c2-c2ccc(F)cc2)cc1",
@@ -110,6 +110,33 @@ describe("a molecule the lab assembled itself", () => {
 
     it("says nothing of the sort when the molecule is genuinely distinct", () => {
       expect(describeGenerated(untested({ similarityToNearestSeed: 0.8 }))).not.toContain("positional isomer");
+    });
+  });
+
+  describe("what the similarity figure is worth", () => {
+    const ranking = (over: Partial<SimilarityRanking> = {}): SimilarityRanking => ({
+      spearmanRho: 0.42,
+      molecules: 120,
+      potencyRange: [5.99, 10.7],
+      referencePchembl: 10.7,
+      method: "Tanimoto on Morgan fingerprints, radius 2",
+      strength: "weak",
+      ...over,
+    });
+
+    it("states how well it ranks potency, measured, beside the figure", () => {
+      const words = describeGenerated(untested(), ranking());
+      expect(words).toContain("a weak guide to potency for this target");
+      expect(words).toContain("120 measured molecules at rho 0.42");
+    });
+
+    it("says nothing when it has not been measured, rather than implying it is good", () => {
+      expect(describeGenerated(untested())).not.toContain("guide to potency");
+      expect(describeGenerated(untested(), ranking({ spearmanRho: null }))).not.toContain("guide to potency");
+    });
+
+    it("carries the worth onto a rediscovered molecule too", () => {
+      expect(describeGenerated(rediscovered(), ranking())).toContain("rho 0.42");
     });
   });
 });

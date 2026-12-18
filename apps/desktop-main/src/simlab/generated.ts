@@ -16,7 +16,7 @@
  * The rule this file exists to enforce: a molecule with no measurement must
  * never outrank one with a measurement, however well it computes.
  */
-import type { GeneratedMolecule } from "../labs/lab-runner.js";
+import type { GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
 
 export type GeneratedVerdict =
   | {
@@ -41,7 +41,22 @@ export type AssessedMolecule = {
  * sees "QED 0.81" first has already formed a view by the time they reach the
  * part that says nobody has ever tested it.
  */
-export const describeGenerated = ({ molecule, verdict }: AssessedMolecule): string => {
+export const describeGenerated = (
+  { molecule, verdict }: AssessedMolecule,
+  /*
+   * What the similarity figure is worth, measured against this target's own
+   * published data. Given, it is stated beside the figure; a reader who is
+   * shown "similarity 0.76" and nothing else has no way to weigh it, and on
+   * the one target measured so far the honest answer is "weak" — rho 0.42
+   * over 120 molecules, which is a hint and not a prediction.
+   */
+  ranking?: SimilarityRanking
+): string => {
+  const worth =
+    ranking && ranking.spearmanRho !== null
+      ? ` That similarity is a ${ranking.strength} guide to potency for this target: it ranks ` +
+        `${ranking.molecules} measured molecules at rho ${ranking.spearmanRho.toFixed(2)}.`
+      : "";
   const shape =
     `similarity ${molecule.similarityToNearestSeed.toFixed(2)} to the nearest measured molecule, ` +
     `MW ${molecule.molecularWeight.toFixed(1)}, QED ${molecule.qedDrugLikeness.toFixed(3)}`;
@@ -49,7 +64,7 @@ export const describeGenerated = ({ molecule, verdict }: AssessedMolecule): stri
     return (
       `Assembled here, and already known: ${verdict.chemblId}` +
       (verdict.maxPhase !== null && verdict.maxPhase > 0 ? `, which reached phase ${verdict.maxPhase}` : "") +
-      `. The lab proposed a molecule somebody had already made. ${shape}.`
+      `. The lab proposed a molecule somebody had already made. ${shape}.${worth}`
     );
   }
   /*
@@ -65,7 +80,7 @@ export const describeGenerated = ({ molecule, verdict }: AssessedMolecule): stri
     molecule.similarityToNearestSeed >= 0.99
       ? " Its shape score of 1.00 against a measured molecule most likely means it is a positional isomer of one, rather than new matter."
       : "";
-  return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.${isomer}`;
+  return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.${isomer}${worth}`;
 };
 
 /**

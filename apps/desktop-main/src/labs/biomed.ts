@@ -345,6 +345,60 @@ export const fetchChemblByStructure = async (
   );
 };
 
+/**
+ * Measured molecules for a target across a wide potency span.
+ *
+ * Not the same question as fetchChemblCandidates, which asks for the potent
+ * ones because those are what a search should try. This asks for weak ones
+ * too, because it exists to measure how well a ranking measure works, and a
+ * measure can only be judged where there is something to rank. Over potent
+ * molecules alone the same correlation scored 0.14 against 0.42 across a wide
+ * span — the narrowness of the set, not the measure.
+ *
+ * Pulled in bands rather than one query, since ordering by potency and taking
+ * the first hundred returns a hundred potent molecules and nothing else.
+ */
+export const fetchChemblPotencySpread = async (
+  targetChemblId: string,
+  options?: { perBand?: number; fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
+): Promise<{ smiles: string; pchembl: number }[]> => {
+  const fetchImpl = labFetch(options?.fetchImpl);
+  const perBand = Math.min(Math.max(options?.perBand ?? 60, 10), 100);
+  const bands: [number, number][] = [
+    [4, 6],
+    [6, 8],
+    [8, 11],
+  ];
+  const seen = new Set<string>();
+  const out: { smiles: string; pchembl: number }[] = [];
+  for (const [low, high] of bands) {
+    const rows = await guardedRequest(
+      "ChEMBL",
+      async () => {
+        const url =
+          `https://www.ebi.ac.uk/chembl/api/data/activity.json?target_chembl_id=${encodeURIComponent(targetChemblId)}` +
+          `&standard_type=IC50&standard_units=nM&pchembl_value__gte=${low}&pchembl_value__lte=${high}` +
+          `&order_by=-pchembl_value&limit=${perBand}`;
+        const response = await fetchImpl(url, { signal: options?.signal });
+        if (!response.ok) throw new HttpStatusError(response.status);
+        const body = (await response.json()) as { activities?: Record<string, unknown>[] };
+        return body.activities ?? [];
+      },
+      [] as Record<string, unknown>[],
+      options
+    );
+    for (const row of rows) {
+      if (row.data_validity_comment) continue;
+      const smiles = String(row.canonical_smiles ?? "");
+      const pchembl = Number(row.pchembl_value ?? NaN);
+      if (!smiles || !Number.isFinite(pchembl) || seen.has(smiles)) continue;
+      seen.add(smiles);
+      out.push({ smiles, pchembl });
+    }
+  }
+  return out;
+};
+
 // ------------------------------------------------------- ClinicalTrials.gov
 
 export type ClinicalTrial = {

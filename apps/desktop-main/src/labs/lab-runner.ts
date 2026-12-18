@@ -594,6 +594,52 @@ export const runGenerateAnalogues = async (
   };
 };
 
+/**
+ * How well shape similarity ranks potency for one target, measured.
+ *
+ * The lab shows a similarity figure beside every molecule it assembles. This
+ * says what that figure is worth, from the target's own published data, so a
+ * reader can weigh it instead of guessing.
+ */
+export type SimilarityRanking = {
+  /** Spearman rho against measured potency. Null when it could not be computed. */
+  spearmanRho: number | null;
+  molecules: number;
+  /** The pChEMBL span the figure was measured over; a narrow one flatters it. */
+  potencyRange: [number, number];
+  referencePchembl: number;
+  method: string;
+  /** Plain words, so a reader need not know what a rho of 0.4 means. */
+  strength: string;
+};
+
+export const runSimilarityBenchmark = async (
+  measured: { smiles: string; pchembl: number }[],
+  options?: { pythonPath?: string; signal?: AbortSignal; root?: string }
+): Promise<SimilarityRanking> => {
+  const python = guessPython(options?.pythonPath);
+  const runner = findLabRunner(options?.root);
+  if (!runner) throw new Error("The lab runner is not bundled with this build.");
+  const reply = (await runPython(
+    python,
+    runner.runner,
+    { command: "similarity_benchmark", args: { measured } },
+    options?.signal,
+    120_000
+  )) as Record<string, unknown>;
+  if (reply.error) throw new Error(String(reply.error));
+  const range = Array.isArray(reply.potency_range) ? (reply.potency_range as number[]) : [0, 0];
+  const rho = Number(reply.spearman_rho);
+  return {
+    spearmanRho: Number.isFinite(rho) ? rho : null,
+    molecules: Number(reply.molecules ?? 0),
+    potencyRange: [Number(range[0] ?? 0), Number(range[1] ?? 0)],
+    referencePchembl: Number(reply.reference_pchembl ?? 0),
+    method: String(reply.method ?? ""),
+    strength: String(reply.strength ?? "unknown"),
+  };
+};
+
 export const runDock = async (
   smiles: string,
   receptorKey: string,
