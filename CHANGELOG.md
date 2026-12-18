@@ -22,6 +22,27 @@ years after its release date (see [LICENSE](LICENSE)).
   - **Breaking points (`labs/margin.ts`):** Sweeps each measured subsystem's operating axes with coarse steps (up to 12 steps across `0.1×–4×`) and bisection to 1% tolerance inside a 3-minute budget, using that subsystem's own lab verdict rather than an invented threshold. Records `noAxes` / `noLine` where there is no operating parameter or pass/fail line (such as `drug` or `conduction` without a stated limit), and reports out-of-range sweeps as `searchedTo` rather than claiming infinite margin.
   - **Combined faults:** Tests pairs of axes within the same subsystem at half of each axis's measured headroom (never pairing across subsystems that share no verdict) to surface faults that are survivable alone but fail together.
   - **Persistence (`db.ts`, `analysis-agents.ts`):** Runs `runMargin` after `runRedesignPath` on the repaired inputs when a repair was kept, and persists `StoredMarginReport` on `LabResults["explorer"]["margin"]` and `SecondarySurvivalEntry.margin`.
+- **Real-world CAD exports: glTF/GLB, blueprint SVG/PDF and animations.** The
+  report viewer's 3D generation panel and Media tab (next to Export STL) can
+  now export the design:
+  - **glTF 2.0:** `.gltf` with the buffer embedded, and `.glb`.
+  - **Dimensioned blueprint:** top, front and side views to scale, mm
+    dimension lines, a title block and a numbered BOM from the simulation's
+    materials. As an SVG, or as a multi-page A3 vector PDF written in plain
+    TypeScript (no `printToPDF`).
+  - **Animations:** a 360° turntable `.glb`, and an animated SVG build
+    sequence that reveals each part and plan step, then the dimensions.
+
+  New IPC channels: `cad:export-gltf`, `cad:export-blueprint-svg`,
+  `cad:export-blueprint-pdf` and `cad:export-animation`. Files are saved to
+  `userData/exports` and recorded as report media (GLB and glTF as `model`,
+  the PDF as a new `document` kind); re-exporting replaces the earlier entry.
+  The `forge-media://` and `/media-abs` routes now also serve
+  `userData/exports`. The web build builds the files in the browser and
+  downloads them without recording media. See
+  [docs/real-world-exports.md](docs/real-world-exports.md); MP4/WebM video via
+  ffmpeg is planned and not implemented.
+
 - **Whole-device survival across subsystems (Milestone 7).** A multi-part
   invention is now presented by subsystem so a passing primary structure cannot
   hide an untested or skipped companion discipline:

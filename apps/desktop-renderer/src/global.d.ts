@@ -921,7 +921,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;
@@ -956,7 +956,7 @@ declare global {
           id: string;
           projectId: string;
           jobId: string;
-          kind: "image" | "video" | "model";
+          kind: "image" | "video" | "model" | "document";
           label: string;
           mime: string;
           filePath: string;
@@ -1009,6 +1009,24 @@ declare global {
         scadPath?: string;
         openScad?: string;
       }>;
+      /** Saves prototype .gltf and .glb; in the web build, the downloaded file names. */
+      exportGltf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ gltfPath: string; glbPath: string }>;
+      exportBlueprintSvg: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ svgPath: string }>;
+      exportBlueprintPdf: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ pdfPath: string }>;
+      /** Turntable .glb plus the build-sequence .svg. */
+      exportAnimation: (payload: {
+        projectId: string;
+        jobId: string;
+      }) => Promise<{ glbPath: string; svgPath: string }>;
       generateReportImage: (payload: {
         projectId: string;
         jobId: string;
@@ -1140,6 +1158,19 @@ declare global {
         updatedAt: string;
       }>;
     };
+  }
+
+  /**
+   * The IPC channel behind each CAD export on window.forge, as handled in
+   * ipc.ts and exposed by preload.cts. web-shim.ts is typechecked against it;
+   * export-ipc-contract.test.ts checks all four files agree.
+   */
+  interface ForgeCadExportChannels {
+    exportPrototypeStl: "cad:export-stl";
+    exportGltf: "cad:export-gltf";
+    exportBlueprintSvg: "cad:export-blueprint-svg";
+    exportBlueprintPdf: "cad:export-blueprint-pdf";
+    exportAnimation: "cad:export-animation";
   }
 }
 

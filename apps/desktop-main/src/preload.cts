@@ -245,6 +245,14 @@ contextBridge.exposeInMainWorld("forge", {
     ipcRenderer.invoke("cad:generate-preview", payload),
   exportPrototypeStl: (payload: { projectId: string; jobId: string; forceOpenScad?: boolean }) =>
     ipcRenderer.invoke("cad:export-stl", payload),
+  exportGltf: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-gltf", payload),
+  exportBlueprintSvg: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-blueprint-svg", payload),
+  exportBlueprintPdf: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-blueprint-pdf", payload),
+  exportAnimation: (payload: { projectId: string; jobId: string }) =>
+    ipcRenderer.invoke("cad:export-animation", payload),
   generateTrellisMesh: (payload: {
     projectId: string;
     jobId: string;

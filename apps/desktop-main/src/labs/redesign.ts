@@ -1392,7 +1392,7 @@ export const runRedesign = async (args: {
         pythonPath: args.pythonPath,
         signal: args.signal,
       });
-      if (!resolution.ok) {
+      if (resolution.ok === false) {
         report.attempts.push({
           lever: lever.key,
           label: lever.label,

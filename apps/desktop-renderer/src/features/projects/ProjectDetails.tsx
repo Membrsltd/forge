@@ -29,6 +29,7 @@ import { ExecSnapshotDialog } from "./workshop/ExecSnapshotDialog";
 import { RoadmapStepDialog } from "./workshop/RoadmapStepDialog";
 import { Icon } from "../common/Icon";
 import { latestReportForJob } from "../../lib/reports";
+import { canOpenInMeshViewer } from "../report/media";
 
 export type Project = {
   id: string;
@@ -110,7 +111,7 @@ type ReportMedia = {
   id: string;
   projectId: string;
   jobId: string;
-  kind: "image" | "video" | "model";
+  kind: "image" | "video" | "model" | "document";
   label: string;
   mime: string;
   filePath: string;
@@ -1541,7 +1542,9 @@ export const ProjectDetails = ({
       try {
         const media = await listReportMedia(report.jobId);
         const items = media as ReportMedia[];
-        const meshCandidates = items.filter((item) => item.kind === "model");
+        const meshCandidates = items.filter(
+          (item) => item.kind === "model" && canOpenInMeshViewer(item.filePath)
+        );
         if (meshCandidates.length > 0 && !cancelled) {
           const sorted = [...meshCandidates].sort(
             (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -1567,7 +1570,9 @@ export const ProjectDetails = ({
             report.projectId
           );
           const projectItems = projectMedia as ReportMedia[];
-          const projectMeshes = projectItems.filter((item) => item.kind === "model");
+          const projectMeshes = projectItems.filter(
+            (item) => item.kind === "model" && canOpenInMeshViewer(item.filePath)
+          );
           if (projectMeshes.length > 0 && !cancelled) {
             const sorted = [...projectMeshes].sort(
               (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()

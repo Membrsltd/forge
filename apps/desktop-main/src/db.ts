@@ -1272,11 +1272,17 @@ export type ReportSnapshot = {
   payload: ReportPayload;
 };
 
+/**
+ * Stored in report_media.kind (TEXT, no CHECK constraint), so adding a kind
+ * needs no migration; older rows keep their values.
+ */
+export type ReportMediaKind = "image" | "video" | "model" | "document";
+
 export type ReportMediaRecord = {
   id: string;
   projectId: string;
   jobId: string;
-  kind: "image" | "video" | "model";
+  kind: ReportMediaKind;
   label: string;
   mime: string;
   filePath: string;
@@ -2269,6 +2275,18 @@ export const saveReportMedia = (
   };
 };
 
+/**
+ * Removes a job's media entries for one file, so re-exporting a file that
+ * keeps its name replaces its entry instead of adding a duplicate.
+ * Returns how many entries were removed.
+ */
+export const deleteReportMediaForFile = (
+  db: Database.Database,
+  jobId: string,
+  filePath: string
+): number =>
+  db.prepare("DELETE FROM report_media WHERE job_id = ? AND file_path = ?").run(jobId, filePath).changes;
+
 export const listReportMedia = (
   db: Database.Database,
   jobId: string
@@ -2284,7 +2302,7 @@ export const listReportMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;
@@ -2321,7 +2339,7 @@ export const listProjectMedia = (
     id: string;
     project_id: string;
     job_id: string;
-    kind: "image" | "video" | "model";
+    kind: ReportMediaKind;
     label: string;
     mime: string;
     file_path: string;

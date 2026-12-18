@@ -45,6 +45,7 @@ import {
   saveEvidence,
   saveParsedIdea,
   saveReportMedia,
+  deleteReportMediaForFile,
   saveReport,
   saveExportBundle,
   saveSimulationAttempts,
@@ -93,6 +94,10 @@ import {
   setResearchBrowserHeaded,
   showResearchBrowser,
 } from "./research-browser.js";
+import { buildPrimitiveStl } from "./exports/stl.js";
+import { buildBlueprintSpec, buildBlueprintSvg } from "./exports/blueprint.js";
+import { buildExportFiles, type ExportKind, type ExportSource } from "./exports/bundle.js";
+import { saveExportFiles } from "./export-save.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
@@ -294,95 +299,6 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     };
   };
 
-  const clampBlueprintNumber = (value: number, min: number, max: number) =>
-    Math.max(min, Math.min(max, Math.round(value)));
-
-  const buildBlueprintSpec = (input: {
-    title: string;
-    dimensions: { width: number; height: number; depth: number; unit: string };
-    primitive: string;
-    callouts?: string[];
-    notes?: string[];
-  }) => {
-    const escapeXml = (value: unknown) =>
-      String(value ?? "").replace(/[&<>"']/g, (character) => {
-        if (character === "&") return "&amp;";
-        if (character === "<") return "&lt;";
-        if (character === ">") return "&gt;";
-        if (character === '"') return "&quot;";
-        return "&apos;";
-      });
-    const safeTitle = escapeXml(input.title);
-    const width = clampBlueprintNumber(input.dimensions.width, 20, 800);
-    const height = clampBlueprintNumber(input.dimensions.height, 20, 800);
-    const depth = clampBlueprintNumber(input.dimensions.depth, 20, 800);
-    const unit = "mm";
-    const primitive = ["box", "cylinder", "sphere", "plate"].includes(input.primitive)
-      ? input.primitive
-      : "box";
-    const callouts = (input.callouts ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 6)
-      .map(escapeXml);
-    const notes = (input.notes ?? [])
-      .filter((value): value is string => typeof value === "string")
-      .slice(0, 4)
-      .map(escapeXml);
-    return { title: safeTitle, width, height, depth, unit, primitive, callouts, notes };
-  };
-
-  const buildBlueprintSvg = (spec: ReturnType<typeof buildBlueprintSpec>) => {
-    return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="820">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0f1b2a"/>
-      <stop offset="100%" stop-color="#0c2a32"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="url(#bg)"/>
-  <text x="60" y="80" font-family="Segoe UI, sans-serif" font-size="28" fill="#e8f1f6">
-    ${spec.title || "Prototype Blueprint"}
-  </text>
-  <text x="60" y="120" font-family="Segoe UI, sans-serif" font-size="16" fill="#9fb5c1">
-    Dimensions: ${spec.width} x ${spec.height} x ${spec.depth} ${spec.unit}
-  </text>
-  <text x="60" y="148" font-family="Segoe UI, sans-serif" font-size="14" fill="#9fb5c1">
-    Primitive: ${spec.primitive}
-  </text>
-  <g stroke="#4ac1cf" stroke-width="2" fill="none">
-    <rect x="80" y="180" width="360" height="220" rx="8"/>
-    <rect x="520" y="180" width="360" height="180" rx="8"/>
-    <rect x="80" y="460" width="360" height="180" rx="8"/>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d5df">
-    <text x="90" y="420">Top view (W x D)</text>
-    <text x="530" y="380">Side view (W x H)</text>
-    <text x="90" y="660">Front view (D x H)</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#9fb5c1">
-    <text x="90" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="90" y="235">D: ${spec.depth} ${spec.unit}</text>
-    <text x="530" y="210">W: ${spec.width} ${spec.unit}</text>
-    <text x="530" y="235">H: ${spec.height} ${spec.unit}</text>
-    <text x="90" y="490">D: ${spec.depth} ${spec.unit}</text>
-    <text x="90" y="515">H: ${spec.height} ${spec.unit}</text>
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#c9d5df">
-    <text x="900" y="220">Callouts</text>
-    ${(spec.callouts.length ? spec.callouts : ["No callouts provided"])
-      .map((item, index) => `<text x="900" y="${250 + index * 20}">${item}</text>`)
-      .join("")}
-  </g>
-  <g font-family="Segoe UI, sans-serif" font-size="12" fill="#9fb5c1">
-    <text x="900" y="380">Notes</text>
-    ${(spec.notes.length ? spec.notes : ["No notes provided"])
-      .map((item, index) => `<text x="900" y="${405 + index * 18}">${item}</text>`)
-      .join("")}
-  </g>
-</svg>`;
-  };
-
   const wrapText = (text: string, maxLen: number) => {
     const words = text.split(/\s+/).filter(Boolean);
     const lines: string[] = [];
@@ -525,148 +441,6 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
       : ""
   }
 </svg>`;
-  };
-
-  const buildBoxStl = (dims: { width: number; height: number; depth: number }) => {
-    const { width, height, depth } = dims;
-    const x0 = 0;
-    const x1 = width;
-    const y0 = 0;
-    const y1 = depth;
-    const z0 = 0;
-    const z1 = height;
-    const fmt = (value: number) => value.toFixed(2);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (nx: number, ny: number, nz: number, a: [number, number, number], b: [number, number, number], c: [number, number, number]) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(...a)}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-    return `solid forge\n${facet(0, 0, -1, [x0, y0, z0], [x1, y0, z0], [x1, y1, z0])}${facet(0, 0, -1, [x0, y0, z0], [x1, y1, z0], [x0, y1, z0])}${facet(0, 0, 1, [x0, y0, z1], [x1, y1, z1], [x1, y0, z1])}${facet(0, 0, 1, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1])}${facet(0, -1, 0, [x0, y0, z0], [x1, y0, z1], [x1, y0, z0])}${facet(0, -1, 0, [x0, y0, z0], [x0, y0, z1], [x1, y0, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1])}${facet(0, 1, 0, [x0, y1, z0], [x1, y1, z1], [x0, y1, z1])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y1, z1], [x0, y1, z0])}${facet(-1, 0, 0, [x0, y0, z0], [x0, y0, z1], [x0, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z0], [x1, y1, z1])}${facet(1, 0, 0, [x1, y0, z0], [x1, y1, z1], [x1, y0, z1])}endsolid forge\n`;
-  };
-
-  const buildCylinderStl = (dims: { width: number; height: number; depth: number }) => {
-    const radius = Math.max(10, Math.min(dims.width, dims.depth) / 2);
-    const height = Math.max(10, dims.height);
-    const segments = 32;
-    const lines: string[] = ["solid forge\n"];
-    const fmt = (value: number) => value.toFixed(4);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (
-      nx: number,
-      ny: number,
-      nz: number,
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number]
-    ) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
-        ...a
-      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-
-    for (let i = 0; i < segments; i += 1) {
-      const a1 = (i / segments) * Math.PI * 2;
-      const a2 = ((i + 1) / segments) * Math.PI * 2;
-      const x1 = radius * Math.cos(a1);
-      const y1 = radius * Math.sin(a1);
-      const x2 = radius * Math.cos(a2);
-      const y2 = radius * Math.sin(a2);
-
-      lines.push(
-        facet(0, 0, -1, [0, 0, 0], [x2, y2, 0], [x1, y1, 0]),
-        facet(0, 0, 1, [0, 0, height], [x1, y1, height], [x2, y2, height]),
-        facet(
-          x1,
-          y1,
-          0,
-          [x1, y1, 0],
-          [x2, y2, height],
-          [x2, y2, 0]
-        ),
-        facet(
-          x1,
-          y1,
-          0,
-          [x1, y1, 0],
-          [x1, y1, height],
-          [x2, y2, height]
-        )
-      );
-    }
-    lines.push("endsolid forge\n");
-    return lines.join("");
-  };
-
-  const buildSphereStl = (dims: { width: number; height: number; depth: number }) => {
-    const radius = Math.max(10, Math.min(dims.width, dims.height, dims.depth) / 2);
-    const latSegments = 12;
-    const lonSegments = 24;
-    const lines: string[] = ["solid forge\n"];
-    const fmt = (value: number) => value.toFixed(4);
-    const v = (x: number, y: number, z: number) =>
-      `      vertex ${fmt(x)} ${fmt(y)} ${fmt(z)}\n`;
-    const facet = (
-      nx: number,
-      ny: number,
-      nz: number,
-      a: [number, number, number],
-      b: [number, number, number],
-      c: [number, number, number]
-    ) =>
-      `  facet normal ${fmt(nx)} ${fmt(ny)} ${fmt(nz)}\n    outer loop\n${v(
-        ...a
-      )}${v(...b)}${v(...c)}    endloop\n  endfacet\n`;
-
-    for (let lat = 0; lat < latSegments; lat += 1) {
-      const theta1 = (lat / latSegments) * Math.PI - Math.PI / 2;
-      const theta2 = ((lat + 1) / latSegments) * Math.PI - Math.PI / 2;
-      for (let lon = 0; lon < lonSegments; lon += 1) {
-        const phi1 = (lon / lonSegments) * Math.PI * 2;
-        const phi2 = ((lon + 1) / lonSegments) * Math.PI * 2;
-        const p1: [number, number, number] = [
-          radius * Math.cos(theta1) * Math.cos(phi1),
-          radius * Math.cos(theta1) * Math.sin(phi1),
-          radius * Math.sin(theta1),
-        ];
-        const p2: [number, number, number] = [
-          radius * Math.cos(theta2) * Math.cos(phi1),
-          radius * Math.cos(theta2) * Math.sin(phi1),
-          radius * Math.sin(theta2),
-        ];
-        const p3: [number, number, number] = [
-          radius * Math.cos(theta2) * Math.cos(phi2),
-          radius * Math.cos(theta2) * Math.sin(phi2),
-          radius * Math.sin(theta2),
-        ];
-        const p4: [number, number, number] = [
-          radius * Math.cos(theta1) * Math.cos(phi2),
-          radius * Math.cos(theta1) * Math.sin(phi2),
-          radius * Math.sin(theta1),
-        ];
-        lines.push(facet(0, 0, 0, p1, p2, p3), facet(0, 0, 0, p1, p3, p4));
-      }
-    }
-    lines.push("endsolid forge\n");
-    return lines.join("");
-  };
-
-  const buildPrimitiveStl = (
-    primitive: string,
-    dims: { width: number; height: number; depth: number }
-  ) => {
-    if (primitive === "cylinder") {
-      return buildCylinderStl(dims);
-    }
-    if (primitive === "sphere") {
-      return buildSphereStl(dims);
-    }
-    if (primitive === "plate") {
-      return buildBoxStl({
-        width: dims.width,
-        depth: dims.depth,
-        height: Math.max(6, Math.round(dims.height * 0.15)),
-      });
-    }
-    return buildBoxStl(dims);
   };
 
   const getOpenScadInfo = () => {
@@ -3587,7 +3361,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       callouts: ["Top view", "Side view", "Front view"],
       notes: ["Verify tolerances before printing."],
     });
-    const svg = buildBlueprintSvg(spec ?? fallbackSpec);
+    const svg = buildBlueprintSvg({ ...(spec ?? fallbackSpec), title: listProjects(db).find((p) => p.id === projectId)?.name || (spec ?? fallbackSpec).title });
     const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
     const filePath = path.join(ensureMediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
@@ -3818,6 +3592,106 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     });
   };
 
+  /** Folder every CAD export is saved in (STL, glTF, blueprint SVG/PDF, animation). */
+  const cadExportDir = () => path.join(app.getPath("userData"), "exports");
+
+  /** What the exporters need from the job's report, falling back to the parsed idea. */
+  const buildExportSource = (projectId: string, jobId: string): ExportSource => {
+    const report = getReportByJob(db, jobId) ?? getLatestReport(db, projectId);
+    const parsed = getParsedIdea(db, projectId);
+    const payload = report?.payload;
+    const cad = payload?.cad;
+    const projectName = listProjects(db).find((p) => p.id === projectId)?.name;
+    const generatedAt = typeof payload?.generatedAt === "string" ? payload.generatedAt : "";
+    return {
+      title: projectName || payload?.summary || parsed?.summary || "Prototype",
+      primitive: cad?.primitive ?? inferPrimitive(projectId),
+      dimensions: cad?.dimensions ?? parseDimensions(projectId),
+      materials: payload?.simulation?.materials,
+      engine: cad?.engineLabel || cad?.engine || undefined,
+      prototypePlan: payload?.prototypePlan,
+      actionPlan: payload?.simulation?.actionPlan,
+      date: /^\d{4}-\d{2}-\d{2}/.test(generatedAt) ? generatedAt.slice(0, 10) : undefined,
+    };
+  };
+
+  /** Builds, saves to userData/exports, and records each file as report media of the requested job. */
+  const exportCadFiles = (kind: ExportKind, projectId: string, jobId: string) => {
+    const source = buildExportSource(projectId, jobId);
+    const files = buildExportFiles(kind, source, jobId);
+    const saved = saveExportFiles(cadExportDir(), files);
+    for (const file of files) {
+      const filePath = saved[`${file.role}Path`];
+      deleteReportMediaForFile(db, jobId, filePath);
+      saveReportMedia(db, {
+        projectId,
+        jobId,
+        kind: file.mediaKind,
+        label: file.label,
+        mime: file.mime,
+        filePath,
+      });
+    }
+    return saved;
+  };
+
+  const requireExportIds = (payload: { projectId?: unknown; jobId?: unknown } | undefined) => {
+    const projectId = typeof payload?.projectId === "string" ? payload.projectId : "";
+    const jobId = typeof payload?.jobId === "string" ? payload.jobId : "";
+    if (!projectId || !jobId) {
+      throw new Error("Project and job id are required.");
+    }
+    return { projectId, jobId };
+  };
+
+  /** Re-throw with the export named, so the report viewer can show what failed. */
+  const runCadExport = <T>(label: string, run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`${label} export failed`, error);
+      throw new Error(`${label} export failed: ${reason}`);
+    }
+  };
+
+  ipcMain.handle("cad:export-source", async (_event, payload: { projectId: string; jobId: string }) => {
+    const { projectId, jobId } = requireExportIds(payload);
+    return buildExportSource(projectId, jobId);
+  });
+
+  ipcMain.handle(
+    "cad:export-gltf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("glTF", () => exportCadFiles("gltf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-svg",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint SVG", () => exportCadFiles("blueprint-svg", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-blueprint-pdf",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Blueprint PDF", () => exportCadFiles("blueprint-pdf", projectId, jobId));
+    }
+  );
+
+  ipcMain.handle(
+    "cad:export-animation",
+    async (_event, payload: { projectId: string; jobId: string }) => {
+      const { projectId, jobId } = requireExportIds(payload);
+      return runCadExport("Animation", () => exportCadFiles("animation", projectId, jobId));
+    }
+  );
+
   ipcMain.handle(
     "cad:export-stl",
     async (
@@ -3840,7 +3714,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   ) => {
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
-    const exportDir = path.join(app.getPath("userData"), "exports");
+    const exportDir = cadExportDir();
     fs.mkdirSync(exportDir, { recursive: true });
     const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
     const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
