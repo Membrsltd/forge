@@ -2779,13 +2779,13 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       note: "close analogues of the most potent molecules only",
     },
     standard: {
-      seeds: 6,
-      generated: 8,
+      seeds: 10,
+      generated: 24,
       note: "a looser shared core, so substituents may move as well as swap",
     },
     overnight: {
-      seeds: 12,
-      generated: 24,
+      seeds: 40,
+      generated: 120,
       note: "the loosest core these molecules support, which reaches furthest and is least certain",
     },
   };

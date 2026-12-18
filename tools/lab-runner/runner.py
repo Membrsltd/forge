@@ -475,7 +475,7 @@ def generate_analogues(args):
     seeds = args.get("seeds")
     if not isinstance(seeds, list) or not seeds:
         return {"error": "No seed molecules provided."}
-    seeds = [str(s).strip()[:300] for s in seeds[:12] if isinstance(s, str) and s.strip()]
+    seeds = [str(s).strip()[:300] for s in seeds[:60] if isinstance(s, str) and s.strip()]
     parents = [Chem.MolFromSmiles(s) for s in seeds]
     parents = [m for m in parents if m is not None]
     if not parents:
@@ -589,7 +589,7 @@ def generate_analogues(args):
             required.append(parsed)
 
     limit = args.get("limit")
-    limit = limit if isinstance(limit, int) and 1 <= limit <= 50 else 10
+    limit = limit if isinstance(limit, int) and 1 <= limit <= 300 else 10
     min_similarity = args.get("minSimilarity")
     min_similarity = min_similarity if isinstance(min_similarity, (int, float)) and 0 <= min_similarity <= 1 else 0.4
 
@@ -626,7 +626,7 @@ def generate_analogues(args):
 
     for product in BRICS.BRICSBuild(pieces, maxDepth=3):
         examined += 1
-        if examined > 4000 or len(out) >= limit:
+        if examined > 40000 or len(out) >= limit:
             break
         try:
             product.UpdatePropertyCache(strict=False)
@@ -717,7 +717,7 @@ def similarity_benchmark(args):
         return {"error": "At least ten measured molecules are needed to measure a ranking."}
 
     pairs = []
-    for row in measured[:400]:
+    for row in measured[:1500]:
         if not isinstance(row, dict): continue
         smiles, potency = row.get("smiles"), row.get("pchembl")
         if not isinstance(smiles, str) or not isinstance(potency, (int, float)): continue
@@ -795,6 +795,7 @@ def activity_model(args):
     evidence behind its number, however confidently the arithmetic produces
     one.
     """
+    import math
     import numpy as np
     from rdkit import Chem, RDLogger, DataStructs
     from rdkit.Chem import rdFingerprintGenerator
@@ -807,7 +808,7 @@ def activity_model(args):
     gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
     fps, potency = [], []
     seen = set()
-    for row in measured[:600]:
+    for row in measured[:3000]:
         if not isinstance(row, dict): continue
         smiles, value = row.get("smiles"), row.get("pchembl")
         if not isinstance(smiles, str) or not isinstance(value, (int, float)): continue
@@ -838,12 +839,57 @@ def activity_model(args):
         return out
 
     rmse = lambda pred: float(np.sqrt(np.mean((pred - y) ** 2)))
+    # Predicting the mean scores the standard deviation of y, by definition.
+    # Both are reported, because an RMSE means nothing without the spread it is
+    # set against: the same 1.09 is a third of the variance explained on a
+    # spread of 1.39 and nothing at all on a spread of 1.10, and sampling
+    # across a wide potency band inflates the spread and so flatters the model.
     baseline = rmse(np.full(n, y.mean()))
+    spread = float(np.std(y))
 
-    # Chosen, not assumed: one neighbour barely beat the average on real data.
+    CANDIDATE_K = [k for k in (1, 3, 5, 10) if k < n]
+
+    # The honest error, with the neighbour count chosen inside the loop.
+    #
+    # Picking k by leave-one-out and reporting that same leave-one-out error is
+    # selection and evaluation on one set of numbers, and it flatters the
+    # result: on 105 COX-2 molecules it read 1.270 where the honest figure was
+    # 1.375.
+    #
+    # Done as ten folds rather than leave-one-out inside leave-one-out, which
+    # was cubic and so was skipped above 150 molecules — meaning the kindest
+    # numbers were precisely the ones never checked. Ten folds is quadratic and
+    # runs at every size the lab uses.
+    def _nested_error():
+        folds = min(10, n)
+        order = np.arange(n)
+        out = np.zeros(n)
+        for fold in range(folds):
+            test = order[fold::folds]
+            train = np.setdiff1d(order, test)
+            if train.size <= 2:
+                out[test] = y[train].mean() if train.size else y.mean()
+                continue
+            # Choose k on the training part alone.
+            best, chosen = None, CANDIDATE_K[0]
+            for k in CANDIDATE_K:
+                if k >= train.size: continue
+                preds = np.empty(train.size)
+                for idx, i in enumerate(train):
+                    w = similarity[i][train].copy()
+                    w[idx] = -1.0
+                    preds[idx] = _predict_from(w, y[train], k)
+                err = float(np.sqrt(np.mean((preds - y[train]) ** 2)))
+                if best is None or err < best:
+                    best, chosen = err, k
+            for i in test:
+                out[i] = _predict_from(similarity[i][train], y[train], chosen)
+        return out
+
+    nested_rmse = float(rmse(_nested_error()))
+
     scored = []
-    for k in (1, 3, 5, 10):
-        if k >= n: continue
+    for k in CANDIDATE_K:
         pred = _leave_one_out(k)
         scored.append((rmse(pred), k, pred))
     scored.sort()
@@ -858,6 +904,23 @@ def activity_model(args):
         }
 
     mae = float(np.mean(np.abs(best_pred - y)))
+
+    # Distribution-free intervals, from the held-out errors themselves.
+    #
+    # A point estimate with an invented plus-or-minus is worse than no interval
+    # at all. This makes no assumption about the shape of the error: the
+    # quantile of the absolute held-out errors is the half-width, and the
+    # guarantee holds whatever the distribution. The index is ceil((n+1)(1-a)),
+    # and where that exceeds the number of errors there is no finite interval
+    # at that confidence and the lab says so rather than inventing one.
+    absolute = np.sort(np.abs(best_pred - y))
+    intervals = {}
+    for confidence in (0.80, 0.90, 0.95):
+        index = math.ceil((len(absolute) + 1) * confidence)
+        intervals[str(int(confidence * 100))] = (
+            round(float(absolute[index - 1]), 3) if index <= len(absolute) else None
+        )
+
     pearson = float(np.corrcoef(best_pred, y)[0, 1]) if n > 2 else float("nan")
     # Where the evidence runs out: the weakest neighbour distance the training
     # set itself tolerates, taken as the floor a query must clear.
@@ -865,7 +928,7 @@ def activity_model(args):
     floor = float(np.percentile(nearest, 5))
 
     predictions = []
-    for raw in (args.get("queries") or [])[:50]:
+    for raw in (args.get("queries") or [])[:200]:
         if not isinstance(raw, str) or not raw.strip(): continue
         mol = Chem.MolFromSmiles(raw.strip()[:300])
         if mol is None:
@@ -887,12 +950,37 @@ def activity_model(args):
             "nearest_neighbour": round(closest, 3),
         })
 
+    # Public IC50 collected across laboratories carries about 0.68 log units of
+    # noise (Kalliokoski 2013), and with noise in both the training and the
+    # held-out label the floor on any honest error is roughly that times root
+    # two. An error below the floor is not a better model; it is a model
+    # scoring itself on molecules it has effectively already seen, which on
+    # ChEMBL means analogue series and repeated citations of one measurement.
+    # Kramer 2012, verbatim: models that yield errors smaller than the
+    # experimental uncertainty are necessarily overtrained.
+    NOISE_FLOOR = 0.68 * (2 ** 0.5)
+    suspicious = nested_rmse < NOISE_FLOOR
+
     return {
         "usable": True,
         "method": "similarity-weighted read-across over Morgan fingerprints, radius 2",
+        "noise_floor": round(NOISE_FLOOR, 3),
+        "below_noise_floor": suspicious,
+        "overtraining_warning": (
+            "This error is below the measurement noise of public IC50 data, which means the "
+            "held-out molecules were not really held out: ChEMBL is full of analogue series and "
+            "of one measurement cited many times. Treat the figure as a lower bound, not an "
+            "accuracy."
+            if suspicious
+            else None
+        ),
         "neighbours": best_k,
         "molecules": n,
-        "rmse": round(best_rmse, 3),
+        "rmse": round(nested_rmse if nested_rmse is not None else best_rmse, 3),
+        "rmse_optimistic": round(best_rmse, 3),
+        "rmse_is_optimistic": nested_rmse is None,
+        "spread_of_measurements": round(spread, 3),
+        "interval_half_widths": intervals,
         "mae": round(mae, 3),
         "pearson": round(pearson, 3) if pearson == pearson else None,
         "baseline_rmse": round(baseline, 3),

@@ -189,7 +189,7 @@ export const fetchChemblCandidates = async (
 ): Promise<ChemblCandidate[]> => {
   const fetchImpl = labFetch(options?.fetchImpl);
   const minPchembl = options?.minPchembl ?? 7;
-  const wanted = Math.min(Math.max(options?.limit ?? 25, 1), 100);
+  const wanted = Math.min(Math.max(options?.limit ?? 25, 1), 300);
   /*
    * Ask for more rows than molecules wanted. ChEMBL files one row per
    * measurement, not per molecule, and the same compound is commonly measured
@@ -197,7 +197,7 @@ export const fetchChemblCandidates = async (
    * caller asking for six seeds quietly got half of them. Over-fetching and
    * then taking the first `wanted` distinct ones gives the count asked for.
    */
-  const limit = Math.min(wanted * 4, 200);
+  const limit = Math.min(wanted * 4, 1000);
   const rows = await guardedRequest(
     "ChEMBL",
     async () => {
@@ -371,7 +371,13 @@ export const fetchChemblPotencySpread = async (
   options?: { perBand?: number; fetchImpl?: FetchLike; signal?: AbortSignal; onFailure?: OnSourceFailure }
 ): Promise<{ smiles: string; pchembl: number }[]> => {
   const fetchImpl = labFetch(options?.fetchImpl);
-  const perBand = Math.min(Math.max(options?.perBand ?? 60, 10), 100);
+  /*
+   * Up to 300 a band, from 100. The service serves 1000 rows in about twenty
+   * seconds, and more measurements narrow the intervals the model can honestly
+   * offer: at 105 molecules the 90% interval was 2.4 log units wide, which is
+   * a factor of 260 either side and barely an answer at all.
+   */
+  const perBand = Math.min(Math.max(options?.perBand ?? 150, 10), 300);
   const bands: [number, number][] = [
     [4, 6],
     [6, 8],

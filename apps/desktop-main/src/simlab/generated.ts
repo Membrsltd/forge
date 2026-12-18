@@ -152,6 +152,25 @@ export const describePrediction = (
   const nanomolar = 10 ** (9 - prediction.predictedPchembl);
   const rounded = nanomolar >= 10 ? Math.round(nanomolar) : Number(nanomolar.toPrecision(2));
   /*
+   * The interval, not the point estimate, is the honest part.
+   *
+   * A predicted 0.11 nM reads as a finding. The same prediction with a 90%
+   * interval 2.4 log units wide reads as what it is: the true value is
+   * somewhere across a factor of several hundred either way. The half-widths
+   * come from the model's own held-out errors and assume nothing about their
+   * shape, so the span is defensible where a fabricated plus-or-minus is not.
+   */
+  const half = model.intervalHalfWidths?.["90"] ?? null;
+  const span =
+    half === null
+      ? ""
+      : (() => {
+          const low = 10 ** (9 - (prediction.predictedPchembl + half));
+          const high = 10 ** (9 - (prediction.predictedPchembl - half));
+          const show = (v: number) => (v >= 10 ? Math.round(v).toString() : Number(v.toPrecision(2)).toString());
+          return ` Nine times in ten the real figure would fall between ${show(low)} and ${show(high)} nM, which is the width of the claim.`;
+        })();
+  /*
    * The model's own error first, because it bounds the figure, and the graded
    * error after it, because that is the one measured against molecules the
    * model never saw and is usually the larger of the two.
@@ -160,13 +179,22 @@ export const describePrediction = (
     model.accuracyInWords !== undefined
       ? ` Its ${model.molecules}-molecule model ${model.accuracyInWords}`
       : ` Its model's error is ${model.rmse.toFixed(2)} log units`;
+  /*
+   * A model that beats the noise in its own training data has not learned
+   * more; it has been scored on molecules it had effectively already seen.
+   * Said here because this sentence is where the accuracy is claimed, and a
+   * figure flattered by leakage is worse than a wide one.
+   */
+  const leakage = model.belowNoiseFloor
+    ? ` That error is below the ${model.noiseFloor.toFixed(2)} log units of noise in public assay data, so treat it as a lower bound rather than an accuracy.`
+    : "";
   const graded =
     audit && audit.checked > 0 && audit.medianFold !== null
       ? `, and where it has been checked against molecules it never saw it was out by a median factor of ${Math.round(
           audit.medianFold
         )}`
       : ", and it has never yet been checked against a molecule it did not see";
-  return ` Predicted potency about ${rounded} nM — a prediction, not a measurement.${bounds}${graded}.`;
+  return ` Predicted potency about ${rounded} nM — a prediction, not a measurement.${span}${bounds}${graded}.${leakage}`;
 };
 
 /**

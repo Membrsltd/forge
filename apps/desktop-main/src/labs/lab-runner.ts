@@ -691,8 +691,29 @@ export type ActivityModel = {
   method?: string;
   neighbours?: number;
   molecules: number;
-  /** Leave-one-out error, in log units. Optimistic on analogue series. */
+  /**
+   * Held-out error in log units, with the neighbour count chosen inside the
+   * loop rather than outside it. Choosing k by leave-one-out and then
+   * reporting that same leave-one-out error flatters the result.
+   */
   rmse: number;
+  /** The same figure with k chosen on all the data: always the kinder one. */
+  rmseOptimistic: number;
+  /** True when the honest figure was too costly to compute at this size. */
+  rmseIsOptimistic: boolean;
+  /** Standard deviation of the measurements. An RMSE means nothing without it. */
+  spreadOfMeasurements: number;
+  /** The error no honest model can beat, given the noise in public assay data. */
+  noiseFloor: number;
+  belowNoiseFloor: boolean;
+  /** Set when the error beats the noise, which means leakage, not skill. */
+  overtrainingWarning: string | null;
+  /**
+   * Distribution-free interval half-widths by confidence, in log units, from
+   * the held-out errors themselves. Null at a confidence the sample cannot
+   * support, which is said rather than filled in.
+   */
+  intervalHalfWidths: Record<string, number | null>;
   baselineRmse: number;
   betterThanMeanPercent?: number;
   mae?: number;
@@ -737,6 +758,13 @@ export const runActivityModel = async (
     neighbours: Number.isFinite(Number(reply.neighbours)) ? Number(reply.neighbours) : undefined,
     molecules: Number(reply.molecules ?? 0),
     rmse: Number(reply.rmse ?? Number.NaN),
+    rmseOptimistic: Number(reply.rmse_optimistic ?? reply.rmse ?? Number.NaN),
+    rmseIsOptimistic: reply.rmse_is_optimistic === true,
+    spreadOfMeasurements: Number(reply.spread_of_measurements ?? Number.NaN),
+    noiseFloor: Number(reply.noise_floor ?? Number.NaN),
+    belowNoiseFloor: reply.below_noise_floor === true,
+    overtrainingWarning: reply.overtraining_warning == null ? null : String(reply.overtraining_warning),
+    intervalHalfWidths: (reply.interval_half_widths as Record<string, number | null>) ?? {},
     baselineRmse: Number(reply.baseline_rmse ?? Number.NaN),
     betterThanMeanPercent: Number.isFinite(Number(reply.better_than_mean_percent))
       ? Number(reply.better_than_mean_percent)
