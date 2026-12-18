@@ -83,6 +83,7 @@ import { getCodexAppServer } from "./integrations/codex.js";
 import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
+import { toPanelStatus } from "./simlab/panel-status.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
@@ -2670,6 +2671,18 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   // controls are deliberately coarse — pause, resume, stop — because the point
   // is a run you can leave alone for hours and still trust afterwards.
 
+  const labsAvailable = (c: { canCheminfo: boolean; canDock: boolean }) =>
+    [
+      { id: "monte-carlo", name: "Monte-Carlo" },
+      ...(c.canCheminfo ? [{ id: "rdkit", name: "Cheminformatics (RDKit)" }] : []),
+      ...(c.canDock ? [{ id: "docking", name: "Molecular docking" }] : []),
+    ];
+  const labsMissing = (c: { canCheminfo: boolean; canDock: boolean }) =>
+    [
+      ...(c.canCheminfo ? [] : [{ id: "rdkit", name: "Cheminformatics (RDKit)", reason: "RDKit is not installed" }]),
+      ...(c.canDock ? [] : [{ id: "docking", name: "Molecular docking", reason: "AutoDock Vina is not installed" }]),
+    ];
+
   type SimLabControl = { want: "pause" | "stop" | null };
   const simlabJobs = new Map<string, SimLabControl>();
 
@@ -2679,7 +2692,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     overnight: { wallClockMs: 10 * 60 * 60_000, modelCalls: 0, maxAttempts: 2000, roundsWithoutImprovement: 12 },
   };
 
-  const emitSimLabStatus = (status: SimLabStatus) => {
+  const emitSimLabStatus = (status: unknown) => {
     const payload = scrubSecretsDeep(status);
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send(SIMLAB_EVENTS, payload);
@@ -2741,27 +2754,46 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             onAttempt: (attempt) => appendSimLabAttempt(db, attempt),
             onCheckpoint: (checkpoint, metrics) => saveSimLabCheckpoint(db, run.id, checkpoint, metrics),
             onProgress: (state) =>
-              emitSimLabStatus({
-                jobId: run.id,
-                projectId,
-                status: "running",
-                attemptInFlight: null,
-                runningAttempts: [],
-                bestSoFar: state.bestSoFar,
-                labsAvailable: [],
-                labsMissing: [],
-                elapsedMs: state.budgetsUsed.wallClockMs,
-                attempts: state.budgetsUsed.attempts,
-                budgetUsed: state.budgetsUsed,
-                caps: PRESET_CAPS[preset],
-                stopReason: null,
-              } as SimLabStatus),
+              emitSimLabStatus(
+                toPanelStatus({
+                  jobId: run.id,
+                  state: control.want === "pause" ? "paused" : "running",
+                  stopReason: null,
+                  targets: seeded.targets,
+                  attempts: state.attempts,
+                  archive: state.archive,
+                  bestSoFarAttemptId: state.bestSoFar.attemptId,
+                  bestSoFarDistances: state.bestSoFar.distances,
+                  caps: PRESET_CAPS[preset],
+                  budgetsUsed: state.budgetsUsed,
+                  elapsedMs: state.budgetsUsed.wallClockMs,
+                  labsAvailable: labsAvailable(capabilities),
+                  labsMissing: labsMissing(capabilities),
+                })
+              ),
           });
           if (result.paused) {
             updateSimLabStatus(db, run.id, "paused");
           } else if (result.stopReason) {
             completeSimLabRun(db, run.id, { stopReason: result.stopReason });
           }
+          emitSimLabStatus(
+            toPanelStatus({
+              jobId: run.id,
+              state: result.paused ? "paused" : "stopped",
+              stopReason: result.stopReason,
+              targets: seeded.targets,
+              attempts: result.attempts,
+              archive: result.archive,
+              bestSoFarAttemptId: result.bestSoFar.attemptId,
+              bestSoFarDistances: result.bestSoFar.distances,
+              caps: PRESET_CAPS[preset],
+              budgetsUsed: result.budgetsUsed,
+              elapsedMs: result.budgetsUsed.wallClockMs,
+              labsAvailable: labsAvailable(capabilities),
+              labsMissing: labsMissing(capabilities),
+            })
+          );
         } catch (error) {
           completeSimLabRun(db, run.id, {
             error: scrubSecrets(error instanceof Error ? error.message : String(error)),
