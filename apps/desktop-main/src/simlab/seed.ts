@@ -435,12 +435,41 @@ export const seedSimLabTargets = (report: ReportPayload): SimLabSeedResult => {
     };
   }
 
-  const blocking = tests.diagnosis.blocking ?? [];
+  /*
+   * The model only fills diagnosis.blocking when a requirement is out of
+   * reach. A Hold is usually the other case — "reachable", but met in few or
+   * none of the trials as things stand — and that is exactly what this lab is
+   * for. Keying only off diagnosis.blocking meant the lab refused to open on
+   * its main case, so a requirement the trials did not all meet counts as
+   * blocking too, with its own stated threshold and nothing invented.
+   */
+  const unmetRequirements = tests.requirements
+    .filter((requirement) => Number.isFinite(requirement.target) && (requirement.passRate ?? 100) < 100)
+    .map((requirement) => {
+      // The model's own percentiles, not a new estimate: for a "<=" target the
+      // best the trials managed is the low end, for ">=" the high end.
+      const bestCase = requirement.op === "<=" ? requirement.p5 : requirement.p95;
+      const shortBy =
+        Number.isFinite(bestCase) && requirement.target !== 0
+          ? Math.abs(bestCase / requirement.target)
+          : Number.NaN;
+      return {
+        label: requirement.label,
+        op: requirement.op,
+        target: requirement.target,
+        bestCase,
+        shortBy,
+      };
+    });
+
+  const declaredBlocking = tests.diagnosis.blocking ?? [];
+  const blocking = declaredBlocking.length > 0 ? declaredBlocking : unmetRequirements;
   if (blocking.length === 0) {
     return {
       kind: "nothing-to-hunt",
       verdict,
-      reason: "The numerical model found no blocking constraint, so there is nothing blocking to hunt for.",
+      reason:
+        "Every requirement the numerical model checked was met in all of its trials, so there is nothing blocking to hunt for.",
       ...refused,
     };
   }

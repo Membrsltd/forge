@@ -187,15 +187,35 @@ describe("seeding a Simulator Lab run from a verdict", () => {
       expect(seeded).not.toHaveProperty("targets");
     });
 
-    it("says so for a Hold verdict whose model found no blocking constraint", () => {
+    /*
+     * This used to expect "nothing to hunt" whenever diagnosis.blocking was
+     * empty. On a real report that is wrong, and it stopped the lab opening on
+     * the case it exists for: the model only fills diagnosis.blocking when a
+     * requirement is out of reach, so a Hold that is "reachable" but met in
+     * none of its trials arrived here with an empty list and a requirement at
+     * a 0% pass rate. A requirement the trials did not all meet is blocking.
+     */
+    it("seeds from a requirement the trials did not all meet, even when the diagnosis lists no blocker", () => {
       const seeded = seedSimLabTargets(reportWith({
         decision: { verdict: "Hold", confidence: 50, rationale: "Evidence is thin", nextSteps: [] },
         numericalTests: { ...numericalTests, diagnosis: { ...diagnosis, blocking: [] } },
       }));
 
+      expect(seeded.kind).toBe("seeded");
+      if (seeded.kind !== "seeded") throw new Error("expected a seeded run");
+      expect(seeded.targets.map((t) => t.metric)).toContain("Peak surface temperature");
+    });
+
+    it("says so only when every requirement was met in all of its trials", () => {
+      const allMet = numericalTests.requirements.map((r) => ({ ...r, passRate: 100 }));
+      const seeded = seedSimLabTargets(reportWith({
+        decision: { verdict: "Hold", confidence: 50, rationale: "Evidence is thin", nextSteps: [] },
+        numericalTests: { ...numericalTests, requirements: allMet, diagnosis: { ...diagnosis, blocking: [] } },
+      }));
+
       expect(seeded.kind).toBe("nothing-to-hunt");
       if (seeded.kind !== "nothing-to-hunt") throw new Error("expected nothing to hunt");
-      expect(seeded.reason).toMatch(/no blocking constraint|nothing blocking/i);
+      expect(seeded.reason).toMatch(/met in all of its trials/i);
     });
 
     it("tells a model that produced no diagnosis apart from no model at all", () => {

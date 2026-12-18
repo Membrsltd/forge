@@ -27,7 +27,7 @@ import {
   emptySimLabStatus,
   simLabChannelsAvailable,
 } from "./features/simulator-lab/ipcSimLabSource";
-import type { SimLabSource } from "./features/simulator-lab/simlabContract";
+import type { SimLabJob, SimLabSource } from "./features/simulator-lab/simlabContract";
 import { Icon } from "./features/common/Icon";
 import { createDemoProject } from "./features/projects/demoProject";
 import { CHECKING, ConnectionState, loadConnection } from "./lib/connection";
@@ -631,7 +631,7 @@ export const App = () => {
                   void (async () => {
                     try {
                       const api = window.forge as unknown as {
-                        startSimLab: (p: { projectId: string; jobId: string }) => Promise<{ id: string }>;
+                        startSimLab: (p: { projectId: string; jobId: string }) => Promise<SimLabJob>;
                         getSimLab: (id: string) => Promise<unknown>;
                       };
                       const run = await api.startSimLab({ projectId: activeProject.id, jobId });
@@ -644,11 +644,7 @@ export const App = () => {
                       }
                       setSimlabSource(
                         createIpcSimLabSource({
-                          job: {
-                            id: run.id,
-                            projectId: activeProject.id,
-                            startedAt: new Date().toISOString(),
-                          } as never,
+                          job: run,
                           initialStatus: emptySimLabStatus(run.id),
                         })
                       );
@@ -671,7 +667,7 @@ export const App = () => {
                 key={activeProject.id}
                 projectName={activeProject.name}
                 source={simlabSource}
-                sample
+                sample={simlabSource.mock === true}
                 onBack={() => navigate(() => setView("details"))}
               />
             ) : (

@@ -71,6 +71,43 @@ export type PanelStatus = {
   screeningRejections: { change: string; reason: string; predictedMargin: unknown }[];
 };
 
+export type PanelJob = {
+  id: string;
+  projectId: string;
+  goal: string;
+  targets: { name: string; comparator: "<=" | ">="; value: number; unit: string }[];
+  budget: { wallClockMs: number; modelCalls: number; maxAttempts: number };
+  createdAt: string;
+};
+
+/**
+ * The job as the panel reads it. The engine keeps an id and a metric per
+ * target; the panel shows the metric as the target's name, so the mapping
+ * happens here rather than in a cast at the call site.
+ */
+export const toPanelJob = (input: {
+  id: string;
+  projectId: string;
+  goal: string;
+  targets: readonly SimLabTarget[];
+  caps: SimLabCaps;
+  createdAt: string;
+}): PanelJob => ({
+  id: input.id,
+  projectId: input.projectId,
+  goal: input.goal,
+  targets: input.targets
+    // The panel shows "<=" and ">=" only; an "=" target has no bar to fill.
+    .filter((t): t is SimLabTarget & { comparator: "<=" | ">=" } => t.comparator !== "=")
+    .map((t) => ({ name: t.metric, comparator: t.comparator, value: t.value, unit: t.unit })),
+  budget: {
+    wallClockMs: input.caps.wallClockMs,
+    modelCalls: input.caps.modelCalls,
+    maxAttempts: input.caps.maxAttempts,
+  },
+  createdAt: input.createdAt,
+});
+
 /** Plain words for why a run ended, for a reader who did not write the code. */
 export const stopReasonInWords = (reason: SimLabStopReason): string => {
   switch (reason.kind) {

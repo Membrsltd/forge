@@ -56,6 +56,13 @@ export type SimLabProposer = (input: SimLabProposerInput) => SimLabProposal[];
 const COST_BANDS: SimLabCostBand[] = ["low", "medium", "high"];
 
 /**
+ * Attempts in a row where no tool produced a number before the run gives up.
+ * Without this a lab with no usable engine spends its whole budget in a
+ * fraction of a second and reports a limit it never really worked against.
+ */
+const NOTHING_MEASURED_LIMIT = 8;
+
+/**
  * A lever's cost band. One lever is cheap; combining two is not, and the
  * band is what stops the archive collapsing onto a single column.
  */
@@ -201,6 +208,7 @@ export const runSimLabJob = async (deps: SimLabRunnerDeps): Promise<SimLabRunner
   let round = resume?.round ?? 0;
   let index = resume?.lastAttemptIndex ?? 0;
   let savedByScreening = 0;
+  let nothingMeasuredRun = 0;
   let roundsSinceLastImprovement = 0;
   let roundsOfCostClimbingWithoutImprovement = 0;
   const history: SimLabMetrics["bestSoFarHistory"] = [];
@@ -229,6 +237,10 @@ export const runSimLabJob = async (deps: SimLabRunnerDeps): Promise<SimLabRunner
     const control = deps.control?.() ?? null;
     if (control === "pause") {
       paused = true;
+      break;
+    }
+    if (nothingMeasuredRun >= NOTHING_MEASURED_LIMIT) {
+      stopReason = { kind: "no-measurable-progress", rounds: round };
       break;
     }
     stopReason = nextStopReason({
@@ -274,6 +286,10 @@ export const runSimLabJob = async (deps: SimLabRunnerDeps): Promise<SimLabRunner
       if (screenedOut) savedByScreening += 1;
 
       const distances = distancesFor(deps.targets, cascade.measurements);
+      // Nothing measured anything on this attempt. If that holds for several
+      // in a row, no tool here can judge this design, and spending the rest of
+      // the budget discovering that again would tell the person nothing.
+      nothingMeasuredRun = cascade.measurements.some(isMeasured) ? 0 : nothingMeasuredRun + 1;
       const decision = decideKeepOrReject({
         cell: proposal.cell,
         distances,

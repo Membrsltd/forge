@@ -83,7 +83,7 @@ import { getCodexAppServer } from "./integrations/codex.js";
 import { createLocalImageClient } from "./integrations/local-image.js";
 import { generateNanoBananaImage } from "./integrations/nanoBananaImage.js";
 import { generateGrokImage, generateGrokVideo, grokStatus } from "./integrations/grokImagine.js";
-import { toPanelStatus } from "./simlab/panel-status.js";
+import { toPanelJob, toPanelStatus } from "./simlab/panel-status.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
@@ -2803,7 +2803,16 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         }
       })();
 
-      return run;
+      // Returned in the panel's shape so the renderer needs no cast: a cast
+      // here is what left job.targets undefined and blanked the page.
+      return toPanelJob({
+        id: run.id,
+        projectId,
+        goal: report.payload.summary ?? "this idea",
+        targets: seeded.targets,
+        caps: PRESET_CAPS[preset],
+        createdAt: new Date().toISOString(),
+      });
     }
   );
 
