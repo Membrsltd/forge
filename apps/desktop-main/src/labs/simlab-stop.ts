@@ -30,7 +30,7 @@
  * A's types in simlab/types.ts are used unchanged: the verdict carries one of
  * A's SimLabStopReason values. No IPC is added.
  */
-import type { SimLabBudgetsUsed, SimLabCaps, SimLabInventedCompound, SimLabMissingLab, SimLabStopReason } from "../simlab/types.js";
+import type { SimLabBudgetsUsed, SimLabCaps, SimLabInventedCompound, SimLabStopReason } from "../simlab/types.js";
 
 /**
  * How many attempts in a row with no measured gain count as going round in
@@ -109,7 +109,14 @@ export const stuckStop = (input: {
   attempts: readonly AttemptOutcome[];
   budgetsUsed: SimLabBudgetsUsed;
   caps: SimLabCaps;
-  labs?: { labsMissing: readonly SimLabMissingLab[] };
+  /**
+   * The capability report's missing labs. Typed on the shape it reads rather
+   * than on A's SimLabMissingLab, so the full report from simlab-caps.ts
+   * fits: that one names labs (stats, dynamics, ngspice, boltz2) which A's
+   * SimLabTool has no name for, and a stop reason must still be able to cite
+   * them. Each reason is used as the probe gave it.
+   */
+  labs?: { labsMissing: readonly { lab: string; reason: string }[] };
   notMeasured?: readonly string[];
   targetsWithoutData?: readonly { targetId: string; reason: string }[];
   invented?: readonly SimLabInventedCompound[];

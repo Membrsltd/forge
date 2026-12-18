@@ -4,6 +4,7 @@ import {
   measurementOrNotInstalled,
   probeSimLabLabs,
   simLabLabsFromProbe,
+  simLabStatusSlots,
 } from "../labs/simlab-caps.js";
 
 /*
@@ -231,5 +232,48 @@ describe("measurementOrNotInstalled", () => {
     const labs = simLabLabsFromProbe(linuxEverything, "linux");
     const m = measurementOrNotInstalled(labs, { name: "binding affinity", tool: "docking", value: -7.1, unit: "kcal/mol" });
     expect(m).toEqual({ measured: true, name: "binding affinity", value: -7.1, unit: "kcal/mol", provenance: "docking" });
+  });
+});
+
+/*
+ * Member A tightened SimLabStatus so labsAvailable and labsMissing hold
+ * SimLabTool, which has no name for four labs probeLabs answers for. The full
+ * report keeps all thirteen; simLabStatusSlots narrows to what A's status
+ * takes, and says which it had to leave out rather than dropping them quietly.
+ */
+describe("the report fills A's status slots without losing a probed lab", () => {
+  it("keeps all thirteen probed labs in the full report", () => {
+    const labs = simLabLabsFromProbe(linuxEverything, "linux");
+    expect([...labs.labsAvailable, ...labs.labsMissing.map((m) => m.lab)].sort()).toEqual([
+      "boltz2",
+      "cheminfo",
+      "circuit",
+      "docking",
+      "dynamics",
+      "engineering",
+      "market",
+      "materials",
+      "math",
+      "ngspice",
+      "physics",
+      "stats",
+      "unitEconomics",
+    ]);
+  });
+
+  it("narrows to A's slots, naming the four labs SimLabTool cannot hold", () => {
+    const labs = simLabLabsFromProbe(linuxEverything, "linux");
+    const slots = simLabStatusSlots(labs);
+    expect(slots.labsAvailable).not.toContain("stats");
+    expect(slots.labsAvailable).toContain("cheminfo");
+    expect(slots.labsAvailable).toContain("docking");
+    expect(slots.notInStatus.sort()).toEqual(["boltz2", "dynamics", "ngspice", "stats"]);
+  });
+
+  it("carries a missing lab's real reason through into A's slots", () => {
+    const labs = simLabLabsFromProbe(windowsNoVina, "win32");
+    const slots = simLabStatusSlots(labs);
+    const docking = slots.labsMissing.find((m) => m.lab === "docking");
+    expect(docking?.reason).toBe(DOCKING_NO_WINDOWS_BUILD);
   });
 });

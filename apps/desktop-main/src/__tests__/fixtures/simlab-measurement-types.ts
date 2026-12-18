@@ -14,13 +14,24 @@
  * on the offending property.
  */
 import type { LabResults } from "../../db.js";
-import type { SimLabChannel, SimLabMeasurement, SimLabTool } from "../../simlab/types.js";
+import type {
+  SimLabCascadeStage,
+  SimLabChannel,
+  SimLabLab,
+  SimLabMeasurement,
+  SimLabTool,
+} from "../../simlab/types.js";
 import * as simlab from "../../simlab/types.js";
 
-// --- SimLabTool is exactly the labs db.ts records as run. ---
+// --- SimLabLab is exactly the labs db.ts records as run; SimLabTool adds the cascade. ---
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
-export const toolsMatchLabs: Equal<SimLabTool, keyof LabResults["ran"]> = true;
+export const labsMatchDb: Equal<SimLabLab, keyof LabResults["ran"]> = true;
+export const toolIsLabOrStage: Equal<SimLabTool, SimLabLab | SimLabCascadeStage> = true;
+export const cascadeStages: Equal<
+  SimLabCascadeStage,
+  "hard-constraints" | "rdkit" | "monte-carlo" | "cached-online-db" | "docking" | "surrogate"
+> = true;
 
 // --- Accepted: a tool measured it, or it was not measured and says why. ---
 

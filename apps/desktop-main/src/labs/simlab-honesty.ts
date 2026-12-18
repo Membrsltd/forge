@@ -78,6 +78,13 @@ export const SIMLAB_TOOLS = [
   "europePmc",
   "explorer",
   "materials",
+  // The evaluation cascade (A's SimLabCascadeStage): these name a stage that
+  // produced a figure, not a lab. "docking" is both and is listed once above.
+  "hard-constraints",
+  "rdkit",
+  "monte-carlo",
+  "cached-online-db",
+  "surrogate",
 ] as const satisfies readonly SimLabTool[];
 
 const everyToolListed: [Exclude<SimLabTool, (typeof SIMLAB_TOOLS)[number]>] extends [never] ? true : false = true;

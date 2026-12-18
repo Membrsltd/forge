@@ -29,6 +29,12 @@ import { probeLabs, type LabCapabilities } from "./lab-runner.js";
 import type { SimLabMeasurement, SimLabMissingLab, SimLabStatus, SimLabTool } from "../simlab/types.js";
 
 /** The lab-availability slots of the shared simlab:events payload. */
+/**
+ * A's status slots, for the bridge below. Note that A's SimLabStatus types
+ * both slots as SimLabTool, which has no name for four labs probeLabs
+ * answers for (stats, dynamics, ngspice, boltz2), so the full report below
+ * uses its own wider SimLabProbedLab and simLabStatusSlots() narrows.
+ */
 type SimLabLabs = Pick<SimLabStatus, "labsAvailable" | "labsMissing">;
 
 /** A lab the probe checks: a shared SimLabTool, or a lab with no SimLabTool of its own. */
@@ -45,7 +51,20 @@ export type SimLabLabTool = { name: string; version: string };
 export type SimLabLabTools = { lab: SimLabProbedLab; tools: SimLabLabTool[] };
 
 /** The shared slots plus the tool and version behind every probed lab. */
-export type SimLabLabReport = SimLabLabs & { labTools: SimLabLabTools[] };
+/** A missing lab as this report records it: wider than A's SimLabMissingLab. */
+export type SimLabProbedMissing = { lab: SimLabProbedLab; reason: string };
+
+/**
+ * Every lab probeLabs() answers for, available or missing, with the tool and
+ * version behind each. Shaped like A's status slots but keyed by
+ * SimLabProbedLab, so no probed lab is dropped for want of a name in
+ * SimLabTool; simLabStatusSlots() narrows it to what A's SimLabStatus takes.
+ */
+export type SimLabLabReport = {
+  labsAvailable: SimLabProbedLab[];
+  labsMissing: SimLabProbedMissing[];
+  labTools: SimLabLabTools[];
+};
 
 /** The reason given for docking on Windows. */
 export const DOCKING_NO_WINDOWS_BUILD =
@@ -125,8 +144,8 @@ export const simLabLabsFromProbe = (
   probe: LabCapabilities,
   platform: NodeJS.Platform = process.platform
 ): SimLabLabReport => {
-  const labsAvailable: string[] = [];
-  const labsMissing: SimLabMissingLab[] = [];
+  const labsAvailable: SimLabProbedLab[] = [];
+  const labsMissing: SimLabProbedMissing[] = [];
   const labTools: SimLabLabTools[] = [];
   for (const { lab, flag, needs, bare } of PROBED_LABS) {
     if (probe[flag] === true) labsAvailable.push(lab);
@@ -134,6 +153,46 @@ export const simLabLabsFromProbe = (
     labTools.push({ lab, tools: toolsFor(probe, needs, bare) });
   }
   return { labsAvailable, labsMissing, labTools };
+};
+
+/**
+ * The probed labs that A's SimLabTool has no name for. Compile-checked below
+ * against the type, so adding a probed lab that SimLabTool does not name, or
+ * A giving one of these a name, breaks the build rather than slipping past.
+ */
+export const LABS_OUTSIDE_SIMLAB_TOOL = ["stats", "dynamics", "ngspice", "boltz2"] as const;
+
+const outsideListed: [Exclude<SimLabProbedLab, SimLabTool>] extends [(typeof LABS_OUTSIDE_SIMLAB_TOOL)[number]]
+  ? [(typeof LABS_OUTSIDE_SIMLAB_TOOL)[number]] extends [Exclude<SimLabProbedLab, SimLabTool>]
+    ? true
+    : false
+  : false = true;
+void outsideListed;
+
+const OUTSIDE: ReadonlySet<string> = new Set(LABS_OUTSIDE_SIMLAB_TOOL);
+const isSimLabTool = (lab: SimLabProbedLab): lab is SimLabTool => !OUTSIDE.has(lab);
+
+/**
+ * Narrows a full report to A's SimLabStatus slots, which hold SimLabTool
+ * only. The labs SimLabTool cannot name are not silently dropped: they are
+ * returned in `notInStatus`, so a caller can still report them. Every reason
+ * carries through unchanged.
+ */
+export const simLabStatusSlots = (
+  report: SimLabLabReport
+): SimLabLabs & { notInStatus: SimLabProbedLab[] } => {
+  const notInStatus: SimLabProbedLab[] = [];
+  const labsAvailable: SimLabTool[] = [];
+  const labsMissing: SimLabMissingLab[] = [];
+  for (const lab of report.labsAvailable) {
+    if (isSimLabTool(lab)) labsAvailable.push(lab);
+    else notInStatus.push(lab);
+  }
+  for (const missing of report.labsMissing) {
+    if (isSimLabTool(missing.lab)) labsMissing.push({ lab: missing.lab, reason: missing.reason });
+    else notInStatus.push(missing.lab);
+  }
+  return { labsAvailable, labsMissing, notInStatus };
 };
 
 /**
@@ -154,7 +213,9 @@ export const probeSimLabLabs = async (
  * that could not run is never kept.
  */
 export const measurementOrNotInstalled = (
-  labs: SimLabLabs,
+  // Only the missing list is read, by name, so this takes the full report as
+  // well as A's narrower status slots.
+  labs: { labsMissing: readonly { lab: SimLabProbedLab; reason: string }[] },
   input: { name: string; tool: SimLabTool; value: number; unit: string }
 ): SimLabMeasurement => {
   if (labs.labsMissing.some((m) => m.lab === input.tool)) {
