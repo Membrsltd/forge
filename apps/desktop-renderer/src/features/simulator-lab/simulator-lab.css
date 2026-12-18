@@ -198,3 +198,29 @@
 .simlab__margin[data-margin="not-logged"] {
   font-style: italic;
 }
+
+.simlab__controls {
+  display: grid;
+  gap: var(--space-sm);
+}
+.simlab__buttons {
+  display: flex;
+  gap: var(--space-sm);
+}
+.simlab__budget-form {
+  display: grid;
+  gap: var(--space-sm);
+}
+.simlab__budget-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.simlab__budget-used {
+  color: var(--color-ink-lo);
+}
+.simlab__control-error {
+  color: var(--color-bad);
+  font-weight: var(--weight-semi);
+}

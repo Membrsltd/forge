@@ -1101,3 +1101,210 @@ describe("Simulator Lab screening rejections", () => {
     expect(numbers).toEqual([s.screeningRejections.length, ...logged].sort((a, b) => a - b));
   });
 });
+
+describe("Simulator Lab controls", () => {
+  type Controls = {
+    onPause: () => Promise<void>;
+    onResume: () => Promise<void>;
+    onStop: () => Promise<void>;
+    onDraft: (field: "wallClockS" | "modelCalls" | "maxAttempts", value: string) => void;
+    onApplyBudget: () => Promise<void>;
+  };
+  function liveRun(opts: { budget?: Partial<SimLabBudget>; wrap?: (s: SimLabSource) => SimLabSource } = {}) {
+    let clock = Date.parse("2026-12-18T10:00:00Z");
+    let fn: (() => void) | null = null;
+    const scheduler: MockScheduler = { set: (f) => ((fn = f), 1), clear: () => (fn = null) };
+    const real = createMockSimLabSource({ now: () => clock, scheduler, tickMs: 1000, budget: opts.budget });
+    const source = opts.wrap ? opts.wrap(real) : real;
+    const lab = mount(source);
+    const tick = (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        clock += 1000;
+        fn?.();
+      }
+    };
+    const controls = () => (lab.element().props as { controls: Controls }).controls;
+    const tree = () => render(lab.element());
+    return { source: real, lab, tick, controls, tree };
+  }
+  const section = (tree: El) => byClass(tree, "simlab__controls")!;
+  const button = (tree: El, action: string) => find(section(tree), (n) => n.tag === "button" && n.attrs["data-action"] === action)!;
+  const enabled = (tree: El) =>
+    Object.fromEntries(["pause", "resume", "stop"].map((a) => [a, !("disabled" in button(tree, a).attrs)]));
+  const alerts = (tree: El) => findAll(section(tree), (n) => n.attrs.role === "alert").map(text);
+  const wrapWith = (overrides: Partial<SimLabSource>) => (s: SimLabSource): SimLabSource => ({
+    job: s.job,
+    caps: () => s.caps(),
+    getStatus: () => s.getStatus(),
+    subscribe: (l) => s.subscribe(l),
+    pause: () => s.pause(),
+    resume: () => s.resume(),
+    stop: () => s.stop(),
+    setBudget: (b) => s.setBudget(b),
+    ...overrides,
+  });
+  const STATE_TEXT = { idle: "Not started", running: "Running", paused: "Paused", stopped: "Ended" } as const;
+
+  it("enables Pause, Resume and Stop to match the run state, and shows that state plainly", async () => {
+    const { source, controls, tree, tick } = liveRun();
+    tick(1);
+    const check = (pause: boolean, resume: boolean, stop: boolean) => {
+      const t = tree();
+      expect(enabled(t)).toEqual({ pause, resume, stop });
+      expect(text(byClass(section(t), "simlab__control-state")!)).toBe(`Run state: ${STATE_TEXT[source.getStatus().state]}`);
+    };
+    expect(source.getStatus().state).toBe("running");
+    check(true, false, true);
+    await controls().onPause();
+    expect(source.getStatus().state).toBe("paused");
+    check(false, true, true);
+    await controls().onResume();
+    expect(source.getStatus().state).toBe("running");
+    check(true, false, true);
+    await controls().onStop();
+    expect(source.getStatus().state).toBe("stopped");
+    check(false, false, false);
+    expect(text(section(tree()))).toContain("This run has ended and cannot be resumed.");
+  });
+
+  it("cannot resume a finished run, even if asked directly", async () => {
+    const { source, controls, tree, tick } = liveRun();
+    tick(30);
+    expect(source.getStatus().state).toBe("stopped");
+    expect(enabled(tree())).toEqual({ pause: false, resume: false, stop: false });
+    await controls().onResume();
+    expect(source.getStatus().state).toBe("stopped");
+    expect(alerts(tree())).toEqual(["This run has ended and cannot be resumed."]);
+    expect(text(byClass(section(tree()), "simlab__control-state")!)).toBe("Run state: Ended");
+  });
+
+  it("disables a control the source says it cannot do", () => {
+    const { tree } = liveRun({ wrap: (s) => wrapWith({ caps: () => ({ ...s.caps(), canPause: false }) })(s) });
+    const t = tree();
+    expect(enabled(t).pause).toBe(false);
+    expect(text(section(t))).toContain("This source cannot pause a run.");
+  });
+
+  it("shows each cap next to what is used, as getStatus() has them, never a cap shown low", async () => {
+    const { source, tree, tick } = liveRun({ budget: { wallClockMs: 1500 } });
+    tick(1);
+    const s = source.getStatus();
+    const line = (f: string) => text(find(section(tree()), (n) => n.attrs["data-budget"] === f)!);
+    expect(line("wallClock")).toBe("Wall-clock: 1 s used of 2 s");
+    expect(line("modelCalls")).toBe(`Model calls: ${s.budget.used.modelCalls} used of ${s.budget.limits.modelCalls}`);
+    expect(line("maxAttempts")).toBe(`Attempts: ${s.budget.used.attempts} used of ${s.budget.limits.maxAttempts}`);
+  });
+
+  it("applies valid budget limits through the source and shows the new caps", async () => {
+    let calls: Array<Partial<SimLabBudget>> = [];
+    const spy = liveRun({ wrap: (s) => wrapWith({ setBudget: (b) => ((calls = [...calls, b]), s.setBudget(b)) })(s) });
+    spy.controls().onDraft("wallClockS", "300");
+    spy.controls().onDraft("modelCalls", " 25 ");
+    spy.controls().onDraft("maxAttempts", "8");
+    await spy.controls().onApplyBudget();
+    expect(calls).toEqual([{ wallClockMs: 300000, modelCalls: 25, maxAttempts: 8 }]);
+    expect(spy.source.getStatus().budget.limits).toEqual({ wallClockMs: 300000, modelCalls: 25, maxAttempts: 8 });
+    const line = (f: string) => text(find(section(spy.tree()), (n) => n.attrs["data-budget"] === f)!);
+    expect(line("wallClock")).toMatch(/ of 5 min$/);
+    expect(line("modelCalls")).toMatch(/ of 25$/);
+    expect(line("maxAttempts")).toMatch(/ of 8$/);
+    expect(alerts(spy.tree())).toEqual([]);
+    // An empty field leaves that limit as it is.
+    spy.controls().onDraft("modelCalls", "30");
+    await spy.controls().onApplyBudget();
+    expect(calls[1]).toEqual({ modelCalls: 30 });
+    expect(spy.source.getStatus().budget.limits).toEqual({ wallClockMs: 300000, modelCalls: 30, maxAttempts: 8 });
+  });
+
+  it("rejects zero, negative, fractional, non-numeric and over-ceiling limits with an error, and sends nothing", async () => {
+    let sent = 0;
+    const run = liveRun({ wrap: (s) => wrapWith({ setBudget: (b) => ((sent += 1), s.setBudget(b)) })(s) });
+    const before = run.source.getStatus().budget.limits;
+    const bad: Array<["wallClockS" | "modelCalls" | "maxAttempts", string, RegExp]> = [
+      ["modelCalls", "0", /Model calls must be above zero/],
+      ["modelCalls", "-5", /Model calls must be a whole number/],
+      ["maxAttempts", "2.5", /Max attempts must be a whole number/],
+      ["maxAttempts", "NaN", /Max attempts must be a whole number/],
+      ["wallClockS", "abc", /Wall-clock must be a whole number of seconds/],
+      ["wallClockS", "1e3", /Wall-clock must be a whole number of seconds/],
+      ["modelCalls", "999999", /Model calls must be at most 2000/],
+      ["wallClockS", "999999", /Wall-clock must be at most 4 h 0 min/],
+    ];
+    for (const [field, value, message] of bad) {
+      run.controls().onDraft("wallClockS", "");
+      run.controls().onDraft("modelCalls", "");
+      run.controls().onDraft("maxAttempts", "");
+      run.controls().onDraft(field, value);
+      await run.controls().onApplyBudget();
+      const t = run.tree();
+      expect(alerts(t).join(" ")).toMatch(message);
+      const input = find(section(t), (n) => n.tag === "input" && n.attrs.name === field)!;
+      expect(input.attrs["aria-invalid"]).toBe("true");
+      expect(input.attrs["aria-describedby"]).toBeTruthy();
+    }
+    expect(sent).toBe(0);
+    expect(run.source.getStatus().budget.limits).toEqual(before);
+  });
+
+  it("asks for a value when every budget field is empty", async () => {
+    let sent = 0;
+    const run = liveRun({ wrap: (s) => wrapWith({ setBudget: (b) => ((sent += 1), s.setBudget(b)) })(s) });
+    await run.controls().onApplyBudget();
+    expect(alerts(run.tree())).toEqual(["Enter at least one new limit."]);
+    expect(sent).toBe(0);
+  });
+
+  it("shows a plain error when the source fails, and never claims the action worked", async () => {
+    const run = liveRun({
+      wrap: wrapWith({
+        pause: () => {
+          throw new Error("bridge offline");
+        },
+        stop: () => Promise.reject(new Error("main process did not answer")),
+        setBudget: () => Promise.reject(new Error("budget channel missing")),
+      }),
+    });
+    await run.controls().onPause();
+    let t = run.tree();
+    expect(run.source.getStatus().state).toBe("running");
+    expect(alerts(t)).toEqual(["Could not pause: bridge offline. The run is still running."]);
+    expect(text(byClass(section(t), "simlab__control-state")!)).toBe("Run state: Running");
+    await run.controls().onStop();
+    t = run.tree();
+    expect(alerts(t)).toEqual(["Could not stop: main process did not answer. The run is still running."]);
+    expect(run.source.getStatus().state).toBe("running");
+    const before = run.source.getStatus().budget.limits;
+    run.controls().onDraft("modelCalls", "25");
+    await run.controls().onApplyBudget();
+    t = run.tree();
+    expect(alerts(t)).toEqual(["Could not change the budget: budget channel missing. The limits are unchanged."]);
+    expect(run.source.getStatus().budget.limits).toEqual(before);
+    expect(text(find(section(t), (n) => n.attrs["data-budget"] === "modelCalls")!)).toMatch(new RegExp(` of ${before.modelCalls}$`));
+    expect(text(section(t))).not.toMatch(/paused|stopped|applied|updated/i);
+  });
+
+  it("is keyboard accessible, with labelled buttons and inputs", () => {
+    const { tree } = liveRun();
+    const sec = section(tree());
+    expect(sec.attrs["aria-label"]).toBe("Run controls");
+    for (const b of findAll(sec, (n) => n.tag === "button")) {
+      expect(b.attrs["aria-label"]).toBeTruthy();
+      expect(b.attrs.tabindex).toBeUndefined();
+    }
+    expect(findAll(sec, (n) => n.tag === "button").map((b) => b.attrs.type)).toEqual(["button", "button", "button", "submit"]);
+    const form = find(sec, (n) => n.tag === "form")!;
+    expect(form.attrs["aria-label"]).toBe("Budget limits");
+    for (const input of findAll(sec, (n) => n.tag === "input")) {
+      const label = find(sec, (n) => n.tag === "label" && n.attrs.for === input.attrs.id);
+      expect(label).toBeDefined();
+      // HTML attribute names are case-insensitive; React writes "inputMode".
+      expect(input.attrs.inputmode ?? input.attrs.inputMode).toBe("numeric");
+    }
+  });
+
+  it("keeps 'predicted, never made' for screened-out candidates", () => {
+    const { tick, tree } = liveRun();
+    tick(30);
+    expect(text(byClass(tree(), "simlab__screened")!)).toContain("— predicted, never made");
+  });
+});

@@ -3,7 +3,7 @@
 //
 // Copy rule: a number is shown only when a lab produced it and says which run
 // it came from. Anything else reads "not measured: <reason>".
-import type { SimLabAttempt, SimLabMeasurement, SimLabRunState, SimLabTarget } from "./simlabContract.js";
+import type { SimLabAttempt, SimLabBudget, SimLabMeasurement, SimLabRunState, SimLabTarget } from "./simlabContract.js";
 
 /**
  * "0 s", "45 s", "3 min 20 s", "1 h 5 min". Under an hour it is shown to the
@@ -209,4 +209,54 @@ export const spinningWarning = (history: SimLabRound[], attempts: number): strin
     clock ? `wall-clock ${formatDuration(prev.wallClockMs)} → ${formatDuration(last.wallClockMs)}` : null,
   ].filter(Boolean);
   return `This looks like it is spinning: ${last.roundsSinceImprovement} rounds without improvement while cost keeps climbing (${climbed.join(", ")}).`;
+};
+
+/** The budget form's fields, as typed. Wall-clock is in whole seconds. */
+export type BudgetField = "wallClockS" | "modelCalls" | "maxAttempts";
+export type BudgetDraft = Record<BudgetField, string>;
+export const EMPTY_BUDGET_DRAFT: BudgetDraft = { wallClockS: "", modelCalls: "", maxAttempts: "" };
+export const BUDGET_LABELS: Record<BudgetField, string> = {
+  wallClockS: "Wall-clock",
+  modelCalls: "Model calls",
+  maxAttempts: "Max attempts",
+};
+
+/**
+ * Checks what was typed. An empty field leaves that limit unchanged; any
+ * other value must be a whole number above zero and within the ceiling.
+ */
+export const validateBudget = (
+  draft: BudgetDraft,
+  ceiling: SimLabBudget,
+):
+  | { ok: true; budget: Partial<SimLabBudget> }
+  | { ok: false; fieldErrors: Partial<Record<BudgetField, string>>; message: string | null } => {
+  const budget: Partial<SimLabBudget> = {};
+  const fieldErrors: Partial<Record<BudgetField, string>> = {};
+  for (const field of ["wallClockS", "modelCalls", "maxAttempts"] as const) {
+    const raw = draft[field].trim();
+    if (raw === "") continue;
+    const label = BUDGET_LABELS[field];
+    const unit = field === "wallClockS" ? " of seconds" : "";
+    if (!/^[0-9]+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+      fieldErrors[field] = `${label} must be a whole number${unit} above zero.`;
+      continue;
+    }
+    const n = Number(raw);
+    if (n <= 0) {
+      fieldErrors[field] = `${label} must be above zero.`;
+      continue;
+    }
+    if (field === "wallClockS") {
+      if (n * 1000 > ceiling.wallClockMs) fieldErrors[field] = `${label} must be at most ${formatCap(ceiling.wallClockMs)}.`;
+      else budget.wallClockMs = n * 1000;
+    } else if (n > ceiling[field]) {
+      fieldErrors[field] = `${label} must be at most ${ceiling[field]}.`;
+    } else {
+      budget[field] = n;
+    }
+  }
+  if (Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors, message: null };
+  if (Object.keys(budget).length === 0) return { ok: false, fieldErrors, message: "Enter at least one new limit." };
+  return { ok: true, budget };
 };

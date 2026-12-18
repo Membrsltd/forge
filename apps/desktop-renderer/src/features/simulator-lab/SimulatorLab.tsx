@@ -1,4 +1,5 @@
-// The Simulator Lab panel. Its header says what the run is trying now, what
+// The Simulator Lab panel. Run controls (pause, resume, stop, budget) sit
+// under the header. Its header says what the run is trying now, what
 // it has used against its budget, and which labs it can and cannot use; below
 // it, the best attempt so far against each target, progress (with a warning
 // when the run looks like it is spinning), the archive grid, then each
@@ -17,6 +18,7 @@ import { useEffect, useState } from "react";
 import type {
   SimLabArchive,
   SimLabAttempt,
+  SimLabCaps,
   SimLabMeasurement,
   SimLabScreeningRejection,
   SimLabSource,
@@ -37,6 +39,11 @@ import {
   spinningWarning,
   targetSeries,
   type SimLabRound,
+  BUDGET_LABELS,
+  EMPTY_BUDGET_DRAFT,
+  validateBudget,
+  type BudgetDraft,
+  type BudgetField,
 } from "./simlabFormat.js";
 import "./simulator-lab.css";
 
@@ -524,18 +531,152 @@ const Progress = ({
   );
 };
 
+/** What the controls show and do; the container owns it. */
+export interface ControlsModel {
+  caps: SimLabCaps;
+  draft: BudgetDraft;
+  fieldErrors: Partial<Record<BudgetField, string>>;
+  error: string | null;
+  onPause: () => Promise<void>;
+  onResume: () => Promise<void>;
+  onStop: () => Promise<void>;
+  onDraft: (field: BudgetField, value: string) => void;
+  onApplyBudget: () => Promise<void>;
+}
+
+const STATE_WORD: Record<SimLabStatus["state"], string> = {
+  idle: "Not started",
+  running: "Running",
+  paused: "Paused",
+  stopped: "Ended",
+};
+
+/**
+ * Pause, Resume, Stop and the budget limits. Each button is enabled only in
+ * a state where its action makes sense and the source can do it. Nothing
+ * here says an action worked: the run state shown is the source's own.
+ */
+const Controls = ({ status, model }: { status: SimLabStatus; model: ControlsModel }) => {
+  const { caps, draft, fieldErrors, error } = model;
+  const { state, budget } = status;
+  const ended = state === "stopped";
+  const used: Record<BudgetField, string> = {
+    wallClockS: `Wall-clock: ${formatDuration(budget.used.wallClockMs)} used of ${formatCap(budget.limits.wallClockMs)}`,
+    modelCalls: `Model calls: ${budget.used.modelCalls} used of ${budget.limits.modelCalls}`,
+    maxAttempts: `Attempts: ${budget.used.attempts} used of ${budget.limits.maxAttempts}`,
+  };
+  const dataBudget: Record<BudgetField, string> = { wallClockS: "wallClock", modelCalls: "modelCalls", maxAttempts: "maxAttempts" };
+  const cannot = [
+    !caps.canPause && "This source cannot pause a run.",
+    !caps.canResume && "This source cannot resume a run.",
+    !caps.canStop && "This source cannot stop a run.",
+    !caps.canSetBudget && "This source cannot change the budget.",
+  ].filter(Boolean) as string[];
+  return (
+    <section className="simlab__controls" aria-label="Run controls">
+      <h3>Controls</h3>
+      <p className="simlab__control-state">Run state: {STATE_WORD[state]}</p>
+      {ended && <p className="simlab__muted">This run has ended and cannot be resumed.</p>}
+      <div className="simlab__buttons">
+        <button
+          type="button"
+          data-action="pause"
+          aria-label="Pause the run"
+          disabled={!caps.canPause || state !== "running"}
+          onClick={() => void model.onPause()}
+        >
+          Pause
+        </button>
+        <button
+          type="button"
+          data-action="resume"
+          aria-label="Resume the run"
+          disabled={!caps.canResume || state !== "paused"}
+          onClick={() => void model.onResume()}
+        >
+          Resume
+        </button>
+        <button
+          type="button"
+          data-action="stop"
+          aria-label="Stop the run for good"
+          disabled={!caps.canStop || ended}
+          onClick={() => void model.onStop()}
+        >
+          Stop
+        </button>
+      </div>
+      {cannot.map((c) => (
+        <p key={c} className="simlab__muted">
+          {c}
+        </p>
+      ))}
+      {error && (
+        <p className="simlab__control-error" role="alert">
+          {error}
+        </p>
+      )}
+      <form
+        className="simlab__budget-form"
+        aria-label="Budget limits"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void model.onApplyBudget();
+        }}
+      >
+        {(["wallClockS", "modelCalls", "maxAttempts"] as const).map((field) => {
+          const id = `simlab-budget-${field}`;
+          const err = fieldErrors[field];
+          return (
+            <div key={field} className="simlab__budget-field">
+              <label htmlFor={id}>
+                {BUDGET_LABELS[field]} limit{field === "wallClockS" ? ", in seconds" : ""}
+              </label>
+              <input
+                id={id}
+                name={field}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={draft[field]}
+                aria-invalid={err ? true : undefined}
+                aria-describedby={err ? `${id}-used ${id}-error` : `${id}-used`}
+                onChange={(e) => model.onDraft(field, e.target.value)}
+              />
+              <span id={`${id}-used`} className="simlab__budget-used" data-budget={dataBudget[field]}>
+                {used[field]}
+              </span>
+              {err && (
+                <span id={`${id}-error`} className="simlab__control-error" role="alert">
+                  {err}
+                </span>
+              )}
+            </div>
+          );
+        })}
+        <button type="submit" aria-label="Apply the budget limits" disabled={!caps.canSetBudget || ended}>
+          Apply budget
+        </button>
+      </form>
+    </section>
+  );
+};
+
 /** The panel for one status. Pure: renders what it is given. */
 export const SimulatorLabView = ({
   status,
   targets = [],
   history = [],
+  controls,
 }: {
   status: SimLabStatus;
   targets?: SimLabTarget[];
   history?: SimLabRound[];
+  controls?: ControlsModel;
 }) => (
   <section className="simlab">
     <Header status={status} />
+    {controls && <Controls status={status} model={controls} />}
     <BestSoFar status={status} targets={targets} />
     <Progress status={status} targets={targets} history={history} />
     <ArchiveGrid status={status} />
@@ -543,11 +684,17 @@ export const SimulatorLabView = ({
   </section>
 );
 
-/** Subscribes to a Simulator Lab source and shows its latest status. */
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\.$/, "");
+
+/** Subscribes to a Simulator Lab source, shows its latest status, and drives its controls. */
 export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
   const [status, setStatus] = useState<SimLabStatus>(() => source.getStatus());
   // One entry per completed round, kept here because the status is only a snapshot.
   const [history, setHistory] = useState<SimLabRound[]>(() => recordRound([], source.getStatus(), source.job.targets));
+  const [caps] = useState<SimLabCaps>(() => source.caps());
+  const [draft, setDraft] = useState<BudgetDraft>(EMPTY_BUDGET_DRAFT);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<BudgetField, string>>>({});
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     setHistory(recordRound([], source.getStatus(), source.job.targets));
     return source.subscribe((event) => {
@@ -556,5 +703,48 @@ export const SimulatorLab = ({ source }: { source: SimLabSource }) => {
       setHistory((h) => recordRound(h, event.status, source.job.targets));
     });
   }, [source]);
-  return <SimulatorLabView status={status} targets={source.job.targets} history={history} />;
+
+  // Runs one control. A throw or rejection is shown as it is; success shows
+  // nothing, because the run state the panel shows is the source's own.
+  const act = async (verb: string, run: () => void | Promise<void>) => {
+    setError(null);
+    try {
+      await run();
+    } catch (e) {
+      setError(`Could not ${verb}: ${messageOf(e)}. The run is still ${STATE_WORD[source.getStatus().state].toLowerCase()}.`);
+    }
+  };
+  const controls: ControlsModel = {
+    caps,
+    draft,
+    fieldErrors,
+    error,
+    onPause: () => act("pause", () => source.pause()),
+    onResume: async () => {
+      if (source.getStatus().state === "stopped") {
+        setError("This run has ended and cannot be resumed.");
+        return;
+      }
+      await act("resume", () => source.resume());
+    },
+    onStop: () => act("stop", () => source.stop()),
+    onDraft: (field, value) => setDraft((d) => ({ ...d, [field]: value })),
+    onApplyBudget: async () => {
+      setError(null);
+      const checked = validateBudget(draft, caps.budgetCeiling);
+      if (!checked.ok) {
+        setFieldErrors(checked.fieldErrors);
+        setError(checked.message);
+        return;
+      }
+      setFieldErrors({});
+      try {
+        await source.setBudget(checked.budget);
+        setDraft(EMPTY_BUDGET_DRAFT);
+      } catch (e) {
+        setError(`Could not change the budget: ${messageOf(e)}. The limits are unchanged.`);
+      }
+    },
+  };
+  return <SimulatorLabView status={status} targets={source.job.targets} history={history} controls={controls} />;
 };

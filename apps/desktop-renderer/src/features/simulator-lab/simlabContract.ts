@@ -250,10 +250,14 @@ export interface SimLabSource {
   getStatus(): SimLabStatus;
   /** Sends the current status at once, then every event. Returns unsubscribe. */
   subscribe(listener: (event: SimLabEvent) => void): () => void;
-  pause(): void;
-  resume(): void;
-  stop(): void;
-  setBudget(budget: Partial<SimLabBudget>): void;
+  /*
+   * The controls may answer at once or later (a source behind IPC). A throw
+   * or a rejected promise means the action did not happen.
+   */
+  pause(): void | Promise<void>;
+  resume(): void | Promise<void>;
+  stop(): void | Promise<void>;
+  setBudget(budget: Partial<SimLabBudget>): void | Promise<void>;
 }
 
 /** Builds the marker a quantity carries when no lab produced it. */
