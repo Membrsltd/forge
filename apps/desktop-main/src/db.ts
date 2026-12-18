@@ -1660,6 +1660,12 @@ const runMigrations = (db: Database.Database) => {
           budgets_used_json TEXT NOT NULL,
           checkpoint_json TEXT,
           metrics_json TEXT NOT NULL,
+          -- What the seed read out of the report: what the hunt must respect,
+          -- the blockers it is aiming at, and the prior art to route around.
+          -- Nullable, because a run can be started without a seed.
+          context_json TEXT,
+          blockers_json TEXT,
+          design_constraints_json TEXT,
           stop_reason TEXT,
           error TEXT,
           started_at TEXT NOT NULL,
@@ -1679,6 +1685,24 @@ const runMigrations = (db: Database.Database) => {
           FOREIGN KEY (run_id) REFERENCES simlab_runs(id) ON DELETE CASCADE
         );
 
+        -- Changes screening threw out before anything expensive ran. Kept so a
+        -- run can show what it did not spend money on, and why.
+        CREATE TABLE IF NOT EXISTS simlab_rejections (
+          id TEXT PRIMARY KEY,
+          run_id TEXT NOT NULL,
+          candidate TEXT NOT NULL,
+          stage TEXT NOT NULL,
+          -- Only a surrogate predicts these; NULL on any other rejection,
+          -- where a 0 would read as "predicted to land exactly on target".
+          predicted_margin REAL,
+          surrogate_uncertainty REAL,
+          reason TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (run_id) REFERENCES simlab_runs(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS simlab_rejections_run
+          ON simlab_rejections(run_id);
         CREATE INDEX IF NOT EXISTS simlab_runs_project
           ON simlab_runs(project_id, started_at DESC);
         CREATE INDEX IF NOT EXISTS simlab_attempts_run
@@ -1804,6 +1828,7 @@ const verifySchema = (db: Database.Database) => {
     "analysis_usage",
     "simlab_runs",
     "simlab_attempts",
+    "simlab_rejections",
   ];
 
   const rows = db
@@ -3163,9 +3188,55 @@ export const saveDraft = (
 export type SimLabRunStatus = SimLabJobStatus | "completed" | "resumable";
 
 /** A stored run: a SimLabJob with the widened status, and when it ended. */
+/**
+ * What the seed read out of the report, as stored. Declared structurally
+ * rather than imported from simlab/seed.ts so that the storage layer does not
+ * depend on the lab, and inline (not as named aliases) because
+ * renderer-contract.test.ts compares a union of object types by the name the
+ * checker prints for it.
+ */
+export type SimLabRunSeedContext = {
+  kind: "cost" | "route-blocker" | "route-gap" | "unmeasurable-blocker";
+  label: string;
+  detail: string;
+  measurement?: { name: string; value: number | null; unit: string; provenance: string };
+};
+
+export type SimLabRunSeedBlocker = {
+  targetId: string;
+  metric: string;
+  bestCase: number | null;
+  shortfallKind: "multiple" | "unreachable" | "not-computable";
+  shortByMultiple: number | null;
+};
+
+export type SimLabRunSeedDesignConstraint = {
+  source: string;
+  overlap: "low" | "medium" | "high";
+  detail: string;
+  routeAround: string;
+};
+
+/** A change screening threw out, with the figures that justified it. */
+export type SimLabRejectionRecord = {
+  id: string;
+  runId: string;
+  candidate: string;
+  stage: string;
+  /** Only a surrogate predicts these; null on any other rejection. */
+  predictedMargin: number | null;
+  surrogateUncertainty: number | null;
+  reason: string;
+  createdAt: string;
+};
+
 export type SimLabRunRecord = Omit<SimLabJob, "status"> & {
   status: SimLabRunStatus;
   endedAt: string | null;
+  /** What the seed read out of the report; absent on a run started without one. */
+  context?: SimLabRunSeedContext[];
+  blockers?: SimLabRunSeedBlocker[];
+  designConstraints?: SimLabRunSeedDesignConstraint[];
 };
 
 /** A run that has finished keeps its status; completeSimLabRun is the only way in. */
@@ -3198,6 +3269,9 @@ type SimLabRunRow = {
   budgets_used_json: string;
   checkpoint_json: string | null;
   metrics_json: string;
+  context_json: string | null;
+  blockers_json: string | null;
+  design_constraints_json: string | null;
   stop_reason: string | null;
   error: string | null;
   started_at: string;
@@ -3206,7 +3280,8 @@ type SimLabRunRow = {
 };
 
 const SIMLAB_RUN_COLUMNS = `id, project_id, job_id, report_id, status, preset, caps_json, targets_json,
-  budgets_used_json, checkpoint_json, metrics_json, stop_reason, error, started_at, updated_at, ended_at`;
+  budgets_used_json, checkpoint_json, metrics_json, context_json, blockers_json, design_constraints_json,
+  stop_reason, error, started_at, updated_at, ended_at`;
 
 /** A run row as a record, or null if its stored JSON cannot be read. */
 const parseSimLabRunRow = (row: SimLabRunRow): SimLabRunRecord | null => {
@@ -3228,6 +3303,13 @@ const parseSimLabRunRow = (row: SimLabRunRow): SimLabRunRecord | null => {
       endedAt: row.ended_at,
     };
     if (row.error !== null) record.error = row.error;
+    // Absent rather than empty when the run was started without a seed: an
+    // empty list would claim the seed looked and found nothing.
+    if (row.context_json !== null) record.context = JSON.parse(row.context_json) as SimLabRunSeedContext[];
+    if (row.blockers_json !== null) record.blockers = JSON.parse(row.blockers_json) as SimLabRunSeedBlocker[];
+    if (row.design_constraints_json !== null) {
+      record.designConstraints = JSON.parse(row.design_constraints_json) as SimLabRunSeedDesignConstraint[];
+    }
     return record;
   } catch {
     return null;
@@ -3259,13 +3341,17 @@ export const createSimLabRun = (
     preset: SimLabPreset;
     caps: SimLabCaps;
     targets: SimLabTarget[];
+    /** What the seed read out of the report, when the run was seeded from one. */
+    context?: SimLabRunSeedContext[];
+    blockers?: SimLabRunSeedBlocker[];
+    designConstraints?: SimLabRunSeedDesignConstraint[];
   }
 ): SimLabRunRecord => {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO simlab_runs (${SIMLAB_RUN_COLUMNS})
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     input.projectId,
@@ -3278,6 +3364,9 @@ export const createSimLabRun = (
     JSON.stringify(EMPTY_SIMLAB_BUDGETS),
     null,
     JSON.stringify(EMPTY_SIMLAB_METRICS),
+    input.context === undefined ? null : JSON.stringify(input.context),
+    input.blockers === undefined ? null : JSON.stringify(input.blockers),
+    input.designConstraints === undefined ? null : JSON.stringify(input.designConstraints),
     null,
     null,
     now,
@@ -3285,6 +3374,82 @@ export const createSimLabRun = (
     null
   );
   return requireSimLabRun(db, id);
+};
+
+/**
+ * Records a change screening threw out. The reason can quote a lab's words, so
+ * it goes through scrubSecrets like every other stored message.
+ */
+export const appendSimLabRejection = (
+  db: Database.Database,
+  rejection: {
+    runId: string;
+    candidate: string;
+    stage: string;
+    predictedMargin?: number | null;
+    surrogateUncertainty?: number | null;
+    reason: string;
+  }
+): SimLabRejectionRecord => {
+  requireSimLabRun(db, rejection.runId);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  // A non-finite margin cannot be stored as a number and must not become 0,
+  // which would read as "predicted to land exactly on target".
+  const asNumber = (value: number | null | undefined) =>
+    typeof value === "number" && Number.isFinite(value) ? value : null;
+  db.prepare(
+    `INSERT INTO simlab_rejections (id, run_id, candidate, stage, predicted_margin, surrogate_uncertainty, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    rejection.runId,
+    rejection.candidate,
+    rejection.stage,
+    asNumber(rejection.predictedMargin),
+    asNumber(rejection.surrogateUncertainty),
+    scrubSecrets(rejection.reason),
+    now
+  );
+  return {
+    id,
+    runId: rejection.runId,
+    candidate: rejection.candidate,
+    stage: rejection.stage,
+    predictedMargin: asNumber(rejection.predictedMargin),
+    surrogateUncertainty: asNumber(rejection.surrogateUncertainty),
+    reason: scrubSecrets(rejection.reason),
+    createdAt: now,
+  };
+};
+
+/** A run's screening rejections, oldest first. */
+export const listSimLabRejections = (db: Database.Database, runId: string): SimLabRejectionRecord[] => {
+  const rows = db
+    .prepare(
+      `SELECT id, run_id, candidate, stage, predicted_margin, surrogate_uncertainty, reason, created_at
+       FROM simlab_rejections WHERE run_id = ? ORDER BY created_at, rowid`
+    )
+    .all(runId) as {
+    id: string;
+    run_id: string;
+    candidate: string;
+    stage: string;
+    predicted_margin: number | null;
+    surrogate_uncertainty: number | null;
+    reason: string;
+    created_at: string;
+  }[];
+  return rows.map((row) => ({
+    id: row.id,
+    runId: row.run_id,
+    candidate: row.candidate,
+    stage: row.stage,
+    predictedMargin: row.predicted_margin,
+    surrogateUncertainty: row.surrogate_uncertainty,
+    reason: row.reason,
+    createdAt: row.created_at,
+  }));
 };
 
 /** A project's runs, newest first. A run whose stored JSON cannot be read is left out. */

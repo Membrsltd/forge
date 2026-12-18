@@ -21,6 +21,7 @@ jest.mock("electron", () => ({
 import {
   CURRENT_SCHEMA_VERSION,
   appendSimLabAttempt,
+  appendSimLabRejection,
   applyMigrationsForTest,
   completeJob,
   completeSimLabRun,
@@ -31,6 +32,7 @@ import {
   deleteProject,
   getSimLabRun,
   listSimLabAttempts,
+  listSimLabRejections,
   listSimLabRuns,
   markInterruptedSimLabRunsResumable,
   saveReport,
@@ -166,14 +168,16 @@ describe("Simulator Lab persistence", () => {
     return { project, job, reportId: saved.id };
   };
 
+  const runInput = (from: ReturnType<typeof projectWithReport>) => ({
+    projectId: from.project.id,
+    source: { jobId: from.job.id, reportId: from.reportId },
+    preset: "overnight" as const,
+    caps,
+    targets,
+  });
+
   const newRun = (db: Database.Database, from: ReturnType<typeof projectWithReport>) =>
-    createSimLabRun(db, {
-      projectId: from.project.id,
-      source: { jobId: from.job.id, reportId: from.reportId },
-      preset: "overnight",
-      caps,
-      targets,
-    });
+    createSimLabRun(db, runInput(from));
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "forge-simlab-db-"));
@@ -461,6 +465,132 @@ describe("Simulator Lab persistence", () => {
 
       expect(payloadOf()).toEqual(before);
       expect((db.prepare("SELECT COUNT(*) AS n FROM analysis_reports").get() as { n: number }).n).toBe(reportsBefore);
+    });
+  });
+
+  describe("what the seed found, kept with the run", () => {
+    it("stores the context, blockers and design constraints the seed produced", () => {
+      // Without these the lab forgets why it was opened: the targets alone do
+      // not say what it must respect or what it already knows is taken.
+      const db = startApp();
+      const run = createSimLabRun(db, {
+        ...runInput(projectWithReport(db)),
+        context: [
+          { kind: "cost", label: "Blocking constraint on the build route", detail: "money: over budget" },
+        ],
+        blockers: [
+          { targetId: "blocker-1", metric: "Hold time", bestCase: 61, shortfallKind: "multiple", shortByMultiple: 1.18 },
+        ],
+        designConstraints: [
+          { source: "prior art", overlap: "high", detail: "Passive vaccine carrier", routeAround: "Passive vaccine carrier" },
+        ],
+      });
+
+      const read = getSimLabRun(db, run.id);
+      expect(read?.context).toEqual(run.context);
+      expect(read?.blockers?.[0]?.shortByMultiple).toBe(1.18);
+      expect(read?.designConstraints?.[0]?.overlap).toBe("high");
+    });
+
+    it("leaves them absent on a run seeded without them, rather than inventing empties", () => {
+      const db = startApp();
+      const run = createSimLabRun(db, runInput(projectWithReport(db)));
+      const read = getSimLabRun(db, run.id);
+      expect(read?.context ?? null).toBeNull();
+      expect(read?.blockers ?? null).toBeNull();
+    });
+  });
+
+  describe("screening rejections", () => {
+    const rejection = (candidate: string, stage: string, margin: number | null, uncertainty: number | null) => ({
+      runId: "",
+      candidate,
+      stage,
+      predictedMargin: margin,
+      surrogateUncertainty: uncertainty,
+      reason: `${stage} ruled it out`,
+    });
+
+    it("has its own table, cascading from the run", () => {
+      const db = startApp();
+      const columns = (db.prepare("PRAGMA table_info(simlab_rejections)").all() as { name: string }[]).map(
+        (column) => column.name
+      );
+      expect(columns).toEqual(
+        expect.arrayContaining([
+          "id",
+          "run_id",
+          "candidate",
+          "stage",
+          "predicted_margin",
+          "surrogate_uncertainty",
+          "reason",
+          "created_at",
+        ])
+      );
+
+      const keys = db.prepare("PRAGMA foreign_key_list(simlab_rejections)").all() as {
+        table: string;
+        on_delete: string;
+      }[];
+      expect(keys).toEqual([expect.objectContaining({ table: "simlab_runs", on_delete: "CASCADE" })]);
+    });
+
+    it("keeps a surrogate's margin and uncertainty, and reads them back as numbers", () => {
+      const db = startApp();
+      const run = createSimLabRun(db, runInput(projectWithReport(db)));
+      appendSimLabRejection(db, { ...rejection("thicker buffer", "surrogate", -30, 4), runId: run.id });
+
+      const read = listSimLabRejections(db, run.id);
+      expect(read).toHaveLength(1);
+      expect(read[0]).toMatchObject({
+        candidate: "thicker buffer",
+        stage: "surrogate",
+        predictedMargin: -30,
+        surrogateUncertainty: 4,
+      });
+    });
+
+    it("stores a rejection that carries no margin without inventing one", () => {
+      // Only a surrogate predicts a margin; an equipment blocker has none, and
+      // a 0 here would read as "predicted to land exactly on target".
+      const db = startApp();
+      const run = createSimLabRun(db, runInput(projectWithReport(db)));
+      appendSimLabRejection(db, { ...rejection("wet-lab step", "hard-constraints", null, null), runId: run.id });
+
+      const read = listSimLabRejections(db, run.id);
+      expect(read[0]?.predictedMargin).toBeNull();
+      expect(read[0]?.surrogateUncertainty).toBeNull();
+    });
+
+    it("goes when its run's project goes", () => {
+      const db = startApp();
+      const from = projectWithReport(db);
+      const run = createSimLabRun(db, runInput(from));
+      appendSimLabRejection(db, { ...rejection("thicker buffer", "surrogate", -30, 4), runId: run.id });
+
+      db.prepare("DELETE FROM projects WHERE id = ?").run(from.project.id);
+      expect((db.prepare("SELECT COUNT(*) AS n FROM simlab_rejections").get() as { n: number }).n).toBe(0);
+    });
+
+    it("lists a run's rejections oldest first, and only that run's", () => {
+      const db = startApp();
+      const from = projectWithReport(db);
+      const one = createSimLabRun(db, runInput(from));
+      const two = createSimLabRun(db, runInput(from));
+      appendSimLabRejection(db, { ...rejection("first", "rdkit", null, null), runId: one.id });
+      appendSimLabRejection(db, { ...rejection("second", "surrogate", -12, 3), runId: one.id });
+      appendSimLabRejection(db, { ...rejection("other run", "docking", null, null), runId: two.id });
+
+      expect(listSimLabRejections(db, one.id).map((item) => item.candidate)).toEqual(["first", "second"]);
+      expect(listSimLabRejections(db, two.id).map((item) => item.candidate)).toEqual(["other run"]);
+    });
+
+    it("refuses a rejection for a run that does not exist", () => {
+      const db = startApp();
+      expect(() => appendSimLabRejection(db, { ...rejection("x", "rdkit", null, null), runId: "nope" })).toThrow(
+        /not found/i
+      );
     });
   });
 
