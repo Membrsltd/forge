@@ -1,0 +1,1643 @@
+[
+  {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "@electron/asar": {
+        "name": "@electron/asar",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "@electron/universal",
+          "app-builder-lib",
+          "electron-winstaller"
+        ],
+        "range": "3.2.1 - 4.3.1",
+        "nodes": [
+          "node_modules/@electron/asar"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "@electron/universal": {
+        "name": "@electron/universal",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "minimatch"
+        ],
+        "effects": [
+          "app-builder-lib"
+        ],
+        "range": "1.3.2 - 3.0.3",
+        "nodes": [
+          "node_modules/@electron/universal"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/core": {
+        "name": "@jest/core",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/reporters",
+          "@jest/transform",
+          "jest-config",
+          "jest-resolve-dependencies",
+          "jest-runner",
+          "jest-runtime",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest",
+          "jest-cli"
+        ],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/core"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/expect": {
+        "name": "@jest/expect",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-snapshot"
+        ],
+        "effects": [
+          "@jest/globals",
+          "jest-circus"
+        ],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/expect"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/globals": {
+        "name": "@jest/globals",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/expect"
+        ],
+        "effects": [
+          "jest-runtime"
+        ],
+        "range": ">=28.0.0-alpha.0",
+        "nodes": [
+          "node_modules/@jest/globals"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/reporters": {
+        "name": "@jest/reporters",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "glob"
+        ],
+        "effects": [],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/reporters"
+        ],
+        "fixAvailable": true
+      },
+      "@jest/transform": {
+        "name": "@jest/transform",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "babel-plugin-istanbul"
+        ],
+        "effects": [
+          "@jest/core",
+          "@jest/reporters",
+          "jest-runner",
+          "jest-runtime",
+          "jest-snapshot",
+          "ts-jest"
+        ],
+        "range": ">=25.1.0",
+        "nodes": [
+          "node_modules/@jest/transform"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "app-builder-lib": {
+        "name": "app-builder-lib",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "@electron/universal",
+          "dmg-builder",
+          "electron-builder-squirrel-windows",
+          "minimatch"
+        ],
+        "effects": [
+          "dmg-builder",
+          "electron-builder",
+          "electron-builder-squirrel-windows"
+        ],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/app-builder-lib"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "babel-jest": {
+        "name": "babel-jest",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "babel-plugin-istanbul"
+        ],
+        "effects": [
+          "jest-config",
+          "ts-jest"
+        ],
+        "range": ">=25.1.0",
+        "nodes": [
+          "node_modules/babel-jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "babel-plugin-istanbul": {
+        "name": "babel-plugin-istanbul",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "test-exclude"
+        ],
+        "effects": [
+          "@jest/transform",
+          "babel-jest"
+        ],
+        "range": ">=5.1.2",
+        "nodes": [
+          "node_modules/babel-plugin-istanbul"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "create-jest": {
+        "name": "create-jest",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-config"
+        ],
+        "effects": [
+          "jest-cli"
+        ],
+        "range": ">=29.7.0",
+        "nodes": [
+          "node_modules/create-jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "dmg-builder": {
+        "name": "dmg-builder",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "app-builder-lib"
+        ],
+        "effects": [
+          "electron-builder"
+        ],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/dmg-builder"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "electron": {
+        "name": "electron",
+        "severity": "high",
+        "isDirect": true,
+        "via": [
+          {
+            "source": 1242756,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: HID and USB permission checks can be attributed to the wrong origin",
+            "url": "https://github.com/advisories/GHSA-fw47-9c62-h3vw",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1242835,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: SameSite cookie restrictions are not applied to windows opened from links",
+            "url": "https://github.com/advisories/GHSA-2p8c-gr87-2676",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-352"
+            ],
+            "cvss": {
+              "score": 4.2,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1242839,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Pointer lock permission requests can be attributed to the wrong frame",
+            "url": "https://github.com/advisories/GHSA-x562-297c-g43g",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:L"
+            },
+            "range": "<42.11.9"
+          },
+          {
+            "source": 1242843,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Extension tabs.query returns tab URLs and titles without the tabs permission",
+            "url": "https://github.com/advisories/GHSA-98mx-cjp9-gchm",
+            "severity": "low",
+            "cwe": [
+              "CWE-862"
+            ],
+            "cvss": {
+              "score": 3.1,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+            },
+            "range": "<42.11.1"
+          },
+          {
+            "source": 1242850,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Frame subscription trusts GPU-supplied frame geometry",
+            "url": "https://github.com/advisories/GHSA-3qxv-5xgr-q7w9",
+            "severity": "low",
+            "cwe": [
+              "CWE-125"
+            ],
+            "cvss": {
+              "score": 3.9,
+              "vectorString": "CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:C/C:L/I:N/A:L"
+            },
+            "range": "<42.11.6"
+          },
+          {
+            "source": 1242854,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Off-screen rendering on macOS trusts GPU-supplied frame geometry",
+            "url": "https://github.com/advisories/GHSA-h3v5-h239-pg29",
+            "severity": "low",
+            "cwe": [
+              "CWE-125"
+            ],
+            "cvss": {
+              "score": 3.9,
+              "vectorString": "CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:C/C:L/I:N/A:L"
+            },
+            "range": "<42.11.6"
+          },
+          {
+            "source": 1242858,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: openExternal permission requests can be attributed to the wrong origin",
+            "url": "https://github.com/advisories/GHSA-997q-gvvc-jwmx",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1243069,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Mitigation for compromised eMudhra intermediate certificates",
+            "url": "https://github.com/advisories/GHSA-jr5w-w6x2-84p9",
+            "severity": "high",
+            "cwe": [
+              "CWE-299"
+            ],
+            "cvss": {
+              "score": 7.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+            },
+            "range": "<42.11.16"
+          }
+        ],
+        "effects": [],
+        "range": "<=42.11.15",
+        "nodes": [
+          "node_modules/electron"
+        ],
+        "fixAvailable": {
+          "name": "electron",
+          "version": "45.8.1",
+          "isSemVerMajor": true
+        }
+      },
+      "electron-builder": {
+        "name": "electron-builder",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "app-builder-lib",
+          "dmg-builder"
+        ],
+        "effects": [],
+        "range": "19.25.0 || 24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/electron-builder"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "electron-builder-squirrel-windows": {
+        "name": "electron-builder-squirrel-windows",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "app-builder-lib",
+          "electron-winstaller"
+        ],
+        "effects": [],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/electron-builder-squirrel-windows"
+        ],
+        "fixAvailable": true
+      },
+      "electron-winstaller": {
+        "name": "electron-winstaller",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "temp"
+        ],
+        "effects": [
+          "electron-builder-squirrel-windows"
+        ],
+        "range": ">=3.0.0",
+        "nodes": [
+          "node_modules/electron-winstaller"
+        ],
+        "fixAvailable": true
+      },
+      "glob": {
+        "name": "glob",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1251594,
+            "name": "glob",
+            "dependency": "glob",
+            "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+            "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-20",
+              "CWE-693"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": "<=14.0.5"
+          }
+        ],
+        "effects": [
+          "@electron/asar",
+          "@jest/reporters",
+          "jest-config",
+          "jest-runtime",
+          "rimraf",
+          "test-exclude"
+        ],
+        "range": "<=14.0.5",
+        "nodes": [
+          "node_modules/glob"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "jest": {
+        "name": "jest",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "@jest/core",
+          "jest-cli"
+        ],
+        "effects": [
+          "ts-jest"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-circus": {
+        "name": "jest-circus",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/expect",
+          "jest-runtime",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest-config"
+        ],
+        "range": ">=25.2.4",
+        "nodes": [
+          "node_modules/jest-circus"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-cli": {
+        "name": "jest-cli",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/core",
+          "create-jest",
+          "jest-config"
+        ],
+        "effects": [
+          "jest"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest-cli"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-config": {
+        "name": "jest-config",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "babel-jest",
+          "glob",
+          "jest-circus",
+          "jest-runner"
+        ],
+        "effects": [
+          "@jest/core",
+          "create-jest",
+          "jest-cli"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest-config"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-resolve-dependencies": {
+        "name": "jest-resolve-dependencies",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-snapshot"
+        ],
+        "effects": [],
+        "range": ">=27.0.0-next.0",
+        "nodes": [
+          "node_modules/jest-resolve-dependencies"
+        ],
+        "fixAvailable": true
+      },
+      "jest-runner": {
+        "name": "jest-runner",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "jest-runtime"
+        ],
+        "effects": [
+          "jest-config"
+        ],
+        "range": ">=24.0.0-alpha.0",
+        "nodes": [
+          "node_modules/jest-runner"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-runtime": {
+        "name": "jest-runtime",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/globals",
+          "@jest/transform",
+          "glob",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest-circus",
+          "jest-runner"
+        ],
+        "range": ">=24.0.0-alpha.0",
+        "nodes": [
+          "node_modules/jest-runtime"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-snapshot": {
+        "name": "jest-snapshot",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform"
+        ],
+        "effects": [
+          "@jest/core",
+          "@jest/expect",
+          "jest-circus",
+          "jest-resolve-dependencies",
+          "jest-runtime"
+        ],
+        "range": ">=27.0.0-next.0",
+        "nodes": [
+          "node_modules/jest-snapshot"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "minimatch": {
+        "name": "minimatch",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1244623,
+            "name": "minimatch",
+            "dependency": "minimatch",
+            "title": "minimatch has potential denial of service via globparts amplification",
+            "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-405"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": ">=7.0.0 <11.0.1"
+          },
+          {
+            "source": 1251034,
+            "name": "minimatch",
+            "dependency": "minimatch",
+            "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+            "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-116"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+            },
+            "range": ">=7.4.0 <=11.0.7"
+          }
+        ],
+        "effects": [
+          "@electron/universal",
+          "app-builder-lib"
+        ],
+        "range": "7.0.0 - 11.0.7",
+        "nodes": [
+          "node_modules/@electron/universal/node_modules/minimatch",
+          "node_modules/minimatch"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "rimraf": {
+        "name": "rimraf",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "temp"
+        ],
+        "range": "2.3.0 - 3.0.2 || 4.2.0 - 6.1.3",
+        "nodes": [
+          "node_modules/rimraf"
+        ],
+        "fixAvailable": true
+      },
+      "temp": {
+        "name": "temp",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "rimraf"
+        ],
+        "effects": [
+          "electron-winstaller"
+        ],
+        "range": ">=0.8.4",
+        "nodes": [
+          "node_modules/temp"
+        ],
+        "fixAvailable": true
+      },
+      "test-exclude": {
+        "name": "test-exclude",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "babel-plugin-istanbul"
+        ],
+        "range": ">=5.2.0",
+        "nodes": [
+          "node_modules/test-exclude"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "19.0.2",
+          "isSemVerMajor": true
+        }
+      },
+      "ts-jest": {
+        "name": "ts-jest",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "@jest/transform",
+          "babel-jest",
+          "jest"
+        ],
+        "effects": [],
+        "range": ">=20.0.0",
+        "nodes": [
+          "node_modules/ts-jest"
+        ],
+        "fixAvailable": {
+          "name": "ts-jest",
+          "version": "19.0.14",
+          "isSemVerMajor": true
+        }
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 29,
+        "high": 1,
+        "critical": 0,
+        "total": 30
+      },
+      "dependencies": {
+        "prod": 127,
+        "dev": 641,
+        "optional": 105,
+        "peer": 13,
+        "peerOptional": 0,
+        "total": 767
+      }
+    }
+  },
+  {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+      "@electron/asar": {
+        "name": "@electron/asar",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "@electron/universal",
+          "app-builder-lib",
+          "electron-winstaller"
+        ],
+        "range": "3.2.1 - 4.3.1",
+        "nodes": [
+          "node_modules/@electron/asar"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "@electron/universal": {
+        "name": "@electron/universal",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "minimatch"
+        ],
+        "effects": [
+          "app-builder-lib"
+        ],
+        "range": "1.3.2 - 3.0.3",
+        "nodes": [
+          "node_modules/@electron/universal"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/core": {
+        "name": "@jest/core",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/reporters",
+          "@jest/transform",
+          "jest-config",
+          "jest-resolve-dependencies",
+          "jest-runner",
+          "jest-runtime",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest",
+          "jest-cli"
+        ],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/core"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/expect": {
+        "name": "@jest/expect",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-snapshot"
+        ],
+        "effects": [
+          "@jest/globals",
+          "jest-circus"
+        ],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/expect"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/globals": {
+        "name": "@jest/globals",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/expect"
+        ],
+        "effects": [
+          "jest-runtime"
+        ],
+        "range": ">=28.0.0-alpha.0",
+        "nodes": [
+          "node_modules/@jest/globals"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/reporters": {
+        "name": "@jest/reporters",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "glob"
+        ],
+        "effects": [
+          "@jest/core"
+        ],
+        "range": "*",
+        "nodes": [
+          "node_modules/@jest/reporters"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "@jest/transform": {
+        "name": "@jest/transform",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "babel-plugin-istanbul"
+        ],
+        "effects": [
+          "@jest/core",
+          "@jest/reporters",
+          "jest-runner",
+          "jest-runtime",
+          "jest-snapshot",
+          "ts-jest"
+        ],
+        "range": ">=25.1.0",
+        "nodes": [
+          "node_modules/@jest/transform"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "app-builder-lib": {
+        "name": "app-builder-lib",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "@electron/universal",
+          "dmg-builder",
+          "electron-builder-squirrel-windows",
+          "minimatch"
+        ],
+        "effects": [
+          "dmg-builder",
+          "electron-builder",
+          "electron-builder-squirrel-windows"
+        ],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/app-builder-lib"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "babel-jest": {
+        "name": "babel-jest",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "babel-plugin-istanbul"
+        ],
+        "effects": [
+          "jest-config",
+          "ts-jest"
+        ],
+        "range": ">=25.1.0",
+        "nodes": [
+          "node_modules/babel-jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "babel-plugin-istanbul": {
+        "name": "babel-plugin-istanbul",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "test-exclude"
+        ],
+        "effects": [
+          "@jest/transform",
+          "babel-jest"
+        ],
+        "range": ">=5.1.2",
+        "nodes": [
+          "node_modules/babel-plugin-istanbul"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "create-jest": {
+        "name": "create-jest",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-config"
+        ],
+        "effects": [
+          "jest-cli"
+        ],
+        "range": ">=29.7.0",
+        "nodes": [
+          "node_modules/create-jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "dmg-builder": {
+        "name": "dmg-builder",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "app-builder-lib"
+        ],
+        "effects": [
+          "electron-builder"
+        ],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/dmg-builder"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "electron": {
+        "name": "electron",
+        "severity": "high",
+        "isDirect": true,
+        "via": [
+          {
+            "source": 1242756,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: HID and USB permission checks can be attributed to the wrong origin",
+            "url": "https://github.com/advisories/GHSA-fw47-9c62-h3vw",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1242835,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: SameSite cookie restrictions are not applied to windows opened from links",
+            "url": "https://github.com/advisories/GHSA-2p8c-gr87-2676",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-352"
+            ],
+            "cvss": {
+              "score": 4.2,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1242839,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Pointer lock permission requests can be attributed to the wrong frame",
+            "url": "https://github.com/advisories/GHSA-x562-297c-g43g",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:L"
+            },
+            "range": "<42.11.9"
+          },
+          {
+            "source": 1242843,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Extension tabs.query returns tab URLs and titles without the tabs permission",
+            "url": "https://github.com/advisories/GHSA-98mx-cjp9-gchm",
+            "severity": "low",
+            "cwe": [
+              "CWE-862"
+            ],
+            "cvss": {
+              "score": 3.1,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+            },
+            "range": "<42.11.1"
+          },
+          {
+            "source": 1242850,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Frame subscription trusts GPU-supplied frame geometry",
+            "url": "https://github.com/advisories/GHSA-3qxv-5xgr-q7w9",
+            "severity": "low",
+            "cwe": [
+              "CWE-125"
+            ],
+            "cvss": {
+              "score": 3.9,
+              "vectorString": "CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:C/C:L/I:N/A:L"
+            },
+            "range": "<42.11.6"
+          },
+          {
+            "source": 1242854,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Off-screen rendering on macOS trusts GPU-supplied frame geometry",
+            "url": "https://github.com/advisories/GHSA-h3v5-h239-pg29",
+            "severity": "low",
+            "cwe": [
+              "CWE-125"
+            ],
+            "cvss": {
+              "score": 3.9,
+              "vectorString": "CVSS:3.1/AV:L/AC:H/PR:H/UI:N/S:C/C:L/I:N/A:L"
+            },
+            "range": "<42.11.6"
+          },
+          {
+            "source": 1242858,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: openExternal permission requests can be attributed to the wrong origin",
+            "url": "https://github.com/advisories/GHSA-997q-gvvc-jwmx",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-346"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+            },
+            "range": "<42.11.3"
+          },
+          {
+            "source": 1243069,
+            "name": "electron",
+            "dependency": "electron",
+            "title": "Electron: Mitigation for compromised eMudhra intermediate certificates",
+            "url": "https://github.com/advisories/GHSA-jr5w-w6x2-84p9",
+            "severity": "high",
+            "cwe": [
+              "CWE-299"
+            ],
+            "cvss": {
+              "score": 7.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+            },
+            "range": "<42.11.16"
+          }
+        ],
+        "effects": [],
+        "range": "<=42.11.15",
+        "nodes": [
+          "node_modules/electron"
+        ],
+        "fixAvailable": {
+          "name": "electron",
+          "version": "45.8.1",
+          "isSemVerMajor": true
+        }
+      },
+      "electron-builder": {
+        "name": "electron-builder",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "app-builder-lib",
+          "dmg-builder"
+        ],
+        "effects": [],
+        "range": "19.25.0 || 24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/electron-builder"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "electron-builder-squirrel-windows": {
+        "name": "electron-builder-squirrel-windows",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "app-builder-lib",
+          "electron-winstaller"
+        ],
+        "effects": [],
+        "range": "24.13.4-alpha.0 - 27.0.0-alpha.15",
+        "nodes": [
+          "node_modules/electron-builder-squirrel-windows"
+        ],
+        "fixAvailable": true
+      },
+      "electron-winstaller": {
+        "name": "electron-winstaller",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@electron/asar",
+          "temp"
+        ],
+        "effects": [
+          "electron-builder-squirrel-windows"
+        ],
+        "range": ">=3.0.0",
+        "nodes": [
+          "node_modules/electron-winstaller"
+        ],
+        "fixAvailable": true
+      },
+      "glob": {
+        "name": "glob",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1251594,
+            "name": "glob",
+            "dependency": "glob",
+            "title": "Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces",
+            "url": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-20",
+              "CWE-693"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": "<=14.0.5"
+          }
+        ],
+        "effects": [
+          "@electron/asar",
+          "@jest/reporters",
+          "jest-config",
+          "jest-runtime",
+          "rimraf",
+          "test-exclude"
+        ],
+        "range": "<=14.0.5",
+        "nodes": [
+          "node_modules/glob"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "jest": {
+        "name": "jest",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "@jest/core",
+          "jest-cli"
+        ],
+        "effects": [
+          "ts-jest"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-circus": {
+        "name": "jest-circus",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/expect",
+          "jest-runtime",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest-config"
+        ],
+        "range": ">=25.2.4",
+        "nodes": [
+          "node_modules/jest-circus"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-cli": {
+        "name": "jest-cli",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/core",
+          "create-jest",
+          "jest-config"
+        ],
+        "effects": [
+          "jest"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest-cli"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-config": {
+        "name": "jest-config",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "babel-jest",
+          "glob",
+          "jest-circus",
+          "jest-runner"
+        ],
+        "effects": [
+          "create-jest",
+          "jest-cli"
+        ],
+        "range": ">=19.1.0-alpha.eed82034",
+        "nodes": [
+          "node_modules/jest-config"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-resolve-dependencies": {
+        "name": "jest-resolve-dependencies",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "jest-snapshot"
+        ],
+        "effects": [],
+        "range": ">=27.0.0-next.0",
+        "nodes": [
+          "node_modules/jest-resolve-dependencies"
+        ],
+        "fixAvailable": true
+      },
+      "jest-runner": {
+        "name": "jest-runner",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform",
+          "jest-runtime"
+        ],
+        "effects": [
+          "jest-config"
+        ],
+        "range": ">=24.0.0-alpha.0",
+        "nodes": [
+          "node_modules/jest-runner"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-runtime": {
+        "name": "jest-runtime",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/globals",
+          "@jest/transform",
+          "glob",
+          "jest-snapshot"
+        ],
+        "effects": [
+          "jest-circus",
+          "jest-runner"
+        ],
+        "range": ">=24.0.0-alpha.0",
+        "nodes": [
+          "node_modules/jest-runtime"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "jest-snapshot": {
+        "name": "jest-snapshot",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "@jest/transform"
+        ],
+        "effects": [
+          "@jest/core",
+          "@jest/expect",
+          "jest-circus",
+          "jest-resolve-dependencies",
+          "jest-runtime"
+        ],
+        "range": ">=27.0.0-next.0",
+        "nodes": [
+          "node_modules/jest-snapshot"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "minimatch": {
+        "name": "minimatch",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          {
+            "source": 1244623,
+            "name": "minimatch",
+            "dependency": "minimatch",
+            "title": "minimatch has potential denial of service via globparts amplification",
+            "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-405"
+            ],
+            "cvss": {
+              "score": 0,
+              "vectorString": null
+            },
+            "range": ">=7.0.0 <11.0.1"
+          },
+          {
+            "source": 1251034,
+            "name": "minimatch",
+            "dependency": "minimatch",
+            "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+            "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+            "severity": "moderate",
+            "cwe": [
+              "CWE-116"
+            ],
+            "cvss": {
+              "score": 5.4,
+              "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N"
+            },
+            "range": ">=7.4.0 <=11.0.7"
+          }
+        ],
+        "effects": [
+          "@electron/universal",
+          "app-builder-lib"
+        ],
+        "range": "7.0.0 - 11.0.7",
+        "nodes": [
+          "node_modules/@electron/universal/node_modules/minimatch",
+          "node_modules/minimatch"
+        ],
+        "fixAvailable": {
+          "name": "electron-builder",
+          "version": "24.13.3",
+          "isSemVerMajor": true
+        }
+      },
+      "rimraf": {
+        "name": "rimraf",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "temp"
+        ],
+        "range": "2.3.0 - 3.0.2 || 4.2.0 - 6.1.3",
+        "nodes": [
+          "node_modules/rimraf"
+        ],
+        "fixAvailable": true
+      },
+      "temp": {
+        "name": "temp",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "rimraf"
+        ],
+        "effects": [
+          "electron-winstaller"
+        ],
+        "range": ">=0.8.4",
+        "nodes": [
+          "node_modules/temp"
+        ],
+        "fixAvailable": true
+      },
+      "test-exclude": {
+        "name": "test-exclude",
+        "severity": "moderate",
+        "isDirect": false,
+        "via": [
+          "glob"
+        ],
+        "effects": [
+          "babel-plugin-istanbul"
+        ],
+        "range": ">=5.2.0",
+        "nodes": [
+          "node_modules/test-exclude"
+        ],
+        "fixAvailable": {
+          "name": "jest",
+          "version": "25.0.0",
+          "isSemVerMajor": true
+        }
+      },
+      "ts-jest": {
+        "name": "ts-jest",
+        "severity": "moderate",
+        "isDirect": true,
+        "via": [
+          "@jest/transform",
+          "babel-jest",
+          "jest"
+        ],
+        "effects": [],
+        "range": ">=25.10.0-alpha.1",
+        "nodes": [
+          "node_modules/ts-jest"
+        ],
+        "fixAvailable": {
+          "name": "ts-jest",
+          "version": "29.1.2",
+          "isSemVerMajor": true
+        }
+      }
+    },
+    "metadata": {
+      "vulnerabilities": {
+        "info": 0,
+        "low": 0,
+        "moderate": 29,
+        "high": 1,
+        "critical": 0,
+        "total": 30
+      },
+      "dependencies": {
+        "prod": 127,
+        "dev": 641,
+        "optional": 105,
+        "peer": 13,
+        "peerOptional": 0,
+        "total": 767
+      }
+    }
+  }
+]

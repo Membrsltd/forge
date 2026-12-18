@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { mediaRoots, resolveMediaAbsPath } from "../../desktop-main/src/media-roots.js";
+import { createDownloadGrants } from "./download-grants.js";
 import {
   app as electronApp,
   setIpcRouteRegistrar,
@@ -106,7 +107,10 @@ const resolveContainedFile = (root: string, candidate: string) => {
 const fastify = Fastify({
   logger: { level: "info" },
   logController: new LogController({ disableRequestLogging: true }),
-  bodyLimit: 50 * 1024 * 1024, // 50 MB for media uploads
+  // SR-73: nothing is uploaded; the largest request is IPC JSON, whose
+  // arguments are capped by ipc-validate.ts (200 000 characters for the longest
+  // text). 8 MB leaves room for that and refuses anything far beyond it.
+  bodyLimit: 8 * 1024 * 1024,
 });
 
 fastify.addHook("onRequest", async (request, reply) => {
@@ -278,6 +282,9 @@ const fakeIpcEvent = () => ({
   },
 });
 
+/** SR-04: only files an export channel has just returned may be downloaded. */
+const downloadGrants = createDownloadGrants();
+
 const callIpcHandler = async (name: string, args: unknown[]) => {
   const handler = ipcHandlers.get(name);
   if (!handler) {
@@ -299,6 +306,7 @@ fastify.post<{ Params: { name: string }; Body: { args?: unknown[] } }>(
     const args = Array.isArray(request.body?.args) ? request.body!.args! : [];
     try {
       const result = await callIpcHandler(name, args);
+      downloadGrants.recordExport(name, result);
       return { ok: true, result };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -410,8 +418,8 @@ fastify.get<{ Querystring: { path?: string } }>(
   }
 );
 
-// Download endpoint for export bundles, PDFs, zips, etc.
-// Constrained to userData root and tmpdir for safety.
+// Download endpoint for export bundles, PDFs, zips, etc.: only a file an export
+// channel has just returned (SR-04), and inside userData, temp or Downloads.
 fastify.get<{ Querystring: { path?: string; name?: string } }>(
   "/api/download",
   async (request, reply) => {
@@ -434,6 +442,12 @@ fastify.get<{ Querystring: { path?: string; name?: string } }>(
     if (!resolved) {
       reply.code(404);
       return { error: "not found" };
+    }
+    // SR-04: only a file the app has just exported, compared by real path, so a
+    // link in exports/ to config.json is the link's target and is refused.
+    if (!downloadGrants.isGranted(resolved.path)) {
+      reply.code(403);
+      return { error: "forbidden — only files this session exported can be downloaded" };
     }
     const filename = request.query.name ?? path.basename(resolved.path);
     reply.header(

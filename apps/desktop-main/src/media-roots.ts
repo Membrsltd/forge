@@ -48,12 +48,20 @@ export const resolveServableMedia = (userData: string, requested: string): Serva
 
 /** forge-media://<encoded absolute path> -> the file to serve, or null. */
 export const resolveForgeMediaUrl = (url: string, userData: string): string | null => {
+  /*
+   * The scheme is required rather than stripped wherever it appears, and a NUL
+   * byte is refused before any path call: path.resolve throws on one, and this
+   * runs inside a protocol handler where a throw is not caught.
+   */
+  const prefix = "forge-media://";
+  if (typeof url !== "string" || !url.startsWith(prefix)) return null;
   let decoded: string;
   try {
-    decoded = decodeURIComponent(url.replace("forge-media://", ""));
+    decoded = decodeURIComponent(url.slice(prefix.length));
   } catch {
     return null;
   }
+  if (!decoded || decoded.includes("\0")) return null;
   return resolveServableMedia(userData, decoded)?.path ?? null;
 };
 

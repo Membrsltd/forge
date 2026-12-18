@@ -1,8 +1,7 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
+import { app, BrowserWindow, ipcMain as electronIpcMain, dialog, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import dns from "node:dns";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
 import {
@@ -64,6 +63,8 @@ import {
   mergeConfigSecrets,
   redactConfigSecrets,
   saveConfig,
+  scrubSecrets,
+  scrubSecretsDeep,
   type AppConfig,
   staleKeyForChangedAddress,
 } from "./env.js";
@@ -101,6 +102,41 @@ import { saveExportFiles } from "./export-save.js";
 import { checkForUpdate } from "./updates.js";
 import { detectConnections, resolveCandidate, testCandidate, type SetupCandidate } from "./setup.js";
 import { ensureClaudeGateway, getClaudeSigninStatus } from "./integrations/claude-signin.js";
+import { createDestinationGrants, fileToken, isInside, isRealPathInside, realPathInside, writablePathInside } from "./safe-paths.js";
+import { assertHttpUrl, checkedHandler, checkPythonPath } from "./ipc-validate.js";
+import { checkScadSource, OPENSCAD_VERSION_TIMEOUT_MS, runOpenScad, withNodeOption } from "./exec-guards.js";
+
+/**
+ * SR-65: what a handler returns or throws goes to the renderer, which is never
+ * shown a key. A reply can quote a server's answer, and a server can quote the
+ * key it was sent, so every reply and error has the known keys replaced.
+ */
+const withoutSecrets =
+  <E>(listener: (event: E, ...args: any[]) => unknown) =>
+  (event: E, ...args: any[]): unknown => {
+    let result: unknown;
+    try {
+      result = listener(event, ...args);
+    } catch (error) {
+      throw scrubSecretsDeep(error);
+    }
+    if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+      return Promise.resolve(result).then(scrubSecretsDeep, (error: unknown) => {
+        throw scrubSecretsDeep(error);
+      });
+    }
+    return scrubSecretsDeep(result);
+  };
+
+/**
+ * Every channel below is registered through this, so its arguments are checked
+ * against its rule in ipc-validate.ts before the handler runs, and a channel
+ * with no rule fails at registration. Its reply and errors carry no key (SR-65).
+ */
+const ipcMain = {
+  handle: (channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+    electronIpcMain.handle(channel, checkedHandler(channel, withoutSecrets(listener))),
+};
 
 export type IpcHooks = {
   /** Desktop app: every analysis update, for the taskbar and notifications. */
@@ -115,7 +151,10 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     // Older databases without the jobs table: nothing to tidy.
   }
   const activeJobs = new Map<string, { cancelled: boolean; controller: AbortController }>();
-  const emitAnalysisStatus = (payload: AnalysisStatusPayload) => {
+  const emitAnalysisStatus = (unscrubbed: AnalysisStatusPayload) => {
+    // SR-65: a status line can quote a server's error; it goes to the renderer
+    // and to notifications.
+    const payload = scrubSecretsDeep(unscrubbed);
     BrowserWindow.getAllWindows().forEach((window) => {
       window.webContents.send("analysis:status", payload);
     });
@@ -126,11 +165,11 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
     }
   };
 
-  const ensureMediaDir = () => {
-    const dir = path.join(app.getPath("userData"), "media");
-    fs.mkdirSync(dir, { recursive: true });
-    return dir;
-  };
+  // SR-34: every output path below goes through writablePathInside, which
+  // checks with links followed that it is inside userData (or inside the
+  // folder the person picked) and only then creates the folder.
+  const userDataDir = () => app.getPath("userData");
+  const mediaDir = () => path.join(userDataDir(), "media");
 
   const createLog = (stage: string, status: string, message: string): JobLogEntry => ({
     timestamp: new Date().toISOString(),
@@ -444,9 +483,9 @@ export const registerIpcHandlers = (db: Database.Database, hooks: IpcHooks = {})
   };
 
   const getOpenScadInfo = () => {
-    const result = spawnSync("openscad", ["--version"], { encoding: "utf8" });
-    if (result.status === 0) {
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+    const result = runOpenScad(["--version"], { timeoutMs: OPENSCAD_VERSION_TIMEOUT_MS });
+    if (result.ok) {
+      const output = `${result.stdout}${result.stderr}`.trim();
       return { available: true, version: output || "OpenSCAD detected" };
     }
     const error =
@@ -575,7 +614,15 @@ Keep code short and parametric. Use mm units.`;
     if (!cleaned) {
       return null;
     }
-    return cleaned;
+    // The source can be chosen by a compromised renderer (through the parsed
+    // idea, or an LLM address it set). Source that reads other files is not
+    // run; the caller falls back to the app's own primitive (SR-58).
+    try {
+      return checkScadSource(cleaned);
+    } catch (error) {
+      console.warn("[openscad] generated source refused:", error instanceof Error ? error.message : error);
+      return null;
+    }
   };
 
   const escapeHtml = (value: unknown) =>
@@ -1011,12 +1058,8 @@ Keep code short and parametric. Use mm units.`;
       logs: job?.logs ?? [],
     };
     const exportDir = path.join(app.getPath("userData"), "exports", "compliance-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "compliance-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "compliance-pack.json",
@@ -1081,12 +1124,8 @@ Keep code short and parametric. Use mm units.`;
       constraints: report.payload.constraintGates ?? [],
     };
     const exportDir = path.join(app.getPath("userData"), "exports", "rfq-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
     const baseName = safeFileName(report.payload.summary, "rfq-pack");
-    const zipPath = path.join(
-      exportDir,
-      `${baseName}-${jobId.slice(0, 6)}-${Date.now()}.zip`
-    );
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}-${fileToken(jobId, "job id").slice(0, 6)}-${Date.now()}.zip`);
     const zipWriter = createZipWriter();
     zipWriter.addFile(
       "rfq-pack.json",
@@ -1096,6 +1135,9 @@ Keep code short and parametric. Use mm units.`;
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     return zipPath;
   };
+
+  // SR-02: paths the person picked in the export dialog this session.
+  const exportGrants = createDestinationGrants();
 
   const exportReportBundleInternal = async (
     database: Database.Database,
@@ -1108,13 +1150,26 @@ Keep code short and parametric. Use mm units.`;
     }
   ) => {
     const { projectId, jobId } = payload;
+    fileToken(jobId, "job id");
+    fileToken(projectId, "project id");
+    // SR-37: no "..": the file system applies it after following a link, so it
+    // could lead somewhere the grant below, which compares resolved paths, never saw.
+    if (payload.destination && String(payload.destination).split(/[\\/]/).includes("..")) {
+      throw new Error('Refused: an export destination may not contain "..".');
+    }
+    // SR-02: only a destination the person picked in the dialog this session.
+    if (payload.destination && !exportGrants.isAllowed(payload.destination)) {
+      throw new Error("Refused: that export destination was not picked in the save dialog.");
+    }
     const report = getReportByJob(database, jobId);
     if (!report) {
       throw new Error("Report not found for bundle export.");
     }
+    if (report.projectId !== projectId) {
+      throw new Error("Refused: that job does not belong to this project.");
+    }
 
     const exportRoot = path.join(app.getPath("userData"), "exports", "bundles");
-    fs.mkdirSync(exportRoot, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const baseName = `bundle-${projectId}-${jobId.slice(0, 6)}-${timestamp}`;
     const format = payload.format ?? "zip";
@@ -1151,7 +1206,8 @@ Keep code short and parametric. Use mm units.`;
       if (!payload.destination) {
         return { parentDir: exportRoot, filePath: "" };
       }
-      const dest = payload.destination;
+      // SR-37: write to the granted path itself, not the spelling the renderer sent.
+      const dest = path.resolve(payload.destination);
       try {
         const stat = fs.existsSync(dest) ? fs.statSync(dest) : null;
         if (stat?.isDirectory()) {
@@ -1165,7 +1221,7 @@ Keep code short and parametric. Use mm units.`;
 
     if (format === "folder") {
       const { parentDir, filePath } = resolveDestination();
-      const folderPath = filePath ? filePath : path.join(parentDir, baseName);
+      const folderPath = filePath ? filePath : writablePathInside(payload.destination ? parentDir : userDataDir(), parentDir, baseName);
       fs.mkdirSync(folderPath, { recursive: true });
       fs.writeFileSync(path.join(folderPath, "report.json"), reportJson, "utf8");
       if (roadmapSopsJson) {
@@ -1175,17 +1231,20 @@ Keep code short and parametric. Use mm units.`;
         fs.writeFileSync(path.join(folderPath, "report.pdf"), pdfBuffer);
       }
       if (media.length > 0) {
-        const mediaDir = path.join(folderPath, "media");
-        fs.mkdirSync(mediaDir, { recursive: true });
+        const bundleMediaDir = path.join(folderPath, "media");
+        fs.mkdirSync(bundleMediaDir, { recursive: true });
         for (const [index, item] of media.entries()) {
-          if (!fs.existsSync(item.filePath)) {
+          // SR-35, SR-40: only media really inside userData (null for a
+          // missing file too); copy the checked real path, not the row's.
+          const source = realPathInside(userDataDir(), item.filePath);
+          if (!source) {
             continue;
           }
           const fileName = `${String(index + 1).padStart(2, "0")}-${safeFileName(
             item.label,
             "asset"
           )}${path.extname(item.filePath) || ""}`;
-          fs.copyFileSync(item.filePath, path.join(mediaDir, fileName));
+          fs.copyFileSync(source, path.join(bundleMediaDir, fileName));
         }
       }
       const record = saveExportBundle(database, {
@@ -1206,21 +1265,24 @@ Keep code short and parametric. Use mm units.`;
       zipWriter.addFile("report.pdf", pdfBuffer);
     }
     media.forEach((item, index) => {
-      if (!fs.existsSync(item.filePath)) {
+      // SR-35, SR-40: only media really inside userData; read the checked path.
+      const source = realPathInside(userDataDir(), item.filePath);
+      if (!source) {
         return;
       }
       const fileName = `media/${String(index + 1).padStart(2, "0")}-${safeFileName(
         item.label,
         "asset"
       )}${path.extname(item.filePath) || ""}`;
-      const data = fs.readFileSync(item.filePath);
+      const data = fs.readFileSync(source);
       zipWriter.addFile(fileName, data);
     });
 
     const { parentDir, filePath } = resolveDestination();
-    const zipPath = filePath.endsWith(".zip")
+    // SR-38: a picked file is written exactly as picked, with or without ".zip".
+    const zipPath = filePath
       ? filePath
-      : path.join(parentDir, `${baseName}.zip`);
+      : writablePathInside(payload.destination ? parentDir : userDataDir(), parentDir, `${baseName}.zip`);
     fs.mkdirSync(parentDir, { recursive: true });
     fs.writeFileSync(zipPath, zipWriter.toBuffer());
     const record = saveExportBundle(database, {
@@ -1252,8 +1314,8 @@ Keep code short and parametric. Use mm units.`;
 
     const writeFallback = () => {
       const svg = buildFallbackSvg("Concept render", fallbackTitle);
-      const fileName = `concept-${payload.jobId}-${Date.now()}.svg`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.svg`;
+      filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
       fs.writeFileSync(filePath, svg, "utf8");
       mime = "image/svg+xml";
     };
@@ -1268,14 +1330,15 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       } catch (error) {
         console.warn(
           "[nano-banana] image generation failed, falling back to SVG:",
-          error instanceof Error ? error.message : error
+          // SR-65: the program's error output can repeat the key it was given.
+          scrubSecrets(error instanceof Error ? error.message : String(error))
         );
         writeFallback();
       }
@@ -1288,8 +1351,8 @@ Keep code short and parametric. Use mm units.`;
         size: "1024x1024",
         signal: options?.signal,
       });
-      const fileName = `concept-${payload.jobId}-${Date.now()}.png`;
-      filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.png`;
+      filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
       fs.writeFileSync(filePath, image.buffer);
       mime = image.mime;
     } else if (imageProvider === "openai") {
@@ -1307,8 +1370,8 @@ Keep code short and parametric. Use mm units.`;
           signal: options?.signal,
         });
         const extension = image.mime.includes("jpeg") ? "jpg" : "png";
-        const fileName = `concept-${payload.jobId}-${Date.now()}.${extension}`;
-        filePath = path.join(ensureMediaDir(), fileName);
+        const fileName = `concept-${fileToken(payload.jobId, "job id")}-${Date.now()}.${extension}`;
+        filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
         fs.writeFileSync(filePath, image.buffer);
         mime = image.mime;
       }
@@ -1464,12 +1527,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
   const applyNetworkOverrides = (config?: AppConfig) => {
     if (config?.forceIpv4) {
-      process.env.NODE_OPTIONS = [
-        process.env.NODE_OPTIONS,
-        "--dns-result-order=ipv4first",
-      ]
-        .filter(Boolean)
-        .join(" ");
+      // Added once: this runs on every settings read and save (SR-61).
+      process.env.NODE_OPTIONS = withNodeOption(process.env.NODE_OPTIONS, "--dns-result-order=ipv4first");
       if ("setDefaultResultOrder" in dns) {
         try {
           dns.setDefaultResultOrder("ipv4first");
@@ -1557,9 +1616,10 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     if (imageProvider === "local-sd-webui" && !imageBaseUrl) {
       throw new Error("Local image base URL is required for the GPU renderer.");
     }
-    if (patentBaseUrl && !patentApiKey) {
-      throw new Error("Patent API key is required when base URL is set.");
-    }
+    // A patent address with no key is allowed: it is what config:save leaves when
+    // the address changes without a new key (the old key is dropped), and the
+    // readers treat it as "patent search off" (analysis-agents.ts, pipeline.ts).
+    // Refusing it made every later save fail until the person fixed the fields.
     if (patentApiKey && !patentBaseUrl) {
       throw new Error("Patent API base URL is required when API key is set.");
     }
@@ -1685,6 +1745,22 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       return { baseUrl: provider.baseUrl, apiKey: provider.apiKey, name: provider.name };
     }
     return null;
+  };
+
+  // SR-17: the key for a simulation server. A provider sends its own key. The
+  // key in settings belongs to the settings' simulation address, so a provider
+  // without a key gets it only when it is that same server. Otherwise a
+  // renderer could save a provider at an address of its own choosing and
+  // receive the saved key.
+  const simulationKeyFor = (
+    config: AppConfig,
+    provider: { baseUrl: string; apiKey?: string } | null
+  ): string | undefined => {
+    if (!provider) return config.simulationApiKey;
+    if (provider.apiKey) return provider.apiKey;
+    const sameServer = (a?: string, b?: string) =>
+      Boolean(a && b) && a!.trim().replace(/\/+$/, "").toLowerCase() === b!.trim().replace(/\/+$/, "").toLowerCase();
+    return sameServer(provider.baseUrl, config.simulationBaseUrl) ? config.simulationApiKey : undefined;
   };
 
   // Real (non-mock) analysis jobs currently running; counted against the free limit.
@@ -1854,6 +1930,20 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
   ipcMain.handle("config:save", (_event, config: AppConfig) => {
     const current = loadConfig();
     const normalized = normalizeConfig(mergeConfigSecrets(config ?? {}, current));
+    // Settings that name a program are not the renderer's to choose (SR-01).
+    // nanoBananaBin has no control in Settings: it is set in config.json or by
+    // NANO_BANANA_BIN, so whatever the renderer sends is ignored. pythonPath is
+    // chosen in Settings, so a changed value must be a real Python program;
+    // an unchanged one (including one set by hand in config.json) is kept.
+    normalized.nanoBananaBin = current.nanoBananaBin;
+    if (normalized.pythonPath !== undefined && normalized.pythonPath !== current.pythonPath) {
+      normalized.pythonPath = checkPythonPath(normalized.pythonPath);
+    }
+    // meridianBaseUrl is not checked by normalizeConfig (an empty value means the
+    // built-in gateway). A changed one must be an http(s) address.
+    if (normalized.meridianBaseUrl && normalized.meridianBaseUrl !== current.meridianBaseUrl) {
+      assertHttpUrl(normalized.meridianBaseUrl, "Claude gateway address");
+    }
     // A key saved for one server must not follow a change of address.
     if (normalized.omnirouteBaseUrl !== normalizeConfig(current).omnirouteBaseUrl) {
       normalized.omnirouteApiKey = undefined;
@@ -1874,6 +1964,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       ["patentBaseUrl", "patentApiKey"],
       ["simulationBaseUrl", "simulationApiKey"],
       ["trellisBaseUrl", "trellisApiKey"],
+      // The Hugging Face token goes to the Trellis address too (SR-15).
+      ["trellisBaseUrl", "trellisHfToken"],
     ] as const;
     for (const [address, key] of pairs) {
       if (staleKeyForChangedAddress(normalized[address], previous[address], incoming[key])) {
@@ -2007,7 +2099,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       return checkExternalSimulation({
         baseUrl,
-        apiKey: resolved?.apiKey ?? config.simulationApiKey,
+        apiKey: simulationKeyFor(config, resolved),
       });
     }
   );
@@ -2034,6 +2126,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         if (result.canceled || result.filePaths.length === 0) {
           return null;
         }
+        exportGrants.allow(result.filePaths[0]);
         return result.filePaths[0];
       }
       const result = await showSaveDialog({
@@ -2044,6 +2137,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       if (result.canceled || !result.filePath) {
         return null;
       }
+      exportGrants.allow(result.filePath);
       return result.filePath;
     }
   );
@@ -2243,15 +2337,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       }
       const resolvedPath = path.resolve(filePath);
       const userDataRoot = path.resolve(app.getPath("userData"));
-      const comparePath =
-        process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
-      const compareRoot =
-        process.platform === "win32" ? userDataRoot.toLowerCase() : userDataRoot;
-      if (!comparePath.startsWith(compareRoot)) {
+      // SR-05: a real containment check, not a prefix match, and again with
+      // every link followed, so neither a sibling folder named like userData
+      // nor a link inside it that points out can be read.
+      if (!isInside(userDataRoot, resolvedPath)) {
         throw new Error("Model path is outside the app data directory.");
       }
       if (!fs.existsSync(resolvedPath)) {
         throw new Error("Model file not found.");
+      }
+      if (!isRealPathInside(userDataRoot, resolvedPath)) {
+        throw new Error("Model path is outside the app data directory.");
       }
       const extension = path.extname(resolvedPath).toLowerCase();
       if (extension !== ".obj" && extension !== ".stl") {
@@ -2310,8 +2406,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
 
       const mime = payload?.mime ?? "video/webm";
       const buffer = Buffer.from(new Uint8Array(data));
-      const fileName = `simulation-${jobId}-${Date.now()}.webm`;
-      const filePath = path.join(ensureMediaDir(), fileName);
+      const fileName = `simulation-${fileToken(jobId, "job id")}-${Date.now()}.webm`;
+      const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
       fs.writeFileSync(filePath, buffer);
 
       return saveReportMedia(db, {
@@ -2356,9 +2452,8 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         throw new Error("No BOM materials available for export.");
       }
       const exportDir = path.join(app.getPath("userData"), "exports");
-      fs.mkdirSync(exportDir, { recursive: true });
-      const format = payload?.format === "json" ? "json" : "csv";
-      const filePath = path.join(exportDir, `bom-${jobId}-${Date.now()}.${format}`);
+        const format = payload?.format === "json" ? "json" : "csv";
+      const filePath = writablePathInside(userDataDir(), exportDir, `bom-${fileToken(jobId, "job id")}-${Date.now()}.${format}`);
       if (format === "json") {
         fs.writeFileSync(
           filePath,
@@ -3362,8 +3457,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       notes: ["Verify tolerances before printing."],
     });
     const svg = buildBlueprintSvg({ ...(spec ?? fallbackSpec), title: listProjects(db).find((p) => p.id === projectId)?.name || (spec ?? fallbackSpec).title });
-    const fileName = `blueprint-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const fileName = `blueprint-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3383,10 +3478,9 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
     const exportDir = path.join(app.getPath("userData"), "exports");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const fileName = `preview-${jobId}-${Date.now()}.png`;
-    const filePath = path.join(ensureMediaDir(), fileName);
-    const scadPath = path.join(exportDir, `preview-${jobId}.scad`);
+    const fileName = `preview-${fileToken(jobId, "job id")}-${Date.now()}.png`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
+    const scadPath = writablePathInside(userDataDir(), exportDir, `preview-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3403,15 +3497,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!openScadInfo.available) {
       return null;
     }
-    const render = spawnSync("openscad", [
-      "-o",
-      filePath,
-      "--imgsize",
-      "900,700",
-      "--viewall",
-      scadPath,
-    ]);
-    if (render.status !== 0) {
+    const render = runOpenScad(["-o", filePath, "--imgsize", "900,700", "--viewall", scadPath]);
+    if (!render.ok) {
       return null;
     }
     return saveReportMedia(db, {
@@ -3464,10 +3551,12 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     if (!source) {
       throw new Error("Concept image not available for Trellis conversion.");
     }
-    if (!fs.existsSync(source.filePath)) {
-      throw new Error("Concept image file missing on disk.");
+    // SR-40: only an image really inside userData, read from the checked path.
+    const sourcePath = realPathInside(app.getPath("userData"), source.filePath);
+    if (!sourcePath) {
+      throw new Error("Concept image file missing on disk, or outside the app's data folder.");
     }
-    const imageBuffer = fs.readFileSync(source.filePath);
+    const imageBuffer = fs.readFileSync(sourcePath);
     const requestBody = {
       imageBase64: imageBuffer.toString("base64"),
       imageMime: source.mime,
@@ -3517,8 +3606,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         ? "glb"
         : "obj";
     const exportDir = path.join(app.getPath("userData"), "exports", "trellis");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const meshPath = path.join(exportDir, `trellis-${jobId}-${Date.now()}.${extension}`);
+    const meshPath = writablePathInside(userDataDir(), exportDir, `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${extension}`);
     fs.writeFileSync(meshPath, Buffer.from(meshBase64, "base64"));
     const meshRecord = saveReportMedia(db, {
       projectId,
@@ -3538,7 +3626,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       const previewMime =
         (typeof data.previewMime === "string" && data.previewMime) || "image/png";
       const previewExt = previewMime.includes("jpeg") ? "jpg" : "png";
-      const previewPath = path.join(ensureMediaDir(), `trellis-${jobId}-${Date.now()}.${previewExt}`);
+      const previewPath = writablePathInside(userDataDir(), mediaDir(), `trellis-${fileToken(jobId, "job id")}-${Date.now()}.${previewExt}`);
       fs.writeFileSync(previewPath, Buffer.from(previewBase64, "base64"));
       const media = saveReportMedia(db, {
         projectId,
@@ -3579,8 +3667,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         viability: item.viability,
       })),
     });
-    const fileName = `simulation-infographic-${jobId}-${Date.now()}.svg`;
-    const filePath = path.join(ensureMediaDir(), fileName);
+    const fileName = `simulation-infographic-${fileToken(jobId, "job id")}-${Date.now()}.svg`;
+    const filePath = writablePathInside(userDataDir(), mediaDir(), fileName);
     fs.writeFileSync(filePath, svg, "utf8");
     return saveReportMedia(db, {
       projectId,
@@ -3715,9 +3803,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     const dims = parseDimensions(projectId);
     const primitive = inferPrimitive(projectId);
     const exportDir = cadExportDir();
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `prototype-${jobId}.stl`);
-    const scadPath = path.join(exportDir, `prototype-${jobId}.scad`);
+    const filePath = writablePathInside(userDataDir(), exportDir, `prototype-${fileToken(jobId, "job id")}.stl`);
+    const scadPath = writablePathInside(userDataDir(), exportDir, `prototype-${fileToken(jobId, "job id")}.scad`);
     const aiScad = await generateScadWithAI(projectId, dims, primitive);
     const scadBody =
       aiScad ??
@@ -3735,8 +3822,8 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("OpenSCAD not available. Install it or disable Force OpenSCAD.");
     }
     if (openScadInfo.available) {
-      const render = spawnSync("openscad", ["-o", filePath, scadPath]);
-      if (render.status === 0) {
+      const render = runOpenScad(["-o", filePath, scadPath]);
+      if (render.ok) {
         return { stlPath: filePath, scadPath, openScad: openScadInfo.version };
       }
       if (forceOpenScad) {
@@ -3913,8 +4000,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
     let lastError: unknown;
     for (const exportDir of candidates) {
       try {
-        fs.mkdirSync(exportDir, { recursive: true });
-        const filePath = path.join(exportDir, fileName);
+        const filePath = writablePathInside(exportDir, exportDir, fileName);
         fs.writeFileSync(filePath, pdfBuffer);
         return filePath;
       } catch (error) {
@@ -3928,16 +4014,28 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
   // folders this app writes exports to.
   ipcMain.handle("shell:show-export", (_event, filePath: string) => {
     if (typeof filePath !== "string" || !filePath) return false;
-    const resolved = path.resolve(filePath);
+    // SR-19: compare real paths, so a link inside an export folder that points
+    // elsewhere is judged by where it points.
+    const real = (target: string) => {
+      try {
+        return fs.realpathSync(target);
+      } catch {
+        return null;
+      }
+    };
+    const resolved = real(path.resolve(filePath));
+    if (!resolved) return false;
     const roots = [
       path.join(app.getPath("documents"), "Forge"),
       path.join(app.getPath("userData"), "exports"),
-    ];
+    ]
+      .map(real)
+      .filter((root): root is string => Boolean(root));
     const inside = roots.some((root) => {
-      const relative = path.relative(path.resolve(root), resolved);
+      const relative = path.relative(root, resolved);
       return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
     });
-    if (!inside || !fs.existsSync(resolved)) return false;
+    if (!inside) return false;
     shell.showItemInFolder(resolved);
     return true;
   });
@@ -3947,8 +4045,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("Job id is required");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "executive");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `executive-${jobId}.pdf`);
+    const filePath = writablePathInside(userDataDir(), exportDir, `executive-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
@@ -3963,18 +4060,21 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
       throw new Error("Report not found");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "executive-reel");
-    fs.mkdirSync(exportDir, { recursive: true });
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const baseName = `exec-reel-${report.projectId}-${jobId.slice(0, 6)}-${timestamp}`;
-    const zipPath = path.join(exportDir, `${baseName}.zip`);
+    const baseName = `exec-reel-${fileToken(report.projectId, "project id")}-${fileToken(jobId, "job id").slice(0, 6)}-${timestamp}`;
+    const zipPath = writablePathInside(userDataDir(), exportDir, `${baseName}.zip`);
     const zipWriter = createZipWriter();
     const pdfBuffer = await buildExecutivePdfBuffer(jobId);
     zipWriter.addFile("executive-brief.pdf", pdfBuffer);
     const media = listReportMedia(db, jobId);
-    const infographic = media.find((item) => /infographic/i.test(item.label));
-    if (infographic && fs.existsSync(infographic.filePath)) {
+    const found = media.find((item) => /infographic/i.test(item.label));
+    // SR-39, SR-40: only an infographic really inside userData (null if
+    // missing too), read from the checked real path.
+    const infographicPath = found ? realPathInside(userDataDir(), found.filePath) : null;
+    const infographic = infographicPath ? found : undefined;
+    if (infographic && infographicPath) {
       const ext = path.extname(infographic.filePath) || ".png";
-      const data = fs.readFileSync(infographic.filePath);
+      const data = fs.readFileSync(infographicPath);
       zipWriter.addFile(`assets/simulation-infographic${ext}`, data);
     }
     const manifest = JSON.stringify(
@@ -3984,7 +4084,7 @@ Parameter sweep: ${(simulation?.parameterSweep ?? []).join("; ") || "TBD"}`;
         generatedAt: new Date().toISOString(),
         includes: {
           executivePdf: true,
-          simulationInfographic: Boolean(infographic && fs.existsSync(infographic.filePath)),
+          simulationInfographic: Boolean(infographic),
         },
       },
       null,
@@ -4272,8 +4372,7 @@ ${evidenceList || "No evidence"}\n`;
       throw new Error("Job id is required");
     }
     const exportDir = path.join(app.getPath("userData"), "exports", "pitch-pack");
-    fs.mkdirSync(exportDir, { recursive: true });
-    const filePath = path.join(exportDir, `pitch-pack-${jobId}.pdf`);
+    const filePath = writablePathInside(userDataDir(), exportDir, `pitch-pack-${fileToken(jobId, "job id")}.pdf`);
     const pdfBuffer = await buildPitchPackPdfBuffer(jobId);
     fs.writeFileSync(filePath, pdfBuffer);
     return filePath;
@@ -4514,7 +4613,7 @@ ${evidenceList || "No evidence"}\n`;
             useMockAgents: currentConfig.useMockAgents,
             simulationEngine: currentConfig.simulationEngine,
             simulationBaseUrl: externalProvider?.baseUrl ?? currentConfig.simulationBaseUrl,
-            simulationApiKey: externalProvider?.apiKey ?? currentConfig.simulationApiKey,
+            simulationApiKey: simulationKeyFor(currentConfig, externalProvider),
             simulationModel: currentConfig.simulationModel,
             simulationSearchMode: currentConfig.simulationSearchMode,
             simulationTimeBudgetMinutes: currentConfig.simulationTimeBudgetMinutes,

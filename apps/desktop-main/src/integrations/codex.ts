@@ -197,7 +197,7 @@ const parseAccountStatus = (version: string, response: AccountResponse): CodexSt
   };
 };
 
-const validateAuthUrl = (value: string) => {
+export const validateAuthUrl = (value: string) => {
   const url = new URL(value);
   const hostname = url.hostname.toLowerCase();
   const allowedHost =

@@ -1,0 +1,919 @@
+npm warn using --force Recommended protections disabled.
+npm warn audit Updating electron to 45.8.1, which is a SemVer major change.
+npm warn audit Updating electron-builder to 24.13.3, which is a SemVer major change.
+npm warn audit Updating jest to 25.0.0, which is a SemVer major change.
+npm warn audit Updating ts-jest to 25.5.1, which is a SemVer major change.
+add node-notifier 6.0.0
+add which 1.3.1
+add wrap-ansi 6.2.0
+add y18n 4.0.3
+add cliui 6.0.0
+add yargs-parser 18.1.3
+add react-is 16.13.1
+add make-dir 3.1.0
+add diff-sequences 25.2.6
+add jest-diff 25.5.0
+add jest-matcher-utils 25.5.0
+add expect 25.5.0
+add @jest/source-map 25.5.0
+add @jest/globals 25.5.2
+add jest-leak-detector 25.5.0
+add jest-docblock 25.3.0
+add stack-utils 1.0.5
+add @types/stack-utils 1.0.1
+add jest-mock 25.5.0
+add @jest/fake-timers 25.5.0
+add @jest/environment 25.5.0
+add babel-preset-current-node-syntax 0.1.4
+add babel-plugin-jest-hoist 25.5.0
+add babel-preset-jest 25.5.0
+add pretty-format 25.5.0
+add jest-get-type 25.2.6
+add jest-environment-node 25.5.0
+add babel-jest 25.5.1
+add @jest/test-sequencer 25.5.4
+add human-signals 1.1.1
+add execa 3.4.0
+add supports-color 7.2.0
+add @types/yargs 15.0.20
+add @types/istanbul-reports 1.1.2
+add write-file-atomic 3.0.3
+add convert-source-map 1.9.0
+add v8-to-istanbul 4.1.4
+add source-map 0.7.6
+add string-length 3.1.0
+add ansi-regex 4.1.1
+add strip-ansi 5.2.0
+add jest-worker 25.5.0
+add istanbul-lib-instrument 4.0.3
+add jest-watcher 25.5.0
+add jest-snapshot 25.5.1
+add jest-runtime 25.5.4
+add jest-runner 25.5.4
+add jest-resolve-dependencies 25.5.4
+add jest-resolve 25.5.1
+add jest-regex-util 25.2.6
+add jest-message-util 25.5.0
+add jest-haste-map 25.5.1
+add jest-changed-files 25.5.0
+add @jest/transform 25.5.1
+add @jest/reporters 25.5.1
+add @jest/console 25.5.0
+add yargs 15.4.1
+add jest-validate 25.5.0
+add jest-util 25.5.0
+add jest-config 25.5.4
+add chalk 3.0.0
+add @jest/types 25.5.0
+add @jest/test-result 25.5.0
+add @jest/core 25.5.4
+add jest-cli 25.5.4
+add typescript 3.9.10
+add ts-jest 25.5.1
+add jest 25.0.0
+add remove-trailing-separator 1.1.0
+add repeat-string 1.6.1
+add snapdragon-util 3.0.1
+add kind-of 3.2.2
+add snapdragon-node 2.1.1
+add define-property 1.0.0
+add repeat-element 1.1.4
+add arr-flatten 1.1.0
+add is-buffer 1.1.6
+add copy-descriptor 0.1.1
+add object-copy 0.1.0
+add is-descriptor 0.1.8
+add kind-of 3.2.2
+add define-property 0.2.5
+add urix 0.1.0
+add source-map-url 0.4.1
+add resolve-url 0.2.1
+add decode-uri-component 0.2.2
+add atob 2.1.2
+add split-string 3.1.0
+add for-in 1.0.2
+add has-values 1.0.0
+add kind-of 4.0.0
+add is-number 3.0.0
+add kind-of 3.2.2
+add object-visit 1.0.1
+add map-visit 1.0.0
+add static-extend 0.1.2
+add is-descriptor 0.1.8
+add define-property 0.2.5
+add arr-union 3.1.0
+add unset-value 1.0.0
+add has-values 0.1.4
+add has-value 0.3.1
+add isobject 2.1.0
+add union-value 1.0.1
+add is-extendable 0.1.1
+add to-object-path 0.3.0
+add kind-of 3.2.2
+add set-value 2.0.1
+add is-extendable 0.1.1
+add extend-shallow 2.0.1
+add has-value 1.0.0
+add get-value 2.0.6
+add collection-visit 1.0.0
+add pascalcase 0.1.1
+add mixin-deep 1.3.2
+add component-emitter 1.3.1
+add class-utils 0.3.6
+add is-descriptor 0.1.8
+add define-property 0.2.5
+add cache-base 1.0.1
+add use 3.1.1
+add source-map-resolve 0.5.3
+add base 0.11.2
+add define-property 1.0.0
+add safe-regex 1.1.0
+add ret 0.1.15
+add is-windows 1.0.2
+add is-plain-object 2.0.4
+add is-data-descriptor 1.0.1
+add is-accessor-descriptor 1.0.2
+add map-cache 0.2.2
+add posix-character-classes 0.1.1
+add expand-brackets 2.1.4
+add is-extendable 0.1.1
+add is-descriptor 0.1.8
+add ms 2.0.0
+add extend-shallow 2.0.1
+add define-property 0.2.5
+add debug 2.6.9
+add is-extendable 1.0.1
+add assign-symbols 1.0.0
+add isobject 3.0.1
+add is-descriptor 1.0.4
+add to-regex 3.0.2
+add snapdragon 0.8.2
+add is-extendable 0.1.1
+add is-descriptor 0.1.8
+add ms 2.0.0
+add source-map 0.5.7
+add extend-shallow 2.0.1
+add define-property 0.2.5
+add debug 2.6.9
+add regex-not 1.0.2
+add object.pick 1.3.0
+add nanomatch 1.2.13
+add kind-of 6.0.3
+add fragment-cache 0.2.1
+add extglob 2.0.4
+add is-extendable 0.1.1
+add extend-shallow 2.0.1
+add define-property 1.0.0
+add extend-shallow 3.0.2
+add define-property 2.0.2
+add array-unique 0.3.2
+add arr-diff 4.0.0
+add nice-try 1.0.5
+add strip-eof 1.0.0
+add eastasianwidth 0.2.0
+add wrap-ansi-cjs 7.0.0
+add strip-ansi-cjs 6.0.1
+add string-width-cjs 4.2.3
+add @pkgjs/parseargs 0.11.0
+add @isaacs/cliui 8.0.2
+add ansi-styles 6.2.3
+add ansi-regex 6.6.0
+add emoji-regex 9.2.2
+add wrap-ansi 8.1.0
+add strip-ansi 7.2.0
+add string-width 5.1.2
+add package-json-from-dist 1.0.1
+add jackspeak 3.4.3
+add foreground-child 3.3.1
+add signal-exit 4.1.0
+add uri-js 4.4.1
+add crc-32 1.2.2
+add crc32-stream 4.0.3
+add compress-commons 4.1.2
+add tr46 1.0.1
+add lodash.sortby 4.7.0
+add browser-process-hrtime 1.0.0
+add spdx-exceptions 2.5.0
+add spdx-license-ids 3.0.24
+add spdx-expression-parse 3.0.1
+add spdx-correct 3.2.0
+add punycode 2.3.1
+add psl 1.15.0
+add ip-regex 2.1.0
+add supports-hyperlinks 2.3.0
+add supports-color 7.2.0
+add tweetnacl 0.14.5
+add jsbn 0.1.1
+add getpass 0.1.7
+add ecc-jsbn 0.1.2
+add dashdash 1.14.1
+add bcrypt-pbkdf 1.0.2
+add asn1 0.2.6
+add xmlchars 2.2.0
+add rsvp 4.8.5
+add exec-sh 0.3.6
+add capture-exit 2.0.0
+add @cnakazawa/watch 1.0.4
+add stealthy-require 1.1.1
+add request-promise-core 1.1.4
+add json-schema 0.4.0
+add extsprintf 1.3.0
+add sshpk 1.18.0
+add jsprim 1.4.2
+add verror 1.10.0
+add assert-plus 1.0.0
+add har-schema 2.0.0
+add qs 6.5.6
+add performance-now 2.1.0
+add oauth-sign 0.9.0
+add isstream 0.1.2
+add http-signature 1.2.0
+add har-validator 5.1.5
+add json-schema-traverse 0.4.1
+add ajv 6.15.0
+add forever-agent 0.6.1
+add extend 3.0.2
+add caseless 0.12.0
+add aws-sign2 0.7.0
+add validate-npm-package-license 3.0.4
+add normalize-package-data 2.5.0
+add semver 5.7.3
+add hosted-git-info 2.8.9
+add @types/normalize-package-data 2.4.4
+add read-pkg 5.2.0
+add type-fest 0.6.0
+add config-file-ts 0.2.6
+add lru-cache 10.4.3
+add path-scurry 1.11.1
+add minimatch 9.0.9
+add glob 10.5.0
+add word-wrap 1.2.5
+add type-check 0.3.2
+add prelude-ls 1.1.2
+add levn 0.3.0
+add fast-levenshtein 2.0.6
+add deep-is 0.1.4
+add optionator 0.8.3
+add esutils 2.0.3
+add estraverse 4.3.0
+add acorn-walk 6.2.0
+add xml-name-validator 3.0.0
+add ws 7.5.15
+add whatwg-url 7.1.0
+add whatwg-mimetype 2.3.0
+add whatwg-encoding 1.0.5
+add iconv-lite 0.4.24
+add webidl-conversions 4.0.2
+add w3c-xmlserializer 1.1.2
+add w3c-hr-time 1.0.2
+add tough-cookie 3.0.1
+add symbol-tree 3.2.4
+add saxes 3.1.11
+add request-promise-native 1.0.9
+add tough-cookie 2.5.0
+add request 2.88.2
+add uuid 3.4.0
+add tough-cookie 2.5.0
+add form-data 2.3.3
+add pn 1.1.0
+add parse5 5.1.0
+add nwsapi 2.2.28
+add html-encoding-sniffer 1.0.2
+add escodegen 1.14.3
+add domexception 1.0.1
+add data-urls 1.1.0
+add cssstyle 2.3.0
+add cssom 0.3.8
+add cssom 0.4.4
+add array-equal 1.0.2
+add acorn-globals 4.3.4
+add acorn 6.4.2
+add acorn 7.4.1
+add abab 2.0.6
+add jsdom 15.2.1
+add is-docker 2.2.1
+add safer-buffer 2.1.2
+add slice-ansi 3.0.0
+add astral-regex 2.0.0
+add node-addon-api 1.7.2
+add cli-truncate 2.1.0
+add @tootallnate/once 2.0.1
+add lodash.union 4.6.0
+add lodash.isplainobject 4.0.6
+add lodash.flatten 4.4.0
+add lodash.difference 4.5.0
+add lodash.defaults 4.2.0
+add lazystream 1.0.1
+add string_decoder 1.1.1
+add safe-buffer 5.1.2
+add readable-stream 2.3.8
+add zip-stream 4.1.1
+add archiver-utils 3.0.4
+add readdir-glob 1.1.3
+add buffer-crc32 0.2.13
+add archiver-utils 2.1.0
+add string_decoder 1.1.1
+add safe-buffer 5.1.2
+add readable-stream 2.3.8
+add archiver 5.3.2
+add verror 1.10.1
+add smart-buffer 4.2.0
+add iconv-corefoundation 1.1.7
+add crc 3.8.0
+add @types/verror 1.10.11
+add @types/plist 3.0.5
+add iconv-lite 0.6.3
+add dmg-license 1.0.11
+add json-schema-traverse 0.4.1
+add ajv 6.15.0
+add buffer-equal 1.0.1
+add app-builder-bin 4.0.0
+add 7zip-bin 5.2.0
+add fs-extra 10.1.0
+add bluebird-lst 1.0.9
+add @develar/schema-utils 2.6.5
+add json-schema-traverse 0.4.1
+add ajv-keywords 3.5.2
+add ajv 6.15.0
+add read-config-file 6.3.2
+add shellwords 0.1.1
+add is-wsl 2.2.0
+add growly 1.3.0
+add which-module 2.0.1
+add set-blocking 2.0.0
+add require-main-filename 2.0.0
+add decamelize 1.2.0
+add typedarray-to-buffer 3.1.5
+add is-typedarray 1.0.0
+add astral-regex 1.0.0
+add @types/prettier 1.19.1
+add read-pkg-up 7.0.1
+add browser-resolve 1.11.3
+add resolve 1.1.7
+add sane 4.1.0
+add is-extendable 0.1.1
+add shebang-regex 1.0.0
+add to-regex-range 2.1.1
+add is-number 3.0.0
+add kind-of 3.2.2
+add fill-range 4.0.0
+add extend-shallow 2.0.1
+add braces 2.3.2
+add extend-shallow 2.0.1
+add which 1.3.1
+add shebang-command 1.2.0
+add semver 5.7.3
+add path-key 2.0.1
+add p-finally 1.0.0
+add npm-run-path 2.0.2
+add is-stream 1.1.0
+add get-stream 4.1.0
+add cross-spawn 6.0.10
+add normalize-path 2.1.1
+add micromatch 3.1.10
+add execa 1.0.0
+add anymatch 2.0.0
+add jest-serializer 25.5.0
+add lolex 5.1.2
+add @sinonjs/commons 1.8.6
+add jest-jasmine2 25.5.4
+add wrap-ansi 6.2.0
+add yargs-parser 18.1.3
+add y18n 4.0.3
+add cliui 6.0.0
+add react-is 16.13.1
+add make-dir 3.1.0
+add jest-leak-detector 25.5.0
+add jest-docblock 25.3.0
+add jest-worker 25.5.0
+add babel-preset-current-node-syntax 0.1.4
+add babel-plugin-jest-hoist 25.5.0
+add babel-preset-jest 25.5.0
+add jest-runner 25.5.4
+add jest-environment-node 25.5.0
+add babel-jest 25.5.1
+add @jest/test-sequencer 25.5.4
+add write-file-atomic 3.0.3
+add convert-source-map 1.9.0
+add yargs 15.4.1
+add jest-validate 25.5.0
+add jest-resolve 25.5.1
+add jest-haste-map 25.5.1
+add jest-config 25.5.4
+add @jest/transform 25.5.1
+add @jest/globals 25.5.2
+add stack-utils 1.0.5
+add @types/stack-utils 1.0.1
+add diff-sequences 25.2.6
+add jest-diff 25.5.0
+add jest-regex-util 25.2.6
+add jest-get-type 25.2.6
+add supports-color 7.2.0
+add @types/yargs 15.0.20
+add @types/istanbul-reports 1.1.2
+add @jest/console 25.5.0
+add jest-mock 25.5.0
+add @jest/fake-timers 25.5.0
+add pretty-format 25.5.0
+add jest-util 25.5.0
+add jest-snapshot 25.5.1
+add jest-runtime 25.5.4
+add jest-message-util 25.5.0
+add jest-matcher-utils 25.5.0
+add jest-each 25.5.0
+add expect 25.5.0
+add chalk 3.0.0
+add @jest/types 25.5.0
+add @jest/test-result 25.5.0
+add @jest/source-map 25.5.0
+add @jest/environment 25.5.0
+add jest-environment-jsdom 25.5.0
+add make-dir 3.1.0
+add stack-utils 1.0.5
+add @types/stack-utils 1.0.1
+add supports-color 7.2.0
+add chalk 3.0.0
+add @types/yargs 15.0.20
+add @types/istanbul-reports 1.1.2
+add jest-message-util 25.5.0
+add jest-util 25.5.0
+add jest-mock 25.5.0
+add @jest/types 25.5.0
+add @jest/fake-timers 25.5.0
+add @jest/environment 25.5.0
+add signal-exit 3.0.7
+add p-finally 2.0.1
+add throat 5.0.0
+add terminal-link 2.1.1
+add p-each-series 2.2.0
+add realpath-native 2.0.0
+add is-ci 2.0.0
+add ci-info 2.0.0
+add fsevents 2.3.3
+add @rollup/rollup-win32-x64-msvc 4.62.2
+add @rollup/rollup-win32-x64-gnu 4.62.2
+add @rollup/rollup-win32-ia32-msvc 4.62.2
+add @rollup/rollup-win32-arm64-msvc 4.62.2
+add @rollup/rollup-openharmony-arm64 4.62.2
+add @rollup/rollup-openbsd-x64 4.62.2
+add @rollup/rollup-linux-s390x-gnu 4.62.2
+add @rollup/rollup-linux-riscv64-musl 4.62.2
+add @rollup/rollup-linux-riscv64-gnu 4.62.2
+add @rollup/rollup-linux-ppc64-musl 4.62.2
+add @rollup/rollup-linux-ppc64-gnu 4.62.2
+add @rollup/rollup-linux-loong64-musl 4.62.2
+add @rollup/rollup-linux-loong64-gnu 4.62.2
+add @rollup/rollup-linux-arm64-musl 4.62.2
+add @rollup/rollup-linux-arm64-gnu 4.62.2
+add @rollup/rollup-linux-arm-musleabihf 4.62.2
+add @rollup/rollup-linux-arm-gnueabihf 4.62.2
+add @rollup/rollup-freebsd-x64 4.62.2
+add @rollup/rollup-freebsd-arm64 4.62.2
+add @rollup/rollup-darwin-x64 4.62.2
+add @rollup/rollup-darwin-arm64 4.62.2
+add @rollup/rollup-android-arm64 4.62.2
+add @rollup/rollup-android-arm-eabi 4.62.2
+add @esbuild/win32-x64 0.25.12
+add @esbuild/win32-ia32 0.25.12
+add @esbuild/win32-arm64 0.25.12
+add @esbuild/sunos-x64 0.25.12
+add @esbuild/openharmony-arm64 0.25.12
+add @esbuild/openbsd-x64 0.25.12
+add @esbuild/openbsd-arm64 0.25.12
+add @esbuild/netbsd-x64 0.25.12
+add @esbuild/netbsd-arm64 0.25.12
+add @esbuild/linux-s390x 0.25.12
+add @esbuild/linux-riscv64 0.25.12
+add @esbuild/linux-ppc64 0.25.12
+add @esbuild/linux-mips64el 0.25.12
+add @esbuild/linux-loong64 0.25.12
+add @esbuild/linux-ia32 0.25.12
+add @esbuild/linux-arm64 0.25.12
+add @esbuild/linux-arm 0.25.12
+add @esbuild/freebsd-x64 0.25.12
+add @esbuild/freebsd-arm64 0.25.12
+add @esbuild/darwin-x64 0.25.12
+add @esbuild/darwin-arm64 0.25.12
+add @esbuild/android-x64 0.25.12
+add @esbuild/android-arm64 0.25.12
+add @esbuild/android-arm 0.25.12
+add @esbuild/aix-ppc64 0.25.12
+change @xmldom/xmldom 0.8.15 => 0.9.12
+remove @types/responselike 1.0.3
+remove @types/keyv 3.1.4
+remove @types/http-cache-semantics 4.0.4
+remove @types/cacheable-request 6.0.3
+remove @szmarczak/http-timer 4.0.6
+remove @sinonjs/fake-timers 10.3.0
+remove @sinonjs/commons 3.0.1
+remove @sindresorhus/is 4.6.0
+remove @jest/test-result 29.7.0
+remove @peculiar/utils 2.0.3
+remove @peculiar/webcrypto 1.7.1
+remove @noble/hashes 2.2.0
+remove @peculiar/json-schema 1.1.12
+remove @peculiar/asn1-schema 2.8.0
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove @jest/expect 29.7.0
+remove @jest/transform 29.7.0
+remove @jest/source-map 29.6.3
+remove @jest/test-sequencer 29.7.0
+remove @jest/console 29.7.0
+remove @jest/reporters 29.7.0
+remove @jest/globals 29.7.0
+remove @jest/fake-timers 29.7.0
+remove @jest/core 29.7.0
+remove @jest/environment 29.7.0
+change @electron/universal 2.0.3 => 1.5.1
+add brace-expansion 1.1.22
+add @malept/cross-spawn-promise 1.1.1
+remove universalify 2.0.1
+change minimatch 9.0.9 => 3.1.5
+remove jsonfile 6.2.1
+change fs-extra 11.3.6 => 9.1.0
+remove @electron/windows-sign 1.2.2
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 11.3.6
+change @electron/osx-sign 1.3.3 => 1.0.5
+remove jsonfile 6.2.1
+remove universalify 2.0.1
+remove fs-extra 10.1.0
+remove @electron/fuses 1.8.0
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 9.1.0
+change @electron/notarize 2.5.0 => 2.2.1
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove @babel/plugin-syntax-typescript 7.27.1
+remove @babel/plugin-syntax-private-property-in-object 7.14.5
+remove @babel/plugin-syntax-top-level-await 7.14.5
+remove @babel/plugin-syntax-jsx 7.27.1
+remove @babel/plugin-syntax-class-static-block 7.14.5
+remove @babel/plugin-syntax-import-attributes 7.27.1
+change @babel/helper-plugin-utils 7.27.1 => 7.29.17
+remove yocto-queue 0.1.0
+remove webcrypto-core 1.9.2
+remove write-file-atomic 4.0.2
+remove signal-exit 3.0.7
+remove wordwrap 1.0.0
+remove unzipper 0.12.5
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 11.3.1
+remove v8-to-istanbul 9.3.0
+change universalify 0.1.2 => 2.0.1
+remove uglify-js 3.19.3
+change type-fest 0.13.1 => 0.8.1
+add @esbuild/win32-x64 0.28.1
+add @esbuild/win32-ia32 0.28.1
+add @esbuild/win32-arm64 0.28.1
+add @esbuild/sunos-x64 0.28.1
+add @esbuild/openharmony-arm64 0.28.1
+add @esbuild/openbsd-x64 0.28.1
+add @esbuild/openbsd-arm64 0.28.1
+add @esbuild/netbsd-x64 0.28.1
+add @esbuild/netbsd-arm64 0.28.1
+add @esbuild/linux-s390x 0.28.1
+add @esbuild/linux-riscv64 0.28.1
+add @esbuild/linux-ppc64 0.28.1
+add @esbuild/linux-mips64el 0.28.1
+add @esbuild/linux-loong64 0.28.1
+add @esbuild/linux-ia32 0.28.1
+add @esbuild/linux-arm64 0.28.1
+add @esbuild/linux-arm 0.28.1
+add @esbuild/freebsd-x64 0.28.1
+add @esbuild/freebsd-arm64 0.28.1
+add @esbuild/darwin-x64 0.28.1
+add @esbuild/darwin-arm64 0.28.1
+add @esbuild/android-x64 0.28.1
+add @esbuild/android-arm64 0.28.1
+add @esbuild/android-arm 0.28.1
+add @esbuild/aix-ppc64 0.28.1
+remove ts-jest 29.4.15
+remove type-fest 4.41.0
+remove semver 7.8.6
+remove tiny-async-pool 1.3.0
+remove semver 5.7.3
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 10.1.0
+remove temp 0.9.4
+remove strip-json-comments 3.1.1
+remove string-length 4.0.2
+remove escape-string-regexp 2.0.0
+remove sprintf-js 1.1.3
+remove serialize-error 7.0.1
+remove semver-compare 1.0.0
+change sax 1.6.0 => 1.8.1
+change sanitize-filename 1.6.4 => 1.6.5
+remove roarr 2.15.4
+change rimraf 2.6.3 => 3.0.2
+remove responselike 2.0.1
+remove resolve-alpn 1.2.1
+remove resedit 1.7.2
+remove proper-lockfile 4.1.2
+remove signal-exit 3.0.7
+remove quick-lru 5.1.1
+remove pvutils 1.1.5
+remove pure-rand 6.1.0
+remove pvtsutils 1.3.6
+remove postject 1.0.0-alpha.6
+remove commander 9.5.0
+change plist 3.1.0 => 3.1.1
+remove pkijs 3.4.0
+remove @noble/hashes 1.4.0
+remove pe-library 0.4.1
+remove p-limit 3.1.0
+remove p-cancelable 2.1.1
+remove object-keys 1.1.1
+remove normalize-url 6.1.0
+remove matcher 3.0.0
+remove neo-async 2.6.2
+change minimatch 10.2.6 => 5.1.9
+remove brace-expansion 5.1.4
+remove balanced-match 4.0.4
+remove mimic-response 1.0.1
+remove lowercase-keys 2.0.0
+remove keyv 4.5.4
+change json-stringify-safe 5.0.1 => 5.0.1
+remove jest-watcher 29.7.0
+change jsonfile 4.0.0 => 6.2.1
+remove json-buffer 3.0.1
+remove jest-snapshot 29.7.0
+remove semver 7.8.6
+remove jest-runtime 29.7.0
+remove jest-runner 29.7.0
+remove source-map-support 0.5.13
+remove jest-resolve-dependencies 29.7.0
+remove jest-mock 29.7.0
+remove jest-leak-detector 29.7.0
+remove jest-config 29.7.0
+remove jest-environment-node 29.7.0
+remove jest-docblock 29.7.0
+remove jest-each 29.7.0
+remove jest-cli 29.7.0
+remove jest-circus 29.7.0
+remove jest-changed-files 29.7.0
+remove jest 29.7.0
+remove istanbul-lib-instrument 6.0.3
+remove semver 7.8.6
+change https-proxy-agent 7.0.6 => 5.0.1
+remove http2-wrapper 1.0.3
+remove human-signals 2.1.0
+change http-proxy-agent 7.0.2 => 5.0.0
+remove http-cache-semantics 4.2.0
+remove has-property-descriptors 1.0.2
+remove handlebars 4.7.10
+remove got 11.8.6
+remove globalthis 1.0.4
+remove global-agent 3.0.0
+remove semver 7.8.6
+change get-stream 5.2.0 => 5.2.0
+remove minimatch 5.1.9
+remove execa 5.1.1
+remove signal-exit 3.0.7
+remove get-stream 6.0.1
+change escape-string-regexp 4.0.0 => 2.0.0
+remove es6-error 4.1.1
+change dmg-builder 26.15.3 => 24.13.3
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 10.1.0
+remove emittery 0.13.1
+remove electron-winstaller 5.4.0
+remove fs-extra 7.0.1
+change electron-publish 26.15.3 => 24.13.1
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 10.1.0
+change electron-builder 26.15.3 => 24.13.3
+add is-ci 3.0.1
+remove universalify 2.0.1
+remove jsonfile 6.2.0
+remove fs-extra 10.1.0
+remove ci-info 4.4.0
+change electron 41.10.7 => 45.8.1
+change electron-builder-squirrel-windows 26.15.3 => 24.13.3
+remove duplexer2 0.1.4
+remove string_decoder 1.1.1
+remove safe-buffer 5.1.2
+remove readable-stream 2.3.8
+change dotenv-expand 11.0.7 => 5.1.0
+change dotenv 16.6.1 => 9.0.2
+change dir-compare 4.2.0 => 3.3.0
+remove detect-node 2.1.0
+remove define-properties 1.2.1
+remove defer-to-connect 2.0.1
+remove define-data-property 1.1.4
+remove dedent 1.7.1
+remove cross-dirname 0.1.0
+remove create-jest 29.7.0
+change core-util-is 1.0.3 => 1.0.2
+remove clone-response 1.0.3
+change builder-util 26.15.3 => 24.13.1
+add is-ci 3.0.1
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove fs-extra 10.1.0
+remove cjs-module-lexer 1.4.3
+change builder-util-runtime 9.7.0 => 9.2.4
+remove char-regex 1.0.2
+remove cacheable-lookup 5.0.4
+remove bytestreamjs 2.0.1
+remove cacheable-request 7.0.4
+remove boolean 3.2.0
+remove babel-preset-jest 29.6.3
+remove babel-preset-current-node-syntax 1.2.0
+remove babel-plugin-jest-hoist 29.6.3
+remove babel-jest 29.7.0
+remove https-proxy-agent 5.0.1
+remove agent-base 6.0.2
+change app-builder-lib 26.15.3 => 24.13.3
+add is-ci 3.0.1
+remove @electron/get 3.1.0
+remove semver 6.3.2
+remove fs-extra 8.1.0
+remove which 5.0.0
+remove isexe 3.1.5
+remove fs-extra 10.1.0
+remove universalify 2.0.1
+remove jsonfile 6.2.1
+remove ci-info 4.3.1
+remove asn1js 3.0.10
+change agent-base 7.1.4 => 6.0.2
+
+added 525 packages, removed 183 packages, changed 33 packages, and audited 1036 packages in 8s
+
+107 packages are looking for funding
+  run `npm fund` for details
+
+# npm audit report
+
+electron  <=42.11.15
+Severity: high
+Electron: HID and USB permission checks can be attributed to the wrong origin - https://github.com/advisories/GHSA-fw47-9c62-h3vw
+Electron: SameSite cookie restrictions are not applied to windows opened from links - https://github.com/advisories/GHSA-2p8c-gr87-2676
+Electron: Pointer lock permission requests can be attributed to the wrong frame - https://github.com/advisories/GHSA-x562-297c-g43g
+Electron: Extension tabs.query returns tab URLs and titles without the tabs permission - https://github.com/advisories/GHSA-98mx-cjp9-gchm
+Electron: Frame subscription trusts GPU-supplied frame geometry - https://github.com/advisories/GHSA-3qxv-5xgr-q7w9
+Electron: Off-screen rendering on macOS trusts GPU-supplied frame geometry - https://github.com/advisories/GHSA-h3v5-h239-pg29
+Electron: openExternal permission requests can be attributed to the wrong origin - https://github.com/advisories/GHSA-997q-gvvc-jwmx
+Electron: Mitigation for compromised eMudhra intermediate certificates - https://github.com/advisories/GHSA-jr5w-w6x2-84p9
+fix available via `npm audit fix --force`
+Will install electron@45.8.1, which is a breaking change
+
+
+glob  <=14.0.5
+Severity: moderate
+Glob: Absolute `ignore` pattern silently bypassed when `root`/`cwd` path contains braces - https://github.com/advisories/GHSA-c6wh-w8c3-cv3g
+fix available via `npm audit fix --force`
+Will install electron-builder@24.13.3, which is a breaking change
+node_modules/glob
+  @electron/asar  3.2.1 - 4.3.1
+  Depends on vulnerable versions of glob
+  
+    @electron/universal  1.3.2 - 3.0.3
+    Depends on vulnerable versions of @electron/asar
+    Depends on vulnerable versions of minimatch
+    
+      app-builder-lib  24.13.4-alpha.0 - 27.0.0-alpha.15
+      Depends on vulnerable versions of @electron/asar
+      Depends on vulnerable versions of @electron/universal
+      Depends on vulnerable versions of dmg-builder
+      Depends on vulnerable versions of electron-builder-squirrel-windows
+      Depends on vulnerable versions of minimatch
+      
+        dmg-builder  24.13.4-alpha.0 - 27.0.0-alpha.15
+        Depends on vulnerable versions of app-builder-lib
+        
+          electron-builder  19.25.0 || 24.13.4-alpha.0 - 27.0.0-alpha.15
+          Depends on vulnerable versions of app-builder-lib
+          Depends on vulnerable versions of dmg-builder
+          
+        electron-builder-squirrel-windows  24.13.4-alpha.0 - 27.0.0-alpha.15
+        Depends on vulnerable versions of app-builder-lib
+        Depends on vulnerable versions of electron-winstaller
+        
+    electron-winstaller  >=3.0.0
+    Depends on vulnerable versions of @electron/asar
+    Depends on vulnerable versions of temp
+    
+  @jest/reporters  *
+  Depends on vulnerable versions of @jest/transform
+  Depends on vulnerable versions of glob
+  
+    @jest/core  *
+    Depends on vulnerable versions of @jest/reporters
+    Depends on vulnerable versions of @jest/transform
+    Depends on vulnerable versions of jest-config
+    Depends on vulnerable versions of jest-resolve-dependencies
+    Depends on vulnerable versions of jest-runner
+    Depends on vulnerable versions of jest-runtime
+    Depends on vulnerable versions of jest-snapshot
+    
+    
+      jest  >=19.1.0-alpha.eed82034
+      Depends on vulnerable versions of @jest/core
+      Depends on vulnerable versions of jest-cli
+      
+      apps/desktop-main/node_modules/jest
+        ts-jest  >=25.10.0-alpha.1
+        Depends on vulnerable versions of @jest/transform
+        Depends on vulnerable versions of babel-jest
+        Depends on vulnerable versions of jest
+        
+      jest-cli  >=19.1.0-alpha.eed82034
+      Depends on vulnerable versions of @jest/core
+      Depends on vulnerable versions of create-jest
+      Depends on vulnerable versions of jest-config
+      
+  jest-config  >=19.1.0-alpha.eed82034
+  Depends on vulnerable versions of babel-jest
+  Depends on vulnerable versions of glob
+  Depends on vulnerable versions of jest-circus
+  Depends on vulnerable versions of jest-runner
+  
+  
+  apps/desktop-main/node_modules/jest-config
+  node_modules/jest-jasmine2/node_modules/jest-config
+    create-jest  >=29.7.0
+    Depends on vulnerable versions of jest-config
+    
+  jest-runtime  >=24.0.0-alpha.0
+  Depends on vulnerable versions of @jest/globals
+  Depends on vulnerable versions of @jest/transform
+  Depends on vulnerable versions of glob
+  Depends on vulnerable versions of jest-snapshot
+  
+  
+  apps/desktop-main/node_modules/jest-runtime
+  node_modules/jest-jasmine2/node_modules/jest-runtime
+    jest-circus  >=25.2.4
+    Depends on vulnerable versions of @jest/expect
+    Depends on vulnerable versions of jest-runtime
+    Depends on vulnerable versions of jest-snapshot
+    
+    jest-runner  >=24.0.0-alpha.0
+    Depends on vulnerable versions of @jest/transform
+    Depends on vulnerable versions of jest-runtime
+    
+    
+    apps/desktop-main/node_modules/jest-runner
+  rimraf  2.3.0 - 3.0.2 || 4.2.0 - 6.1.3
+  Depends on vulnerable versions of glob
+  
+    temp  >=0.8.4
+    Depends on vulnerable versions of rimraf
+    
+  test-exclude  >=5.2.0
+  Depends on vulnerable versions of glob
+  node_modules/test-exclude
+    babel-plugin-istanbul  >=5.1.2
+    Depends on vulnerable versions of test-exclude
+    node_modules/babel-plugin-istanbul
+    node_modules/babel-plugin-istanbul
+      @jest/transform  >=25.1.0
+      Depends on vulnerable versions of babel-plugin-istanbul
+      
+      apps/desktop-main/node_modules/@jest/transform
+      node_modules/jest-jasmine2/node_modules/@jest/transform
+        jest-snapshot  >=27.0.0-next.0
+        Depends on vulnerable versions of @jest/transform
+        
+        
+          @jest/expect  *
+          Depends on vulnerable versions of jest-snapshot
+          
+          
+            @jest/globals  >=28.0.0-alpha.0
+            Depends on vulnerable versions of @jest/expect
+            
+          jest-resolve-dependencies  >=27.0.0-next.0
+          Depends on vulnerable versions of jest-snapshot
+          
+      babel-jest  >=25.1.0
+      Depends on vulnerable versions of @jest/transform
+      Depends on vulnerable versions of babel-plugin-istanbul
+      
+
+minimatch  7.0.0 - 11.0.7
+Severity: moderate
+minimatch has potential denial of service via globparts amplification - https://github.com/advisories/GHSA-g3hv-75wg-m249
+minimatch: minimatch.escape() output matches more or less than the literal input - https://github.com/advisories/GHSA-c859-jr93-m5j4
+fix available via `npm audit fix --force`
+Will install electron-builder@24.13.3, which is a breaking change
+
+
+node_modules/minimatch
+node_modules/minimatch
+
+30 vulnerabilities (29 moderate, 1 high)
+
+To address issues that do not require attention, run:
+  npm audit fix
+
+To address all issues (including breaking changes), run:
+  npm audit fix --force

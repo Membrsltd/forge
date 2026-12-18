@@ -13,6 +13,9 @@ import { readRuntimeState } from "./labs/gpu-runtime.js";
 import { registerManagedPython } from "./labs/lab-runner.js";
 import { migratePreviousUserData } from "./userdata-migration.js";
 import { resolveForgeMediaUrl } from "./media-roots.js";
+import { resolveForgeAppPath } from "./safe-paths.js";
+import { installWebContentsGuards } from "./web-guards.js";
+import { externalHttpUrl } from "./exec-guards.js";
 import {
   MIN_SIZE,
   contextMenuTemplate,
@@ -27,8 +30,14 @@ import {
   type ThemeChoice,
 } from "./shell.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rawDevServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
+// This module's own folder: the preload sits next to it in the build. Jest runs
+// this file as CommonJS, and jest/import-meta-transform.cjs rewrites the
+// expression for it; the shipped ESM build uses it as written.
+const mainDir = path.dirname(fileURLToPath(import.meta.url));
+// SR-23: only an unpackaged (development) run may load a dev server. In a
+// packaged app this variable would let anyone who can set its environment
+// load their own loopback page with the preload bridge and IPC access.
+const rawDevServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL?.trim();
 
 const resolveDevServerUrl = () => {
   if (!rawDevServerUrl) {
@@ -45,6 +54,41 @@ const resolveDevServerUrl = () => {
 const devServerUrl = resolveDevServerUrl();
 const isDev = Boolean(devServerUrl);
 
+/**
+ * Only the app's own page may call into the main process.
+ *
+ * The preload bridge is exposed to whatever the main window shows, so without
+ * a check here a page the window ended up on, or a frame inside the app, could
+ * reach every handler. The window already refuses to navigate away, and
+ * webviews are blocked. This is the check that still holds if either of those
+ * ever fails. A call is answered only from the top-level frame, and only when
+ * that frame is serving the app itself (forge-app://renderer, or the
+ * loopback dev server in development).
+ */
+const isTrustedIpcSender = (event: { senderFrame?: { url?: string; parent?: unknown } | null }) => {
+  const frame = event.senderFrame;
+  if (!frame || frame.parent) return false;
+  try {
+    const url = new URL(String(frame.url ?? ""));
+    if (devServerUrl) return url.origin === new URL(devServerUrl).origin;
+    return url.protocol === "forge-app:" && url.host === "renderer";
+  } catch {
+    return false;
+  }
+};
+
+// Every handler goes through ipcMain.handle, both main.ts's own and the ones
+// registerIpcHandlers adds, so the check is applied once, here, before any of
+// them is registered.
+const registerHandle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = ((channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) =>
+  registerHandle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event)) {
+      throw new Error(`Refused "${channel}": the IPC sender is not Forge's own page.`);
+    }
+    return listener(event, ...args);
+  })) as typeof ipcMain.handle;
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "forge-app",
@@ -57,26 +101,22 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-const isPathWithin = (root: string, candidate: string) => {
-  const relative = path.relative(path.resolve(root), path.resolve(candidate));
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
-};
-
+// Only http(s) reaches the operating system's link handler (SR-64).
 const openExternalUrl = async (target: string) => {
+  const url = externalHttpUrl(target);
+  if (!url) return;
   try {
-    const url = new URL(target);
-    if (url.protocol === "http:" || url.protocol === "https:") {
-      await shell.openExternal(url.toString());
-    }
+    await shell.openExternal(url);
   } catch {
     return;
   }
 };
+
+// SR-31: every renderer sandboxed, and every web contents (including any no
+// window code set up) refuses window.open, <webview> and non-web navigation.
+// Before the app is ready, as enableSandbox requires.
+app.enableSandbox();
+app.on("web-contents-created", (_event, contents) => installWebContentsGuards(contents));
 
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
@@ -173,7 +213,7 @@ const createWindow = () => {
     ...(process.platform === "linux" && fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
+      preload: path.join(mainDir, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -188,6 +228,10 @@ const createWindow = () => {
   mainWindow.webContents.session.setPermissionRequestHandler(
     (_webContents, _permission, callback) => callback(false)
   );
+  // Electron asks this separately from requests, when a page queries a
+  // permission without prompting (navigator.permissions.query, device labels).
+  // With no handler many of those answer "granted". Forge's page needs none.
+  mainWindow.webContents.session.setPermissionCheckHandler(() => false);
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void openExternalUrl(url);
     return { action: "deny" };
@@ -365,25 +409,11 @@ app.whenReady().then(() => {
     "desktop-renderer",
     "dist"
   );
+  // SR-14, SR-36: resolveForgeAppPath (safe-paths.ts) keeps every request
+  // inside the renderer folder, with links followed.
   protocol.registerFileProtocol("forge-app", (request, callback) => {
-    let requestPath: string;
-    try {
-      requestPath = decodeURIComponent(new URL(request.url).pathname);
-    } catch {
-      callback({ error: -6 });
-      return;
-    }
-    const relativePath = requestPath === "/" ? "index.html" : requestPath.slice(1);
-    const resolvedPath = path.resolve(rendererRoot, relativePath);
-    if (
-      !isPathWithin(rendererRoot, resolvedPath) ||
-      !fs.existsSync(resolvedPath) ||
-      !fs.statSync(resolvedPath).isFile()
-    ) {
-      callback({ error: -6 });
-      return;
-    }
-    callback({ path: resolvedPath });
+    const resolvedPath = resolveForgeAppPath(rendererRoot, request.url);
+    callback(resolvedPath ? { path: resolvedPath } : { error: -6 });
   });
 
   // Serves report media from userData/media and userData/exports (CAD exports).

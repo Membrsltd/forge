@@ -114,6 +114,101 @@ export const staleKeyForChangedAddress = (
   return !typedNewKey;
 };
 
+// ---------------------------------------------------------------------------
+// Keeping keys out of text (SR-65).
+//
+// A key is sent to its server, and servers answer errors with text the app
+// passes on: into the error the renderer sees, the job log, the report row,
+// status events and log lines, and from there into exported bundles. A server
+// that repeats the request back (FastAPI's default 422 puts the request body in
+// "input"; debugging proxies echo headers) or a program that prints the key it
+// was given would put the key in all of those. So every key value this process
+// has read, saved or been given is remembered here, and text on its way to any
+// of those places has each one replaced by SECRET_PLACEHOLDER. A key stays
+// remembered after it is removed from settings, so it is still scrubbed later.
+
+/** Shorter values are not treated as keys: replacing them would mangle ordinary text. */
+const MIN_SECRET_LENGTH = 8;
+const knownSecrets = new Set<string>();
+/** Keys the app may read from its environment (Guided setup, setup.ts). */
+const ENV_SECRET_NAMES = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"] as const;
+
+export const rememberSecret = (value: unknown) => {
+  if (typeof value !== "string") return;
+  const trimmed = value.trim();
+  if (trimmed.length < MIN_SECRET_LENGTH || trimmed === SECRET_PLACEHOLDER || trimmed.startsWith(ENCRYPTED_PREFIX)) {
+    return;
+  }
+  knownSecrets.add(trimmed);
+};
+
+const rememberConfigSecrets = (config: AppConfig) => {
+  const record = config as Record<string, unknown>;
+  for (const field of SECRET_FIELDS) rememberSecret(record[field]);
+};
+
+/** Every spelling of every known key that can appear in text: as is, URL-encoded, and JSON-escaped. Longest first. */
+const secretSpellings = (): string[] => {
+  for (const name of ENV_SECRET_NAMES) rememberSecret(process.env[name]);
+  const spellings = new Set<string>();
+  for (const secret of knownSecrets) {
+    spellings.add(secret);
+    spellings.add(encodeURIComponent(secret));
+    spellings.add(JSON.stringify(secret).slice(1, -1));
+  }
+  return [...spellings].sort((a, b) => b.length - a.length);
+};
+
+const replaceSpellings = (text: string, spellings: string[]) => {
+  let out = text;
+  for (const spelling of spellings) {
+    if (out.includes(spelling)) out = out.split(spelling).join(SECRET_PLACEHOLDER);
+  }
+  return out;
+};
+
+/** The text with every known key replaced by SECRET_PLACEHOLDER. */
+export const scrubSecrets = (text: string): string => {
+  if (typeof text !== "string" || !text) return text;
+  return replaceSpellings(text, secretSpellings());
+};
+
+/**
+ * A copy of a reply, event or error with every known key replaced in its text.
+ * Plain objects and arrays are copied; an Error keeps its identity and fields,
+ * with its message and stack scrubbed. Buffers, dates and other class instances
+ * are passed through unchanged.
+ */
+export const scrubSecretsDeep = <T>(value: T): T => {
+  const spellings = secretSpellings();
+  if (spellings.length === 0) return value;
+  const copies = new WeakMap<object, unknown>();
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") return replaceSpellings(item, spellings);
+    if (!item || typeof item !== "object") return item;
+    if (copies.has(item)) return copies.get(item);
+    if (item instanceof Error) {
+      copies.set(item, item);
+      item.message = replaceSpellings(item.message, spellings);
+      if (typeof item.stack === "string") item.stack = replaceSpellings(item.stack, spellings);
+      return item;
+    }
+    if (Array.isArray(item)) {
+      const copy: unknown[] = [];
+      copies.set(item, copy);
+      for (const entry of item) copy.push(walk(entry));
+      return copy;
+    }
+    const prototype = Object.getPrototypeOf(item);
+    if (prototype !== Object.prototype && prototype !== null) return item;
+    const copy: Record<string, unknown> = {};
+    copies.set(item, copy);
+    for (const [key, entry] of Object.entries(item)) copy[key] = walk(entry);
+    return copy;
+  };
+  return walk(value) as T;
+};
+
 export const redactConfigSecrets = (config: AppConfig): AppConfig => {
   const redacted = { ...config } as Record<string, unknown>;
   for (const field of SECRET_FIELDS) {
@@ -143,17 +238,23 @@ const canEncrypt = () => {
 };
 
 export const protectLocalSecret = (value?: string) => {
+  rememberSecret(value);
   if (!value || value.startsWith(ENCRYPTED_PREFIX) || !canEncrypt()) return value;
   return `${ENCRYPTED_PREFIX}${safeStorage.encryptString(value).toString("base64")}`;
 };
 
 export const revealLocalSecret = (value?: string) => {
-  if (!value || !value.startsWith(ENCRYPTED_PREFIX)) return value;
+  if (!value || !value.startsWith(ENCRYPTED_PREFIX)) {
+    rememberSecret(value);
+    return value;
+  }
   if (!canEncrypt()) return undefined;
   try {
-    return safeStorage.decryptString(
+    const revealed = safeStorage.decryptString(
       Buffer.from(value.slice(ENCRYPTED_PREFIX.length), "base64")
     );
+    rememberSecret(revealed);
+    return revealed;
   } catch {
     return undefined;
   }
@@ -211,6 +312,7 @@ export const loadConfig = (): AppConfig => {
       fs.chmodSync(configPath, 0o600);
     } catch {}
     const config = revealSecrets(stored);
+    rememberConfigSecrets(config);
     if (canEncrypt() && hasUnprotectedSecrets(stored)) {
       writeConfigFile(configPath, protectSecrets(config));
     }
@@ -221,6 +323,7 @@ export const loadConfig = (): AppConfig => {
 };
 
 export const saveConfig = (config: AppConfig) => {
+  rememberConfigSecrets(config);
   const configPath = path.join(app.getPath("userData"), CONFIG_FILE);
   writeConfigFile(configPath, protectSecrets(config));
 };
