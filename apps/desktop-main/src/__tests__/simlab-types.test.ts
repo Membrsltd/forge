@@ -1,44 +1,76 @@
-/**
- * Type-level checks for simlab-types.ts. The real assertions are the
- * @ts-expect-error lines: `npm run typecheck` fails if any of them stops
- * being an error, which is what proves a fabricated number cannot typecheck.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import ts from "typescript";
+import * as simlab from "../simlab/types.js";
+
+/*
+ * The Simulator Lab contract (simlab/types.ts) is types only, so its rules are
+ * checked by compiling, not by running: Jest's ts-jest transform here only
+ * transpiles (isolatedModules), so it would never see a type error. This test
+ * compiles fixtures/simlab-measurement-types.ts with the checker and requires
+ * no diagnostics. Each case the contract must reject is marked
+ * @ts-expect-error there; if the contract lets one through, the directive is
+ * unused and TypeScript reports TS2578, which fails this test.
  */
-import type { SimLabChannel, SimLabMeasurement } from "../simlab-types.js";
 
-const measured: SimLabMeasurement = {
-  measured: true,
-  name: "peak temperature",
-  value: 412.5,
-  unit: "K",
-  provenance: "physics lab, run 3",
+const FIXTURE = resolve(__dirname, "fixtures/simlab-measurement-types.ts");
+
+const COMPILER_OPTIONS: ts.CompilerOptions = {
+  target: ts.ScriptTarget.ES2022,
+  module: ts.ModuleKind.NodeNext,
+  moduleResolution: ts.ModuleResolutionKind.NodeNext,
+  strict: true,
+  skipLibCheck: true,
+  noEmit: true,
+  types: [],
 };
 
-const notMeasured: SimLabMeasurement = {
-  measured: false,
-  name: "yield stress",
-  notMeasured: "not measured: materials lab not installed",
+const diagnosticsFor = (file: string): string[] => {
+  const program = ts.createProgram([file], COMPILER_OPTIONS);
+  return ts.getPreEmitDiagnostics(program).map((d) => {
+    const message = ts.flattenDiagnosticMessageText(d.messageText, "\n");
+    if (!d.file || d.start === undefined) return `TS${d.code}: ${message}`;
+    const { line } = d.file.getLineAndCharacterOfPosition(d.start);
+    return `${d.file.fileName.split("/").pop()}:${line + 1} TS${d.code}: ${message}`;
+  });
 };
 
-// A number alongside a not-measured reason: the fabricated value.
-// @ts-expect-error an unmeasured quantity cannot carry a value
-const fabricated: SimLabMeasurement = { measured: false, name: "yield stress", notMeasured: "not measured: materials lab not installed", value: 250 };
+const REJECTED_CASES = [
+  "blank provenance",
+  "whitespace-only provenance",
+  '"not measured" without',
+  '"not measured: " gives no reason',
+  "a number cannot be marked as not measured",
+  "an unmeasured quantity cannot carry a value",
+  "null is not the unmeasured form",
+  "a measured value must be a number, never null",
+  "the measured flag is required",
+  "a measured value needs a unit and a provenance",
+  "there is no separate notMeasured field",
+  "an unmeasured quantity has no unit",
+  "only the seven simlab channels exist",
+  "no runtime constant is exported for a channel",
+  "no runtime channel table is exported",
+];
 
-// @ts-expect-error a measured value needs a unit and provenance
-const unsourced: SimLabMeasurement = { measured: true, name: "yield stress", value: 250 };
+describe("SimLabMeasurement and SimLabChannel", () => {
+  it("rejects every measurement that does not name a tool or a real not-measured reason, and every channel value", () => {
+    expect(diagnosticsFor(FIXTURE)).toEqual([]);
+  });
 
-// @ts-expect-error a measured value cannot also be not measured
-const bothAtOnce: SimLabMeasurement = { measured: true, name: "yield stress", value: 250, unit: "MPa", provenance: "materials lab, run 1", notMeasured: "not measured: guessed" };
+  it(`still holds all ${REJECTED_CASES.length} rejected cases`, () => {
+    // Guards against a case being deleted to make the first test pass.
+    const source = readFileSync(FIXTURE, "utf8");
+    expect(source.match(/@ts-expect-error/g)?.length).toBeGreaterThanOrEqual(REJECTED_CASES.length);
+    for (const marker of REJECTED_CASES) {
+      expect(source).toContain(marker);
+    }
+  });
 
-// @ts-expect-error the reason must use the "not measured: <reason>" form
-const badReason: SimLabMeasurement = { measured: false, name: "yield stress", notMeasured: "unknown" };
-
-// @ts-expect-error only the seven simlab channels exist
-const badChannel: SimLabChannel = "simlab:delete";
-
-describe("simlab-types", () => {
-  it("accepts a measured value and a not-measured reason", () => {
-    expect(measured.measured).toBe(true);
-    expect(notMeasured.measured).toBe(false);
-    expect([fabricated, unsourced, bothAtOnce, badReason, badChannel]).toHaveLength(5);
+  it("exports no runtime value that is a simlab channel name", () => {
+    const channelValues = Object.values(simlab).filter(
+      (v) => typeof v === "string" && v.startsWith("simlab:")
+    );
+    expect(channelValues).toEqual([]);
   });
 });
