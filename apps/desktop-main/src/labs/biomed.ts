@@ -189,7 +189,15 @@ export const fetchChemblCandidates = async (
 ): Promise<ChemblCandidate[]> => {
   const fetchImpl = labFetch(options?.fetchImpl);
   const minPchembl = options?.minPchembl ?? 7;
-  const limit = Math.min(Math.max(options?.limit ?? 25, 1), 100);
+  const wanted = Math.min(Math.max(options?.limit ?? 25, 1), 100);
+  /*
+   * Ask for more rows than molecules wanted. ChEMBL files one row per
+   * measurement, not per molecule, and the same compound is commonly measured
+   * several times, so a limit of six returned three distinct molecules and a
+   * caller asking for six seeds quietly got half of them. Over-fetching and
+   * then taking the first `wanted` distinct ones gives the count asked for.
+   */
+  const limit = Math.min(wanted * 4, 200);
   const rows = await guardedRequest(
     "ChEMBL",
     async () => {
@@ -240,7 +248,7 @@ export const fetchChemblCandidates = async (
      */
     .filter((c) => c.chemblId && c.smiles && Number.isFinite(c.potencyNm) && Number.isFinite(c.pchembl));
 
-  return unique(candidates, (c) => c.chemblId);
+  return unique(candidates, (c) => c.chemblId).slice(0, wanted);
 };
 
 /**

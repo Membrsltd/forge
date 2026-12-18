@@ -544,12 +544,31 @@ export type GeneratedMolecule = {
   activity: string;
 };
 
+/**
+ * The part every seed shared, and how much of a seed that was.
+ *
+ * The share is what a reader needs. A core that is nearly the whole molecule
+ * means the products are close analogues and little else was possible; a small
+ * one means the scaffold itself was open to change. The molecules alone do not
+ * show which happened.
+ */
+export type DerivedCore = {
+  atoms: number;
+  bonds: number;
+  smarts: string;
+  shareOfSmallestSeed: number;
+};
+
 export type GeneratedMolecules = {
   molecules: GeneratedMolecule[];
   fragments: number;
   assembled: number;
   seeds: number;
+  /** Seeds below lead-like size, which ChEMBL files alongside real molecules. */
+  seedsDroppedAsFragments: number;
   pharmacophoreFeaturesRequired: number;
+  /** Null when the seeds shared too little to constrain a build at all. */
+  derivedCore: DerivedCore | null;
   note: string;
 };
 
@@ -589,7 +608,18 @@ export const runGenerateAnalogues = async (
     fragments: Number(reply.fragments ?? 0),
     assembled: Number(reply.assembled ?? 0),
     seeds: Number(reply.seeds ?? 0),
+    seedsDroppedAsFragments: Number(reply.seeds_dropped_as_fragments ?? 0),
     pharmacophoreFeaturesRequired: Number(reply.pharmacophore_features_required ?? 0),
+    derivedCore: (() => {
+      const core = reply.pharmacophore_derived as Record<string, unknown> | null | undefined;
+      if (!core) return null;
+      return {
+        atoms: Number(core.atoms ?? 0),
+        bonds: Number(core.bonds ?? 0),
+        smarts: String(core.smarts ?? ""),
+        shareOfSmallestSeed: Number(core.share_of_smallest_seed ?? 0),
+      };
+    })(),
     note: String(reply.note ?? ""),
   };
 };

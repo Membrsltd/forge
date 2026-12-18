@@ -111,6 +111,29 @@ class TestGenerateAnalogues(unittest.TestCase):
         self.assertIsNone(result["pharmacophore_derived"])
         self.assertIn("share too little to build from", result["note"])
 
+    def test_it_drops_the_least_potent_seeds_rather_than_losing_the_core(self):
+        """More seeds is not monotonically better, which effort levels assumed.
+
+        The shared part shrinks as molecules are added to share it, and past a
+        point it vanishes: three COX-2 seeds share 24 atoms, six share 11, and
+        eleven share none at all — at which point the highest effort level
+        produced nothing whatsoever. The longest prefix that still shares a
+        meaningful part is used instead, so asking for more never returns less.
+        """
+        _skip_without_rdkit()
+        unrelated = [
+            "CC(=O)Oc1ccccc1C(=O)O",
+            "CN1CCC[C@H]1c1cccnc1",
+            "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
+        ]
+        # The related seeds come first, so the prefix that survives is theirs.
+        result = runner.generate_analogues({"seeds": SEEDS + unrelated, "limit": 4})
+        self.assertIsNotNone(result.get("pharmacophore_derived"))
+        self.assertGreaterEqual(result["pharmacophore_derived"]["atoms"], 8)
+        # It used fewer than it was given, and says how many it used.
+        self.assertLess(result["seeds"], len(SEEDS) + len(unrelated))
+        self.assertGreater(len(result["molecules"]), 0)
+
     def test_it_refuses_when_given_no_seeds(self):
         self.assertIn("error", runner.generate_analogues({"seeds": []}))
         self.assertIn("error", runner.generate_analogues({}))

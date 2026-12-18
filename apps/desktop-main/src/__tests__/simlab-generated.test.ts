@@ -1,4 +1,4 @@
-import { describeGenerated, rankGenerated, rediscoveryRate } from "../simlab/generated.js";
+import { describeGenerated, describeReach, rankGenerated, rediscoveryRate } from "../simlab/generated.js";
 import type { AssessedMolecule } from "../simlab/generated.js";
 import type { GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
 
@@ -137,6 +137,42 @@ describe("a molecule the lab assembled itself", () => {
 
     it("carries the worth onto a rediscovered molecule too", () => {
       expect(describeGenerated(rediscovered(), ranking())).toContain("rho 0.42");
+    });
+  });
+
+  /*
+   * How far the search was allowed to roam. Effort buys reach and reach costs
+   * confidence, and a reader cannot tell which they got from the molecules.
+   */
+  describe("how far the search reached", () => {
+    const core = (shareOfSmallestSeed: number, atoms = 24) => ({
+      atoms,
+      bonds: atoms + 3,
+      smarts: "[#6]1:[#6]:[#6]:[#6]:[#6]:[#6]:1",
+      shareOfSmallestSeed,
+    });
+
+    it("calls a core that is nearly the whole seed what it is: close analogues", () => {
+      // Three seeds on COX-2 share 24 atoms, 92% of the smallest.
+      const words = describeReach(core(0.92), 3);
+      expect(words).toContain("Built from 3 measured molecules");
+      expect(words).toContain("24 atoms all of them share — 92% of the smallest");
+      expect(words).toContain("close analogues and little else was possible");
+    });
+
+    it("says substituents could move when the core loosens", () => {
+      // Seven seeds share 11 atoms, 46%.
+      expect(describeReach(core(0.46, 11), 7)).toContain("substituents could move");
+    });
+
+    it("warns that a small core is the least certain, not the best", () => {
+      const words = describeReach(core(0.2, 9), 12);
+      expect(words).toContain("scaffold itself was open to change");
+      expect(words).toContain("least certain");
+    });
+
+    it("says plainly when the seeds shared too little to constrain anything", () => {
+      expect(describeReach(null, 4)).toContain("shared too little to constrain a search");
     });
   });
 });

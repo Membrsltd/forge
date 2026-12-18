@@ -16,7 +16,13 @@
  * The rule this file exists to enforce: a molecule with no measurement must
  * never outrank one with a measurement, however well it computes.
  */
-import type { ActivityModel, ActivityPrediction, GeneratedMolecule, SimilarityRanking } from "../labs/lab-runner.js";
+import type {
+  ActivityModel,
+  ActivityPrediction,
+  DerivedCore,
+  GeneratedMolecule,
+  SimilarityRanking,
+} from "../labs/lab-runner.js";
 import type { AuditSummary } from "./self-audit.js";
 
 export type GeneratedVerdict =
@@ -161,4 +167,34 @@ export const describePrediction = (
         )}`
       : ", and it has never yet been checked against a molecule it did not see";
   return ` Predicted potency about ${rounded} nM — a prediction, not a measurement.${bounds}${graded}.`;
+};
+
+/**
+ * How far the search was allowed to roam, in words.
+ *
+ * Effort buys reach and reach costs confidence, and a reader cannot see which
+ * they got from the molecules alone. On three seeds the shared core is 24
+ * atoms, 92% of the smallest, and the products are near-copies; on seven it is
+ * 11 atoms, 46%, and they move further. Both are legitimate results and they
+ * do not mean the same thing.
+ */
+export const describeReach = (core: DerivedCore | null, seeds: number): string => {
+  if (core === null) {
+    return `Built from ${seeds} measured molecules, which shared too little to constrain a search.`;
+  }
+  const share = Math.round(core.shareOfSmallestSeed * 100);
+  const reach =
+    share >= 80
+      ? "so these are close analogues and little else was possible"
+      /*
+       * Forty, not fifty. Seven COX-2 seeds share 46% of the smallest, and
+       * what came out still carried the parents' ring system with substituents
+       * moved — close analogues, not scaffold hops. A threshold of fifty put
+       * that measured case in the "scaffold open to change" band and overstated
+       * how far the search had actually gone.
+       */
+      : share >= 40
+        ? "so substituents could move, though the ring system could not"
+        : "so the scaffold itself was open to change, which reaches furthest and is least certain";
+  return `Built from ${seeds} measured molecules, keeping the ${core.atoms} atoms all of them share — ${share}% of the smallest — ${reach}.`;
 };

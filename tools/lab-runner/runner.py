@@ -504,29 +504,51 @@ def generate_analogues(args):
     # the phenyl, and on a pair of kinase inhibitors their own scaffold.
     patterns = args.get("pharmacophore")
     derived = None
+    used_seeds = len(parents)
     if not patterns and len(parents) > 1:
         from rdkit.Chem import rdFMCS
-        found = rdFMCS.FindMCS(
-            parents,
-            timeout=20,
-            ringMatchesRingOnly=True,
-            completeRingsOnly=True,
-            atomCompare=rdFMCS.AtomCompare.CompareElements,
-            bondCompare=rdFMCS.BondCompare.CompareOrderExact,
-        )
+
+        def _shared(molecules):
+            return rdFMCS.FindMCS(
+                molecules,
+                timeout=20,
+                ringMatchesRingOnly=True,
+                completeRingsOnly=True,
+                atomCompare=rdFMCS.AtomCompare.CompareElements,
+                bondCompare=rdFMCS.BondCompare.CompareOrderExact,
+            )
+
+        # More seeds is not monotonically better, which is the opposite of what
+        # the effort levels assumed. The shared part shrinks as molecules are
+        # added to share it, and past a point it vanishes: three COX-2 seeds
+        # share 24 atoms, six share 11, and eleven share none at all, at which
+        # point the highest effort level produced nothing whatsoever.
+        #
+        # So the seeds are taken in order of potency and the longest prefix
+        # that still shares a meaningful part is used. Dropping the least
+        # potent first is the right way round: it keeps the molecules the
+        # search most wants to resemble.
+        MEANINGFUL_CORE_ATOMS = 8
+        while len(parents) > 2:
+            trial = _shared(parents)
+            if not trial.canceled and trial.numAtoms >= MEANINGFUL_CORE_ATOMS:
+                break
+            parents = parents[:-1]
+        used_seeds = len(parents)
+
+        found = _shared(parents)
         # A core too small to mean anything is refused rather than used. An
         # empty SMARTS is falsy, so without this the build simply proceeded
         # with no constraint - the exact failure the constraint exists to
         # prevent, arrived at silently. Eight diverse seeds produced a core of
         # nought atoms, which would have generated drug-like molecules bearing
         # no relation to the target.
-        MEANINGFUL_CORE_ATOMS = 8
         if found.canceled or found.numAtoms < MEANINGFUL_CORE_ATOMS:
             return {
                 "molecules": [],
                 "fragments": 0,
                 "assembled": 0,
-                "seeds": len(parents),
+                "seeds": used_seeds,
                 "seeds_dropped_as_fragments": dropped,
                 "pharmacophore_features_required": 0,
                 "pharmacophore_derived": None,
@@ -648,7 +670,7 @@ def generate_analogues(args):
         "molecules": out,
         "fragments": len(fragments),
         "assembled": examined,
-        "seeds": len(parents),
+        "seeds": used_seeds,
         "seeds_dropped_as_fragments": dropped,
         "pharmacophore_features_required": len(required),
         "pharmacophore_derived": derived,

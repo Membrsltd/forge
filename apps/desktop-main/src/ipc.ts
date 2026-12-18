@@ -110,7 +110,7 @@ import {
 import type { ActivityModel, SimilarityRanking } from "./labs/lab-runner.js";
 import { auditPoint, summariseAudit } from "./simlab/self-audit.js";
 import type { AuditPoint } from "./simlab/self-audit.js";
-import { describeGenerated, describePrediction } from "./simlab/generated.js";
+import { describeGenerated, describePrediction, describeReach } from "./simlab/generated.js";
 import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
@@ -2749,6 +2749,47 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     overnight: { wallClockMs: 10 * 60 * 60_000, modelCalls: 0, maxAttempts: 2000, roundsWithoutImprovement: 12 },
   };
 
+  /*
+   * How far from known chemistry each effort level is allowed to look.
+   *
+   * Time and attempts were the only things a preset changed, and on the
+   * chemistry they bought nothing: the generator keeps whatever every seed
+   * molecule shares, and with three seeds that common part is 24 atoms, 92% of
+   * the smallest of them. Only ten to twenty molecules exist that contain 92%
+   * of a scaffold and differ from it, so raising the attempt budget from 24 to
+   * 2000 produced the same handful. Asking for fifty molecules returned
+   * seventeen and asking for four hundred returned ten.
+   *
+   * The dial that does work is the number of seeds, because the shared part
+   * loosens as more molecules have to share it: seven seeds share 11 atoms,
+   * 46%, and reach considerably further than three. Measured on COX-2,
+   * constraining on the parents' scaffold instead keeps 14 molecules at a
+   * median similarity of 0.84 to a parent with 2 new ring systems, and
+   * dropping the constraint altogether keeps 65 at 0.66 with 25 — far more
+   * exploration and no reason left to think any of it binds the target.
+   *
+   * So effort buys reach, and reach costs confidence. The core's share is
+   * reported beside the molecules either way, so the cost is visible rather
+   * than implied.
+   */
+  const PRESET_SEARCH: Record<SimLabPreset, { seeds: number; generated: number; note: string }> = {
+    quick: {
+      seeds: 3,
+      generated: 4,
+      note: "close analogues of the most potent molecules only",
+    },
+    standard: {
+      seeds: 6,
+      generated: 8,
+      note: "a looser shared core, so substituents may move as well as swap",
+    },
+    overnight: {
+      seeds: 12,
+      generated: 24,
+      note: "the loosest core these molecules support, which reaches furthest and is least certain",
+    },
+  };
+
   const emitSimLabStatus = (status: unknown) => {
     const payload = scrubSecretsDeep(status);
     BrowserWindow.getAllWindows().forEach((window) => {
@@ -2850,14 +2891,17 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           moleculeTargetName = resolved.name;
           resolvedTargetChemblId = resolved.targetChemblId;
           /*
-           * Six, not twelve. The proposer offers one molecule a round and
-           * takes the measured ones first, so the count is also how many
-           * rounds pass before an assembled molecule is ever proposed. At
-           * twelve the run hit its no-improvement stop first and never
-           * reached them at all: 72 attempts, not one assembled structure.
-           * Measured still come first; they just no longer fill the budget.
+           * The effort level decides how many, because the proposer offers one
+           * molecule a round and takes the measured ones first: the count is
+           * also how many rounds pass before an assembled molecule is tried at
+           * all. At twelve the run hit its no-improvement stop first and
+           * reached none of them in 72 attempts. Measured still come first;
+           * they no longer fill the budget on their own.
            */
-          candidates = await fetchChemblCandidates(resolved.targetChemblId, { minPchembl: 8, limit: 6 });
+          candidates = await fetchChemblCandidates(resolved.targetChemblId, {
+            minPchembl: 8,
+            limit: PRESET_SEARCH[preset].seeds,
+          });
           const off = OFF_TARGET_OF[gene.toUpperCase()];
           if (off) {
             const offResolved = await fetchChemblTarget(off.gene);
@@ -2939,12 +2983,14 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       const auditPoints: AuditPoint[] = [];
 
       const assessedGenerated: AssessedMolecule[] = [];
+      let searchReach = "";
       if (candidates.length > 1) {
         try {
           const built = await runGenerateAnalogues({
-            seeds: candidates.slice(0, 4).map((c) => c.smiles),
-            limit: 6,
+            seeds: candidates.map((c) => c.smiles),
+            limit: PRESET_SEARCH[preset].generated,
           });
+          searchReach = describeReach(built.derivedCore, built.seeds);
           for (const molecule of built.molecules) {
             const known = await fetchChemblByStructure(molecule.smiles);
             assessedGenerated.push({
@@ -3111,6 +3157,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               out.push({
                 change,
                 why:
+                  `${searchReach} ` +
                   describeGenerated(assembled, similarityRanking) +
                   describePrediction(
                     activityModel?.predictions.find((q) => q.smiles === assembled.molecule.smiles),
