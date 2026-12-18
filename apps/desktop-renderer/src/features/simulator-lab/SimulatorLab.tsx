@@ -14,6 +14,7 @@
 //
 // It reads from a SimLabSource via subscribe and unsubscribes on unmount.
 // The source comes from the caller; no IPC is wired here yet.
+import { SimLabStage } from "./SimLabStage.js";
 import { useEffect, useState } from "react";
 import type {
   SimLabArchive,
@@ -724,6 +725,19 @@ export const SimulatorLabView = ({
         </p>
       )}
       <Header status={status} />
+      {/*
+        The run seen rather than read, directly under the header where the eye
+        lands. Everything below it stays: the stage is for taking in at a
+        glance and the sections that follow are for checking, and a reader
+        doing the second needs the words and the provenance.
+      */}
+      <SimLabStage
+        attempts={status.attempts}
+        targets={targets}
+        archive={status.archive}
+        running={status.state === "running"}
+        inFlight={status.inFlight ? status.inFlight.change : null}
+      />
       {controls && <Controls status={status} model={controls} />}
       <BestSoFar status={status} targets={targets} />
       <Progress status={status} targets={targets} history={history} />

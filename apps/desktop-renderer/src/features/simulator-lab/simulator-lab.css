@@ -2,6 +2,17 @@
 
 .simlab {
   display: grid;
+  /*
+   * One column that fills the page rather than the content.
+   *
+   * Without a template the implicit column is content-sized, so the whole
+   * panel grew to whatever its widest child wanted and the page scrolled
+   * sideways — visible as a horizontal scrollbar long before anything new was
+   * added here. minmax(0, 1fr) lets the column fill its parent and lets the
+   * children shrink, which is what every section in this panel assumed all
+   * along.
+   */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-lg);
 }
 
@@ -330,4 +341,225 @@
     animation: none;
   }
   .simlab__distance-bar { transition: none; }
+}
+
+/* ------------------------------------------------------------------ stage
+ *
+ * The run seen rather than read. Every value these rules animate comes from
+ * the run: a cell's delay is the attempt that took it, a line's length is the
+ * distance that fell. Nothing here moves on a timer of its own.
+ *
+ * All of it stops under prefers-reduced-motion and when the run has ended,
+ * for the same reason the rest of the panel does: motion on a finished run
+ * suggests work that is not happening.
+ */
+.simlab-stage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 1rem;
+  margin: 1rem 0 1.5rem;
+  /*
+   * The stage is itself an item in the panel's grid, and a grid item defaults
+   * to min-width: auto — it will not shrink below its own content. Its content
+   * is another grid asking for 22rem a column, so it claimed twelve columns
+   * and 4540px inside a 960px page, which the overflow hid: two tracks at
+   * 2262px and ten at zero. Putting this on the panels was not enough; the
+   * item that would not shrink was this one.
+   */
+  min-width: 0;
+}
+
+.simlab-stage__panel {
+  /*
+   * A grid item defaults to min-width: auto, which refuses to shrink below
+   * its content. The ticker holds a whole attempt's wording, so without this
+   * each panel grew to the length of that line and the stage came out 4452px
+   * wide inside a 960px column — clipped, so the page looked fine while two
+   * columns had silently become one enormous one.
+   */
+  min-width: 0;
+  background: color-mix(in srgb, var(--color-surface-2) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border-radius: 0.75rem;
+  padding: 1rem 1.1rem 1.2rem;
+}
+
+.simlab-stage__heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.simlab-stage__count,
+.simlab-stage__legend-value {
+  color: var(--color-ink-lo);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85em;
+}
+
+/* ---- the falling lines */
+
+/* The lines are stretched to fill the panel, which is right for a trend and
+ * wrong for anything round: a circle drawn in this viewBox came out as a wide
+ * ellipse. The heads are therefore HTML, positioned over the top, where the
+ * stretch cannot reach them. */
+.simlab-stage__plot {
+  position: relative;
+  width: 100%;
+  height: 8.5rem;
+}
+
+.simlab-stage__chart {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.simlab-stage__trace-line {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 0.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.85;
+}
+
+/* A met target is drawn solid; one still short stays dashed, so the two read
+ * apart without colour alone carrying the meaning. */
+.simlab-stage__trace[data-met="false"] .simlab-stage__trace-line {
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.55;
+}
+
+.simlab-stage__head {
+  position: absolute;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin: -0.225rem 0 0 -0.225rem;
+  border-radius: 50%;
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.simlab-stage__head[data-met="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -0.2rem;
+  border-radius: 50%;
+  border: 1px solid var(--color-accent);
+  animation: simlab-stage-met 1.6s ease-out infinite;
+}
+
+@keyframes simlab-stage-met {
+  0%   { transform: scale(0.6); opacity: 0.9; }
+  70%  { transform: scale(2.1); opacity: 0; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+
+.simlab-stage__legend {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+}
+
+.simlab-stage__legend li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  color: var(--color-ink-lo);
+}
+
+.simlab-stage__legend li[data-met="true"] {
+  color: var(--color-ink-hi);
+}
+
+/* ---- the grid that fills */
+
+/* The column count and each cell's delay are set inline from the run's own
+ * figures, rather than through custom properties: the token rule checks every
+ * var() against the design tokens, and it cannot tell a local variable from a
+ * mistyped token — nor should it have to. */
+.simlab-stage__grid {
+  display: grid;
+  gap: 3px;
+}
+
+.simlab-stage__cell {
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--color-ink-hi) 7%, transparent);
+  min-height: 0.55rem;
+}
+
+.simlab-stage__cell[data-state="measured"] {
+  background: var(--color-accent);
+  /* Delay comes from the attempt that took the cell, set inline, so the grid
+   * lights in the order the search actually found things. */
+  animation: simlab-stage-fill 420ms ease-out backwards;
+}
+
+.simlab-stage__cell[data-state="not-measured"] {
+  background: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+@keyframes simlab-stage-fill {
+  from { transform: scale(0.4); opacity: 0; }
+  to   { transform: scale(1); opacity: 1; }
+}
+
+/* ---- what it is doing now */
+
+.simlab-stage__ticker {
+  margin: 0.8rem 0 0;
+  /* A molecule's SMILES has no spaces to break at. */
+  overflow-wrap: anywhere;
+  min-height: 2.4em;
+  font-size: 0.85rem;
+  color: var(--color-ink-lo);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.simlab-stage__ticker[data-active="true"] {
+  color: var(--color-ink-hi);
+  animation: simlab-stage-arrive 300ms ease-out;
+}
+
+@keyframes simlab-stage-arrive {
+  from { opacity: 0; transform: translateY(0.35rem); }
+  to   { opacity: 1; transform: none; }
+}
+
+.simlab-stage__empty {
+  margin: 0;
+  color: var(--color-ink-lo);
+  font-size: 0.85rem;
+}
+
+/* A finished run holds still. */
+.simlab-stage[data-running="false"] .simlab-stage__cell,
+.simlab-stage[data-running="false"] .simlab-stage__head::after,
+.simlab-stage[data-running="false"] .simlab-stage__ticker {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .simlab-stage__cell,
+  .simlab-stage__head::after,
+  .simlab-stage__ticker {
+    animation: none !important;
+  }
 }
