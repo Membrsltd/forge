@@ -117,23 +117,65 @@ export type SimLabTargetDistance = {
 // Attempts
 // ---------------------------------------------------------------------------
 
+/**
+ * The labs a measurement can come from: the keys of LabResults["ran"] in
+ * db.ts, copied here because this file imports nothing.
+ * __tests__/fixtures/simlab-measurement-types.ts fails to compile if the two
+ * lists drift apart. A closed union, so "" or "   " can never name a tool.
+ */
+export type SimLabTool =
+  | "bioactivity"
+  | "trials"
+  | "targets"
+  | "cheminfo"
+  | "docking"
+  | "circuit"
+  | "physics"
+  | "fda"
+  | "protein"
+  | "papers"
+  | "market"
+  | "unitEconomics"
+  | "secEdgar"
+  | "github"
+  | "worldBank"
+  | "math"
+  | "engineering"
+  | "europePmc"
+  | "explorer"
+  | "materials";
+
+/** Splits a string literal into a union of its characters. */
+type CharsOf<S extends string, Acc extends string = never> = S extends `${infer C}${infer Rest}`
+  ? CharsOf<Rest, Acc | C>
+  : Acc;
+
+/** What a not-measured reason may start with: a letter or a digit. */
+type ReasonStart = CharsOf<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789">;
+
+/**
+ * A not-measured reason: at least one character, starting with a letter or
+ * digit, so "" and "   " are not reasons. A reason held in a plain string
+ * variable needs to be typed as this (or checked) before it can be used.
+ */
+export type SimLabNotMeasuredReason = `${ReasonStart}${string}`;
+
 /** Provenance written when a value was not measured: "not measured: <reason>". */
-export type SimLabNotMeasured = `not measured: ${string}`;
+export type SimLabNotMeasured = `not measured: ${SimLabNotMeasuredReason}`;
 
 /**
  * Where a measurement came from. Required on every measurement: either the
- * name of the tool that produced the value, or the literal form
- * "not measured: <reason>".
+ * tool that produced the value, or "not measured: <reason>".
  */
-export type SimLabProvenance = string | SimLabNotMeasured;
+export type SimLabProvenance = SimLabTool | SimLabNotMeasured;
 
-export type SimLabMeasurement = {
-  name: string;
-  /** null only when provenance is "not measured: <reason>". */
-  value: number | null;
-  unit: string;
-  provenance: SimLabProvenance;
-};
+/**
+ * One measurement. A number must name the tool that produced it; a value that
+ * was not measured is null and must say why. There is no third shape.
+ */
+export type SimLabMeasurement =
+  | { name: string; value: number; unit: string; provenance: SimLabTool }
+  | { name: string; value: null; unit: string; provenance: SimLabNotMeasured };
 
 export type SimLabDecision = "keep" | "reject";
 
