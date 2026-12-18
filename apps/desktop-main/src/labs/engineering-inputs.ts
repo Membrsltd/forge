@@ -189,7 +189,14 @@ export const resolveEngineeringInputs = (
   const existingConduction = isPlainObject(proposal.conduction) ? proposal.conduction : undefined;
   const existingHeat = isPlainObject(proposal.heat) ? proposal.heat : undefined;
   if (existingHeat) {
-    next.heat = { ...existingHeat };
+    /*
+     * The stale note goes, as it does on beam, column and conduction: this
+     * function answers the question afresh each time it is called, so a reason
+     * from a previous answer is not an input to this one.
+     */
+    const heat: Record<string, unknown> = { ...existingHeat };
+    delete heat.materialUnresolved;
+    next.heat = heat;
   }
   const conductionSource = existingConduction ?? existingHeat;
   if (conductionSource) {

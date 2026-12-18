@@ -167,6 +167,38 @@ describe("an Al 6061 beam through the stress mix", () => {
   });
 });
 
+describe("resolving twice", () => {
+  it("clears a reason from a previous answer on every block, heat included", async () => {
+    /*
+     * The resolver answers afresh each time. A design that was once unresolved
+     * and is now resolved -- the lever renamed it, or the service came back --
+     * must not keep the sentence saying it could not be judged, on any of the
+     * four blocks. beam, column and conduction were already cleared; heat was
+     * copied through untouched.
+     */
+    const unresolved = resolveEngineeringInputs(
+      { ...PROPOSAL, material: "unobtainium" },
+      { material: null }
+    ).inputs;
+    for (const key of ["beam", "column", "conduction"]) {
+      expect(unresolved[key]).toHaveProperty("materialUnresolved");
+    }
+    // Stale on heat too, as a caller that stored the whole design would have it.
+    const stale = {
+      ...unresolved,
+      material: "Al 6061",
+      heat: { ...(unresolved.heat as Record<string, unknown>), materialUnresolved: "from the last answer" },
+    };
+
+    const again = resolveEngineeringInputs(stale, { material: AL_6061 }).inputs;
+    for (const key of ["beam", "column", "conduction", "heat"]) {
+      expect(again[key]).not.toHaveProperty("materialUnresolved");
+    }
+    expect((again.beam as Record<string, unknown>).yield_strength_Pa).toBe(276e6);
+    expect((again.conduction as Record<string, unknown>).thermal_conductivity_W_per_mK).toBe(167);
+  });
+});
+
 describe("an Al 6061 beam through the hardening re-runs", () => {
   it("carries Al's yield strength into every re-run the hardening does", async () => {
     const { inputs } = resolveEngineeringInputs(PROPOSAL, { material: AL_6061 });
@@ -228,6 +260,14 @@ describe("a material that cannot be resolved", () => {
     // The reason is carried, in the words the resolver wrote.
     expect(beam?.noLine ?? "").toMatch(/^Untested: /);
     expect(beam?.noLine ?? "").toMatch(/unobtainium/);
+    /*
+     * And the reason is that the name could not be resolved. "The materials
+     * table has no Young's modulus for unobtainium" is the other wording this
+     * field can carry, and it is a claim about a table that was asked and
+     * answered -- which is not what happened to a name it does not list.
+     */
+    expect(beam?.noLine ?? "").toMatch(/could not be resolved/);
+    expect(beam?.noLine ?? "").not.toMatch(/table has no/);
     // And the lab was never asked to judge an unresolved design as steel.
     expect(beamCalls(calls)).toEqual([]);
   });
@@ -242,6 +282,8 @@ describe("a material that cannot be resolved", () => {
     expect(column?.corner?.verdict ?? null).toBeNull();
     expect(column?.noLine ?? "").toMatch(/^Untested: /);
     expect(column?.noLine ?? "").toMatch(/unobtainium/);
+    expect(column?.noLine ?? "").toMatch(/could not be resolved/);
+    expect(column?.noLine ?? "").not.toMatch(/table has no/);
     expect(columnCalls(calls)).toEqual([]);
   });
 
