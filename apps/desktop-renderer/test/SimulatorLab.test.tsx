@@ -5,7 +5,7 @@ import { describe, expect, it } from "@jest/globals";
 import React from "react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { byClass, find, findAll, hasClass, render, text, type El } from "./html";
+import { byClass, find, findAll, hasClass, kids, render, text, type El } from "./html";
 import { SimulatorLab, SimulatorLabView } from "../src/features/simulator-lab/SimulatorLab";
 import { createMockSimLabSource, type MockScheduler, type MockScriptStep } from "../src/features/simulator-lab/mockSimLabSource";
 import type {
@@ -871,6 +871,36 @@ describe("Simulator Lab spinning", () => {
     expect(expected[0]!.points).toEqual([{ round: 1, distance: 48 }, { round: 3, distance: 1 }, { round: 5, distance: 0 }]);
     expect(text(rows[0]!)).toContain("round 1: short by 48 MPa");
     expect(text(rows[0]!)).toContain("round 5: met");
+  });
+
+  it("names the lab and run behind every point of the series, as the measurement itself does", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const rows = findAll(metrics(panel()), (n) => hasClass(n, "simlab__series-target") && !hasClass(n, "simlab__series-target--not-measured"));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      const points = findAll(row, (n) => hasClass(n, "simlab__point"));
+      expect(points.length).toBeGreaterThan(0);
+      for (const p of points) {
+        const m = s.attempts[Number(p.attrs["data-round"]) - 1]!.measurements.find((x) => x.name === row.attrs["data-target"])!;
+        if (m.value === null) throw new Error("a series point came from an unmeasured value");
+        expect(text(p)).toMatch(new RegExp(`^round \\d+: (met|short by .+) \\(from ${m.provenance.lab}, run ${m.provenance.runId}\\)$`));
+      }
+    }
+    expect(text(rows[0]!)).toContain("round 1: short by 48 MPa (from fea-static, run mock-run-1-fea)");
+  });
+
+  it("never shows a measured value in the panel without its lab and run beside it", () => {
+    const { tick, panel } = liveRun();
+    tick(30);
+    const tree = panel();
+    const holders = findAll(tree, (n) => kids(n).some((k) => hasClass(k, "simlab__value")));
+    expect(holders.length).toBeGreaterThan(0);
+    for (const h of holders) {
+      const provenance = kids(h).find((k) => hasClass(k, "simlab__provenance"));
+      expect(provenance && text(provenance)).toMatch(/^from \S+, run \S+$/);
+    }
   });
 
   it("shows a target with no provenanced measurement as 'not measured: <reason>', never zero", () => {

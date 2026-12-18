@@ -148,7 +148,7 @@ export const targetSeries = (attempts: SimLabAttempt[], targets: SimLabTarget[])
       if (r.kind !== "measured") return;
       if (best === null || r.shortBy < best) {
         best = r.shortBy;
-        points.push({ round: i + 1, distance: r.shortBy, text: `round ${i + 1}: ${r.distance}` });
+        points.push({ round: i + 1, distance: r.shortBy, text: `round ${i + 1}: ${r.distance} (${r.source})` });
       }
     });
     if (points.length > 0) return { target, points, notMeasured: null };
