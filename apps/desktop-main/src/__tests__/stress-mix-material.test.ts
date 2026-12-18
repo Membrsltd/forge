@@ -282,13 +282,9 @@ describe("a material that cannot be resolved", () => {
  * material reaches every part made of it.
  */
 describe("the stronger-material lever through the hardening", () => {
-  const recordingReal = (calls: Call[], lookups: string[] = []): VariationLabs =>
+  const recordingReal = (calls: Call[]): VariationLabs =>
     ({
       ...realVariationLabs,
-      runMaterialLookup: async (args: { name: string }, options?: unknown) => {
-        lookups.push(args.name);
-        return realVariationLabs.runMaterialLookup(args, options as never);
-      },
       runBeamBending: async (inputs: Record<string, number>) => {
         calls.push({ lab: "beam", inputs: { ...inputs } });
         return realVariationLabs.runBeamBending(inputs);
@@ -300,21 +296,28 @@ describe("the stronger-material lever through the hardening", () => {
     }) as unknown as VariationLabs;
 
   /** A36 steel, so the table has something stronger to move to. */
+  /*
+   * S275, not A36. The lever moves to the next-stronger listed material, and
+   * from A36 (250 MPa) that is S275 -- which has the same 200 GPa modulus, so
+   * a test asserting the column moved with the beam could not tell a column
+   * that followed from one that never budged. From S275 (275 MPa) the next is
+   * aluminium 6061 (276 MPa) at 69 GPa, where the modulus really does move.
+   */
   const STEEL_PROPOSAL = {
-    material: "steel_a36",
+    material: "steel_s275",
     beam: { length_m: 2, width_m: 0.05, height_m: 0.1, load_N_per_m: 23_200 },
     column: { length_m: 3, width_m: 0.06, height_m: 0.06, end_conditions: "pin-pin", axial_load_kN: 20 },
   };
-  const steelCandidate = { id: "cand-steel", title: "A36 shelf bracket", domain: "engineering" as const };
+  const steelCandidate = { id: "cand-steel", title: "S275 shelf bracket", domain: "engineering" as const };
 
   it("is tried, instead of being dismissed as absent from the proposal", async () => {
     const { inputs } = resolveEngineeringInputs(STEEL_PROPOSAL, {
       material: {
-        key: "steel_a36",
-        query: "steel_a36",
+        key: "steel_s275",
+        query: "steel_s275",
         source: "curated",
         youngsModulusPa: 200e9,
-        yieldStrengthPa: 250e6,
+        yieldStrengthPa: 275e6,
       },
     });
     const stressMix = await runStressMix({ candidate: steelCandidate, inputs, labs: recordingReal([]), trials: 4 });
@@ -343,11 +346,11 @@ describe("the stronger-material lever through the hardening", () => {
   it("moves the column to the same material as the beam, never leaving it on the old one", async () => {
     const { inputs } = resolveEngineeringInputs(STEEL_PROPOSAL, {
       material: {
-        key: "steel_a36",
-        query: "steel_a36",
+        key: "steel_s275",
+        query: "steel_s275",
         source: "curated",
         youngsModulusPa: 200e9,
-        yieldStrengthPa: 250e6,
+        yieldStrengthPa: 275e6,
       },
     });
     const stressMix = await runStressMix({ candidate: steelCandidate, inputs, labs: recordingReal([]), trials: 4 });
@@ -366,12 +369,19 @@ describe("the stronger-material lever through the hardening", () => {
       expect(modulus).toBeGreaterThan(0);
     }
     const beamModuli = new Set(beamCalls(calls).map((call) => Number(call.inputs.youngs_modulus_Pa)));
-    // The lever changes the material, so more than one may appear across the
-    // run; what must never appear is a column modulus no beam call ever saw.
     expect(columnCalls(calls).length).toBeGreaterThan(0);
-    for (const modulus of moduli) {
-      expect([...beamModuli]).toContain(modulus);
-    }
+    expect(beamCalls(calls).length).toBeGreaterThan(0);
+    /*
+     * The two sets have to match exactly, in both directions.
+     *
+     * "Every column modulus appeared among the beam's" is not enough: a column
+     * that never moved still carries the starting modulus, which the beam also
+     * ran with before the swap, so that assertion holds of the bug. More than
+     * one distinct modulus is what says a swap happened at all -- from S275 at
+     * 200 GPa the table's next-stronger material is aluminium at 69 GPa.
+     */
+    expect(beamModuli.size).toBeGreaterThan(1);
+    expect([...moduli].sort()).toEqual([...beamModuli].sort());
   }, 120_000);
 
   it.each([
@@ -387,17 +397,17 @@ describe("the stronger-material lever through the hardening", () => {
        * is untested. What it must never be is the figure already on the block:
        * that is the material being replaced, and resolveEngineeringInputs
        * prefers a figure on the block to the table's, so leaving it there
-       * relabels a36's 50 W/m.K as titanium's with nothing saying so.
+       * relabels S275's 50 W/m.K as titanium's with nothing saying so.
        */
       const before = resolveEngineeringInputs(
         { ...STEEL_PROPOSAL, heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30 } },
         {
           material: {
-            key: "steel_a36",
-            query: "steel_a36",
+            key: "steel_s275",
+            query: "steel_s275",
             source: "curated",
             youngsModulusPa: 200e9,
-            yieldStrengthPa: 250e6,
+            yieldStrengthPa: 275e6,
             thermalConductivityWPerMK: 50,
           },
         }
@@ -443,4 +453,46 @@ describe("the stronger-material lever through the hardening", () => {
       expect((followed.column as Record<string, unknown>).youngs_modulus_Pa).toBe(113.8e9);
     }
   );
+
+  it("says a lookup failed when it failed, instead of blaming the table", async () => {
+    const before = resolveEngineeringInputs(
+      { ...STEEL_PROPOSAL, heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30 } },
+      {
+        material: {
+          key: "steel_s275",
+          query: "steel_s275",
+          source: "curated",
+          youngsModulusPa: 200e9,
+          yieldStrengthPa: 275e6,
+          thermalConductivityWPerMK: 50,
+        },
+      }
+    ).inputs;
+    const swapped = {
+      ...before,
+      material: "aluminium_6061",
+      beam: { ...(before.beam as Record<string, unknown>), youngs_modulus_Pa: 68.9e9, yield_strength_Pa: 276e6 },
+    };
+
+    const followed = await withMaterialFollowedThrough(before, swapped, "engineering", {
+      runMaterialLookup: async () => {
+        throw new Error("the materials service is not installed");
+      },
+    } as unknown as VariationLabs, {});
+
+    const conduction = followed.conduction as Record<string, unknown>;
+    const why = String(conduction.materialUnresolved);
+    /*
+     * The real table lists aluminium 6061 at 167 W/m.K. Saying it has no
+     * figure blames the data for a tool that was down, which is the mistake
+     * the stress mix is careful about in the other direction.
+     */
+    expect(why).toMatch(/not installed/);
+    expect(why).not.toMatch(/table has no thermal conductivity/);
+    // And still honest about the design: untested, never the old figure.
+    expect(conduction).not.toHaveProperty("thermal_conductivity_W_per_mK");
+    expect(conduction.thermal_conductivity_W_per_mK).not.toBe(50);
+    // The column follows the lever's material even when the lookup is down.
+    expect((followed.column as Record<string, unknown>).youngs_modulus_Pa).toBe(68.9e9);
+  });
 });

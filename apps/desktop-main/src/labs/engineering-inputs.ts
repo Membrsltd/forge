@@ -87,6 +87,18 @@ export const resolveEngineeringInputs = (
   const lookupReason =
     lookup.error?.trim() ||
     (hasNamedMaterial && !record ? `no match for "${materialName}" in the materials table` : "");
+  /*
+   * A lookup that failed is not a table with nothing in it.
+   *
+   * A caller can hand over properties it already knows (the stronger-material
+   * lever knows a modulus and a yield strength) together with the error from
+   * asking for the rest. Choosing the message by whether a record is present
+   * then said "the materials table has no thermal conductivity for aluminium
+   * 6061" about a table that lists it at 167 W/m.K, blaming the data for a
+   * service that was down.
+   */
+  const lookupFailed = Boolean(lookup.error?.trim());
+  const unresolvable = !record || lookupFailed;
   const label = formatMaterialLabel(materialName, record);
 
   const tableE = posNum(record?.youngsModulusPa);
@@ -110,15 +122,15 @@ export const resolveEngineeringInputs = (
       else delete beam.yield_strength_Pa;
 
       if (resolvedE === undefined && resolvedYield === undefined) {
-        beam.materialUnresolved = !record
+        beam.materialUnresolved = unresolvable
           ? `Material "${materialName}" could not be resolved (${lookupReason}), so the beam was not evaluated.`
           : `The materials table has no Young's modulus or yield strength for ${label}, so the beam was not evaluated.`;
       } else if (resolvedE === undefined) {
-        beam.materialUnresolved = !record
+        beam.materialUnresolved = unresolvable
           ? `Material "${materialName}" could not be resolved for beam Young's modulus (${lookupReason}).`
           : `The materials table has no Young's modulus for ${label}, so the beam was not evaluated.`;
       } else if (resolvedYield === undefined) {
-        beam.materialUnresolved = !record
+        beam.materialUnresolved = unresolvable
           ? `Material "${materialName}" could not be resolved for beam yield strength (${lookupReason}), so no safety factor can be computed.`
           : `The materials table has no yield strength for ${label}, so no safety factor can be computed.`;
       }
@@ -159,7 +171,7 @@ export const resolveEngineeringInputs = (
         column.youngs_modulus_Pa = resolvedE;
       } else {
         delete column.youngs_modulus_Pa;
-        column.materialUnresolved = !record
+        column.materialUnresolved = unresolvable
           ? `Material "${materialName}" could not be resolved (${lookupReason}), so the column was not evaluated.`
           : `The materials table has no Young's modulus for ${label}, so the column was not evaluated.`;
       }
@@ -192,7 +204,7 @@ export const resolveEngineeringInputs = (
       conduction.thermal_conductivity_W_per_mK = resolvedK;
     } else if (hasNamedMaterial) {
       delete conduction.thermal_conductivity_W_per_mK;
-      conduction.materialUnresolved = !record
+      conduction.materialUnresolved = unresolvable
         ? `Material "${materialName}" could not be resolved (${lookupReason}), so the heat path was not evaluated.`
         : `The materials table has no thermal conductivity for ${label}, so the heat path was not evaluated.`;
     }

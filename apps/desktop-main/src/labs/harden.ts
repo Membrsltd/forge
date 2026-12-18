@@ -202,11 +202,20 @@ export const withMaterialFollowedThrough = async (
    * resolver exists to stop.
    */
   let thermalConductivityWPerMK: number | null = null;
+  /*
+   * Why there is no conductivity, when there is none. A lookup that failed is
+   * not a table with nothing in it: the real table lists aluminium 6061 at
+   * 167 W/m.K, and "the materials table has no thermal conductivity for
+   * aluminium 6061" blames the data for a service that was down. The message
+   * for that is the resolver's lookup-failure one, which names the failure.
+   */
+  let lookupError: string | undefined;
   try {
     const record = await labs.runMaterialLookup({ name: after }, options);
     thermalConductivityWPerMK = numberOrNull(record?.thermalConductivityWPerMK);
-  } catch {
+  } catch (error) {
     thermalConductivityWPerMK = null;
+    lookupError = error instanceof Error ? error.message : String(error);
   }
 
   const next: Record<string, unknown> = { ...changed };
@@ -237,10 +246,43 @@ export const withMaterialFollowedThrough = async (
     delete heat.thermalConductivityWPerMK;
     next.heat = heat;
   }
+  /*
+   * And the name on each block, not just the figures.
+   *
+   * The lever renames the proposal and the beam; a block still labelled with
+   * the material it was made of, while carrying the modulus of the one it is
+   * now made of, is the same disagreement as before with the halves swapped.
+   */
+  for (const key of ["beam", "column", "conduction", "heat"]) {
+    const block = next[key];
+    if (isBlock(block) && typeof block.material === "string") {
+      next[key] = { ...block, material: after };
+    }
+  }
 
-  return resolveEngineeringInputs(next, {
+  const resolved = resolveEngineeringInputs(next, {
     material: { key: after, query: after, source: "curated", youngsModulusPa, yieldStrengthPa, thermalConductivityWPerMK },
+    ...(lookupError === undefined ? {} : { error: lookupError }),
   }).inputs;
+
+  /*
+   * The heat block the proposal wrote, kept level with the conduction block
+   * the labs read. Its own conductivity was the old material's and was
+   * dropped, so leaving it there says the proposal stated none.
+   */
+  if (isBlock(resolved.heat) && isBlock(resolved.conduction)) {
+    const conduction = resolved.conduction;
+    const heat: Record<string, unknown> = { ...resolved.heat };
+    if (conduction.thermal_conductivity_W_per_mK !== undefined) {
+      heat.thermal_conductivity_W_per_mK = conduction.thermal_conductivity_W_per_mK;
+      delete heat.materialUnresolved;
+    } else if (conduction.materialUnresolved !== undefined) {
+      heat.materialUnresolved = conduction.materialUnresolved;
+    }
+    resolved.heat = heat;
+  }
+
+  return resolved;
 };
 
 const isBlock = (value: unknown): value is Record<string, unknown> =>
