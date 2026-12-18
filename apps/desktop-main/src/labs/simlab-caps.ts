@@ -9,9 +9,18 @@
  * (SimLabCaps in that file is the job's budget, not lab availability.)
  *
  * Only labs the probe actually checks are reported: cheminfo, docking,
- * circuit, physics, math and engineering. The web-service labs (papers,
- * trials, market and the rest) are not probed, so nothing is claimed about
- * them here, available or not.
+ * circuit, physics, math, engineering, stats, the business lab (its two tools,
+ * market and unitEconomics, which agent.ts gates on canBusiness), dynamics,
+ * ngspice and Boltz-2. Not reported:
+ * - materials: runner.py says can_materials, but probeLabs() drops it, so
+ *   there is no probe answer to read;
+ * - the web-service labs (papers, trials and the rest): not probed at all.
+ * Nothing is claimed about those, available or not.
+ *
+ * Beside the shared slots, `labTools` names the tool behind each lab and the
+ * version the probe reported. probeLabs() gives versions for the Python
+ * packages and Python itself, but none for ngspice or Boltz-2, so those say
+ * "version not reported" rather than a made-up one.
  *
  * AutoDock Vina has no Windows build, so docking is Linux/macOS-only in
  * practice. On Windows, docking is reported missing for that reason rather
@@ -22,6 +31,22 @@ import type { SimLabMeasurement, SimLabMissingLab, SimLabStatus, SimLabTool } fr
 
 /** The lab-availability slots of the shared simlab:events payload. */
 type SimLabLabs = Pick<SimLabStatus, "labsAvailable" | "labsMissing">;
+
+/** A lab the probe checks: a shared SimLabTool, or a lab with no SimLabTool of its own. */
+export type SimLabProbedLab = SimLabTool | "stats" | "dynamics" | "ngspice" | "boltz2";
+
+/**
+ * One tool behind a lab. `version` is the version probeLabs() reported,
+ * "not installed" when it reported the package absent, or
+ * "version not reported" when it never reports a version for that tool.
+ */
+export type SimLabLabTool = { name: string; version: string };
+
+/** The tools behind one probed lab. */
+export type SimLabLabTools = { lab: SimLabProbedLab; tools: SimLabLabTool[] };
+
+/** The shared slots plus the tool and version behind every probed lab. */
+export type SimLabLabReport = SimLabLabs & { labTools: SimLabLabTools[] };
 
 /** The reason given for docking on Windows. */
 export const DOCKING_NO_WINDOWS_BUILD =
@@ -37,27 +62,44 @@ const PACK_ERROR: Partial<Record<Pack, keyof LabCapabilities>> = {
   sympy: "sympyError",
 };
 
+const PACKS: Pack[] = ["rdkit", "openbabel", "vina", "sympy", "scipy", "numpy"];
+
 /**
- * Each probed lab: the probe flag that decides it, and the packages that flag
- * needs (the same rules as runner.py's probe), used only to name the reason.
+ * Each probed lab: the probe flag that decides it, the packages that flag
+ * needs (the same rules as runner.py's probe), and the tool to name when it
+ * needs no package (`bare`: python for engineering, or a tool the probe only
+ * answers yes or no for).
  */
-const PROBED_LABS: { lab: SimLabTool; flag: keyof LabCapabilities; needs: Pack[] }[] = [
+const PROBED_LABS: { lab: SimLabProbedLab; flag: keyof LabCapabilities; needs: Pack[]; bare?: "python" | "ngspice" | "boltz2" }[] = [
   { lab: "cheminfo", flag: "canCheminfo", needs: ["rdkit"] },
   { lab: "docking", flag: "canDock", needs: ["rdkit", "openbabel", "vina"] },
   { lab: "circuit", flag: "canCircuit", needs: ["numpy"] },
   { lab: "physics", flag: "canPhysics", needs: ["sympy", "scipy"] },
   { lab: "math", flag: "canMath", needs: ["sympy"] },
-  { lab: "engineering", flag: "canEngineering", needs: [] },
+  { lab: "engineering", flag: "canEngineering", needs: [], bare: "python" },
+  { lab: "stats", flag: "canStats", needs: ["scipy"] },
+  { lab: "market", flag: "canBusiness", needs: ["numpy"] },
+  { lab: "unitEconomics", flag: "canBusiness", needs: ["numpy"] },
+  { lab: "dynamics", flag: "canDynamics", needs: ["numpy", "scipy"] },
+  { lab: "ngspice", flag: "canNgspice", needs: [], bare: "ngspice" },
+  { lab: "boltz2", flag: "canBoltz2", needs: [], bare: "boltz2" },
 ];
 
+const toolsFor = (probe: LabCapabilities, needs: Pack[], bare: "python" | "ngspice" | "boltz2" | undefined): SimLabLabTool[] => {
+  if (bare === "python") return [{ name: "python", version: probe.pythonVersion ?? "version not reported" }];
+  if (bare) return [{ name: bare, version: "version not reported" }];
+  return needs.map((p) => ({ name: p, version: probe[p] ?? "not installed" }));
+};
+
 /** Why the probe said no: the missing packages and their import errors, or the probe's own hint. */
-const reasonMissing = (probe: LabCapabilities, lab: SimLabTool, needs: Pack[], platform: NodeJS.Platform): string => {
+const reasonMissing = (probe: LabCapabilities, lab: SimLabProbedLab, needs: Pack[], platform: NodeJS.Platform): string => {
   if (lab === "docking" && platform === "win32" && !probe.vina) return DOCKING_NO_WINDOWS_BUILD;
   // No package versions at all: the probe never reached Python (no runner,
   // no interpreter), and its hint says which.
-  const sawPython = (["rdkit", "openbabel", "vina", "sympy", "scipy", "numpy"] as Pack[]).some((p) => probe[p]);
+  const sawPython = PACKS.some((p) => probe[p]);
+  if (!sawPython) return probe.installHint ?? "the lab probe reported it unavailable and gave no reason";
   const missing = needs.filter((p) => !probe[p]);
-  if (sawPython && missing.length > 0) {
+  if (missing.length > 0) {
     return missing
       .map((p) => {
         const errorKey = PACK_ERROR[p];
@@ -66,24 +108,29 @@ const reasonMissing = (probe: LabCapabilities, lab: SimLabTool, needs: Pack[], p
       })
       .join("; ");
   }
-  return probe.installHint ?? "the lab probe reported it unavailable and gave no reason";
+  // Python answered and every package is there, but the check still said no
+  // (ngspice, Boltz-2): the probe gives a bare false and nothing more.
+  return `${lab} not installed (probeLabs reports only that its check failed, with no error text)`;
 };
 
 /**
  * Splits one probe result into available and missing labs, each missing lab
- * with the real reason. `platform` defaults to this machine's.
+ * with the real reason, and lists the tool and version behind every lab.
+ * `platform` defaults to this machine's.
  */
 export const simLabLabsFromProbe = (
   probe: LabCapabilities,
   platform: NodeJS.Platform = process.platform
-): SimLabLabs => {
+): SimLabLabReport => {
   const labsAvailable: string[] = [];
   const labsMissing: SimLabMissingLab[] = [];
-  for (const { lab, flag, needs } of PROBED_LABS) {
+  const labTools: SimLabLabTools[] = [];
+  for (const { lab, flag, needs, bare } of PROBED_LABS) {
     if (probe[flag] === true) labsAvailable.push(lab);
     else labsMissing.push({ lab, reason: reasonMissing(probe, lab, needs, platform) });
+    labTools.push({ lab, tools: toolsFor(probe, needs, bare) });
   }
-  return { labsAvailable, labsMissing };
+  return { labsAvailable, labsMissing, labTools };
 };
 
 /**
@@ -93,7 +140,7 @@ export const simLabLabsFromProbe = (
 export const probeSimLabLabs = async (
   options: { pythonPath?: string; signal?: AbortSignal; root?: string; platform?: NodeJS.Platform } = {},
   probe: typeof probeLabs = probeLabs
-): Promise<SimLabLabs> => {
+): Promise<SimLabLabReport> => {
   const result = await probe({ pythonPath: options.pythonPath, signal: options.signal, root: options.root });
   return simLabLabsFromProbe(result, options.platform);
 };

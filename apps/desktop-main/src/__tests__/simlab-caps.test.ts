@@ -33,8 +33,8 @@ const linuxEverything: LabCapabilities = {
   canBusiness: true,
   canEngineering: true,
   canAlphaFold: true,
-  canNgspice: false,
-  canBoltz2: false,
+  canNgspice: true,
+  canBoltz2: true,
   canRfdiffusion: false,
   canDynamics: true,
 };
@@ -71,12 +71,12 @@ describe("simLabLabsFromProbe", () => {
     expect(reasonFor(labs, "docking")).toBe(DOCKING_NO_WINDOWS_BUILD);
     expect(DOCKING_NO_WINDOWS_BUILD).toMatch(/AutoDock Vina has no Windows build/);
     expect(DOCKING_NO_WINDOWS_BUILD).toMatch(/Linux.*macOS/);
-    expect(labs.labsAvailable).toEqual(["cheminfo", "circuit", "physics", "math", "engineering"]);
+    expect(labs.labsAvailable).toEqual(["cheminfo", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
   });
 
   it("Linux with everything: every probed lab is available and none is missing", () => {
     const labs = simLabLabsFromProbe(linuxEverything, "linux");
-    expect(labs.labsAvailable).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering"]);
+    expect(labs.labsAvailable).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
     expect(labs.labsMissing).toEqual([]);
   });
 
@@ -87,7 +87,7 @@ describe("simLabLabsFromProbe", () => {
     expect(reasonFor(labs, "docking")).toBe("rdkit not installed (No module named 'rdkit')");
     // Not a Windows machine, so the Windows explanation must not be given.
     expect(reasonFor(labs, "docking")).not.toMatch(/Windows/);
-    expect(labs.labsAvailable).toEqual(["circuit", "physics", "math", "engineering"]);
+    expect(labs.labsAvailable).toEqual(["circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
   });
 
   it("no lab runner or Python at all: every lab is missing, with the probe's own hint as the reason", () => {
@@ -111,8 +111,83 @@ describe("simLabLabsFromProbe", () => {
     };
     const labs = simLabLabsFromProbe(none, "linux");
     expect(labs.labsAvailable).toEqual([]);
-    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering"]);
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["cheminfo", "docking", "circuit", "physics", "math", "engineering", "stats", "market", "unitEconomics", "dynamics", "ngspice", "boltz2"]);
     for (const missing of labs.labsMissing) expect(missing.reason).toBe(hint);
+  });
+});
+
+describe("the other probed labs: stats, business, dynamics, ngspice, Boltz-2", () => {
+  it("scipy missing: stats and dynamics are missing with the package as the reason; business still runs on numpy", () => {
+    const noScipy: LabCapabilities = { ...linuxEverything, scipy: undefined, canStats: false, canDynamics: false, canPhysics: false };
+    const labs = simLabLabsFromProbe(noScipy, "linux");
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["physics", "stats", "dynamics"]);
+    expect(reasonFor(labs, "stats")).toBe("scipy not installed");
+    expect(reasonFor(labs, "dynamics")).toBe("scipy not installed");
+    expect(labs.labsAvailable).toEqual(expect.arrayContaining(["market", "unitEconomics"]));
+  });
+
+  it("numpy missing: the business lab's two tools (market, unitEconomics) are missing, and a market figure is not measured", () => {
+    const noNumpy: LabCapabilities = { ...linuxEverything, numpy: undefined, canBusiness: false, canCircuit: false, canDynamics: false };
+    const labs = simLabLabsFromProbe(noNumpy, "linux");
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["circuit", "market", "unitEconomics", "dynamics"]);
+    expect(reasonFor(labs, "market")).toBe("numpy not installed");
+    const m = measurementOrNotInstalled(labs, { name: "SAM", tool: "market", value: 1.2e9, unit: "USD" });
+    expect(m).toEqual({ measured: false, name: "SAM", provenance: "not measured: market not installed" });
+  });
+
+  it("ngspice and Boltz-2 off: missing, and the reason says the probe gave no more detail than that", () => {
+    const off: LabCapabilities = { ...linuxEverything, canNgspice: false, canBoltz2: false };
+    const labs = simLabLabsFromProbe(off, "linux");
+    expect(labs.labsMissing.map((m) => m.lab)).toEqual(["ngspice", "boltz2"]);
+    expect(reasonFor(labs, "ngspice")).toBe("ngspice not installed (probeLabs reports only that its check failed, with no error text)");
+    expect(reasonFor(labs, "boltz2")).toBe("boltz2 not installed (probeLabs reports only that its check failed, with no error text)");
+  });
+
+  it("materials is not reported at all, because probeLabs does not expose it", () => {
+    const labs = simLabLabsFromProbe(linuxEverything, "linux");
+    expect(labs.labsAvailable).not.toContain("materials");
+    expect(labs.labsMissing.map((m) => m.lab)).not.toContain("materials");
+    expect(labs.labTools.map((t) => t.lab)).not.toContain("materials");
+  });
+});
+
+describe("labTools: the tool and version behind each lab", () => {
+  const toolsFor = (labs: ReturnType<typeof simLabLabsFromProbe>, lab: string) =>
+    labs.labTools.find((t) => t.lab === lab)?.tools;
+
+  it("Linux with everything: each lab names its packages with the versions the probe reported", () => {
+    const labs = simLabLabsFromProbe(linuxEverything, "linux");
+    expect(labs.labTools.map((t) => t.lab)).toEqual([...labs.labsAvailable]);
+    expect(toolsFor(labs, "cheminfo")).toEqual([{ name: "rdkit", version: "2024.03.5" }]);
+    expect(toolsFor(labs, "docking")).toEqual([
+      { name: "rdkit", version: "2024.03.5" },
+      { name: "openbabel", version: "3.1.1" },
+      { name: "vina", version: "1.2.5" },
+    ]);
+    expect(toolsFor(labs, "stats")).toEqual([{ name: "scipy", version: "1.14.1" }]);
+    expect(toolsFor(labs, "market")).toEqual([{ name: "numpy", version: "2.1.1" }]);
+    expect(toolsFor(labs, "dynamics")).toEqual([
+      { name: "numpy", version: "2.1.1" },
+      { name: "scipy", version: "1.14.1" },
+    ]);
+    expect(toolsFor(labs, "engineering")).toEqual([{ name: "python", version: "3.11.9" }]);
+    // probeLabs gives no version for these two, so none is made up.
+    expect(toolsFor(labs, "ngspice")).toEqual([{ name: "ngspice", version: "version not reported" }]);
+    expect(toolsFor(labs, "boltz2")).toEqual([{ name: "boltz2", version: "version not reported" }]);
+  });
+
+  it("Windows with no Vina: docking lists vina as not installed beside the versions it does have", () => {
+    const labs = simLabLabsFromProbe(windowsNoVina, "win32");
+    expect(toolsFor(labs, "docking")).toEqual([
+      { name: "rdkit", version: "2024.03.5" },
+      { name: "openbabel", version: "3.1.1" },
+      { name: "vina", version: "not installed" },
+    ]);
+  });
+
+  it("RDKit missing: cheminfo lists rdkit as not installed", () => {
+    const labs = simLabLabsFromProbe(linuxNoRdkit, "linux");
+    expect(toolsFor(labs, "cheminfo")).toEqual([{ name: "rdkit", version: "not installed" }]);
   });
 });
 
