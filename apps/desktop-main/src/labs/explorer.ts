@@ -9,6 +9,7 @@
 
 import type { ParsedIdeaInput, LabResults } from "../db.js";
 import { measureCoverage, type CandidateCoverage } from "./candidate-coverage.js";
+import { resolveEngineeringInputs } from "./engineering-inputs.js";
 import { fetchChemblBioactivity, fetchClinicalTrials } from "./biomed.js";
 import { fetchOpenFda, fetchSecEdgar } from "./external-data.js";
 import {
@@ -32,7 +33,10 @@ import {
   runPhysicsCheck,
   runUnitEconomics,
   runUniprotSequence,
+  type BeamBendingArgs,
+  type ColumnBucklingArgs,
   type DynamicsArgs,
+  type HeatConductionArgs,
   type TargetSite,
   type CircuitComponent,
   type MathSolution,
@@ -514,9 +518,17 @@ const raceAbort = <T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> => 
 const runLabsForCandidate = async (
   candidate: { data: ModelProposal; domain: LabResults["domain"]; targets: TargetSite[]; novel?: boolean },
   options: { pythonPath?: string; signal?: AbortSignal; probe?: { canNgspice?: boolean }; labs: ExplorerLabs }
-): Promise<{ real: Record<string, unknown>; failures: string[]; aborted?: boolean }> => {
+): Promise<{
+  real: Record<string, unknown>;
+  failures: string[];
+  resolvedInputs?: Record<string, unknown>;
+  assumptions?: string[];
+  aborted?: boolean;
+}> => {
   const real: Record<string, unknown> = {};
   const failures: string[] = [];
+  const assumptions: string[] = [];
+  let resolvedInputs: Record<string, unknown> | undefined;
   if (options.signal?.aborted) return { real, failures, aborted: true };
 
   // Wrap every lab call so an abort signal stops further calls and races
@@ -901,12 +913,11 @@ const runLabsForCandidate = async (
       if (Number.isFinite(Number(n))) real.sampleSizePerArm = Number(n);
     } else if (candidate.domain === "engineering") {
       // Resolve the named material to real engineering properties before running
-      // the beam / column / heat labs. If the AI gave us "S275 steel" or "CFRP",
-      // we substitute curated density, E, yield strength, k. The explicit *_Pa /
-      // *_W_per_mK overrides win over the resolved material; this is strictly
-      // additive so hardcoded values keep working.
+      // the beam / column / heat labs, and keep the resolved inputs so variation
+      // and margin sweeps measure the exact same material.
       const materialName = String(candidate.data?.material ?? "").trim();
       let material: Awaited<ReturnType<typeof runMaterialLookup>> | null = null;
+      let materialError: string | undefined;
       if (materialName) {
         try {
           material = await runMaterialLookup({ name: materialName }, { pythonPath: options.pythonPath, signal: options.signal });
@@ -918,56 +929,130 @@ const runLabsForCandidate = async (
             // catch below. Reaching here means a reply with no key and no error,
             // which should not happen but is worth recording rather than
             // treating as a successful lookup.
-            failures.push(`material: no match for "${materialName}"`);
+            materialError = `no match for "${materialName}"`;
+            failures.push(`material: ${materialError}`);
           }
         } catch (error) {
           if (error instanceof ExplorerAbortedError) throw error;
+          materialError = error instanceof Error ? error.message.slice(0, 120) : "failed";
           failures.push(`material: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
         }
       }
-      const beam = candidate.data?.beam;
-      if (beam?.length_m) {
-        try {
-          const out = await runBeamBending({
-            length_m: Number(beam.length_m), width_m: Number(beam.width_m), height_m: Number(beam.height_m),
-            load_N_per_m: Number(beam.load_N_per_m),
-            youngsModulusPa: Number(beam.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
-            yieldStrengthPa: Number(beam.yieldStrengthPa ?? material?.yieldStrengthPa ?? 250e6),
-          }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.safetyFactor = out.safety_factor;
-          real.deflectionMm = out.max_deflection_mm;
-          real.stressMPa = out.max_bending_stress_MPa;
-        } catch (error) {
-          if (error instanceof ExplorerAbortedError) throw error;
-          failures.push(`beam: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+
+      const resolved = resolveEngineeringInputs(
+        (candidate.data && typeof candidate.data === "object" ? candidate.data : {}) as Record<string, unknown>,
+        { material, error: materialError }
+      );
+      resolvedInputs = resolved.inputs;
+      assumptions.push(...resolved.assumptions);
+
+      const beam = resolved.inputs.beam as Record<string, unknown> | undefined;
+      if (beam && typeof beam === "object" && beam.length_m) {
+        const beamE =
+          typeof beam.youngs_modulus_Pa === "number" && Number.isFinite(beam.youngs_modulus_Pa) && beam.youngs_modulus_Pa > 0
+            ? beam.youngs_modulus_Pa
+            : undefined;
+        const beamYield =
+          typeof beam.yield_strength_Pa === "number" && Number.isFinite(beam.yield_strength_Pa) && beam.yield_strength_Pa > 0
+            ? beam.yield_strength_Pa
+            : undefined;
+        const unresolved = typeof beam.materialUnresolved === "string" ? beam.materialUnresolved : undefined;
+
+        if (beamE === undefined) {
+          if (unresolved) failures.push(`beam: ${unresolved}`);
+        } else {
+          try {
+            const out =
+              beamYield !== undefined
+                ? await runBeamBending(
+                    {
+                      length_m: Number(beam.length_m),
+                      width_m: Number(beam.width_m),
+                      height_m: Number(beam.height_m),
+                      load_N_per_m: Number(beam.load_N_per_m),
+                      youngs_modulus_Pa: beamE,
+                      yield_strength_Pa: beamYield,
+                    } satisfies BeamBendingArgs,
+                    { pythonPath: options.pythonPath, signal: options.signal }
+                  )
+                : await runBeamBending(
+                    {
+                      length_m: Number(beam.length_m),
+                      width_m: Number(beam.width_m),
+                      height_m: Number(beam.height_m),
+                      load_N_per_m: Number(beam.load_N_per_m),
+                      youngs_modulus_Pa: beamE,
+                    } satisfies BeamBendingArgs,
+                    { pythonPath: options.pythonPath, signal: options.signal }
+                  );
+            real.deflectionMm = out.max_deflection_mm;
+            real.stressMPa = out.max_bending_stress_MPa;
+            if (beamYield !== undefined) {
+              real.safetyFactor = out.safety_factor;
+            } else {
+              // Material has a modulus (e.g. pine, concrete C30) but no yield strength:
+              // keep stress and deflection, omit safety factor, and say why.
+              failures.push(`beam: ${unresolved ?? "no yield strength available, so no safety factor was computed"}`);
+            }
+          } catch (error) {
+            if (error instanceof ExplorerAbortedError) throw error;
+            failures.push(`beam: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+          }
         }
       }
-      const col = candidate.data?.column;
-      if (col?.length_m) {
-        try {
-          const out = await runColumnBuckling({
-            length_m: Number(col.length_m), width_m: Number(col.width_m), height_m: Number(col.height_m),
-            youngsModulusPa: Number(col.youngsModulusPa ?? material?.youngsModulusPa ?? 200e9),
-            end_conditions: String(col.end_conditions ?? "pin-pin"),
-          }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.eulerCriticalLoadKN = out.euler_critical_load_kN;
-        } catch (error) {
-          if (error instanceof ExplorerAbortedError) throw error;
-          failures.push(`column: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+
+      const col = resolved.inputs.column as Record<string, unknown> | undefined;
+      if (col && typeof col === "object" && col.length_m) {
+        const colE =
+          typeof col.youngs_modulus_Pa === "number" && Number.isFinite(col.youngs_modulus_Pa) && col.youngs_modulus_Pa > 0
+            ? col.youngs_modulus_Pa
+            : undefined;
+        const unresolved = typeof col.materialUnresolved === "string" ? col.materialUnresolved : undefined;
+        if (colE === undefined) {
+          if (unresolved) failures.push(`column: ${unresolved}`);
+        } else {
+          try {
+            const colArgs = {
+              length_m: Number(col.length_m),
+              width_m: Number(col.width_m),
+              height_m: Number(col.height_m),
+              youngs_modulus_Pa: colE,
+              end_conditions: String(col.end_conditions ?? "pin-pin"),
+            } satisfies ColumnBucklingArgs;
+            const out = await runColumnBuckling(colArgs, { pythonPath: options.pythonPath, signal: options.signal });
+            real.eulerCriticalLoadKN = out.euler_critical_load_kN;
+          } catch (error) {
+            if (error instanceof ExplorerAbortedError) throw error;
+            failures.push(`column: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+          }
         }
       }
-      const heat = candidate.data?.heat;
-      const heatK = heat?.thermalConductivityWPerMK ?? material?.thermalConductivityWPerMK;
-      if (heat && heatK) {
-        try {
-          const out = await runHeatConduction({
-            thermalConductivityWPerMK: Number(heatK),
-            area_m2: Number(heat.area_m2), thickness_m: Number(heat.thickness_m), delta_T_K: Number(heat.delta_T_K),
-          }, { pythonPath: options.pythonPath, signal: options.signal });
-          real.heatFlowW = out.heat_flow_W;
-        } catch (error) {
-          if (error instanceof ExplorerAbortedError) throw error;
-          failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+
+      const conduction = resolved.inputs.conduction as Record<string, unknown> | undefined;
+      if (conduction && typeof conduction === "object") {
+        const heatK =
+          typeof conduction.thermal_conductivity_W_per_mK === "number" &&
+          Number.isFinite(conduction.thermal_conductivity_W_per_mK) &&
+          conduction.thermal_conductivity_W_per_mK > 0
+            ? conduction.thermal_conductivity_W_per_mK
+            : undefined;
+        const unresolved = typeof conduction.materialUnresolved === "string" ? conduction.materialUnresolved : undefined;
+        if (heatK === undefined) {
+          if (unresolved) failures.push(`heat: ${unresolved}`);
+        } else {
+          try {
+            const heatArgs = {
+              thermal_conductivity_W_per_mK: heatK,
+              area_m2: Number(conduction.area_m2),
+              thickness_m: Number(conduction.thickness_m),
+              delta_T_K: Number(conduction.delta_T_K),
+            } satisfies HeatConductionArgs;
+            const out = await runHeatConduction(heatArgs, { pythonPath: options.pythonPath, signal: options.signal });
+            real.heatFlowW = out.heat_flow_W;
+          } catch (error) {
+            if (error instanceof ExplorerAbortedError) throw error;
+            failures.push(`heat: ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`);
+          }
         }
       }
       await runDynamicsIfSupplied();
@@ -976,7 +1061,12 @@ const runLabsForCandidate = async (
     if (error instanceof ExplorerAbortedError) return { real, failures, aborted: true };
     throw error;
   }
-  return { real, failures };
+  return {
+    real,
+    failures,
+    ...(resolvedInputs ? { resolvedInputs } : {}),
+    ...(assumptions.length ? { assumptions } : {}),
+  };
 };
 
 /**
@@ -1466,6 +1556,14 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
   const targets = labs.listTargets();
 
   const receptorList = targets.map((target) => `- ${target.key}: ${target.label} — ${target.diseaseHints.join(", ")}`).join("\n");
+  const dynamicsSchemaNote = [
+    `Optional "dynamics" JSON object simulates time-domain behaviour (omit "dynamics" if not applicable). Required SI fields per kind (all kinds also require "duration_s" in s, > 0) and valid "limit.figure" names:`,
+    `motion: mass_kg (kg), initial_height_m (m), initial_speed_m_s (m/s), launch_angle_deg (deg, -90..90), drag_coefficient (dimensionless), area_m2 (m^2), fluid_density_kg_m3 (kg/m^3); limit figures: flight_time_s, range_m, max_height_m, impact_speed_m_s.`,
+    `spring_mass_damper: mass_kg (kg), stiffness_N_per_m (N/m), damping_N_s_per_m (N*s/m), force_N (N), initial_displacement_m (m); limit figures: peak_displacement_m, final_displacement_m, settling_time_s, natural_frequency_hz, damping_ratio.`,
+    `lumped_thermal: heat_capacity_J_per_K (J/K), power_W (W), conductance_W_per_K (W/K), ambient_C (deg C), initial_C (deg C); limit figures: peak_temperature_C, final_temperature_C, time_constant_s.`,
+    `battery_discharge: capacity_Ah (Ah), nominal_voltage_V (V), internal_resistance_ohm (ohm), load_W (W), cutoff_voltage_V (V, < nominal_voltage_V); limit figures: runtime_s, energy_delivered_Wh, final_voltage_V.`,
+    `Give "limit":{"figure":"...","op":"<=|>=","value":n} only when the idea states a requirement; otherwise omit "limit".`,
+  ].join(" ");
   const domainSchemas: Record<string, string> = {
     drug: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string","name":"compound name","novel":true if this structure is one you are inventing rather than an established compound, false if it is a known substance,"receptor_key":"one of [${targets.map((t) => t.key).join(", ")}] OR null","alphafold_target":"UniProt accession (eg P37231) or protein/gene name (eg PPARG, SCN1A) — use this when receptor_key is null to dock against an AlphaFold-predicted structure","disease":"short condition term"}`,
     // Biology candidates are tested the same way as drugs: a molecule docked
@@ -1477,11 +1575,11 @@ export const runAutonomousExplorer = async (inputs: ExplorerInputs): Promise<Exp
     // by a real materials table, so an invented molecule earns its score the
     // same way a known one does.
     chemistry: `{"title":"short label","rationale":"one-line why","smiles":"SMILES string for the key molecule","name":"compound name","novel":true if you are inventing this structure, false if it is established,"material":"optional real engineering material name (eg PTFE, 6061 aluminium, graphite) that Forge looks up for real density, modulus and conductivity"}`,
-    physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit","dynamics":"optional time-domain simulation block: {\"kind\":\"motion|spring_mass_damper|lumped_thermal|battery_discharge\", ...SI parameters, \"duration_s\":n, \"limit\":{\"figure\":\"...\",\"op\":\"<=|>=\",\"value\":n}} (omit limit when no requirement is stated)"}`,
+    physics: `{"title":"short label","rationale":"...","formula":"expression with unit symbols","substitutions":{"var":"value*unit"},"target":"value*unit","dynamics":{"kind":"motion|spring_mass_damper|lumped_thermal|battery_discharge","duration_s":n,"limit":{"figure":"...","op":"<=|>=","value":n}}} — ${dynamicsSchemaNote}`,
     circuit: `{"title":"short label","rationale":"...","netlist":[{"kind":"V|R|I|C|L|OA","name":"...","nodes":["n1","n2"],"value":number,"ac":1.0,"wave":{"type":"sine|pulse|step|pwl|dc","amplitude":n,"freq":n,"low":n,"high":n,"width":n,"period":n}}],"vout_node":"name of output node","target_voltage":number,"output_tolerance_pct":number,"resistor_power_rating_W":number,"analysis":{"type":"op|tran|ac","step_s":1e-5,"stop_s":1e-3,"method":"backward_euler|trapezoidal","use_initial_conditions":true,"sweep":"dec","points_per_decade":20,"f_start":1,"f_stop":1e6},"measure_nodes":["out","n2"]} — all three analyses are always available (DC operating point, transient, and AC frequency sweep) on Forge's own solver. Use "ac" with a source carrying "ac":1.0 to get the -3 dB corner and roll-off of a filter; use "tran" with a "wave" on the source for step/switching behaviour, ripple and settling time. Op-amps (OA) take nodes [+in, -in, out]. State "output_tolerance_pct" (how far the output may drift from target_voltage and still be acceptable) and "resistor_power_rating_W" (what the resistors are rated for) whenever the design actually has such a requirement: they are the only pass/fail lines a circuit gets, because the solver reports voltages and currents and judges nothing. Omit them if the design genuinely has no such requirement -- Forge will then report every circuit figure as having no pass/fail line rather than inventing one.`,
     business: `{"title":"short label","rationale":"...","competitors_search_term":"short phrase for SEC EDGAR competitor lookup (eg 'carbon accounting SaaS', 'telemedicine platform') — Forge hits EDGAR per candidate","market":{"population":{"low":...,"likely":...,"high":...},"addressable_share":{"low":...,"likely":...,"high":...},"spend_per_user_per_year":{"low":...,"likely":...,"high":...},"sam_share":{...},"som_share":{...},"currency":"GBP|USD"},"unit_economics":{"arpu_per_month":n,"gross_margin_pct":0-100,"churn_per_month":0-1,"cac":n}}`,
     math: `{"title":"short label","rationale":"...","solve":{"equation":"expr=0","unknown":"x"},"conjecture":"optional claim to put to the test, as lhs=rhs or lhs<=rhs — a relation the idea depends on being true","conjecture_ranges":{"x":[low,high]},"integer_only":optional boolean,"observations":{"x":[numbers],"y":[numbers]},"sample_size_per_arm":optional integer}`,
-    engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin"},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n},"dynamics":"optional time-domain simulation block: {\"kind\":\"motion|spring_mass_damper|lumped_thermal|battery_discharge\", ...SI parameters, \"duration_s\":n, \"limit\":{\"figure\":\"...\",\"op\":\"<=|>=\",\"value\":n}} (omit limit when no requirement is stated)"}`,
+    engineering: `{"title":"short label","rationale":"...","material":"material name (eg S275 steel, Al 6061-T6, CFRP, Ti-6Al-4V, concrete C30, PLA, carbon fibre, bamboo) — Forge looks up real E, yield strength, density, k from its curated table","beam":{"length_m":n,"width_m":n,"height_m":n,"load_N_per_m":n},"column":{"length_m":n,"width_m":n,"height_m":n,"end_conditions":"pin-pin","axial_load_kN":n},"heat":{"area_m2":n,"thickness_m":n,"delta_T_K":n},"dynamics":{"kind":"motion|spring_mass_damper|lumped_thermal|battery_discharge","duration_s":n,"limit":{"figure":"...","op":"<=|>=","value":n}}} — Include column "axial_load_kN" only when the idea states an axial load; omit it otherwise and never invent one. ${dynamicsSchemaNote}`,
   };
   const schema = (inputs.domain ? domainSchemas[inputs.domain] : null) ?? inputs.domainSchema ?? null;
   if (!schema) {
@@ -1621,11 +1719,15 @@ You may propose molecules that do not exist yet, and you should when an existing
         const outcomes: string[] = [];
         let real: Record<string, unknown> = {};
         let failures: string[] = [];
+        let assumptions: string[] = [];
+        let resolvedInputs: Record<string, unknown> = proposal as Record<string, unknown>;
         let aborted = false;
         try {
           const run = await runLabsForCandidate({ data: proposal, domain: args.domain, targets, novel: isInvented(proposal) }, { pythonPath: inputs.pythonPath, signal: inputs.signal, probe: { canNgspice: probe.canNgspice }, labs });
           real = run.real;
           failures = run.failures;
+          if (run.resolvedInputs) resolvedInputs = run.resolvedInputs;
+          if (run.assumptions?.length) assumptions = run.assumptions;
           aborted = Boolean(run.aborted);
         } catch (error) {
           if (error instanceof ExplorerAbortedError) {
@@ -1639,6 +1741,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           return null;
         }
         const rawScore = scoreForDomain(args.domain, real, outcomes);
+        if (assumptions.length) outcomes.push(...assumptions);
         const unscored = rawScore === null;
         const score = rawScore ?? 0;
         // Counted after the labs have run and before the candidate is built,
@@ -1667,7 +1770,7 @@ You may propose molecules that do not exist yet, and you should when an existing
           realNumbers: real,
           failures: failures.length ? failures : undefined,
           tested,
-          inputs: proposal as Record<string, unknown>,
+          inputs: resolvedInputs,
         };
         const logLine = `Round ${round + 1}${args.logSuffix} candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
         return { candidate, logLine };
@@ -1766,6 +1869,8 @@ You may propose molecules that do not exist yet, and you should when an existing
           const outcomes: string[] = [];
           let real: Record<string, unknown> = {};
           let failures: string[] = [];
+          let assumptions: string[] = [];
+          let resolvedInputs: Record<string, unknown> = proposal as Record<string, unknown>;
           let aborted = false;
           try {
             // Measured as a novel structure, so no database lookup can hand it a
@@ -1776,6 +1881,8 @@ You may propose molecules that do not exist yet, and you should when an existing
             );
             real = run.real;
             failures = run.failures;
+            if (run.resolvedInputs) resolvedInputs = run.resolvedInputs;
+            if (run.assumptions?.length) assumptions = run.assumptions;
             aborted = Boolean(run.aborted);
           } catch (error) {
             if (error instanceof ExplorerAbortedError) {
@@ -1789,6 +1896,7 @@ You may propose molecules that do not exist yet, and you should when an existing
             return null;
           }
           const rawScore = scoreForDomain(inputs.domain, real, outcomes);
+          if (assumptions.length) outcomes.push(...assumptions);
           const unscored = rawScore === null;
           const score = rawScore ?? 0;
           const candidate: ExplorerCandidate = {
@@ -1818,7 +1926,7 @@ You may propose molecules that do not exist yet, and you should when an existing
               novel: true,
               dynamicsRequested: Boolean(proposal?.dynamics && typeof proposal.dynamics === "object"),
             }),
-            inputs: proposal as Record<string, unknown>,
+            inputs: resolvedInputs,
           };
           const logLine = `Crossover candidate ${i + 1}/${proposals.length}: "${candidate.title.slice(0, 60)}" → ${formatScoreTag(candidate)} ${outcomes[0] ? `(${outcomes[0]})` : ""}`;
           return { candidate, logLine };

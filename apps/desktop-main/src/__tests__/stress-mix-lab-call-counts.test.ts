@@ -87,9 +87,13 @@ describe("lab calls in the real survival chain, through exploreCandidates", () =
      * that is most of the difference (fast 108 -> 186, deep 139 -> 165). The
      * hand-composed scenarios above are unchanged, which is what says the
      * labs themselves still do the same work per stage.
+     *
+     * Then three more each (186 -> 189, 165 -> 168) when the explorer began
+     * resolving a candidate's named material: the lookups themselves, and a
+     * heat path it used to drop for want of a conductivity.
      */
-    { depth: "fast" as const, expected: { calls: 186, distinct: 180, repeated: 6 } },
-    { depth: "deep" as const, expected: { calls: 165, distinct: 138, repeated: 27 } },
+    { depth: "fast" as const, expected: { calls: 189, distinct: 183, repeated: 6 } },
+    { depth: "deep" as const, expected: { calls: 168, distinct: 141, repeated: 27 } },
   ])("$depth: $expected.calls calls, $expected.repeated of them repeats", async ({ depth, expected }) => {
     const { labs, calls } = countedLabs();
     const outcome = {

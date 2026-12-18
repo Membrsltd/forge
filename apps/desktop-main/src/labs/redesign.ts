@@ -71,6 +71,25 @@ export type DesignLever = {
   targets: string[];
   /** Produces the changed proposal. Must differ in exactly one field. */
   apply: (inputs: Record<string, unknown>) => Record<string, unknown> | undefined;
+  /**
+   * For a lever that has to read a lab before it knows what to change, such as
+   * the materials table for a stronger material. When present it is the only
+   * way to apply the lever: `apply` declines, because the change is not a
+   * function of the inputs alone.
+   *
+   * It used to be stripped from this type, so harden was handed a lever it
+   * could only decline and recorded "material is not in this proposal, so
+   * there is nothing to move" about proposals that named one.
+   */
+  resolve?: (args: {
+    inputs: Record<string, unknown>;
+    labs: VariationLabs;
+    pythonPath?: string;
+    signal?: AbortSignal;
+  }) => Promise<
+    | { ok: true; revised: Record<string, unknown>; from: number | string; to: number | string }
+    | { ok: false; from?: number | string; note: string }
+  >;
 };
 
 /** A broken figure from a variation run, optionally attributed to its subsystem. */
@@ -1205,13 +1224,14 @@ export const leversFor = (
   inputs?: Record<string, unknown>
 ): DesignLever[] => {
   const key = typeof subsystem === "string" && subsystem.trim().length > 0 ? subsystem.trim() : domain;
-  return leversForKey(key, inputs).map(({ key: leverKey, label, variable, rationale, targets, apply }) => ({
+  return leversForKey(key, inputs).map(({ key: leverKey, label, variable, rationale, targets, apply, resolve }) => ({
     key: leverKey,
     label,
     variable,
     rationale,
     targets,
     apply,
+    ...(resolve ? { resolve } : {}),
   }));
 };
 

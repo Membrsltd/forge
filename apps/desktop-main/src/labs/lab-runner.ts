@@ -806,6 +806,30 @@ export const runUnitEconomics = (args: { arpuPerMonth: number; grossMarginPct: n
     arpu_per_month: args.arpuPerMonth, gross_margin_pct: args.grossMarginPct, churn_per_month: args.churnPerMonth, cac: args.cac,
   }, options);
 
+export type BeamBendingArgs = {
+  length_m: number;
+  width_m: number;
+  height_m: number;
+  load_N_per_m: number;
+  youngs_modulus_Pa?: number;
+  yield_strength_Pa?: number;
+};
+
+export type ColumnBucklingArgs = {
+  length_m: number;
+  width_m: number;
+  height_m: number;
+  youngs_modulus_Pa?: number;
+  end_conditions?: string;
+};
+
+export type HeatConductionArgs = {
+  thermal_conductivity_W_per_mK: number;
+  area_m2: number;
+  thickness_m: number;
+  delta_T_K: number;
+};
+
 export const runBeamBending = (args: Record<string, number>, options?: { pythonPath?: string; signal?: AbortSignal }) =>
   runOneShot("beam_bending", args, options);
 

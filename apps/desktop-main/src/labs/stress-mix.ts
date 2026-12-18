@@ -14,6 +14,7 @@ import {
   type VerdictReader,
 } from "./margin.js";
 import { makeRandom, seedFromId, tidy } from "./util.js";
+import { untestedForMaterial, untestedLine } from "./engineering-inputs.js";
 
 // Moved to util.ts; re-exported so stress-mix's importers stay unchanged.
 export { makeRandom, seedFromId };
@@ -266,8 +267,29 @@ export const runStressMix = async (args: {
       margin.error ??
       NO_AXES[String(domain)] ??
       NO_AXES.general;
+    /*
+     * A material that could not be resolved is a per-subsystem fact, and it is
+     * reported as one.
+     *
+     * Every axis of this design was refused for the same reason, so the sweep
+     * has nothing to combine -- but collapsing that into one domain-level
+     * sentence leaves the record with no entry for the beam or the column at
+     * all, and a reader cannot tell which parts went unmeasured. Each affected
+     * subsystem gets its own entry saying it is untested, carrying the
+     * resolver's own words. None of them gets a verdict: engineering.py would
+     * answer for mild steel, and that is a verdict on a different design.
+     */
+    const untested = untestedForMaterial(args.inputs);
     return {
       ...report,
+      subsystems: untested.map(({ subsystem, reason }) => ({
+        subsystem,
+        label: SUBSYSTEM_LABELS[subsystem] ?? subsystem,
+        nominalVerdict: "unknown",
+        axes: [],
+        labCalls: 0,
+        noLine: untestedLine(reason),
+      })),
       stoppedBecause: "no-axes",
       noAxes: { domain: String(domain ?? "unknown"), why },
       ...(margin.error ? { error: margin.error } : {}),

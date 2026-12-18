@@ -4,7 +4,8 @@ import type { DesignLever } from "./redesign.js";
 import { DEFAULT_TRIALS, runStressMix } from "./stress-mix.js";
 import type { StressMixCorner, StressMixReport, StressMixSample } from "./stress-mix.js";
 import type { MarginReport } from "./margin.js";
-import type { VariationLabs } from "./variation.js";
+import { realVariationLabs, type VariationLabs } from "./variation.js";
+import { resolveEngineeringInputs } from "./engineering-inputs.js";
 
 /**
  * Make the winner sturdier, when its worst-case corner breaks.
@@ -160,6 +161,45 @@ const readLeverValue = (
 const brokeForReal = (entry: StressMixReport["subsystems"][number]): boolean =>
   entry.corner !== undefined && entry.corner.error === undefined && entry.corner.held === false;
 
+/**
+ * Re-resolve a changed engineering design so one named material reaches the
+ * beam, the column and the heat path alike.
+ *
+ * Only for a change that renamed the material: a deeper section or a shorter
+ * span leaves the material alone, and re-resolving then would overwrite
+ * properties the proposal stated for itself. The lookup is the one the lever
+ * already did, so nothing here asks a lab again.
+ */
+const withMaterialFollowedThrough = (
+  original: Record<string, unknown>,
+  changed: Record<string, unknown>,
+  domain: string | undefined
+): Record<string, unknown> => {
+  if (domain !== "engineering") return changed;
+  const before = typeof original.material === "string" ? original.material.trim() : "";
+  const after = typeof changed.material === "string" ? changed.material.trim() : "";
+  if (!after || after === before) return changed;
+
+  const beam = changed.beam;
+  const youngsModulusPa = isBlock(beam) ? numberOrNull(beam.youngs_modulus_Pa) : null;
+  const yieldStrengthPa = isBlock(beam) ? numberOrNull(beam.yield_strength_Pa) : null;
+  /*
+   * Thermal conductivity is not part of what the lever chose, so none is
+   * claimed for the new material here: resolveEngineeringInputs leaves the
+   * heat path untested rather than keeping the old material's figure, which
+   * is the honest answer until the table is asked for this one.
+   */
+  return resolveEngineeringInputs(changed, {
+    material: { key: after, query: after, source: "curated", youngsModulusPa, yieldStrengthPa },
+  }).inputs;
+};
+
+const isBlock = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const numberOrNull = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+
 export const runHarden = async (args: {
   candidate: { id: string; title: string; domain?: LabResults["domain"] };
   /** The design the stress mix was run on -- the repaired one, when a repair was kept. */
@@ -180,6 +220,7 @@ export const runHarden = async (args: {
   const budgetMs = args.budgetMs ?? DEFAULT_HARDEN_BUDGET_MS;
   const trials = args.trials ?? DEFAULT_HARDEN_TRIALS;
   const domain = args.candidate.domain;
+  const labs = args.labs ?? realVariationLabs;
 
   const report: HardeningReport = {
     candidateId: args.candidate.id,
@@ -308,8 +349,43 @@ export const runHarden = async (args: {
         break;
       }
 
-      const changed = lever.apply(args.inputs);
       const before = readLeverValue(args.inputs, lever.variable);
+
+      /*
+       * A lever that has to read a lab first is resolved, not applied.
+       *
+       * The stronger-material lever is the one of these: which material is
+       * stronger is a fact in the materials table, not a function of the
+       * inputs, so its apply() declines by design. Calling only apply() meant
+       * every proposal that named a material was told "material is not in this
+       * proposal, so there is nothing to move", and the one lever that can
+       * rescue a beam was never tried. Its own refusals say why.
+       */
+      let changed: Record<string, unknown> | undefined;
+      if (lever.resolve) {
+        const resolution = await lever.resolve({
+          inputs: args.inputs,
+          labs: labs,
+          pythonPath: args.pythonPath,
+          signal: args.signal,
+        });
+        if (resolution.ok === false) {
+          entry.attempts.push({
+            lever: lever.key,
+            label: lever.label,
+            variable: lever.variable,
+            from: resolution.from ?? before ?? "unknown",
+            to: "unknown",
+            verdict: "not-run",
+            reason: resolution.note,
+          });
+          continue;
+        }
+        changed = resolution.revised;
+      } else {
+        changed = lever.apply(args.inputs);
+      }
+
       if (!changed) {
         /*
          * The lever does not apply to these inputs. That is not a failure of
@@ -326,6 +402,19 @@ export const runHarden = async (args: {
         });
         continue;
       }
+
+      /*
+       * A changed material has to reach every part made of it.
+       *
+       * The lever revises the beam, because the beam is what its yield
+       * strength was chosen for. The column and the heat path are made of the
+       * same material and keep the old modulus and conductivity unless they
+       * are resolved again, so the re-run would judge a steel column beside an
+       * aluminium beam -- and engineering.py fills in mild steel for a block
+       * whose properties went missing, so the mismatch would read as a
+       * measurement rather than as an error.
+       */
+      changed = withMaterialFollowedThrough(args.inputs, changed, domain);
       const after = readLeverValue(changed, lever.variable);
 
       /*
