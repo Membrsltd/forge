@@ -209,8 +209,19 @@ export type SimLabProvenance = SimLabTool | SimLabNotMeasured;
  * was not measured is null and must say why. There is no third shape.
  */
 export type SimLabMeasurement =
-  | { name: string; value: number; unit: string; provenance: SimLabTool }
-  | { name: string; value: null; unit: string; provenance: SimLabNotMeasured };
+  | { measured: true; name: string; value: number; unit: string; provenance: SimLabTool }
+  // An unmeasured value has no number, and often no meaningful unit either, so
+  // both are optional here. `measured` is the discriminant, so a reader cannot
+  // reach `value` without having checked it first.
+  | { measured: false; name: string; value?: null; unit?: string; provenance: SimLabNotMeasured };
+
+/**
+ * Narrows to the measured arm. Prefer this over testing `value !== null`: the
+ * point of the flag is that a reader cannot forget a value may be absent.
+ */
+export const isMeasured = (
+  m: SimLabMeasurement
+): m is Extract<SimLabMeasurement, { measured: true }> => m.measured;
 
 export type SimLabDecision = "keep" | "reject";
 

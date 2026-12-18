@@ -191,20 +191,20 @@ describe("the screening cascade", () => {
         "monte-carlo": {
           stage: "monte-carlo",
           verdict: "pass",
-          measurements: [{ name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }],
+          measurements: [{ measured: true, name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }],
         },
         rdkit: {
           stage: "rdkit",
           verdict: "pass",
-          measurements: [{ name: "logP", value: null, unit: "", provenance: "not measured: rdkit could not parse the structure" }],
+          measurements: [{ measured: false, name: "logP", value: null, unit: "", provenance: "not measured: rdkit could not parse the structure" }],
         },
       });
       const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
 
       expect(result.tools).toEqual([...SCREENING_ORDER]);
       expect(result.measurements).toEqual([
-        { name: "logP", value: null, unit: "", provenance: "not measured: rdkit could not parse the structure" },
-        { name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" },
+        { measured: false, name: "logP", value: null, unit: "", provenance: "not measured: rdkit could not parse the structure" },
+        { measured: true, name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" },
       ]);
     });
 
@@ -214,12 +214,12 @@ describe("the screening cascade", () => {
           stage: "monte-carlo",
           verdict: "reject",
           reason: "best case 61 h against a 90 h target",
-          measurements: [{ name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }],
+          measurements: [{ measured: true, name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }],
         },
       });
       const result = await runScreeningCascade({ change: "thicker buffer", cell, targets: [holdTime], run });
       if (result.verdict !== "rejected") throw new Error("expected a rejection");
-      expect(result.measurements).toEqual([{ name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }]);
+      expect(result.measurements).toEqual([{ measured: true, name: "Hold time", value: 61, unit: "h", provenance: "monte-carlo" }]);
     });
 
     it("files the rejection in the cell the attempt was aimed at", async () => {

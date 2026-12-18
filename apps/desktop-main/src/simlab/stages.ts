@@ -151,10 +151,10 @@ export const createStageRun = (engines: SimLabStageEngines): SimLabCascadeStageR
         return attempt(stage, async () => {
           const read = await engines.cheminfo!(candidate.smiles!);
           const measurements: SimLabMeasurement[] = [
-            { name: "molecular weight", value: read.molecularWeight, unit: "g/mol", provenance: "rdkit" },
-            { name: "logP", value: read.logP, unit: "", provenance: "rdkit" },
-            { name: "polar surface area", value: read.polarSurfaceArea, unit: "A^2", provenance: "rdkit" },
-            { name: "rotatable bonds", value: read.rotatableBonds, unit: "", provenance: "rdkit" },
+            { measured: true, name: "molecular weight", value: read.molecularWeight, unit: "g/mol", provenance: "rdkit" },
+            { measured: true, name: "logP", value: read.logP, unit: "", provenance: "rdkit" },
+            { measured: true, name: "polar surface area", value: read.polarSurfaceArea, unit: "A^2", provenance: "rdkit" },
+            { measured: true, name: "rotatable bonds", value: read.rotatableBonds, unit: "", provenance: "rdkit" },
           ];
           const breaks = [...read.lipinskiBreaks, ...read.veberBreaks];
           if (breaks.length > 0) {
@@ -197,6 +197,7 @@ export const createStageRun = (engines: SimLabStageEngines): SimLabCascadeStageR
             reason: "the attempt supplied no numerical model to run",
             measurements: [
               {
+                measured: false,
                 name: aimedAt?.metric ?? "the attempt's target",
                 value: null,
                 unit: aimedAt?.unit ?? "",
@@ -207,6 +208,7 @@ export const createStageRun = (engines: SimLabStageEngines): SimLabCascadeStageR
         }
         return attempt(stage, async () => {
           const measurements: SimLabMeasurement[] = engines.simulate!().map((reading) => ({
+            measured: true,
             name: reading.name,
             value: reading.value,
             unit: reading.unit,
@@ -264,6 +266,7 @@ export const createStageRun = (engines: SimLabStageEngines): SimLabCascadeStageR
           const target = context.targets.find((item) => /affinity/i.test(item.metric));
           const measurements: SimLabMeasurement[] = [
             {
+              measured: true,
               name: target?.metric ?? "Binding affinity",
               value: docked.bestAffinity,
               unit: target?.unit ?? "kcal/mol",

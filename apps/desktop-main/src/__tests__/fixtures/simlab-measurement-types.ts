@@ -31,6 +31,7 @@ export const cascadeStages: Equal<
 // --- Accepted: a tool measured it, or it was not measured and says why. ---
 
 export const measuredByTool: SimLabMeasurement = {
+  measured: true,
   name: "peak temperature",
   value: 61.2,
   unit: "C",
@@ -38,6 +39,7 @@ export const measuredByTool: SimLabMeasurement = {
 };
 
 export const notMeasured: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",
@@ -47,6 +49,7 @@ export const notMeasured: SimLabMeasurement = {
 // --- Accepted: a reason may start with a digit or common punctuation. ---
 
 export const reasonStartsWithDigit: SimLabMeasurement = {
+  measured: false,
   name: "yield",
   value: null,
   unit: "%",
@@ -54,6 +57,7 @@ export const reasonStartsWithDigit: SimLabMeasurement = {
 };
 
 export const reasonStartsWithBracket: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",
@@ -61,6 +65,7 @@ export const reasonStartsWithBracket: SimLabMeasurement = {
 };
 
 export const reasonStartsWithQuote: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",
@@ -70,6 +75,7 @@ export const reasonStartsWithQuote: SimLabMeasurement = {
 // --- Accepted: cascade stages name tools everywhere a lab can. ---
 
 export const measuredByStage: SimLabMeasurement = {
+  measured: true,
   name: "failure probability",
   value: 0.031,
   unit: "",
@@ -89,6 +95,7 @@ export const missingStage: SimLabMissingLab = { lab: "docking", reason: "GPU run
 
 // A tool name read off an attempt can label a measurement with no cast.
 export const fromAttemptTool = (tool: SimLabTool, value: number): SimLabMeasurement => ({
+  measured: true,
   name: "peak temperature",
   value,
   unit: "C",
@@ -98,6 +105,7 @@ export const fromAttemptTool = (tool: SimLabTool, value: number): SimLabMeasurem
 // --- Rejected. ---
 
 export const blankProvenance: SimLabMeasurement = {
+  measured: true,
   name: "peak temperature",
   value: 61.2,
   unit: "C",
@@ -106,6 +114,7 @@ export const blankProvenance: SimLabMeasurement = {
 };
 
 export const whitespaceProvenance: SimLabMeasurement = {
+  measured: true,
   name: "peak temperature",
   value: 61.2,
   unit: "C",
@@ -114,6 +123,7 @@ export const whitespaceProvenance: SimLabMeasurement = {
 };
 
 export const bareNotMeasured: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",
@@ -122,6 +132,7 @@ export const bareNotMeasured: SimLabMeasurement = {
 };
 
 export const notMeasuredNoReason: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",
@@ -131,6 +142,7 @@ export const notMeasuredNoReason: SimLabMeasurement = {
 
 // @ts-expect-error a number cannot be marked as not measured
 export const numberMarkedNotMeasured: SimLabMeasurement = {
+  measured: true,
   name: "peak temperature",
   value: 61.2,
   unit: "C",
@@ -138,6 +150,7 @@ export const numberMarkedNotMeasured: SimLabMeasurement = {
 };
 
 export const reasonStartsWithSpace: SimLabMeasurement = {
+  measured: false,
   name: "binding affinity",
   value: null,
   unit: "kcal/mol",

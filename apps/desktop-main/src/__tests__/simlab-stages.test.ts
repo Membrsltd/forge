@@ -155,8 +155,8 @@ describe("wiring the cascade stages to the real engines", () => {
       expect(outcome.verdict).toBe("pass");
       expect(outcome.measurements).toEqual(
         expect.arrayContaining([
-          { name: "molecular weight", value: 46, unit: "g/mol", provenance: "rdkit" },
-          { name: "logP", value: -0.1, unit: "", provenance: "rdkit" },
+          { measured: true, name: "molecular weight", value: 46, unit: "g/mol", provenance: "rdkit" },
+          { measured: true, name: "logP", value: -0.1, unit: "", provenance: "rdkit" },
         ])
       );
     });
@@ -181,7 +181,7 @@ describe("wiring the cascade stages to the real engines", () => {
 
       expect(outcome.verdict).toBe("pass");
       expect(outcome.measurements).toEqual([
-        { name: "Binding affinity", value: -10.2, unit: "kcal/mol", provenance: "docking" },
+        { measured: true, name: "Binding affinity", value: -10.2, unit: "kcal/mol", provenance: "docking" },
       ]);
     });
 
@@ -222,6 +222,7 @@ describe("wiring the cascade stages to the real engines", () => {
       expect(outcome.verdict).toBe("unavailable");
       expect(outcome.measurements).toEqual([
         {
+          measured: false,
           name: "Binding affinity",
           value: null,
           unit: "kcal/mol",
