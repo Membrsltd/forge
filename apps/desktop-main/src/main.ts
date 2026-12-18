@@ -3,6 +3,7 @@ import { disposeClaudeGateway } from "./integrations/claude-signin.js";
 import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, Notification, protocol, screen, shell } from "electron";
 import type { MenuItemConstructorOptions } from "electron";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDatabase } from "./db.js";
@@ -79,6 +80,21 @@ const openExternalUrl = async (target: string) => {
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-zero-copy");
 app.commandLine.appendSwitch("enable-accelerated-video-decode");
+
+// Under WSL, stopping Forge with `pkill`/`killall` (SIGTERM to every Electron
+// process at once) kills the zygote and GPU helpers first. The browser process
+// then fails to relaunch the GPU process three times and aborts with "GPU
+// process isn't usable. Goodbye." WSL turns that abort into a crash dump of the
+// whole address space, up to 1 TB on the Windows drive. Without the crash
+// limit it keeps retrying and exits cleanly when its own SIGTERM is handled.
+// WSL only: elsewhere the limit is what falls back to software rendering on a
+// broken GPU driver.
+const isWsl =
+  process.platform === "linux" &&
+  (Boolean(process.env.WSL_DISTRO_NAME) || /microsoft/i.test(os.release()));
+if (isWsl) {
+  app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+}
 
 const readManifest = (): { homepage?: string; bugs?: { url?: string } } => {
   try {
