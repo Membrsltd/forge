@@ -321,7 +321,7 @@ describe("a material that cannot be resolved", () => {
     expect(conduction?.corner?.verdict ?? null).toBeNull();
     expect(conduction?.noLine ?? "").toMatch(/^Untested: /);
     expect(conduction?.noLine ?? "").toMatch(/heat path was not evaluated/);
-    expect(calls.filter((call) => call.lab === "heat_transfer_conduction")).toEqual([]);
+    expect(calls.filter((call) => call.lab === "heat")).toEqual([]);
   });
 
   it("says untested the same way when only one subsystem is unresolved", async () => {
@@ -682,6 +682,98 @@ describe("the stronger-material lever through the hardening", () => {
     // Never the material it moved away from.
     expect(heat.thermal_conductivity_W_per_mK).not.toBe(50);
     expect(heat.materialUnresolved).toBe(conduction.materialUnresolved);
+  });
+
+  it("clears the replaced material's modulus from the column in either spelling", async () => {
+    /*
+     * The resolver accepts `youngsModulusPa` as well as `youngs_modulus_Pa`,
+     * so a design can arrive carrying either. Both have to go when the
+     * material moves: an explicit figure beats the table, so one left behind
+     * sends the column the modulus of the material it is no longer made of --
+     * the steel default this whole path exists to stop.
+     */
+    const before = {
+      ...STEEL_PROPOSAL,
+      column: { ...STEEL_PROPOSAL.column, youngsModulusPa: 200e9, youngs_modulus_Pa: 200e9 },
+    };
+    const followed = await withMaterialFollowedThrough(
+      before,
+      { ...before, material: "aluminium_6061", beam: { ...STEEL_PROPOSAL.beam, youngs_modulus_Pa: 68.9e9, yield_strength_Pa: 276e6 } },
+      "engineering",
+      { runMaterialLookup: async () => AL_6061 } as unknown as VariationLabs,
+      {}
+    );
+
+    const column = followed.column as Record<string, unknown>;
+    expect(column).not.toHaveProperty("youngsModulusPa");
+    expect(column.youngs_modulus_Pa).toBe(68.9e9);
+    expect(column.youngs_modulus_Pa).not.toBe(200e9);
+  });
+
+  it("clears a conductivity the proposal stated when the table cannot answer for the new material", async () => {
+    /*
+     * The pair above starts from a proposal that stated no conductivity, so
+     * nothing had to be removed. This one states its own, which must not sit
+     * beside a reason saying the figure could not be resolved: that record
+     * reads as the new material's conductivity and is the old one's.
+     */
+    const before = resolveEngineeringInputs(
+      { ...STEEL_PROPOSAL, heat: { area_m2: 0.02, thickness_m: 0.004, delta_T_K: 30, thermal_conductivity_W_per_mK: 50 } },
+      { material: { key: "steel_s275", query: "steel_s275", source: "curated", youngsModulusPa: 200e9, yieldStrengthPa: 275e6, thermalConductivityWPerMK: 50 } }
+    ).inputs;
+    expect((before.heat as Record<string, unknown>).thermal_conductivity_W_per_mK).toBe(50);
+
+    const followed = await withMaterialFollowedThrough(
+      before,
+      { ...before, material: "titanium ti-6al-4v", beam: { ...(before.beam as Record<string, unknown>), youngs_modulus_Pa: 113.8e9, yield_strength_Pa: 880e6 } },
+      "engineering",
+      {
+        runMaterialLookup: async () => ({
+          key: "titanium ti-6al-4v",
+          query: "titanium",
+          source: "curated",
+          youngsModulusPa: 113.8e9,
+          yieldStrengthPa: 880e6,
+          thermalConductivityWPerMK: null,
+        }),
+      } as unknown as VariationLabs,
+      {}
+    );
+
+    for (const key of ["heat", "conduction"]) {
+      const block = followed[key] as Record<string, unknown>;
+      expect(block).not.toHaveProperty("thermal_conductivity_W_per_mK");
+      expect(String(block.materialUnresolved ?? "")).toMatch(/thermal conductivity/);
+    }
+  });
+
+  it("asks the table nothing when the lever did not move the material", async () => {
+    /*
+     * Most levers change geometry, not material. Re-resolving those would
+     * overwrite figures the proposal stated with the table's, so a design
+     * whose own modulus differs from the table's would silently take the
+     * table's on a lever that never touched the material.
+     */
+    const before = {
+      ...STEEL_PROPOSAL,
+      column: { ...STEEL_PROPOSAL.column, youngs_modulus_Pa: 193e9 },
+    };
+    const deeperSection = {
+      ...before,
+      beam: { ...STEEL_PROPOSAL.beam, height_m: 0.12 },
+    };
+    let asked = 0;
+
+    const followed = await withMaterialFollowedThrough(before, deeperSection, "engineering", {
+      runMaterialLookup: async () => {
+        asked += 1;
+        return AL_6061;
+      },
+    } as unknown as VariationLabs, {});
+
+    expect(asked).toBe(0);
+    expect(followed).toBe(deeperSection);
+    expect((followed.column as Record<string, unknown>).youngs_modulus_Pa).toBe(193e9);
   });
 
   it("says a lookup failed when it failed, instead of blaming the table", async () => {
