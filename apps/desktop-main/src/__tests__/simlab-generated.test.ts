@@ -175,4 +175,28 @@ describe("a molecule the lab assembled itself", () => {
       expect(describeReach(null, 4)).toContain("shared too little to constrain a search");
     });
   });
+
+  describe("which generator the reach came from", () => {
+    const core = { atoms: 11, bonds: 14, smarts: "c1ccccc1", shareOfSmallestSeed: 0.46 };
+
+    it("does not claim a shared core was kept when CReM did not keep one", () => {
+      // The core is computed either way, which is how the wrong sentence came
+      // to be printed on a CReM product in the first place.
+      const words = describeReach(core, 8, "crem", 2);
+      expect(words).not.toContain("all of them share");
+      expect(words).toContain("same chemical context across ChEMBL");
+    });
+
+    it("says the widest radius is the least certain", () => {
+      expect(describeReach(core, 8, "crem", 3)).toContain("least certain");
+    });
+
+    it("says the narrowest stays close to the seeds", () => {
+      expect(describeReach(core, 8, "crem", 1)).toContain("staying close to what the seeds already are");
+    });
+
+    it("still describes the shared core when BRICS ran", () => {
+      expect(describeReach(core, 8, "brics")).toContain("11 atoms all of them share");
+    });
+  });
 });

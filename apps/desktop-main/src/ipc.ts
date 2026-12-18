@@ -3013,7 +3013,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             cremDb: cremDbPath(),
             cremRadius: PRESET_SEARCH[preset].cremRadius,
           });
-          searchReach = describeReach(built.derivedCore, built.seeds);
+          searchReach = describeReach(built.derivedCore, built.seeds, built.method, built.cremRadius);
           for (const molecule of built.molecules) {
             const known = await fetchChemblByStructure(molecule.smiles);
             assessedGenerated.push({

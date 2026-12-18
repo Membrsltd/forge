@@ -206,7 +206,31 @@ export const describePrediction = (
  * 11 atoms, 46%, and they move further. Both are legitimate results and they
  * do not mean the same thing.
  */
-export const describeReach = (core: DerivedCore | null, seeds: number): string => {
+export const describeReach = (
+  core: DerivedCore | null,
+  seeds: number,
+  method: "crem" | "brics" = "brics",
+  cremRadius: number | null = null
+): string => {
+  /*
+   * The two generators reach differently and the sentence has to say which
+   * ran. CReM does not keep the shared core — it swaps a fragment for one seen
+   * in the same context elsewhere in ChEMBL — so reporting "keeping the 11
+   * atoms all of them share" on a CReM product states a constraint that was
+   * never applied. The core is still computed either way, which is exactly how
+   * the wrong sentence came to be printed.
+   */
+  if (method === "crem") {
+    const reach =
+      cremRadius === null
+        ? ""
+        : cremRadius >= 3
+          ? ", reaching as far as the method allows and least certain"
+          : cremRadius === 1
+            ? ", staying close to what the seeds already are"
+            : "";
+    return `Built from ${seeds} measured molecules by swapping fragments for others seen in the same chemical context across ChEMBL${reach}.`;
+  }
   if (core === null) {
     return `Built from ${seeds} measured molecules, which shared too little to constrain a search.`;
   }
