@@ -83,14 +83,19 @@ const Labs = ({ status }: { status: SimLabStatus }) => (
 
 const Header = ({ status }: { status: SimLabStatus }) => {
   const { inFlight, budget } = status;
+  // Motion is driven from the run's own state, so a stopped or paused run is
+  // still. See the motion block in simulator-lab.css.
+  const running = status.state === "running";
   return (
     <header className="simlab__header">
-      <h2 className="simlab__title">Simulator Lab</h2>
+      <h2 className="simlab__title" data-running={running}>
+        Simulator Lab
+      </h2>
       <p className={`simlab__state simlab__state--${status.state}`}>
         {formatRunState(status.state, status.stoppedBecause)}
       </p>
       {inFlight ? (
-        <div className="simlab__flight">
+        <div className="simlab__flight" data-running={running}>
           <p className="simlab__flight-label">Attempt in flight</p>
           <p>
             <strong>Changing:</strong> {inFlight.change}
@@ -711,7 +716,7 @@ export const SimulatorLabView = ({
   // run does not have is "not measured", never a number.
   const status = vetStatus(sourceStatus);
   return (
-    <section className="simlab">
+    <section className="simlab" data-stopped={status.state === "stopped"}>
       {mock && (
         <p className="simlab__mock-note callout callout--hold" role="note">
           Running on a mock source. The Simulator Lab is not connected to the labs yet, so every number here comes from a
