@@ -888,6 +888,15 @@ export const ReportViewer = ({
     }
   };
 
+  /*
+   * Whether this host can make a video at all.
+   *
+   * Read once, not in the JSX: every other reach for the bridge in this file
+   * is inside a handler that returns early when there is no window, and the
+   * markup is also rendered without one.
+   */
+  const canGenerateVideo = typeof window !== "undefined" && Boolean(window.forge?.generateReportVideo);
+
   const handleGenerateVideo = async () => {
     if (!report || !window.forge?.generateReportVideo) {
       setMediaMessage("Video generation is not available in this build.");
@@ -2981,7 +2990,7 @@ export const ReportViewer = ({
                     >
                       {generatingImage ? "Generating..." : "Generate concept image"}
                     </button>
-                    {window.forge?.generateReportVideo && (
+                    {canGenerateVideo && (
                       <button
                         type="button"
                         className="secondary"
