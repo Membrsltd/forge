@@ -13,6 +13,7 @@ import type {
   SimLabEvent,
   SimLabSource,
   SimLabStatus,
+  SimLabScreeningRejection,
   SimLabTarget,
 } from "../src/features/simulator-lab/simlabContract";
 import type { SimLabRound } from "../src/features/simulator-lab/simlabFormat";
@@ -732,7 +733,7 @@ describe("Simulator Lab archive grid", () => {
     const section = grid(s);
     const screened = findAll(byClass(section, "simlab__screened")!, (n) => n.tag === "li");
     expect(screened.length).toBe(s.screeningRejections.length);
-    s.screeningRejections.forEach((r, i) => {
+    [...s.screeningRejections].reverse().forEach((r, i) => {
       const t = text(screened[i]!);
       expect(t).toContain(`${r.change} — predicted, never made`);
       expect(t).toContain(`Screened out: ${r.reason}`);
@@ -958,5 +959,145 @@ describe("Simulator Lab spinning", () => {
     const screened = text(byClass(panel(), "simlab__screened")!);
     expect(screened).toContain("Switch the housing to glass-filled nylon — predicted, never made");
     expect(readFileSync(join(__dirname, "../src/features/projects/CandidateTree.tsx"), "utf8")).toContain("newly designed — predicted, never made");
+  });
+});
+
+describe("Simulator Lab screening rejections", () => {
+  const notLogged: MockScriptStep = {
+    kind: "screen",
+    rejection: {
+      change: "Hollow out the mounting boss",
+      reason: "Screen gave up before predicting",
+      predictedMargin: {
+        target: "peak stress",
+        value: null,
+        unit: "MPa",
+        basis: "predicted",
+        predictedBy: "stress surrogate model",
+        note: "margin not logged: the screen timed out",
+      },
+    },
+  };
+
+  function liveRun(script?: MockScriptStep[]) {
+    let clock = Date.parse("2026-12-18T10:00:00Z");
+    let fn: (() => void) | null = null;
+    const scheduler: MockScheduler = { set: (f) => ((fn = f), 1), clear: () => (fn = null) };
+    const source = createMockSimLabSource({ now: () => clock, scheduler, tickMs: 1000, script });
+    const lab = mount(source);
+    const tick = (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        clock += 1000;
+        fn?.();
+      }
+    };
+    return { source, lab, tick, panel: () => render(lab.element()) };
+  }
+  const section = (tree: El) => byClass(tree, "simlab__screened")!;
+  const items = (tree: El) => findAll(section(tree), (n) => hasClass(n, "simlab__rejection"));
+  const count = (tree: El) => text(byClass(section(tree), "simlab__screened-count")!);
+  const newestFirst = (s: SimLabStatus): SimLabScreeningRejection[] => [...s.screeningRejections].reverse();
+
+  it("has an empty state and a count of zero before anything is screened out", () => {
+    const { panel } = liveRun();
+    const tree = panel();
+    expect(count(tree)).toBe("Screened out: 0");
+    expect(text(section(tree))).toMatch(/Nothing screened out yet/);
+    expect(items(tree)).toEqual([]);
+  });
+
+  it("lists every rejection the source holds, newest first, as each arrives", () => {
+    const { source, tick, panel } = liveRun();
+    const lengths: number[] = [];
+    for (let i = 0; i < 16; i++) {
+      const s = source.getStatus();
+      const tree = panel();
+      expect(items(tree).map((li) => text(byClass(li, "simlab__rejection-change")!))).toEqual(newestFirst(s).map((r) => r.change));
+      lengths.push(items(tree).length);
+      tick(1);
+    }
+    expect(lengths[0]).toBe(0);
+    expect(lengths[lengths.length - 1]).toBe(2);
+  });
+
+  it("counts exactly the rejections the source holds, the same as 'expensive evaluations saved by screening'", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const tree = panel();
+    expect(count(tree)).toBe(`Screened out: ${s.screeningRejections.length}`);
+    const saved = findAll(byClass(tree, "simlab__metrics")!, (n) => hasClass(n, "simlab__metric")).find((d) =>
+      text(d).startsWith("Expensive evaluations saved by screening"),
+    )!;
+    expect(text(saved)).toBe(`Expensive evaluations saved by screening ${s.screeningRejections.length}`);
+  });
+
+  it("shows each logged margin exactly as the source logged it: value, unit, target and predictor, with the reason", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const li = items(panel());
+    newestFirst(s).forEach((r, i) => {
+      const m = r.predictedMargin;
+      expect(m.value).not.toBeNull();
+      if (m.value === null) return;
+      const margin = byClass(li[i]!, "simlab__margin")!;
+      expect(margin.attrs["data-margin"]).toBe("logged");
+      expect(margin.attrs["data-value"]).toBe(String(m.value));
+      expect(text(margin)).toBe(
+        `predicted margin ${m.value} ${m.unit} on ${m.target} (a prediction, not a measurement), predicted by ${m.predictedBy}`,
+      );
+      expect(text(byClass(li[i]!, "simlab__rejection-reason")!)).toBe(`Screened out: ${r.reason}`);
+    });
+  });
+
+  it("shows a rejection with no logged margin as 'margin not logged: <reason>', never a number or zero", () => {
+    const { source, tick, panel } = liveRun([notLogged]);
+    tick(1);
+    const s = source.getStatus();
+    expect(s.screeningRejections.length).toBe(1);
+    const li = items(panel())[0]!;
+    const margin = byClass(li, "simlab__margin")!;
+    expect(margin.attrs["data-margin"]).toBe("not-logged");
+    expect("data-value" in margin.attrs).toBe(false);
+    expect(text(margin)).toBe("margin not logged: the screen timed out (stress surrogate model)");
+    expect(text(margin)).not.toMatch(/\d/);
+    expect(text(li)).toContain("Hollow out the mounting boss — predicted, never made");
+  });
+
+  it("labels every rejection 'predicted, never made' and never styles or counts it as a measurement", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    const tree = panel();
+    const sec = section(tree);
+    expect(items(tree).length).toBe(s.screeningRejections.length);
+    for (const li of items(tree)) {
+      expect(text(byClass(li, "simlab__predicted-label")!)).toBe("predicted, never made");
+      expect(hasClass(li, "simlab__predicted")).toBe(true);
+    }
+    expect(findAll(sec, (n) => hasClass(n, "simlab__value") || hasClass(n, "simlab__measurement") || n.attrs["data-state"] === "measured")).toEqual([]);
+    // Not measured cells, not attempts, not attempt results.
+    expect(text(byClass(tree, "simlab__archive-filled")!)).toBe(`Archive cells filled: ${s.progress.archive.measured} of ${s.archive.cells.length}`);
+    const attempts = text(byClass(tree, "simlab__attempts")!);
+    for (const r of s.screeningRejections) {
+      expect(s.attempts.some((a) => a.change === r.change)).toBe(false);
+      expect(attempts).not.toContain(r.change);
+      expect(text(find(tree, (n) => n.tag === "table")!)).not.toContain(r.change);
+    }
+    const attemptsMetric = findAll(byClass(tree, "simlab__metrics")!, (n) => hasClass(n, "simlab__metric")).find((d) => text(d).startsWith("Attempts "))!;
+    expect(text(attemptsMetric)).toBe(`Attempts ${s.attempts.length}`);
+  });
+
+  it("keeps every number in the list traceable to the source's log", () => {
+    const { source, tick, panel } = liveRun();
+    tick(30);
+    const s = source.getStatus();
+    let rest = text(section(panel()));
+    const given = s.screeningRejections.flatMap((r) => [r.change, r.reason, r.predictedMargin.target, r.predictedMargin.predictedBy ?? ""]);
+    for (const g of given.filter(Boolean).sort((a, b) => b.length - a.length)) rest = rest.split(g).join(" ");
+    const numbers = (rest.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number).sort((a, b) => a - b);
+    const logged = s.screeningRejections.flatMap((r) => (r.predictedMargin.value === null ? [] : [r.predictedMargin.value]));
+    expect(numbers).toEqual([s.screeningRejections.length, ...logged].sort((a, b) => a - b));
   });
 });

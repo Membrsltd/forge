@@ -123,7 +123,7 @@ const SCRIPT: ScriptStep[] = [
     rejection: {
       change: "Switch the housing to glass-filled nylon",
       reason: "Predicted to miss the cost target, and the cost lab is not available to check",
-      predictedMargin: { target: "unit cost", value: -0.6, unit: "USD", basis: "predicted" },
+      predictedMargin: { target: "unit cost", value: -0.6, unit: "USD", basis: "predicted", predictedBy: "cost screen (rule of thumb)" },
     },
   },
   {
@@ -171,7 +171,7 @@ const SCRIPT: ScriptStep[] = [
     rejection: {
       change: "Remove one of the two ribs",
       reason: "Predicted to put peak stress back over the target",
-      predictedMargin: { target: "peak stress", value: -22, unit: "MPa", basis: "predicted" },
+      predictedMargin: { target: "peak stress", value: -22, unit: "MPa", basis: "predicted", predictedBy: "stress surrogate model" },
     },
   },
 ];

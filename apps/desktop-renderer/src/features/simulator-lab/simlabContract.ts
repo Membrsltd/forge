@@ -174,13 +174,32 @@ export interface SimLabProgress {
   archive: { measured: number; notMeasured: number; empty: number };
 }
 
-/** A margin a model predicted before any lab ran. Never a measurement. */
-export interface SimLabPredictedMargin {
-  target: string;
-  value: number;
-  unit: string;
-  basis: "predicted";
-}
+/** A screen's statement that it logged no margin, and why. */
+export type SimLabMarginNotLogged = `margin not logged: ${string}`;
+
+/**
+ * A margin a screen or model predicted before any lab ran. Never a
+ * measurement. When the screen logged no margin, `value` is null and `note`
+ * says why.
+ */
+export type SimLabPredictedMargin =
+  | {
+      /** The target or threshold the candidate was judged against. */
+      target: string;
+      value: number;
+      unit: string;
+      basis: "predicted";
+      /** The screen or model that made the prediction. */
+      predictedBy: string;
+    }
+  | {
+      target: string;
+      value: null;
+      unit: string;
+      basis: "predicted";
+      predictedBy: string | null;
+      note: SimLabMarginNotLogged;
+    };
 
 /** A candidate turned away at screening, before it reached a lab. */
 export interface SimLabScreeningRejection {

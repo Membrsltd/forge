@@ -179,3 +179,22 @@
   color: var(--color-ink-lo);
   font-style: italic;
 }
+
+/* Screened-out candidates are predictions: dashed, muted, never styled
+   like a measured result. */
+.simlab__rejection {
+  margin-bottom: var(--space-sm);
+  padding-left: var(--space-sm);
+  border-left: 4px dashed var(--color-stroke);
+  color: var(--color-ink-lo);
+}
+.simlab__rejection p {
+  margin: 0;
+}
+.simlab__predicted-label {
+  font-style: italic;
+  font-weight: var(--weight-semi);
+}
+.simlab__margin[data-margin="not-logged"] {
+  font-style: italic;
+}

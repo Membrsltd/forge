@@ -327,20 +327,56 @@ const Legend = () => (
   </ul>
 );
 
+/**
+ * The margin a screen logged for a rejected candidate, exactly as logged, or
+ * "margin not logged: <reason>" with no number at all. Always a prediction.
+ */
+const Margin = ({ r }: { r: SimLabScreeningRejection }) => {
+  const m = r.predictedMargin;
+  if (m.value === null) {
+    return (
+      <span className="simlab__margin" data-margin="not-logged">
+        {m.note}
+        {m.predictedBy ? ` (${m.predictedBy})` : ""}
+      </span>
+    );
+  }
+  return (
+    <span className="simlab__margin" data-margin="logged" data-value={m.value}>
+      predicted margin {m.value} {m.unit} on {m.target} (a prediction, not a measurement), predicted by {m.predictedBy}
+    </span>
+  );
+};
+
+/**
+ * Every candidate the screen turned away before any lab ran, newest first.
+ * Each is "predicted, never made": never styled as a measurement, and never
+ * counted as an attempt or an archive cell.
+ */
 const Screened = ({ rejections }: { rejections: SimLabScreeningRejection[] }) => (
   <section className="simlab__screened">
     <h4>Screened out before any lab ran</h4>
+    <p className="simlab__screened-count">Screened out: {rejections.length}</p>
     {rejections.length > 0 ? (
-      <ul>
-        {rejections.map((r, i) => (
-          <li key={i}>
-            {r.change} — predicted, never made. Screened out: {r.reason}; predicted margin {r.predictedMargin.value}{" "}
-            {r.predictedMargin.unit} on {r.predictedMargin.target} (a prediction, not a measurement).
-          </li>
-        ))}
-      </ul>
+      <ol reversed>
+        {rejections
+          .map((r, i) => ({ r, i }))
+          .reverse()
+          .map(({ r, i }) => (
+            <li key={i} className="simlab__rejection simlab__predicted">
+              <p>
+                <span className="simlab__rejection-change">{r.change}</span> —{" "}
+                <span className="simlab__predicted-label">predicted, never made</span>
+              </p>
+              <p className="simlab__rejection-reason">Screened out: {r.reason}</p>
+              <p>
+                <Margin r={r} />
+              </p>
+            </li>
+          ))}
+      </ol>
     ) : (
-      <p className="simlab__muted">No candidates screened out yet.</p>
+      <p className="simlab__muted">Nothing screened out yet.</p>
     )}
   </section>
 );
