@@ -1,0 +1,96 @@
+sha256 ebca4250e9ee01658bda6c0d5e66630d59881cf309de55f598d5606ccdea312c
+Forge
+
+YOUR IDEAS
+
+@ Self-watering planter for ...
+
+Self-watering planter for ...
+
+Workshop
+
+© Solar cold-chain monitor ...
+
+Demo mode
+Al connection
+
+& Settings
+
+Original
+Overall
+
+70
+
+1 ame: to build
+
+Cost realistic
+
+77
+
+78
+
+Hold
+
+Hold vy Exports and packs
+
+PDF reports, prototype and business packs, parts list
+Draft
+
+Reports
+
+Print / Save as PDF Executive PDF
+
+Executive brief with images (zip)
+
+Prototype pack 3D modelling toolready = Report linked
+
+Build assets
+
+Makes the drawing, 3D preview, 3D print file, parts list and results image in
+
+one go.
+
+Includes: drawing, 3D preview, 3D print file, parts list, results image, supplier quote
+
+pack, compliance pack.
+
+Prototype pack
+
+Build roadmap
+
+Export compliance pack
+
+Parts list (CSV)
+
+Blueprint
+3D preview
+
+AI 3D model
+
+Business pack
+
+Export pitch pack
+
+Supplier quote pack
+
+Parts list (JSON)
+
+Ready on request
+Ready on request
+
+Turned off in settings
+
+Concept image
+AI concept render
+
+Linked Convert to 3D Generate 3 concept images
+
+No concept images yet. Use “Generate 3 concept images” to
+create them.
+
+@® The pitch pack needs the desktop app, which makes
+its PDFs. In the browser, use Print / Save as PDF or
+Data (JSON) instead.
+
+x
+

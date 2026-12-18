@@ -48,9 +48,19 @@ type GuidedSetupProps = {
   onUseDemo: () => void | Promise<void>;
   onSkip: () => void;
   onOpenSettings: () => void;
+  onBack?: () => void;
+  backLabel?: string;
 };
 
-export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSettings }: GuidedSetupProps) => {
+export const GuidedSetup = ({
+  firstRun,
+  onConnected,
+  onUseDemo,
+  onSkip,
+  onOpenSettings,
+  onBack,
+  backLabel = "Back to settings",
+}: GuidedSetupProps) => {
   const [scanning, setScanning] = useState(true);
   const [detected, setDetected] = useState<Detected[]>([]);
   const [codexInstalled, setCodexInstalled] = useState(false);
@@ -433,6 +443,12 @@ export const GuidedSetup = ({ firstRun, onConnected, onUseDemo, onSkip, onOpenSe
 
   return (
     <form className="setup" onSubmit={submit} noValidate>
+      {onBack && (
+        <button type="button" className="back-link" onClick={onBack}>
+          <Icon name="arrowLeft" size={16} />
+          {backLabel}
+        </button>
+      )}
       <header className="page-head">
         <div>
           <h1>{firstRun ? "Welcome. Choose the AI that will check your ideas" : "Guided setup"}</h1>

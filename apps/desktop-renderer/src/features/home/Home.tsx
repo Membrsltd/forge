@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { Details } from "../common/Details";
 import { Icon } from "../common/Icon";
 import { useDialog } from "../common/useDialog";
 import type { Project, ProjectSummary } from "../../App";
@@ -6,6 +7,7 @@ import type { ConnectionState } from "../../lib/connection";
 import { deriveSummary, deriveTitle } from "../../lib/ideaText";
 import { confidenceBand } from "../../lib/verdict";
 import type { SettingsSection } from "../settings/Settings";
+import "./create-flow.css";
 
 type HomeProps = {
   projects: Project[];
@@ -43,6 +45,13 @@ const EXAMPLES: { label: string; text: string }[] = [
     text: "A foldable floating dock for kayaks that packs into a car boot and inflates in under five minutes, so paddlers can launch from steep or muddy banks without getting in the water.",
   },
 ];
+
+/** Example chips shown straight away; the rest sit in "More examples". */
+const SHOWN_EXAMPLES = 2;
+
+// The tools behind "real engineering, science and cost tools", for the tooltip.
+const TOOLS =
+  "Tools used include molecular docking, circuit solvers, dimensional physics, Monte-Carlo economics, closed-form engineering and symbolic maths";
 
 const formatWhen = (value: string | null) => {
   if (!value) return "";
@@ -157,6 +166,21 @@ export const Home = ({
     }
   };
 
+  const exampleChip = (example: { label: string; text: string }) => (
+    <button
+      key={example.label}
+      type="button"
+      className="chip"
+      onClick={() => {
+        setIdea(example.text);
+        setFormError(null);
+        inputRef.current?.focus();
+      }}
+    >
+      {example.label}
+    </button>
+  );
+
   const runDemo = async () => {
     setDemoBusy(true);
     setFormError(null);
@@ -177,9 +201,11 @@ export const Home = ({
         <h1 id="home-title">What do you want to invent?</h1>
         <p className="home__lede">
           Describe any idea in your own words — a drug, a gadget, a business, a piece of software, a bridge, a new
-          material, anything. Forge runs it through real tools (molecular docking, circuit solvers, dimensional physics,
-          Monte-Carlo economics, closed-form engineering, symbolic maths) and gives you a clear go, hold or no-go — with
-          evidence, risks, and what to test first.
+          material, anything. Forge checks it with{" "}
+          <span className="create__tools" title={TOOLS} tabIndex={0}>
+            real engineering, science and cost tools
+          </span>{" "}
+          and gives you a clear go, hold or no-go — with evidence, risks, and what to test first.
         </p>
 
         <form className="composer" onSubmit={submit} noValidate>
@@ -221,26 +247,32 @@ export const Home = ({
             {formError}
           </p>
         )}
+        <p className="create__next">
+          Next: you review the details, then start the check. It usually takes 3–8 minutes.
+        </p>
 
         <div className="home__examples">
           <span className="home__examples-label">Not sure what to write? Start from an example:</span>
-          <div className="chips">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example.label}
-                type="button"
-                className="chip"
-                onClick={() => {
-                  setIdea(example.text);
-                  setFormError(null);
-                  inputRef.current?.focus();
-                }}
-              >
-                {example.label}
-              </button>
-            ))}
-          </div>
+          <div className="chips">{EXAMPLES.slice(0, SHOWN_EXAMPLES).map(exampleChip)}</div>
+          <Details className="home__more-examples" label="More examples" hint="Two more ideas to start from">
+            <div className="chips">{EXAMPLES.slice(SHOWN_EXAMPLES).map(exampleChip)}</div>
+          </Details>
         </div>
+
+        {isFirstRun && !error && (
+          <div className="create__sample">
+            <p>
+              <strong>New here?</strong> Open a ready-made idea and watch it analysed with built-in sample results. It
+              takes a few seconds and nothing is sent anywhere.
+              {connection.kind === "ready" && " It turns on demo mode; switch back in Settings."}
+              {connection.kind === "none" && " Forge stays in demo mode until you connect an AI."}
+            </p>
+            <button type="button" className="btn btn--ghost" onClick={() => void runDemo()} disabled={demoBusy}>
+              <Icon name="play" size={15} />
+              {demoBusy ? "Starting…" : "Try the sample project"}
+            </button>
+          </div>
+        )}
       </section>
 
       {connection.kind === "none" && (
@@ -249,17 +281,19 @@ export const Home = ({
           <div>
             <strong>Connect an AI to analyse your own ideas</strong>
             <p>
-              Forge uses your own AI account, so your ideas go only where you choose. It takes about a minute —
-              or watch a sample first.
+              Forge uses your own AI account, so your ideas go only where you choose. It takes about a minute
+              {isFirstRun ? "." : " — or try the sample project first."}
             </p>
           </div>
           <div className="callout__actions">
             <button type="button" className="btn btn--secondary" onClick={() => onOpenSettings("ai")}>
               Connect an AI
             </button>
-            <button type="button" className="btn btn--ghost" onClick={() => void runDemo()} disabled={demoBusy}>
-              {demoBusy ? "Starting…" : "Watch a sample analysis"}
-            </button>
+            {!isFirstRun && (
+              <button type="button" className="btn btn--ghost" onClick={() => void runDemo()} disabled={demoBusy}>
+                {demoBusy ? "Starting…" : "Try the sample project"}
+              </button>
+            )}
           </div>
         </section>
       )}
@@ -279,7 +313,7 @@ export const Home = ({
         </section>
       )}
 
-      {isFirstRun && (
+      {isFirstRun && !error && (
         <section className="home__how" aria-labelledby="how-title">
           <h2 id="how-title">How it works</h2>
           <ol>
@@ -305,12 +339,6 @@ export const Home = ({
               </div>
             </li>
           </ol>
-          {connection.kind !== "none" && (
-            <button type="button" className="btn btn--ghost" onClick={() => void runDemo()} disabled={demoBusy}>
-              <Icon name="play" size={15} />
-              {demoBusy ? "Starting…" : "Watch a sample analysis"}
-            </button>
-          )}
         </section>
       )}
 
@@ -322,6 +350,23 @@ export const Home = ({
             Try again
           </button>
         </p>
+      )}
+
+      {loading && projects.length === 0 && (
+        <p className="create__loading" role="status">
+          Loading your ideas…
+        </p>
+      )}
+
+      {isFirstRun && !error && (
+        <section className="home__projects" aria-labelledby="projects-title">
+          <header className="section-head">
+            <h2 id="projects-title">Your ideas</h2>
+          </header>
+          <p className="create__empty">
+            No ideas yet. Describe one above, or try the sample project to see what a result looks like.
+          </p>
+        </section>
       )}
 
       {projects.length > 0 && (

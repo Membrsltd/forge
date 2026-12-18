@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { canAutosave, connectionNote, switchToDemo } from "./briefActions";
 import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
 import { parseIdea } from "./parseIdea";
@@ -8,6 +9,7 @@ import type { ConnectionState } from "../../lib/connection";
 import { DISCLAIMER_TEXT, acceptDisclaimerFor, hasAcknowledgedDisclaimer } from "../../lib/disclaimer";
 import { deriveSummary, deriveTitle } from "../../lib/ideaText";
 import type { SettingsSection } from "../settings/Settings";
+import "../home/create-flow.css";
 
 type IdeaBriefProps = {
   project: Project;
@@ -17,6 +19,11 @@ type IdeaBriefProps = {
   onStart: (options: { forceReparse: boolean }) => void;
   onUseDemo: () => Promise<void>;
   onOpenSettings: (section?: SettingsSection) => void;
+  /**
+   * Test seam: a draft to show straight away instead of loading one, so a
+   * static render shows the form. The app never passes it.
+   */
+  initialDraft?: DraftState;
 };
 
 const emptyDraft: DraftState = {
@@ -31,7 +38,7 @@ const emptyDraft: DraftState = {
 
 const MIN_IDEA_LENGTH = 30;
 
-const OPTIONAL_FIELDS: {
+export const OPTIONAL_FIELDS: {
   field: keyof DraftState;
   label: string;
   hint: string;
@@ -41,25 +48,25 @@ const OPTIONAL_FIELDS: {
     field: "targetUsers",
     label: "Who is it for?",
     hint: "The people who would use or buy it.",
-    placeholder: "e.g. Commuter cyclists in cities who ride in the dark",
+    placeholder: "e.g. Who would use it, and who would pay for it",
   },
   {
     field: "environment",
     label: "Where will it be used?",
     hint: "Conditions it has to cope with.",
-    placeholder: "e.g. Outdoors, rain, -5°C to 35°C, vibration",
+    placeholder: "e.g. Indoors or outdoors, heat and cold, damp, knocks",
   },
   {
     field: "constraints",
     label: "Limits it must meet",
     hint: "Cost, size, weight, battery life, materials, regulations, deadline.",
-    placeholder: "e.g. Under £20 to make. One year on a coin cell. One per line.",
+    placeholder: "e.g. A cost to make, a size or weight, how long it must last. One per line.",
   },
   {
     field: "assumptions",
     label: "What are you unsure about?",
     hint: "Anything you are assuming that could turn out to be wrong.",
-    placeholder: "e.g. That a pressure sensor this small is accurate enough",
+    placeholder: "e.g. That a part is good enough, or that people will pay the price",
   },
 ];
 
@@ -78,8 +85,9 @@ export const IdeaBrief = ({
   onStart,
   onUseDemo,
   onOpenSettings,
+  initialDraft,
 }: IdeaBriefProps) => {
-  const [draft, setDraft] = useState<DraftState>(emptyDraft);
+  const [draft, setDraft] = useState<DraftState>(initialDraft ?? emptyDraft);
   const [researchMode, setResearchMode] = useState<string>("browser");
   useEffect(() => {
     void (window.forge as any)
@@ -87,7 +95,7 @@ export const IdeaBrief = ({
       .then((config: { researchMode?: string }) => setResearchMode(config?.researchMode ?? "browser"))
       .catch(() => undefined);
   }, []);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialDraft);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -96,10 +104,12 @@ export const IdeaBrief = ({
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
+  const [demoError, setDemoError] = useState<string | null>(null);
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null);
   const dirtyRef = useRef(false);
 
   useEffect(() => {
+    if (initialDraft) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -136,7 +146,9 @@ export const IdeaBrief = ({
 
   // Auto-save shortly after the last keystroke; there is no Save button to forget.
   useEffect(() => {
-    if (loading || !dirtyRef.current || !window.forge?.saveDraft) {
+    if (
+      !canAutosave({ loading, dirty: dirtyRef.current, loadFailed: Boolean(loadError), canSave: Boolean(window.forge?.saveDraft) })
+    ) {
       return;
     }
     setSaveState("saving");
@@ -147,7 +159,7 @@ export const IdeaBrief = ({
         .catch(() => setSaveState("error"));
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [draft, loading, project.id]);
+  }, [draft, loading, loadError, project.id]);
 
   const update =
     (field: keyof DraftState) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -173,7 +185,7 @@ export const IdeaBrief = ({
     }
     const api = window.forge;
     if (!api?.saveDraft || !api.saveParsedIdea) {
-      setError("Analysis is unavailable in this build.");
+      setError("Analysis isn't available in this version.");
       return;
     }
     setStarting(true);
@@ -331,11 +343,16 @@ export const IdeaBrief = ({
               ? "Demo mode finishes in a few seconds and shows sample results."
               : "Usually takes 3–8 minutes. You can leave this screen while it runs."}
           </p>
+          {connection.kind !== "none" && (
+            <p className="create__next">
+              Next: Forge checks it step by step while you watch, then shows the verdict.
+            </p>
+          )}
 
           {connection.kind === "none" ? (
             <div className="upgrade">
               <strong>Connect an AI to run this</strong>
-              <p>{connection.detail}</p>
+              <p title={connectionNote(connection).title}>{connectionNote(connection).text}</p>
               <button type="button" className="btn btn--primary btn--block" onClick={() => onOpenSettings("ai")}>
                 Connect an AI
               </button>
@@ -345,15 +362,20 @@ export const IdeaBrief = ({
                 disabled={demoBusy}
                 onClick={async () => {
                   setDemoBusy(true);
-                  try {
-                    await onUseDemo();
-                  } finally {
-                    setDemoBusy(false);
-                  }
+                  setDemoError(null);
+                  const problem = await switchToDemo(onUseDemo);
+                  setDemoBusy(false);
+                  setDemoError(problem);
                 }}
               >
                 {demoBusy ? "Switching…" : "Use demo mode instead"}
               </button>
+              {demoError && (
+                <p className="notice notice--bad" role="alert">
+                  <Icon name="alert" size={16} />
+                  {demoError}
+                </p>
+              )}
             </div>
           ) : (
             <>
@@ -377,11 +399,17 @@ export const IdeaBrief = ({
                   </span>
                 </label>
               )}
-              {error && (
+              {error ? (
                 <p className="notice notice--bad" role="alert">
                   <Icon name="alert" size={16} />
                   {error}
                 </p>
+              ) : (
+                needsMore && (
+                  <p className="create__empty" role="status">
+                    Add a couple of sentences about the idea to start: what it is and what it should do.
+                  </p>
+                )
               )}
               <button
                 type="button"

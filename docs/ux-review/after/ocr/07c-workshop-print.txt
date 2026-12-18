@@ -1,0 +1,87 @@
+sha256 b7111d9b5d94d191ae4a5490f8082b4e30cd0fe5c0d08eef0bd802efeebfaf4e
+Forge
+
+YOUR IDEAS
+
+Self-watering planter for ...
+Workshop
+
+© Solar cold-chain monitor ...
+
+Demo mode
+Al connection
+
+& Settings
+
+Original
+Overall
+
+70
+
+1 ame: to build
+
+Cost realistic
+
+77
+
+78
+
+Hold
+
+Draft v Exports and packs
+
+PDF reports, prototype and business packs, parts list
+
+Reports
+
+Print / Save as PDF Executive PDF
+
+Executive brief with images (zip)
+
+Prototype pack 3D modelling toolready = Report linked
+
+Build assets
+
+Makes the drawing, 3D preview, 3D print file, parts list and results image in
+
+one go.
+
+Includes: drawing, 3D preview, 3D print file, parts list, results image, supplier quote
+
+pack, compliance pack.
+
+Prototype pack
+
+Build roadmap
+
+Export compliance pack
+
+Parts list (CSV)
+
+Blueprint
+3D preview
+
+AI 3D model
+
+Business pack
+
+Export pitch pack
+
+Supplier quote pack
+
+Parts list (JSON)
+
+Ready on request
+
+Ready on request
+
+Turned off in settings
+
+Concept image
+AI concept render
+
+Linked Convert to 3D Generate 3 concept images
+
+No concept images yet. Use “Generate 3 concept images” to
+create them.
+

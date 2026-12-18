@@ -1,9 +1,18 @@
 import React, { useEffect, useState } from "react";
 import "./report-viewer.css";
+import { latestReportForJob } from "../../lib/reports";
+import { Icon } from "../common/Icon";
 import { InfinityLoader } from "../common/InfinityLoader";
+import { Details } from "../common/Details";
+import { SummaryCard } from "../common/SummaryCard";
+import { resolveVerdict } from "../../lib/verdict";
+import { takeaway, takeawayReason } from "../../lib/text";
 import { MeshViewer } from "../common/MeshViewer";
-import { mediaUrl } from "../../web-helpers";
+import { isWebMode, mediaUrl } from "../../web-helpers";
+import { PRINT_LABEL, printPage } from "../common/print";
+import { BROWSER_BUNDLE_MESSAGE, browserPdfExportMessage, bundleFailureMessage } from "./exportMessages";
 import { notify } from "../../lib/toast";
+import { exportReportData } from "./reportData";
 
 type EvidenceHit = {
   id: string;
@@ -264,10 +273,122 @@ type ReportSnapshot = {
   };
 };
 
+export type ReportViewerReport = ReportSnapshot;
+
 type ReportViewerProps = {
   projectId: string;
   jobId?: string;
   onBack: () => void;
+  /** Where the back link goes, in words: "Back to result" or "Back to workshop". */
+  backLabel?: string;
+  /** The idea's name, for the data file's name. */
+  projectName?: string;
+  /** A saved report to show instead of loading one: for previews and tests. */
+  initialReport?: ReportSnapshot;
+  /** The tab to open on, and whether "Show all detail" starts on: for previews and tests. */
+  initialTab?: ReportTab;
+  initialDetail?: boolean;
+};
+
+export type ReportTab = "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles";
+
+const REPORT_TABS: { id: ReportTab; label: string }[] = [
+  { id: "verdict", label: "Verdict" },
+  { id: "overview", label: "Overview" },
+  { id: "scorecard", label: "Scorecard" },
+  { id: "evidence", label: "Evidence" },
+  { id: "simulation", label: "Scenarios" },
+  { id: "media", label: "Images & files" },
+  { id: "bundles", label: "Exports" },
+];
+
+// Every sub-score is higher-is-better; the same plain labels as the result page.
+const SUB_SCORES: { key: "technicalPlausibility" | "noveltyRisk" | "complexity" | "costRealism" | "assumptionImpact"; label: string }[] = [
+  { key: "technicalPlausibility", label: "Buildable" },
+  { key: "noveltyRisk", label: "Original" },
+  { key: "complexity", label: "Simple to build" },
+  { key: "costRealism", label: "Cost realistic" },
+  { key: "assumptionImpact", label: "Resilient" },
+];
+
+const slug = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/&/g, "and")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/**
+ * Opens the fold inside the section with this id, scrolls to it and moves
+ * focus to its summary, so a jump lands on something that can be read.
+ */
+export const jumpToFold = (id: string, doc: Pick<Document, "getElementById"> = document): boolean => {
+  const section = doc.getElementById(id);
+  const fold = section?.querySelector("details") as HTMLDetailsElement | null | undefined;
+  if (!section || !fold) return false;
+  fold.open = true;
+  section.scrollIntoView({ behavior: "smooth", block: "start" });
+  (fold.querySelector("summary") as HTMLElement | null)?.focus({ preventScroll: true });
+  return true;
+};
+
+type IndexEntry = { id: string; label: string };
+
+/**
+ * Gives every top-level fold in a tab an anchor and lists it. Works on the
+ * elements the tab built, so the index always matches what is on screen:
+ * a section left out by its condition is not there to list.
+ */
+const anchorFolds = (node: React.ReactNode, prefix: string, entries: IndexEntry[]): React.ReactNode =>
+  React.Children.map(node, (child) => {
+    if (!React.isValidElement(child)) return child;
+    const element = child as React.ReactElement<{ label?: React.ReactNode; children?: React.ReactNode }>;
+    if (element.type === Details) {
+      const label = typeof element.props.label === "string" ? element.props.label : `Section ${entries.length + 1}`;
+      let id = `${prefix}-${slug(label)}`;
+      while (entries.some((entry) => entry.id === id)) id += "-2";
+      entries.push({ id, label });
+      return (
+        <div id={id} className="report__anchor">
+          {element}
+        </div>
+      );
+    }
+    if (typeof element.type !== "string" && element.type !== React.Fragment) return element;
+    if (element.props.children === undefined) return element;
+    return React.cloneElement(element, undefined, anchorFolds(element.props.children, prefix, entries));
+  });
+
+/** A long tab: its folds, with an index above them that jumps to each. */
+const IndexedTab = ({ tab, title, children }: { tab: ReportTab; title?: string; children: React.ReactNode }) => {
+  const entries: IndexEntry[] = [];
+  const body = anchorFolds(children, `report-${tab}`, entries);
+  return (
+    <>
+      {title && <h2 className="report__tab-heading">{title}</h2>}
+      {entries.length > 0 && (
+        <nav className="report__index" aria-label={`Sections in ${REPORT_TABS.find((item) => item.id === tab)?.label ?? tab}`}>
+          <span className="report__index-label">Jump to</span>
+          <ul>
+            {entries.map((entry) => (
+              <li key={entry.id}>
+                <a
+                  href={`#${entry.id}`}
+                  aria-controls={entry.id}
+                  onClick={(event) => {
+                    if (jumpToFold(entry.id)) event.preventDefault();
+                  }}
+                >
+                  {entry.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+      {body}
+    </>
+  );
 };
 
 const renderList = (items: string[], emptyLabel: string, limit?: number) => {
@@ -316,8 +437,38 @@ const copyToClipboard = async (text: string) => {
   }
 };
 
-export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) => {
-  const [report, setReport] = useState<ReportSnapshot | null>(null);
+/** What "Voice summary" reads aloud: the same verdict the summary shows (lib/verdict). */
+export const reportVoiceText = (report: ReportSnapshot, summarizeText: (text: string, maxSentences?: number) => string) => {
+  const verdict = resolveVerdict(report.payload.decision?.verdict, report.payload.scorecard.overall).label;
+  const confidence =
+    report.payload.decision?.confidence ?? report.payload.scorecard.overall;
+  const summary =
+    report.payload.executiveBrief?.verdictSummary ?? report.payload.summary;
+  const nextSteps =
+    report.payload.decision?.nextSteps?.slice(0, 3) ??
+    report.payload.prototypePlan?.slice(0, 3) ??
+    [];
+  return [
+    `Feasibility verdict: ${verdict}.`,
+    `Confidence ${confidence} percent.`,
+    summarizeText(summary, 2),
+    nextSteps.length ? `Next steps: ${nextSteps.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+};
+
+export const ReportViewer = ({
+  projectId,
+  jobId,
+  onBack,
+  backLabel = "Back to result",
+  projectName,
+  initialReport,
+  initialTab,
+  initialDetail,
+}: ReportViewerProps) => {
+  const [report, setReport] = useState<ReportSnapshot | null>(initialReport ?? null);
   const [media, setMedia] = useState<
     {
       id: string;
@@ -335,14 +486,23 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   const [bundleEntries, setBundleEntries] = useState<
     { id: string; projectId: string; jobId: string; format: "zip" | "folder"; filePath: string; createdAt: string }[]
   >([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialReport);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportingBundle, setExportingBundle] = useState(false);
   const [exportingPitchPack, setExportingPitchPack] = useState(false);
   const [exportingExecutive, setExportingExecutive] = useState(false);
   const [exportingExecutiveReel, setExportingExecutiveReel] = useState(false);
-  const [executiveMode, setExecutiveMode] = useState(true);
+  const [executiveMode, setExecutiveMode] = useState(!initialDetail);
+  // Opened from the Exports tab, which points to the one bundle control (UX-24).
+  const [moreExportsOpen, setMoreExportsOpen] = useState(false);
+  const showBundleOptions = () => {
+    setExecutiveMode(false);
+    setMoreExportsOpen(true);
+    window.requestAnimationFrame(() =>
+      document.querySelector(".report__more-exports")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+    );
+  };
   const [hudMode, setHudMode] = useState<boolean>(() => {
     if (typeof window === "undefined") {
       return false;
@@ -351,9 +511,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   });
   const [speaking, setSpeaking] = useState(false);
   const [voiceStyle, setVoiceStyle] = useState<"jarvis" | "neutral" | "fast">("jarvis");
-  const [activeTab, setActiveTab] = useState<
-    "verdict" | "overview" | "scorecard" | "evidence" | "simulation" | "media" | "bundles"
-  >("overview");
+  const [activeTab, setActiveTab] = useState<ReportTab>(initialTab ?? "overview");
   const [generatingImage, setGeneratingImage] = useState(false);
   const [refreshingMedia, setRefreshingMedia] = useState(false);
   const [generatingBlueprint, setGeneratingBlueprint] = useState(false);
@@ -446,14 +604,11 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     const strength = Math.round(6 + (clamped / 100) * 30);
     return `color-mix(in srgb, var(--color-accent) ${strength}%, transparent)`;
   };
-  const verdictStatus = report
-    ? report.payload.decision?.verdict ??
-      (report.payload.scorecard.overall >= 75
-        ? "Go"
-        : report.payload.scorecard.overall >= 55
-          ? "Hold"
-          : "No-go")
-    : "Pending";
+  // The same rule as every other screen (lib/verdict): Go from 78, Hold from 55.
+  const verdict = report
+    ? resolveVerdict(report.payload.decision?.verdict, report.payload.scorecard.overall)
+    : null;
+  const verdictStatus = verdict ? verdict.label : "Pending";
   const verdictTone =
     verdictStatus === "Go"
       ? "go"
@@ -470,6 +625,31 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     report?.payload.prototypePlan?.slice(0, 3) ??
     [];
   const broadcastNextStep = topNextSteps[0] ?? "No immediate next steps captured.";
+  const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const wordCount = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
+  const scoreLabel = (key: string) => key.replace(/([A-Z])/g, " $1").replace(/^./, (char) => char.toUpperCase());
+  const subScores = report
+    ? SUB_SCORES.flatMap((part) => {
+        const value = report.payload.scorecard[part.key];
+        return typeof value === "number" ? [{ ...part, value }] : [];
+      })
+    : [];
+  // The first of the lowest, as on the result page.
+  const weakestSubScore = subScores.reduce<(typeof subScores)[number] | null>(
+    (low, part) => (low === null || part.value < low.value ? part : low),
+    null
+  );
+  const scoreReasons: [string, string][] = report
+    ? Object.entries(report.payload.scorecard.rationale ?? {})
+        .filter(([, reason]) => Boolean(reason?.trim()))
+        .map(([key, reason]) => [scoreLabel(key), reason])
+    : [];
+  // The same reason the result page leads with, picked in the same order.
+  // The pipeline's decision.rationale ("Score N/100. Scenario check …") only
+  // repeats the numbers beside it, so it comes late and also stays in the
+  // Details below.
+  const decisionRationale = report?.payload.decision?.rationale?.trim() ?? "";
+  const whyText = report ? takeawayReason(report.payload) : "";
   const hudAlerts = report
     ? [
         verdictScore !== null && verdictScore < 55 ? "Low score" : null,
@@ -505,34 +685,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     const shortened = parts.slice(0, maxSentences).join(". ");
     return shortened.endsWith(".") ? shortened : `${shortened}.`;
   };
-  const buildVoiceText = () => {
-    if (!report) {
-      return "No report is available yet.";
-    }
-    const verdict =
-      report.payload.decision?.verdict ??
-      (report.payload.scorecard.overall >= 75
-        ? "Go"
-        : report.payload.scorecard.overall >= 55
-          ? "Hold"
-          : "No-go");
-    const confidence =
-      report.payload.decision?.confidence ?? report.payload.scorecard.overall;
-    const summary =
-      report.payload.executiveBrief?.verdictSummary ?? report.payload.summary;
-    const nextSteps =
-      report.payload.decision?.nextSteps?.slice(0, 3) ??
-      report.payload.prototypePlan?.slice(0, 3) ??
-      [];
-    return [
-      `Feasibility verdict: ${verdict}.`,
-      `Confidence ${confidence} percent.`,
-      summarizeText(summary, 2),
-      nextSteps.length ? `Next steps: ${nextSteps.join(", ")}.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-  };
+  const buildVoiceText = () => (report ? reportVoiceText(report, summarizeText) : "No report is available yet.");
   const pickVoice = (voices: SpeechSynthesisVoice[], style: typeof voiceStyle) => {
     if (!voices.length) {
       return null;
@@ -601,14 +754,16 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
         technical: report.payload.scorecard.technicalPlausibility,
         evidenceCount: report.payload.evidence.count,
         simulationConfidence: report.payload.simulation?.confidence ?? null,
-        decision: report.payload.decision?.verdict ?? "Hold",
+        // The summary's verdict and next step, so this fold cannot contradict it.
+        decision: verdictStatus,
         decisionConfidence: report.payload.decision?.confidence ?? null,
         topRisk: report.payload.risks[0] ?? "No major risks flagged.",
-        nextStep: report.payload.prototypePlan[0] ?? "Define first prototype step.",
+        nextStep: broadcastNextStep,
       }
     : null;
 
   useEffect(() => {
+    if (initialReport) return;
     let cancelled = false;
 
     const loadReport = async () => {
@@ -623,8 +778,9 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       }
 
       try {
+        // A run's newest report: later workshop actions save newer ones.
         const data = jobId
-          ? await window.forge.getReportByJob(jobId)
+          ? await latestReportForJob(window.forge, projectId, jobId)
           : await window.forge.getLatestReport(projectId);
         const mediaItems =
           data && data.jobId
@@ -658,7 +814,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
     return () => {
       cancelled = true;
     };
-  }, [projectId, jobId]);
+  }, [projectId, jobId, initialReport]);
 
   useEffect(() => {
     setBundleDestination("");
@@ -746,8 +902,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
         setBundleEntries(bundles);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to export bundle.";
-      setBundleMessage(message);
+      setBundleMessage(bundleFailureMessage(error, isWebMode()));
     } finally {
       setExportingBundle(false);
     }
@@ -932,7 +1087,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      const updated = await window.forge.getReportByJob(report.jobId);
+      const updated = await latestReportForJob(window.forge, report.projectId, report.jobId);
       setReport(updated);
       setMediaMessage("Build roadmap generated.");
     } catch (error) {
@@ -977,6 +1132,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportCompliancePack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The compliance pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportCompliancePack) {
       setMediaMessage("Compliance pack export unavailable.");
       return;
@@ -1000,7 +1159,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
 
   const handleExportRfqPack = async () => {
     if (!report || !window.forge?.exportRfqPack) {
-      setMediaMessage("RFQ pack export unavailable.");
+      setMediaMessage("Supplier quote pack export isn't available.");
       return;
     }
     setRfqExporting(true);
@@ -1010,9 +1169,9 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
         projectId: report.projectId,
         jobId: report.jobId,
       });
-      setMediaMessage(`RFQ pack exported: ${filePath}`);
+      setMediaMessage(`Supplier quote pack saved: ${filePath}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to export RFQ pack.";
+      const message = error instanceof Error ? error.message : "Couldn't save the supplier quote pack.";
       setMediaMessage(message);
     } finally {
       setRfqExporting(false);
@@ -1052,13 +1211,19 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
       const filePath = await window.forge.exportJobPdf(report.jobId);
       notify(`PDF saved to ${filePath}`);
     } catch {
-      notify("Unable to export PDF.");
+      notify(
+        "Couldn't create the PDF. Try again; to keep the result meanwhile, use Data (JSON), next to Export PDF at the top of the report.",
+      );
     } finally {
       setExporting(false);
     }
   };
 
   const handleExportExecutivePdf = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("Executive PDF"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutivePdf) {
       return;
     }
@@ -1074,21 +1239,29 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   };
 
   const handleExportExecutiveReel = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The executive brief with images"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportExecutiveReel) {
       return;
     }
     setExportingExecutiveReel(true);
     try {
       const filePath = await window.forge.exportExecutiveReel(report.jobId);
-      notify(`Executive reel saved to: ${filePath}`);
+      notify(`Executive brief saved to: ${filePath}`);
     } catch {
-      notify("Unable to export executive reel.");
+      notify("Couldn't save the executive brief.");
     } finally {
       setExportingExecutiveReel(false);
     }
   };
 
   const handleExportPitchPack = async () => {
+    if (isWebMode()) {
+      notify(browserPdfExportMessage("The pitch pack"), "info");
+      return;
+    }
     if (!report || !window.forge?.exportPitchPack) {
       return;
     }
@@ -1111,7 +1284,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
   return (
     <section className={`report ${executiveMode ? "report--executive" : ""}`}>
       <button type="button" className="back-link" onClick={onBack}>
-        ← Back
+        <Icon name="arrowLeft" size={16} />
+        {backLabel}
       </button>
       <header className="report__header">
         <div>
@@ -1133,140 +1307,255 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           >
             {executiveMode ? "Show all detail" : "Show highlights only"}
           </button>
-          <button type="button" className="ghost" onClick={handlePickDestination}>
-            Choose export folder
-          </button>
-          <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
-            {exporting ? "Exporting..." : "Export PDF"}
-          </button>
         </div>
       </header>
 
-      <div className="report__toolbar report__advanced-action">
-        <div className="report__tool-group" role="group" aria-labelledby="report-tools-export">
-          <h2 className="report__tool-heading" id="report-tools-export">
-            More exports
-          </h2>
-          <div className="report__tool-row">
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportExecutivePdf}
-              disabled={exportingExecutive}
-            >
-              {exportingExecutive ? "Exporting..." : "Executive PDF"}
-            </button>
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportExecutiveReel}
-              disabled={exportingExecutiveReel}
-            >
-              {exportingExecutiveReel ? "Exporting..." : "Executive reel bundle"}
-            </button>
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportPitchPack}
-              disabled={exportingPitchPack}
-            >
-              {exportingPitchPack ? "Exporting..." : "Pitch pack"}
-            </button>
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportCompliancePack}
-              disabled={!report || complianceExporting}
-            >
-              {complianceExporting ? "Exporting..." : "Compliance pack"}
-            </button>
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportRfqPack}
-              disabled={!report || rfqExporting}
-            >
-              {rfqExporting ? "Exporting..." : "RFQ pack"}
-            </button>
+      {report && verdict && (
+        /* The answer first: verdict, the numbers behind it and the next action.
+           The reasoning and the rest of the plan are one click away. */
+        <SummaryCard
+          titleId="report-verdict-title"
+          tone={verdict.tone}
+          eyebrow={
+            <span className={`report__verdict-pill report__verdict-pill--${verdictTone}`}>{verdictStatus}</span>
+          }
+          title={verdict.meaning}
+          lede={whyText ? takeaway(whyText, verdict.meaning) : undefined}
+          facts={[
+            { label: "Overall score", value: `${verdictScore ?? "--"}/100`, note: "Go 78+ · Hold 55+" },
+            {
+              label: "Confidence",
+              value: `${verdictConfidence ?? report.payload.simulation?.confidence ?? "--"}%`,
+            },
+            {
+              label: "Sources checked",
+              value: String(report.payload.evidence.count),
+              // Only a caveat earns the space: the tier is on the Verdict and Evidence tabs.
+              note: evidenceCredibility?.tier === "low" ? "low credibility" : undefined,
+            },
+          ]}
+          action={{
+            label: "Do this next",
+            text: broadcastNextStep,
+            controls: (
+              <button type="button" className="ghost" onClick={handleOpenBuildPack}>
+                Open the build pack
+              </button>
+            ),
+          }}
+        >
+          <div className="report__subscores">
+            <h3 className="report__subscores-title" id="report-subscores-title">
+              Scorecard
+            </h3>
+            <ul aria-labelledby="report-subscores-title">
+              {subScores.map((part) => (
+                <li
+                  key={part.key}
+                  className={`report__subscore${part.key === weakestSubScore?.key ? " is-weakest" : ""}`}
+                >
+                  <span>{part.label}</span> <strong>{part.value}</strong>
+                  {part.key === weakestSubScore?.key && (
+                    <>
+                      {" "}
+                      <em className="report__subscore-flag">Weakest</em>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
-        <div className="report__tool-group" role="group" aria-labelledby="report-tools-bundle">
-          <h2 className="report__tool-heading" id="report-tools-bundle">
-            Everything in one bundle
-          </h2>
-          <div className="report__tool-row">
-            <select
-              className="report__select report__advanced-action"
-              aria-label="Bundle format"
-              value={bundleFormat}
-              onChange={(event) => setBundleFormat(event.target.value as "zip" | "folder")}
-            >
-              <option value="zip">Zip bundle</option>
-              <option value="folder">Folder bundle</option>
-            </select>
-            <button
-              type="button"
-              className="ghost report__advanced-action"
-              onClick={handleExportBundle}
-              disabled={!report || exportingBundle}
-            >
-              {exportingBundle ? "Exporting..." : "Export bundle"}
-            </button>
-          </div>
-        </div>
-        <div className="report__tool-group" role="group" aria-labelledby="report-tools-listen">
-          <h2 className="report__tool-heading" id="report-tools-listen">
-            Listen and pin
-          </h2>
-          <div className="report__tool-row">
-            <select
-              className="report__select report__advanced-action"
-              aria-label="Voice style"
-              value={voiceStyle}
-              onChange={(event) => setVoiceStyle(event.target.value as typeof voiceStyle)}
-            >
-              <option value="jarvis">Deep voice</option>
-              <option value="neutral">Neutral</option>
-              <option value="fast">Fast</option>
-            </select>
-            <button
-              type="button"
-              className={`ghost report__toggle report__advanced-action ${speaking ? "is-active" : ""}`}
-              onClick={handleVoiceSummary}
-            >
-              {speaking ? "Stop voice" : "Voice summary"}
-            </button>
-            <button
-              type="button"
-              className={`ghost report__toggle report__advanced-action ${hudMode ? "is-active" : ""}`}
-              aria-pressed={hudMode}
-              onClick={() => setHudMode((prev) => !prev)}
-            >
-              {hudMode ? "Unpin summary" : "Pin summary to corner"}
-            </button>
-          </div>
+          <Details
+            label="Why, and the full plan"
+            hint={topNextSteps.length > 1 ? `Reasoning and ${count(topNextSteps.length, "step")}` : "Reasoning"}
+          >
+            {whyText && <p>{whyText}</p>}
+            {decisionRationale && decisionRationale !== whyText && <p>{decisionRationale}</p>}
+            {topNextSteps.length > 0 && renderList(topNextSteps, "No immediate steps captured.")}
+            {topRisks.length > 0 && (
+              <>
+                <h3>Top risks</h3>
+                {renderList(topRisks, "No major risks flagged.")}
+              </>
+            )}
+            {/* Trimmed from the card above to keep it short; kept here. */}
+            <p className="report__muted">
+              Risks flagged: {report.payload.risks.length}
+              {evidenceCredibility && (
+                <>
+                  <br />
+                  Evidence credibility: {evidenceCredibility.tier} ({evidenceCredibility.score}/100)
+                </>
+              )}
+            </p>
+          </Details>
+        </SummaryCard>
+      )}
+
+      {/* One place to export: Export PDF and the folder up front, every other
+          format in "More exports" (hidden while showing highlights, as before). */}
+      <div className="report__export" role="group" aria-label="Export">
+        {isWebMode() ? (
+          // The browser build has no PDF engine; its print window saves a PDF.
+          <button
+            type="button"
+            className="primary"
+            onClick={() => printPage()}
+            disabled={!report}
+            title="Opens the print window; choose Save as PDF there"
+          >
+            {PRINT_LABEL}
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={handleExportPdf} disabled={!report || exporting}>
+            {exporting ? "Exporting..." : "Export PDF"}
+          </button>
+        )}
+        <button
+          type="button"
+          className="ghost"
+          title="The brief, verdict, scores, risks, next steps and sources as data, to keep or use in other tools"
+          onClick={() => {
+            if (!report) return;
+            void exportReportData(report, projectName ?? "Forge result").then(notify, () =>
+              notify("Couldn't save the data file. Try again."),
+            );
+          }}
+          disabled={!report}
+        >
+          Data (JSON)
+        </button>
+        {/* A folder on this computer: only the desktop app can choose one (UX-24). */}
+        {!isWebMode() && (
+          <button type="button" className="ghost" onClick={handlePickDestination}>
+            Choose export folder
+          </button>
+        )}
+        <Details
+          className="report__advanced-action report__more-exports"
+          defaultOpen={moreExportsOpen}
+          label="More exports"
+          hint="Other PDFs, packs and bundles"
+        >
+          <div className="report__toolbar">
+      <div className="report__tool-group" role="group" aria-labelledby="report-tools-export">
+        <h2 className="report__tool-heading" id="report-tools-export">
+          PDFs and packs
+        </h2>
+        <div className="report__tool-row">
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportExecutivePdf}
+            disabled={exportingExecutive}
+          >
+            {exportingExecutive ? "Exporting..." : "Executive PDF"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportExecutiveReel}
+            disabled={exportingExecutiveReel}
+            title="Executive reel bundle: the executive PDF with its images, zipped"
+          >
+            {exportingExecutiveReel ? "Exporting..." : "Executive brief with images (zip)"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportPitchPack}
+            disabled={exportingPitchPack}
+          >
+            {exportingPitchPack ? "Exporting..." : "Pitch pack"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportCompliancePack}
+            disabled={!report || complianceExporting}
+          >
+            {complianceExporting ? "Exporting..." : "Compliance pack"}
+          </button>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportRfqPack}
+            disabled={!report || rfqExporting}
+            title="Request for quotation (RFQ) pack"
+          >
+            {rfqExporting ? "Exporting..." : "Supplier quote pack"}
+          </button>
         </div>
       </div>
+      <div className="report__tool-group" role="group" aria-labelledby="report-tools-bundle">
+        <h2 className="report__tool-heading" id="report-tools-bundle">
+          Everything in one bundle
+        </h2>
+        <div className="report__tool-row">
+          <select
+            className="report__select report__advanced-action"
+            aria-label="Bundle format"
+            value={bundleFormat}
+            onChange={(event) => setBundleFormat(event.target.value as "zip" | "folder")}
+          >
+            <option value="zip">Zip bundle</option>
+            <option value="folder">Folder bundle</option>
+          </select>
+          <button
+            type="button"
+            className="ghost report__advanced-action"
+            onClick={handleExportBundle}
+            disabled={!report || exportingBundle}
+          >
+            {exportingBundle ? "Exporting..." : "Export bundle"}
+          </button>
+        </div>
+      </div>
+          </div>
+        </Details>
+      </div>
 
-      {report && (
-        <div className="report__broadcast">
-          <div className={`report__broadcast-card report__broadcast-card--${verdictTone}`}>
-            <span>Decision</span>
-            <strong>{verdictStatus}</strong>
-            <em>{verdictScore ?? "--"}/100</em>
-          </div>
-          <div className="report__broadcast-card report__broadcast-card--risk">
-            <span>Top risk</span>
-            <strong>{summarizeText(topRisks[0] ?? "No major risks flagged.", 1)}</strong>
-            <em>{report.payload.risks.length} risks total</em>
-          </div>
-          <div className="report__broadcast-card report__broadcast-card--next">
-            <span>Next action</span>
-            <strong>{summarizeText(broadcastNextStep, 1)}</strong>
-            <em>{report.payload.simulation?.confidence ?? "--"}% confidence</em>
+      {/* Hidden while showing highlights, as before. */}
+      <Details
+        className="report__advanced-action report__tools"
+        label="Listen and pin"
+        hint="Hear a short summary, or keep it in the corner"
+      >
+        <div className="report__toolbar">
+          <div className="report__tool-group" role="group" aria-labelledby="report-tools-listen">
+            <h2 className="report__tool-heading" id="report-tools-listen">
+              Listen and pin
+            </h2>
+            <div className="report__tool-row">
+              <select
+                className="report__select report__advanced-action"
+                aria-label="Voice style"
+                value={voiceStyle}
+                onChange={(event) => setVoiceStyle(event.target.value as typeof voiceStyle)}
+              >
+                <option value="jarvis">Deep voice</option>
+                <option value="neutral">Neutral</option>
+                <option value="fast">Fast</option>
+              </select>
+              <button
+                type="button"
+                className={`ghost report__toggle report__advanced-action ${speaking ? "is-active" : ""}`}
+                onClick={handleVoiceSummary}
+              >
+                {speaking ? "Stop voice" : "Voice summary"}
+              </button>
+              <button
+                type="button"
+                className={`ghost report__toggle report__advanced-action ${hudMode ? "is-active" : ""}`}
+                aria-pressed={hudMode}
+                onClick={() => setHudMode((prev) => !prev)}
+              >
+                {hudMode ? "Unpin summary" : "Pin summary to corner"}
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </Details>
 
       {loading ? (
         <div className="report__loader">
@@ -1280,19 +1569,13 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
         <>
           {bundleMessage && <div className="report__note">{bundleMessage}</div>}
           <div className="tabs report__tabs" role="tablist" aria-label="Report sections">
-            {[
-              { id: "verdict", label: "Verdict" },
-              { id: "overview", label: "Overview" },
-              { id: "scorecard", label: "Scorecard" },
-              { id: "evidence", label: "Evidence" },
-              { id: "simulation", label: "Scenarios" },
-              { id: "media", label: "Images & files" },
-              { id: "bundles", label: "Exports" },
-            ].map((tab) => (
+            {REPORT_TABS.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
+                id={`report-tab-${tab.id}`}
+                aria-controls={`report-panel-${tab.id}`}
                 aria-selected={activeTab === tab.id}
                 className={`tabs__tab ${activeTab === tab.id ? "is-active" : ""}`}
                 onClick={() =>
@@ -1318,6 +1601,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
             </div>
           )}
 
+          <div
+            className="report__tabpanel"
+            role="tabpanel"
+            id={`report-panel-${activeTab}`}
+            aria-labelledby={`report-tab-${activeTab}`}
+          >
           {activeTab === "verdict" && (
             <div className="report__grid report__grid--verdict">
               <div className="report__panel report__panel--verdict">
@@ -1326,10 +1615,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                     <span className={`report__verdict-pill report__verdict-pill--${verdictTone}`}>
                       {verdictStatus}
                     </span>
-                    <h3>One-page verdict</h3>
-                    <p className="report__muted">
-                      {summarizeText(report.payload.summary, 2)}
-                    </p>
+                    <h2>One-page verdict</h2>
+                    <Details className="report__fold" label="Summary" hint={`About ${wordCount(summarizeText(report.payload.summary, 2))} words`}>
+                      <p className="report__muted">{summarizeText(report.payload.summary, 2)}</p>
+                    </Details>
                   </div>
                   <div className="report__verdict-score">
                     <div>
@@ -1353,24 +1642,33 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 </div>
               </div>
               <div className="report__panel">
-                <h4>Top risks</h4>
+                <h3>Top risks</h3>
                 {topRisks.length ? (
-                  renderList(topRisks, "No major risks flagged.", 3)
+                  <Details className="report__fold" label="The risks" hint={count(Math.min(topRisks.length, 3), "risk")}>
+                    {renderList(topRisks, "No major risks flagged.", 3)}
+                  </Details>
                 ) : (
                   <p className="report__muted">No major risks flagged.</p>
                 )}
               </div>
               <div className="report__panel">
-                <h4>Next actions</h4>
+                <h3>Next actions</h3>
                 {topNextSteps.length ? (
-                  renderList(topNextSteps, "No immediate steps captured.", 3)
+                  <Details className="report__fold" label="The steps" hint={count(Math.min(topNextSteps.length, 3), "step")}>
+                    {renderList(topNextSteps, "No immediate steps captured.", 3)}
+                  </Details>
                 ) : (
                   <p className="report__muted">No immediate steps captured.</p>
                 )}
               </div>
               <div className="report__panel">
-                <h4>Constraint gates</h4>
+                <h3>Constraint gates</h3>
                 {topGates.length ? (
+                  <Details
+                    className="report__fold"
+                    label="Each gate and why"
+                    hint={`${count(topGates.length, "gate")}, ${topGates.filter((gate) => gate.status !== "pass").length} not passed`}
+                  >
                   <div className="report__gates">
                     {topGates.map((gate, index) => (
                       <div key={`${gate.gate}-${index}`} className={`report__gate report__gate--${gate.status}`}>
@@ -1382,12 +1680,13 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       </div>
                     ))}
                   </div>
+                  </Details>
                 ) : (
                   <p className="report__muted">No constraint gates generated.</p>
                 )}
               </div>
               <div className="report__panel">
-                <h4>Funding ask</h4>
+                <h3>Funding ask</h3>
                 {executiveBrief?.fundingAsk ? (
                   <p className="report__muted">
                     {executiveBrief.fundingAsk.currency ?? "USD"}{" "}
@@ -1399,8 +1698,9 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 )}
               </div>
               <div className="report__panel">
-                <h4>Scenario</h4>
+                <h3>Scenario</h3>
                 {scenarioAnalysis ? (
+                  <Details className="report__fold" label="Best, expected and worst case" hint="What each outcome looks like">
                   <div className="report__scenario">
                     <p>
                       <strong>Best:</strong> {scenarioAnalysis.bestCase}
@@ -1412,6 +1712,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       <strong>Worst:</strong> {scenarioAnalysis.worstCase}
                     </p>
                   </div>
+                  </Details>
                 ) : (
                   <p className="report__muted">Scenario analysis not available.</p>
                 )}
@@ -1420,9 +1721,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           )}
 
           {activeTab === "overview" && (
-            <div className="report__grid">
+            <IndexedTab tab="overview" title="Overview">
+            <div className="report__stack">
               {quickScan && (
-                <div className="report__panel report__panel--summary">
+                <Details className="report__section" label="All key numbers" hint={"Buildable, originality, scenario check, top risk and next step"}>
                   <div className="report__quick">
                     <div className="report__quick-score">
                       <span>Overall</span>
@@ -1471,11 +1773,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       </div>
                     </div>
                   </div>
-                </div>
+                </Details>
               )}
               {report.payload.decision && (
-                <div className="report__panel report__panel--summary">
-                  <h3>Decision snapshot</h3>
+                <Details className="report__section" label="Decision snapshot" hint={`${report.payload.decision.verdict} at ${report.payload.decision.confidence}% confidence · ${count(report.payload.decision.nextSteps.length, "next step")}`}>
                   <p>
                     <strong>{report.payload.decision.verdict}</strong> • Confidence{" "}
                     {report.payload.decision.confidence}%
@@ -1485,7 +1786,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                   </p>
                   {report.payload.decision.nextSteps.length > 0 && (
                     <>
-                      <h4>Immediate next steps</h4>
+                      <h3>Immediate next steps</h3>
                       {renderList(
                         report.payload.decision.nextSteps,
                         "No immediate steps captured.",
@@ -1493,14 +1794,12 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       )}
                     </>
                   )}
-                </div>
+                </Details>
               )}
-              <div className="report__panel report__panel--summary">
-                <h3>Executive summary</h3>
+              <Details className="report__section" label="Executive summary" hint={`About ${report.payload.summary.trim().split(/\s+/).length} words`}>
                 <p>{summarizeText(report.payload.summary, 2)}</p>
-              </div>
-              <div className="report__panel report__panel--summary">
-                <h3>Executive brief</h3>
+              </Details>
+              <Details className="report__section" label="Executive brief" hint={executiveBrief ? `Funding ask${executiveBrief.slideDeck?.length ? ` and ${count(Math.min(executiveBrief.slideDeck.length, 3), "slide")}` : ""}` : "Not generated yet"}>
                 {executiveBrief ? (
                   <>
                     <p>{summarizeText(executiveBrief.verdictSummary, 2)}</p>
@@ -1533,9 +1832,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 ) : (
                   <p className="report__muted">Generate a build roadmap to create the executive brief.</p>
                 )}
-              </div>
-              <div className="report__panel">
-                <h3>Competitive intelligence</h3>
+              </Details>
+              <Details className="report__section" label="Competitive intelligence" hint={competitiveIntel ? `${count(competitiveIntel.players.length, "player")}, differentiators and price bands` : "Not generated yet"}>
                 {competitiveIntel ? (
                   <div className="report__intel">
                     <div>
@@ -1558,9 +1856,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 ) : (
                   <p className="report__muted">Generate a build roadmap to see competitive intel.</p>
                 )}
-              </div>
-              <div className="report__panel">
-                <h3>Constraint gates</h3>
+              </Details>
+              <Details className="report__section" label="Constraint gates" hint={constraintGates.length ? `${count(constraintGates.length, "gate")}, ${constraintGates.filter((gate) => gate.status !== "pass").length} not passed` : "None generated"}>
                 {constraintGates.length ? (
                   <div className="report__gates">
                     {constraintGates.map((gate, index) => (
@@ -1576,9 +1873,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 ) : (
                   <p className="report__muted">No constraint gates generated.</p>
                 )}
-              </div>
-              <div className="report__panel">
-                <h3>Scenario analysis</h3>
+              </Details>
+              <Details className="report__section" label="Scenario analysis" hint={scenarioAnalysis ? "Best, expected and worst case, and what they hinge on" : "Not generated yet"}>
                 {scenarioAnalysis ? (
                   <div className="report__scenario">
                     <p>
@@ -1604,9 +1900,8 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 ) : (
                   <p className="report__muted">Generate a build roadmap to see scenario analysis.</p>
                 )}
-              </div>
-              <div className="report__panel">
-                <h3>Hiring plan & burn</h3>
+              </Details>
+              <Details className="report__section" label="Hiring plan & burn" hint={hiringPlan.length || budgetBurn.length ? `${count(hiringPlan.length, "phase")} of hiring, monthly burn` : "Not generated yet"}>
                 {hiringPlan.length ? (
                   <div className="report__table">
                     {hiringPlan.map((item, index) => (
@@ -1643,21 +1938,17 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                     ))}
                   </div>
                 ) : null}
-              </div>
-              <div className="report__panel">
-                <h3>Assumptions</h3>
+              </Details>
+              <Details className="report__section" label="Assumptions" hint={count(report.payload.assumptions.length, "assumption")}>
                 {renderList(report.payload.assumptions, "No assumptions recorded.", listLimit)}
-              </div>
-              <div className="report__panel">
-                <h3>Risk signals</h3>
+              </Details>
+              <Details className="report__section" label="Risk signals" hint={count(report.payload.risks.length, "risk")}>
                 {renderList(report.payload.risks, "No risks flagged.", listLimit)}
-              </div>
-              <div className="report__panel">
-                <h3>Prototype plan</h3>
+              </Details>
+              <Details className="report__section" label="Prototype plan" hint={count(report.payload.prototypePlan.length, "step")}>
                 {renderList(report.payload.prototypePlan, "Prototype plan not generated.", listLimit)}
-              </div>
-              <div className="report__panel">
-                <h3>3D generation</h3>
+              </Details>
+              <Details className="report__section" label="3D generation" hint={report.payload.cad ? `${report.payload.cad.engineLabel ?? "CAD"} model, ${count(report.payload.cad.outputs.length, "file")}` : "Not available"}>
                 {report.payload.cad ? (
                   <>
                     {report.payload.cad.engineLabel && (
@@ -1690,33 +1981,46 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 ) : (
                   <p className="report__muted">3D generation output not available.</p>
                 )}
-              </div>
+              </Details>
             </div>
+            </IndexedTab>
           )}
 
           {activeTab === "scorecard" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
-                <h3>Scorecard</h3>
+                <h2>Scorecard</h2>
                 <div className="report__scorecard">
                   {Object.entries(report.payload.scorecard).map(([key, value]) => {
                     if (key === "rationale") {
                       return null;
                     }
-                    const label = key
-                      .replace(/([A-Z])/g, " $1")
-                      .replace(/^./, (char) => char.toUpperCase());
+                    const label = scoreLabel(key);
                     return (
                       <div key={key} className="report__score">
                         <span>{label}</span>
                         <strong>{typeof value === "number" ? value : "--"}/100</strong>
-                        {report.payload.scorecard.rationale?.[key] && (
-                          <p>{report.payload.scorecard.rationale[key]}</p>
-                        )}
                       </div>
                     );
                   })}
                 </div>
+                {scoreReasons.length > 0 && (
+                  /* The reasons, and offline the scoring formula, are one click away. */
+                  <Details
+                    className="report__fold"
+                    label="What each score is based on"
+                    hint={count(scoreReasons.length, "reason")}
+                  >
+                    <dl className="report__reasons">
+                      {scoreReasons.map(([label, reason]) => (
+                        <div key={label}>
+                          <dt>{label}</dt>
+                          <dd>{reason}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </Details>
+                )}
               </div>
             </div>
           )}
@@ -1724,7 +2028,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           {activeTab === "evidence" && (
             <div className="report__grid">
               <div className="report__panel">
-                <h3>Evidence highlights</h3>
+                <h2>Evidence highlights</h2>
                 {report.payload.evidence.highlights.length === 0 ? (
                   <span className="report__empty">No evidence highlights yet.</span>
                 ) : (
@@ -1735,11 +2039,13 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       <div key={hit.id} className="report__evidence-item">
                         <div>
                           <strong>{hit.title}</strong>
-                          <p>
-                            {hit.snippet
-                              ? summarizeText(hit.snippet, 2)
-                              : "No summary available."}
-                          </p>
+                          {hit.snippet ? (
+                            <Details className="report__fold" label="What it says" hint={`About ${wordCount(summarizeText(hit.snippet, 2))} words`}>
+                              <p>{summarizeText(hit.snippet, 2)}</p>
+                            </Details>
+                          ) : (
+                            <p className="report__muted">No summary available.</p>
+                          )}
                         </div>
                         {hit.url ? (
                           <a href={hit.url} target="_blank" rel="noreferrer">
@@ -1757,9 +2063,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           )}
 
           {activeTab === "simulation" && (
+            <IndexedTab tab="simulation">
             <div className="report__grid">
               <div className="report__panel report__panel--simulation">
-                <h3>Simulation summary</h3>
+                <h2>Simulation summary</h2>
                 {report.payload.simulation ? (
                   <>
                     {report.payload.simulation.engineLabel && (
@@ -1782,8 +2089,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                         Recommended path: {report.payload.simulation.recommendedPath}
                       </p>
                     )}
-                    <div className="report__block">
-                      <span className="report__label">Simulation infographic</span>
+                    <Details className="report__fold" label="Simulation infographic" hint={simulationInfographic ? "1 image" : "Not made yet"}>
                       {simulationInfographic ? (
                         <img
                           src={mediaUrl(simulationInfographic.filePath)}
@@ -1793,27 +2099,31 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                       ) : (
                         <span className="report__empty">No infographic yet.</span>
                       )}
-                    </div>
-                    {renderList(
-                      report.payload.simulation.findings,
-                      "No simulation findings.",
-                      listLimit
+                    </Details>
+                    {report.payload.simulation.findings.length ? (
+                      <Details
+                        className="report__fold"
+                        label="Findings"
+                        hint={count(report.payload.simulation.findings.length, "finding")}
+                      >
+                        {renderList(report.payload.simulation.findings, "No simulation findings.", listLimit)}
+                      </Details>
+                    ) : (
+                      renderList(report.payload.simulation.findings, "No simulation findings.", listLimit)
                     )}
                     {report.payload.simulation.parameterSweep?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Parameter sweep</span>
+                      <Details className="report__fold" label="Parameter sweep" hint={count(report.payload.simulation.parameterSweep?.length ?? 0, "setting")}>
                         {renderList(
                           report.payload.simulation.parameterSweep,
                           "No parameter sweep generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.parameterSweepDetails &&
                     (report.payload.simulation.parameterSweepDetails.focus ||
                       report.payload.simulation.parameterSweepDetails.ranges?.length) ? (
-                      <div className="report__block">
-                        <span className="report__label">Sweep focus</span>
+                      <Details className="report__fold" label="Sweep focus" hint={"What the sweep varied"}>
                         {report.payload.simulation.parameterSweepDetails.focus ? (
                           <p className="report__muted">
                             {report.payload.simulation.parameterSweepDetails.focus}
@@ -1836,11 +2146,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               ))}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.testMatrix?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Test matrix</span>
+                      <Details className="report__fold" label="Test matrix" hint={count(report.payload.simulation.testMatrix?.length ?? 0, "condition")}>
                         <div className="report__matrix">
                           {report.payload.simulation.testMatrix
                             .slice(0, executiveMode ? 4 : 8)
@@ -1871,11 +2180,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               );
                             })}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.timeline?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Simulation timeline</span>
+                      <Details className="report__fold" label="Simulation timeline" hint={count(report.payload.simulation.timeline?.length ?? 0, "step")}>
                         <div className="report__timeline">
                           {report.payload.simulation.timeline
                             .slice(0, executiveMode ? 4 : 8)
@@ -1905,11 +2213,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.scenarioHeatmap ? (
-                      <div className="report__block">
-                        <span className="report__label">Scenario heatmap</span>
+                      <Details className="report__fold" label="Scenario heatmap" hint={`${report.payload.simulation.scenarioHeatmap?.rows.length ?? 0} × ${report.payload.simulation.scenarioHeatmap?.cols.length ?? 0} scenarios`}>
                         <div className="report__heatmap">
                           <div
                             className="report__heatmap-grid"
@@ -1945,11 +2252,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             ))}
                           </div>
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.failureModes?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Failure modes</span>
+                      <Details className="report__fold" label="Failure modes" hint={count(report.payload.simulation.failureModes?.length ?? 0, "failure mode")}>
                         <div className="report__table">
                           {report.payload.simulation.failureModes
                             .slice(0, executiveMode ? 3 : 6)
@@ -1977,11 +2283,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               );
                             })}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.realityGap ? (
-                      <div className="report__block">
-                        <span className="report__label">Reality gap</span>
+                      <Details className="report__fold" label="Reality gap" hint={`Score ${report.payload.simulation.realityGap?.score ?? "--"}/100`}>
                         <p className="report__muted">
                           {report.payload.simulation.realityGap.label} ·{" "}
                           {report.payload.simulation.realityGap.score}/100
@@ -2003,27 +2308,24 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               ))}
                           </ul>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.actionPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Action plan</span>
+                      <Details className="report__fold" label="Action plan" hint={count(report.payload.simulation.actionPlan?.length ?? 0, "step")}>
                         {renderList(
                           report.payload.simulation.actionPlan,
                           "No action plan generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {buildPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Build roadmap</span>
+                      <Details className="report__fold" label="Build roadmap" hint={count(buildPlan?.length ?? 0, "step")}>
                         {renderList(buildPlan, "No build roadmap generated.", listLimit)}
-                      </div>
+                      </Details>
                     ) : null}
                     {buildTimeline.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Milestone timeline</span>
+                      <Details className="report__fold" label="Milestone timeline" hint={count(buildTimeline.length, "milestone")}>
                         <div className="report__timeline">
                           {buildTimeline.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.label}-${index}`} className="report__timeline-item">
@@ -2044,11 +2346,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {buildBudget ? (
-                      <div className="report__block">
-                        <span className="report__label">Budget envelope</span>
+                      <Details className="report__fold" label="Budget envelope" hint={"Cost range and what drives it"}>
                         <div className="report__budget">
                           <div>
                             <span className="report__muted">Low</span>
@@ -2072,21 +2373,19 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             ))}
                           </ul>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {complianceChecklist.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Compliance checklist</span>
+                      <Details className="report__fold" label="Compliance checklist" hint={count(complianceChecklist.length, "item")}>
                         {renderList(
                           complianceChecklist,
                           "No compliance checklist generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {supplierScout.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Supplier scout</span>
+                      <Details className="report__fold" label="Supplier scout" hint={count(supplierScout.length, "supplier")}>
                         <div className="report__table">
                           {supplierScout.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.category}-${index}`} className="report__table-row">
@@ -2109,11 +2408,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {assumptionMap.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Assumption lab</span>
+                      <Details className="report__fold" label="Assumption lab" hint={count(assumptionMap.length, "assumption")}>
                         <div className="report__table">
                           {assumptionMap
                             .slice(0, executiveMode ? 3 : 8)
@@ -2140,11 +2438,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {ipStrategy ? (
-                      <div className="report__block">
-                        <span className="report__label">IP strategy</span>
+                      <Details className="report__fold" label="IP strategy" hint={"Claim themes, filing plan and IP risks"}>
                         <p className="report__muted">{ipStrategy.summary}</p>
                         {ipStrategy.claimThemes.length ? (
                           <div className="report__block">
@@ -2164,16 +2461,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             {renderList(ipStrategy.risks, "No IP risks mapped.", listLimit)}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {experimentsLoading ? (
-                      <div className="report__block">
-                        <span className="report__label">Experiment ledger</span>
+                      <Details className="report__fold" label="Experiment ledger" hint={"Loading…"}>
                         <span className="report__muted">Loading experiments...</span>
-                      </div>
+                      </Details>
                     ) : experiments.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Experiment ledger</span>
+                      <Details className="report__fold" label="Experiment ledger" hint={count(experiments.length, "experiment")}>
                         <div className="report__table">
                           {experiments
                             .slice(0, executiveMode ? 3 : 8)
@@ -2192,16 +2487,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {decisionsLoading ? (
-                      <div className="report__block">
-                        <span className="report__label">Decision log</span>
+                      <Details className="report__fold" label="Decision log" hint={"Loading…"}>
                         <span className="report__muted">Loading decisions...</span>
-                      </div>
+                      </Details>
                     ) : decisions.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Decision log</span>
+                      <Details className="report__fold" label="Decision log" hint={count(decisions.length, "decision")}>
                         <div className="report__table">
                           {decisions
                             .slice(0, executiveMode ? 3 : 8)
@@ -2220,11 +2513,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                               </div>
                             ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {goToMarket ? (
-                      <div className="report__block">
-                        <span className="report__label">Go-to-market</span>
+                      <Details className="report__fold" label="Go-to-market" hint={"Segments, channels, launch plan and metrics"}>
                         {goToMarket.positioning && (
                           <p className="report__muted">
                             Positioning: {goToMarket.positioning}
@@ -2300,11 +2592,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             )}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {pricingStrategy || revenueModel ? (
-                      <div className="report__block">
-                        <span className="report__label">Pricing & revenue</span>
+                      <Details className="report__fold" label="Pricing & revenue" hint={"Pricing, margins and revenue streams"}>
                         {pricingStrategy?.model && (
                           <p className="report__muted">Pricing model: {pricingStrategy.model}</p>
                         )}
@@ -2354,11 +2645,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                         {revenueModel?.breakEven && (
                           <p className="report__muted">Break-even: {revenueModel.breakEven}</p>
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {operationsPlan ? (
-                      <div className="report__block">
-                        <span className="report__label">Operations & fulfillment</span>
+                      <Details className="report__fold" label="Operations & fulfillment" hint={"Manufacturing, QA, logistics and support"}>
                         {operationsPlan.manufacturing?.length ? (
                           <div className="report__block">
                             <span className="report__label">Manufacturing</span>
@@ -2399,11 +2689,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             )}
                           </div>
                         ) : null}
-                      </div>
+                      </Details>
                     ) : null}
                     {riskBurndown.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Risk burn-down</span>
+                      <Details className="report__fold" label="Risk burn-down" hint={count(riskBurndown.length, "risk")}>
                         <div className="report__risk">
                           {riskBurndown.slice(0, executiveMode ? 4 : 8).map((item, index) => (
                             <div key={`${item.stage}-${index}`} className="report__risk-item">
@@ -2421,11 +2710,10 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.materials?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Material plan (BOM)</span>
+                      <Details className="report__fold" label="Material plan (BOM)" hint={count(report.payload.simulation.materials?.length ?? 0, "item")}>
                         <div className="report__table">
                           {report.payload.simulation.materials
                             .slice(
@@ -2449,21 +2737,19 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             </div>
                           ))}
                         </div>
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.validationPlan?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Validation plan</span>
+                      <Details className="report__fold" label="Validation plan" hint={count(report.payload.simulation.validationPlan?.length ?? 0, "step")}>
                         {renderList(
                           report.payload.simulation.validationPlan,
                           "No validation plan generated.",
                           listLimit
                         )}
-                      </div>
+                      </Details>
                     ) : null}
                     {report.payload.simulation.attempts?.length ? (
-                      <div className="report__block">
-                        <span className="report__label">Simulation attempts</span>
+                      <Details className="report__fold" label="Simulation attempts" hint={count(report.payload.simulation.attempts?.length ?? 0, "attempt")}>
                         <ul>
                           {report.payload.simulation.attempts
                             .slice(
@@ -2493,7 +2779,7 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                             </li>
                           ))}
                         </ul>
-                      </div>
+                      </Details>
                     ) : null}
                   </>
                 ) : (
@@ -2501,13 +2787,14 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
                 )}
               </div>
             </div>
+            </IndexedTab>
           )}
 
           {activeTab === "media" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
               <div className="report__media-header">
-                <h3>Generated visuals</h3>
+                <h2>Generated visuals</h2>
                 <div className="report__media-actions">
                   {openScadStatus && (
                     <span
@@ -2665,12 +2952,26 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
           {activeTab === "bundles" && (
             <div className="report__grid">
               <div className="report__panel report__panel--summary">
-                <h3>Export bundles</h3>
+                <h2>Export bundles</h2>
                 {bundleDestination && (
                   <p className="report__muted">Destination: {bundleDestination}</p>
                 )}
                 {bundleEntries.length === 0 ? (
-                  <p className="report__muted">No bundles exported yet.</p>
+                  isWebMode() ? (
+                    // A bundle holds PDFs from the desktop app's PDF engine.
+                    <p className="report__muted">
+                      No bundles exported yet. {BROWSER_BUNDLE_MESSAGE}
+                    </p>
+                  ) : (
+                    <div className="report__tool-row">
+                      <p className="report__muted">
+                        No bundles exported yet. The bundle options are under More exports, at the top of the report.
+                      </p>
+                      <button type="button" className="ghost" onClick={showBundleOptions}>
+                        Show bundle options
+                      </button>
+                    </div>
+                  )
                 ) : (
                   <div className="report__bundle-list">
                     {bundleEntries.map((bundle) => (
@@ -2689,6 +2990,18 @@ export const ReportViewer = ({ projectId, jobId, onBack }: ReportViewerProps) =>
               </div>
             </div>
           )}
+          </div>
+          {/* The other tabs' panels, empty until chosen, so every tab names one. */}
+          {REPORT_TABS.filter((tab) => tab.id !== activeTab).map((tab) => (
+            <div
+              key={tab.id}
+              className="report__tabpanel"
+              role="tabpanel"
+              id={`report-panel-${tab.id}`}
+              aria-labelledby={`report-tab-${tab.id}`}
+              hidden
+            />
+          ))}
         </>
       )}
 

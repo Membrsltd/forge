@@ -18,8 +18,15 @@
 // marked, the route's unmeasured list is not folded away behind a disclosure,
 // and a candidate's score sits next to how completely it was tested, so a high
 // number on thin evidence cannot read as a high number on thorough evidence.
+//
+// Each candidate opens on its headline: score, coverage, title, warnings and
+// where it came from. Its rationale and measurements fold away, and the fold's
+// hint counts what was measured next to what was not, so folding keeps the
+// gap exactly as loud as the result.
 
-import { SurvivalPanel } from "./SurvivalPanel.js";
+import { Details } from "../common/Details";
+import "./candidate-tree.css";
+import { NotModelledNote, SurvivalPanel } from "./SurvivalPanel.js";
 import { RedesignPanel } from "./RedesignPanel.js";
 import { MarginPanel } from "./MarginPanel.js";
 import {
@@ -52,6 +59,8 @@ const coverageBadge = (tested: ForgeCandidateCoverage | undefined) => {
   );
 };
 
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
 const scoreBadge = (score: number) => (
   <span className={score >= 70 ? "badge badge--go" : score >= 40 ? "badge" : "badge badge--nogo"}>{score}/100</span>
 );
@@ -78,6 +87,7 @@ const CandidateNode = ({
 
   return (
     <li
+      className="candidate"
       style={{
         marginLeft: depth * 18,
         borderLeft: isTop
@@ -148,107 +158,144 @@ const CandidateNode = ({
         <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>Proposed in round {candidate.round}.</p>
       )}
 
-      <p style={{ margin: "2px 0 0" }}>{candidate.rationale}</p>
+      <Details
+        label="Why it was proposed, and what was measured"
+        hint={[
+          candidate.outcomes.length ? `${candidate.outcomes.length} measured` : "nothing measured",
+          candidate.tested?.missing.length ? `${candidate.tested.missing.length} not tested` : "",
+          candidate.failures?.length ? count(candidate.failures.length, "tool failure") : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <p style={{ margin: "2px 0 0" }}>{candidate.rationale}</p>
 
-      {candidate.smiles && (
-        <p
-          style={{
-            margin: "2px 0 0",
-            color: "var(--color-ink-muted)",
-            fontFamily: "var(--font-mono, monospace)",
-            fontSize: "0.82em",
-            wordBreak: "break-all",
-          }}
-        >
-          {candidate.smiles}
-        </p>
-      )}
+        {candidate.smiles && (
+          <p
+            style={{
+              margin: "2px 0 0",
+              color: "var(--color-ink-muted)",
+              fontFamily: "var(--font-mono, monospace)",
+              fontSize: "0.82em",
+              wordBreak: "break-all",
+            }}
+          >
+            {candidate.smiles}
+          </p>
+        )}
 
-      {candidate.outcomes.length > 0 && (
-        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-          Measured: {candidate.outcomes.join("; ")}
-        </p>
-      )}
+        {candidate.outcomes.length > 0 && (
+          <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+            Measured: {candidate.outcomes.join("; ")}
+          </p>
+        )}
 
-      {/*
-        * What was never measured, next to what was. A candidate can reach a
-        * high score on two numbers while five checks never ran, and the score
-        * alone cannot show that.
-        */}
-      {candidate.tested && candidate.tested.missing.length > 0 && (
-        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-          <strong>Not tested on:</strong> {candidate.tested.missing.join("; ")}.
-        </p>
-      )}
-      {candidate.tested && candidate.tested.notApplicable.length > 0 && (
-        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
-          Does not apply to something never made: {candidate.tested.notApplicable.join("; ")}.
-        </p>
-      )}
-      {candidate.failures && candidate.failures.length > 0 && (
-        <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
-          Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
-        </p>
-      )}
-      {otherDisciplineWarnings && otherDisciplineWarnings.length > 0 && (
-        <p style={{ margin: "4px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
-          <strong>Other discipline not stressed:</strong>{" "}
-          {otherDisciplineWarnings
-            .map((warning) => `${formatSubsystemLabel(warning.domain)} (${warning.detail})`)
-            .join("; ")}{" "}
-          — untested is not survival.
-        </p>
-      )}
+        {/*
+          * What was never measured, next to what was. A candidate can reach a
+          * high score on two numbers while five checks never ran, and the score
+          * alone cannot show that.
+          */}
+        {candidate.tested && candidate.tested.missing.length > 0 && (
+          <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+            <strong>Not tested on:</strong> {candidate.tested.missing.join("; ")}.
+          </p>
+        )}
+        {candidate.tested && candidate.tested.notApplicable.length > 0 && (
+          <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+            Does not apply to something never made: {candidate.tested.notApplicable.join("; ")}.
+          </p>
+        )}
+        {candidate.failures && candidate.failures.length > 0 && (
+          <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+            Tools that failed: {candidate.failures.slice(0, 2).join("; ")}
+          </p>
+        )}
+        {otherDisciplineWarnings && otherDisciplineWarnings.length > 0 && (
+          <p style={{ margin: "4px 0 0", color: "var(--color-ink-muted)", fontSize: "0.85em" }}>
+            <strong>Other discipline not stressed:</strong>{" "}
+            {otherDisciplineWarnings
+              .map((warning) => `${formatSubsystemLabel(warning.domain)} (${warning.detail})`)
+              .join("; ")}{" "}
+            — untested is not survival.
+          </p>
+        )}
+      </Details>
     </li>
   );
 };
 
 const SecondarySurvivalSection = ({ statuses }: { statuses: SecondaryDisciplineStatus[] }) => {
   if (statuses.length === 0) return null;
+  // Each stressed discipline's own "not modelled" conditions stay outside the
+  // fold, as the main stress test's do: a gap stays as loud as a result.
+  const notModelled = statuses.flatMap((item) =>
+    item.status === "stressed" && item.survival?.variation && item.survival.variation.notModelled.length > 0
+      ? [{ domain: item.domain, variation: item.survival.variation }]
+      : [],
+  );
+  const notModelledCount = notModelled.reduce((sum, item) => sum + item.variation.notModelled.length, 0);
 
   return (
-    <div style={{ marginTop: 14 }}>
-      <h3 className="review__sub">Secondary discipline survival</h3>
-      <ul className="overlap-list">
-        {statuses.map((item) => (
-          <li key={item.domain}>
-            <div>
-              {item.status === "stressed" ? (
-                <span className="badge badge--go">stressed</span>
-              ) : item.status === "skipped-for-time" ? (
-                <span className="badge badge--nogo badge--overlap-high">skipped for time</span>
-              ) : (
-                <span className="badge badge--nogo badge--overlap-high">never stressed</span>
-              )}{" "}
-              <strong>{formatSubsystemLabel(item.domain)}</strong>
-              {item.candidateTitle && (
-                <span style={{ color: "var(--color-ink-muted)" }}> — {item.candidateTitle}</span>
-              )}
-            </div>
-            <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
-              {item.detail}
-              {item.status !== "stressed" ? " Untested is not survival." : ""}
-            </p>
-            {item.status === "stressed" && item.survival?.variation && (
-              <>
-                <SurvivalPanel variation={item.survival.variation} />
-                {(item.survival.redesign || item.survival.redesignPath) && (
-                  <RedesignPanel
-                    redesign={item.survival.redesign}
-                    redesignPath={item.survival.redesignPath}
-                    breaks={item.survival.variation?.broke}
-                    untested={item.survival.variation?.untested}
-                  />
+    <>
+      <Details
+        className="candidate-tree__fold"
+        label="Secondary discipline survival"
+        hint={[
+          `${statuses.filter((item) => item.status === "stressed").length} stressed`,
+          `${statuses.filter((item) => item.status !== "stressed").length} not stressed`,
+          notModelledCount ? `${notModelledCount} not modelled` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <ul className="overlap-list">
+          {statuses.map((item) => (
+            <li key={item.domain}>
+              <div>
+                {item.status === "stressed" ? (
+                  <span className="badge badge--go">stressed</span>
+                ) : item.status === "skipped-for-time" ? (
+                  <span className="badge badge--nogo badge--overlap-high">skipped for time</span>
+                ) : (
+                  <span className="badge badge--nogo badge--overlap-high">never stressed</span>
+                )}{" "}
+                <strong>{formatSubsystemLabel(item.domain)}</strong>
+                {item.candidateTitle && (
+                  <span style={{ color: "var(--color-ink-muted)" }}> — {item.candidateTitle}</span>
                 )}
-              </>
-            )}
-            {(item.survival?.margin || item.survival?.stressMix) && (
-              <MarginPanel margin={item.survival.margin} stressMix={item.survival.stressMix} />
-            )}
-          </li>
-        ))}
-      </ul>
-    </div>
+              </div>
+              <p style={{ margin: "2px 0 0", color: "var(--color-ink-muted)" }}>
+                {item.detail}
+                {item.status !== "stressed" ? " Untested is not survival." : ""}
+              </p>
+              {item.status === "stressed" && item.survival?.variation && (
+                <>
+                  <SurvivalPanel variation={item.survival.variation} showNotModelled={false} />
+                  {(item.survival.redesign || item.survival.redesignPath) && (
+                    <RedesignPanel
+                      redesign={item.survival.redesign}
+                      redesignPath={item.survival.redesignPath}
+                      breaks={item.survival.variation?.broke}
+                      untested={item.survival.variation?.untested}
+                    />
+                  )}
+                  {(item.survival.margin || item.survival.stressMix) && (
+                    <MarginPanel margin={item.survival.margin} stressMix={item.survival.stressMix} />
+                  )}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Details>
+      {notModelled.map((item) => (
+        <div key={item.domain}>
+          {/* Named even when alone, so it does not read as a repeat of the main stress test's note. */}
+          <strong>{formatSubsystemLabel(item.domain)}:</strong>
+          <NotModelledNote variation={item.variation} />
+        </div>
+      ))}
+    </>
   );
 };
 
@@ -329,14 +376,42 @@ export const CandidateTree = ({ explorer, limit = 8 }: { explorer: ForgeExplorer
   return (
     <>
       <ul className="overlap-list">{roots.flatMap((root) => render(root, 0))}</ul>
-      {explorer.variation && <SurvivalPanel variation={explorer.variation} />}
+      {explorer.variation && (
+        <Details
+          className="candidate-tree__fold"
+          label="Stress test of the leading candidate"
+          hint={[
+            `${explorer.variation.survived.length} held`,
+            `${explorer.variation.broke.length} broke`,
+            explorer.variation.untested?.length ? `${count(explorer.variation.untested.length, "part")} untested` : "",
+            explorer.variation.notModelled.length ? `${explorer.variation.notModelled.length} not modelled` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <SurvivalPanel variation={explorer.variation} showNotModelled={false} />
+        </Details>
+      )}
+      {/* Outside the fold: what nothing could model is a gap, and a gap stays as
+          loud as the results the fold summarises. */}
+      {explorer.variation && <NotModelledNote variation={explorer.variation} />}
       {(explorer.redesign || explorer.redesignPath) && (
-        <RedesignPanel
-          redesign={explorer.redesign}
-          redesignPath={explorer.redesignPath}
-          breaks={explorer.variation?.broke}
-          untested={explorer.variation?.untested}
-        />
+        <Details
+          className="candidate-tree__fold"
+          label="Repairs tried"
+          hint={
+            explorer.variation?.broke.length
+              ? `What was changed to fix ${count(explorer.variation.broke.length, "break")}`
+              : "What was changed, and what it fixed"
+          }
+        >
+          <RedesignPanel
+            redesign={explorer.redesign}
+            redesignPath={explorer.redesignPath}
+            breaks={explorer.variation?.broke}
+            untested={explorer.variation?.untested}
+          />
+        </Details>
       )}
       {(explorer.margin || explorer.stressMix) && (
         <MarginPanel margin={explorer.margin} stressMix={explorer.stressMix} />

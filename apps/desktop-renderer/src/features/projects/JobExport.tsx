@@ -1,4 +1,7 @@
 import React from "react";
+import { notify } from "../../lib/toast";
+import { isWebMode } from "../../web-helpers";
+import { savedMessage } from "../common/download";
 import { formatBuildRouteTextLines } from "./buildRouteFormat";
 import { formatHardeningTextLines } from "./hardeningFormat";
 import {
@@ -678,6 +681,7 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
         : {}),
     };
     downloadBlob(filename, JSON.stringify(payload, null, 2), "application/json");
+    notify(savedMessage(filename, isWebMode()));
   };
 
   const handleExportMarkdown = () => {
@@ -697,15 +701,18 @@ export const JobExport = ({ job, variation, redesign, redesignPath, margin, stre
       ),
       "text/markdown;charset=utf-8"
     );
+    notify(savedMessage(filename, isWebMode()));
   };
 
   return (
     <>
-      <button type="button" className="ghost" onClick={handleExportMarkdown}>
-        Export Markdown
+      <button type="button" className="ghost export-choice" onClick={handleExportMarkdown}>
+        <span className="export-choice__label">Run log (Markdown)</span>
+        <span className="export-choice__what">Steps and messages from this run, as text you can edit</span>
       </button>
-      <button type="button" className="ghost" onClick={handleExportJson}>
-        Export JSON
+      <button type="button" className="ghost export-choice" onClick={handleExportJson}>
+        <span className="export-choice__label">Run data (JSON)</span>
+        <span className="export-choice__what">Steps and messages from this run, as raw data for other tools</span>
       </button>
     </>
   );
