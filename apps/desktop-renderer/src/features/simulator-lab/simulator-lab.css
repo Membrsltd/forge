@@ -353,7 +353,39 @@
  * for the same reason the rest of the panel does: motion on a finished run
  * suggests work that is not happening.
  */
+/*
+ * Atmosphere, and only that.
+ *
+ * A generated plate — soft-focus glassware and a molecular lattice — sits
+ * behind the stage at low opacity, masked to fade out before the panels
+ * begin. It is decoration and is kept where decoration cannot be mistaken for
+ * evidence: behind the whole stage, never inside a panel, never near a
+ * measurement. A drawn flask has no business sharing a frame with a figure
+ * somebody is going to act on.
+ *
+ * It is also the first thing dropped when motion is unwelcome or the window
+ * is small, because it carries no information to lose.
+ */
+.simlab-stage::before {
+  content: "";
+  position: absolute;
+  inset: -1rem -1rem 2rem;
+  background: url("../../assets/simlab-backdrop.webp") center / cover no-repeat;
+  opacity: 0.18;
+  border-radius: 1rem;
+  -webkit-mask-image: radial-gradient(130% 90% at 50% 0%, #000 35%, transparent 78%);
+  mask-image: radial-gradient(130% 90% at 50% 0%, #000 35%, transparent 78%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.simlab-stage > * {
+  position: relative;
+  z-index: 1;
+}
+
 .simlab-stage {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
   gap: 1rem;
@@ -608,4 +640,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .simlab-stage__structure { animation: none !important; }
+}
+
+/* No atmosphere where it would cost more than it gives. */
+@media (prefers-reduced-motion: reduce), (max-width: 60rem) {
+  .simlab-stage::before { display: none; }
 }

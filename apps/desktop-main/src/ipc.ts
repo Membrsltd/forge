@@ -2998,18 +2998,31 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
        * over potent molecules alone scored 0.14, which was the narrowness of
        * that set rather than the measure.
        */
+      /*
+       * The measured spread, fetched once.
+       *
+       * Both the ranking benchmark and the potency model need the same thing:
+       * molecules from weak to potent, which the run's own candidates are not,
+       * being above the bar by construction. Each was fetching it separately —
+       * up to nine hundred rows twice over, twenty seconds apiece, for an
+       * identical answer — and the setup spent most of its time waiting on a
+       * service for data it already had.
+       */
+      let potencySpread: { smiles: string; pchembl: number }[] = [];
+      if (resolvedTargetChemblId && candidates.length > 1) {
+        emitSimLabSetup(jobId, "Reading the measured potency range");
+        try {
+          potencySpread = await fetchChemblPotencySpread(resolvedTargetChemblId);
+        } catch {
+          // Without it there is no model and no benchmark, and the run says so
+          // where those figures would have been.
+        }
+      }
+
       let similarityRanking: SimilarityRanking | undefined;
       if (candidates.length > 1) {
         try {
-          /*
-           * Its own sample, spanning weak to potent. The run's candidates are
-           * all above the potency bar by construction, so measuring a ranking
-           * on them would be measuring it where there is nothing to rank.
-           */
-          const spread = resolvedTargetChemblId
-            ? await fetchChemblPotencySpread(resolvedTargetChemblId)
-            : [];
-          if (spread.length >= 10) similarityRanking = await runSimilarityBenchmark(spread);
+          if (potencySpread.length >= 10) similarityRanking = await runSimilarityBenchmark(potencySpread);
         } catch {
           // Without it the figure is shown bare, which is the state this
           // replaces, not a regression.
@@ -3056,9 +3069,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             });
           }
 
-          // Trained on the wide span, not on the run's candidates, which are
-          // all potent and so leave the model nothing to learn from.
-          const spread = resolvedTargetChemblId ? await fetchChemblPotencySpread(resolvedTargetChemblId) : [];
+          const spread = potencySpread;
           if (spread.length >= 20) {
             emitSimLabSetup(jobId, `Fitting a potency model to ${spread.length} measurements`);
             activityModel = await runActivityModel({
