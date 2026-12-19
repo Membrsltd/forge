@@ -3100,6 +3100,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       let searchReach = "";
       if (candidates.length > 1) {
         try {
+          emitSimLabSetup(jobId, `Building new molecules from ${candidates.length} measured ones`);
           const built = await runGenerateAnalogues({
             seeds: candidates.map((c) => c.smiles),
             limit: PRESET_SEARCH[preset].generated,
@@ -3118,7 +3119,19 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
            * be unchecked rather than guessed.
            */
           let consecutiveFailures = 0;
+          let asked = 0;
           for (const molecule of built.molecules) {
+            /*
+             * Said as it goes. This is the slowest part of setup when ChEMBL is
+             * busy, up to two minutes for two dozen molecules asked one at a
+             * time, and the screen used to carry on saying "Reading the
+             * measured potency range" throughout, which was simply untrue.
+             */
+            asked += 1;
+            emitSimLabSetup(
+              jobId,
+              `Checking whether anyone has already made each new molecule (${asked} of ${built.molecules.length})`
+            );
             if (consecutiveFailures >= 3) {
               assessedGenerated.push({
                 molecule,

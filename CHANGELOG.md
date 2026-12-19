@@ -9,6 +9,14 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Simulator Lab's setup line now describes what it is doing.** Two steps
+  never announced themselves, so for up to two minutes the screen kept saying
+  "Reading the measured potency range" while it was actually building new
+  molecules and checking each against ChEMBL. It now says "Building new
+  molecules from 10 measured ones" and then counts through the checks.
+
 ## [0.4.3] - 2026-12-19
 
 **In plain words:** the Simulator Lab used to give up on ChEMBL after fifteen
