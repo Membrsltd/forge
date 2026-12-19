@@ -2823,6 +2823,24 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
     },
   };
 
+  /*
+   * What the lab is doing before it can show anything.
+   *
+   * Setting a run up takes the better part of a minute — resolving the target,
+   * reading hundreds of measurements, building molecules, fitting a model —
+   * and the screen said "Starting the Simulator Lab…" for all of it. That
+   * reads as a hang rather than as work.
+   *
+   * These go out on the same channel as the status and are marked so the
+   * panel's own source ignores them: it keys on jobId, and a payload without
+   * a status would otherwise be taken for one.
+   */
+  const emitSimLabSetup = (jobId: string, step: string) => {
+    BrowserWindow.getAllWindows().forEach((window) => {
+      window.webContents.send(SIMLAB_EVENTS, { kind: "setup", jobId, step });
+    });
+  };
+
   const emitSimLabStatus = (status: unknown) => {
     const payload = scrubSecretsDeep(status);
     BrowserWindow.getAllWindows().forEach((window) => {
@@ -2919,6 +2937,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       let offTargetGene: { gene: string; name: string; chemblId?: string } | null = null;
       let candidates: ChemblCandidate[] = [];
       if (gene && capabilities.canCheminfo) {
+        emitSimLabSetup(jobId, `Looking up ${gene} in ChEMBL`);
         const resolved = await fetchChemblTarget(gene);
         if (resolved) {
           moleculeTargetName = resolved.name;
@@ -2931,6 +2950,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
            * reached none of them in 72 attempts. Measured still come first;
            * they no longer fill the budget on their own.
            */
+          emitSimLabSetup(jobId, `Reading measured inhibitors of ${resolved.name}`);
           candidates = await fetchChemblCandidates(resolved.targetChemblId, {
             minPchembl: 8,
             limit: PRESET_SEARCH[preset].seeds,
@@ -3040,6 +3060,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
           // all potent and so leave the model nothing to learn from.
           const spread = resolvedTargetChemblId ? await fetchChemblPotencySpread(resolvedTargetChemblId) : [];
           if (spread.length >= 20) {
+            emitSimLabSetup(jobId, `Fitting a potency model to ${spread.length} measurements`);
             activityModel = await runActivityModel({
               measured: spread,
               queries: assessedGenerated.map((a) => a.molecule.smiles),
@@ -3105,6 +3126,7 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
               parent,
             })),
           ];
+          emitSimLabSetup(jobId, "Drawing the structures");
           const drawn = await runMoleculeDrawings(
             wanted.map((w) => ({ smiles: w.smiles, parent: w.parent })),
             { width: 230, height: 140 }

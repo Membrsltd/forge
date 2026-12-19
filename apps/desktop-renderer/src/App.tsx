@@ -25,6 +25,7 @@ import { createMockSimLabSource } from "./features/simulator-lab/mockSimLabSourc
 import {
   createIpcSimLabSource,
   emptySimLabStatus,
+  onSimLabSetup,
   simLabChannelsAvailable,
 } from "./features/simulator-lab/ipcSimLabSource";
 import type { SimLabJob, SimLabSource } from "./features/simulator-lab/simlabContract";
@@ -107,6 +108,16 @@ export const App = () => {
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
   const [simlabError, setSimlabError] = useState<string | null>(null);
+  /*
+   * What the lab is doing while it sets a run up.
+   *
+   * Setting one up takes the better part of a minute — resolving the target,
+   * reading hundreds of measurements, building molecules, fitting a model —
+   * and the screen said "Starting the Simulator Lab…" for all of it, which
+   * reads as a hang rather than as work.
+   */
+  const [simlabSetupStep, setSimlabSetupStep] = useState<string | null>(null);
+  useEffect(() => onSimLabSetup(setSimlabSetupStep), []);
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const [view, setView] = useState<View>("home");
   // The Simulator Lab's source: the built-in mock until member A's channels land.
@@ -673,7 +684,7 @@ export const App = () => {
             ) : (
               <section className="simlab">
                 <p className={simlabError ? "callout callout--nogo" : "simlab__muted"} role="status">
-                  {simlabError ?? "Starting the Simulator Lab…"}
+                  {simlabError ?? (simlabSetupStep ? `${simlabSetupStep}…` : "Starting the Simulator Lab…")}
                 </p>
                 <button type="button" className="btn btn--secondary" onClick={() => navigate(() => setView("details"))}>
                   Back to the result

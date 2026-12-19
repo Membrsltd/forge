@@ -99,6 +99,12 @@ export const createIpcSimLabSource = ({ job, initialStatus }: IpcSimLabSourceOpt
     if (!api || unsubscribeBridge) return;
     unsubscribeBridge = api.onSimLabStatus((payload) => {
       if (!payload || typeof payload !== "object") return;
+      /*
+       * Setup notes share this channel and are not statuses. Without this they
+       * would pass the jobId check — a note carries one — and be taken for a
+       * status with no attempts, blanking a running panel.
+       */
+      if ((payload as { kind?: string }).kind === "setup") return;
       const next = payload as SimLabStatus;
       if (next.jobId && next.jobId !== job.id) return;
       status = next;
@@ -155,4 +161,22 @@ export const createIpcSimLabSource = ({ job, initialStatus }: IpcSimLabSourceOpt
       throw new Error("A run's budget is set by its preset when it starts, and cannot be changed while it runs.");
     },
   };
+};
+
+/**
+ * Subscribe to what the lab is doing before a run exists.
+ *
+ * Setting a run up takes the better part of a minute and the screen said only
+ * "Starting the Simulator Lab…" throughout, which reads as a hang. These are
+ * the stages as they happen, reported by the process doing them.
+ */
+export const onSimLabSetup = (listen: (step: string) => void): (() => void) => {
+  const api = bridge();
+  if (!api) return () => {};
+  return api.onSimLabStatus((payload) => {
+    if (!payload || typeof payload !== "object") return;
+    const note = payload as { kind?: string; step?: unknown };
+    if (note.kind !== "setup" || typeof note.step !== "string") return;
+    listen(note.step);
+  });
 };

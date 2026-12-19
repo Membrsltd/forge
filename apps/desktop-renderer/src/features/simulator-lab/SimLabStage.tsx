@@ -199,10 +199,11 @@ const ArchiveGrid = ({ archive }: { archive: SimLabArchive }) => {
  * what a drawing is. It carries no script and no external reference — RDKit
  * emits paths and text — and nothing here interpolates into it.
  */
-const Structure = ({ svg, label }: { svg: string; label: string }) => (
+const Structure = ({ svg, label, delayMs }: { svg: string; label: string; delayMs: number }) => (
   <figure
     className="simlab-stage__structure"
     aria-label={label}
+    style={{ animationDelay: `${delayMs}ms` }}
     dangerouslySetInnerHTML={{ __html: svg }}
   />
 );
@@ -270,11 +271,14 @@ export const SimLabStage = ({ attempts, targets, archive, running, inFlight }: S
         </h3>
         {drawn.length > 0 ? (
           <div className="simlab-stage__structures">
-            {drawn.map((attempt) => (
+            {drawn.map((attempt, index) => (
               <Structure
                 key={attempt.change}
                 svg={attempt.structure as string}
                 label={attempt.change}
+                /* Newest first, so the one that just arrived draws first and
+                   the rest follow it rather than the whole set blinking in. */
+                delayMs={index * 70}
               />
             ))}
           </div>
