@@ -52,8 +52,18 @@ export const proposeMolecules = (
     candidate,
   }));
 
+/*
+ * Discriminated on a boolean, not on whether the value is null.
+ *
+ * The web build compiles against an Electron shim with strict off, where a
+ * null check narrows nothing: a caller writing `m.value === null ? … : …`
+ * still saw the whole provenance union in both branches, so "cheminfo" turned
+ * up where only a not-measured reason belongs. A `measured` flag narrows under
+ * either setting, and says in the type what the null was standing in for.
+ */
 export type MoleculeMeasurement =
   | {
+      measured: true;
       name: string;
       value: number;
       unit: string;
@@ -64,6 +74,7 @@ export type MoleculeMeasurement =
       provenance: "bioactivity" | "cheminfo";
     }
   | {
+      measured: false;
       name: string;
       value: null;
       unit: string;
@@ -112,6 +123,7 @@ export const measureMolecule = (
   offTarget?: OffTarget
 ): MoleculeMeasurement[] => [
   {
+    measured: true,
     name: `${candidate.measurement} against ${targetName}`,
     value: candidate.potencyNm,
     unit: "nM",
@@ -133,12 +145,14 @@ export const measureMolecule = (
           const fold = selectivityFold(candidate.potencyNm, offTarget);
           return fold === null
             ? {
+                measured: false as const,
                 name: `Selectivity over ${offTarget.name}`,
                 value: null,
                 unit: "fold",
                 provenance: `not measured: no published ${offTarget.name} measurement for ${candidate.chemblId}` as SimLabNotMeasured,
               }
             : {
+                measured: true as const,
                 name: `Selectivity over ${offTarget.name}`,
                 value: fold,
                 unit: "fold",
@@ -147,22 +161,23 @@ export const measureMolecule = (
         })(),
       ]
     : []),
-  { name: "Drug-likeness (QED)", value: chem.qedDrugLikeness, unit: "", provenance: "cheminfo" },
-  { name: "Molecular weight", value: chem.molecularWeight, unit: "g/mol", provenance: "cheminfo" },
-  { name: "Lipophilicity (cLogP)", value: chem.logP, unit: "", provenance: "cheminfo" },
-  { name: "Polar surface area", value: chem.polarSurfaceArea, unit: "A^2", provenance: "cheminfo" },
+  { measured: true, name: "Drug-likeness (QED)", value: chem.qedDrugLikeness, unit: "", provenance: "cheminfo" },
+  { measured: true, name: "Molecular weight", value: chem.molecularWeight, unit: "g/mol", provenance: "cheminfo" },
+  { measured: true, name: "Lipophilicity (cLogP)", value: chem.logP, unit: "", provenance: "cheminfo" },
+  { measured: true, name: "Polar surface area", value: chem.polarSurfaceArea, unit: "A^2", provenance: "cheminfo" },
   /*
    * Counts, not lists, so they can be compared against a target of zero. The
    * names themselves are in the attempt's own words, where a reader can see
    * which rule was broken rather than only how many.
    */
   {
+    measured: true,
     name: "Oral absorption rule breaks",
     value: chem.lipinskiBreaks.length + chem.veberBreaks.length,
     unit: "",
     provenance: "cheminfo",
   },
-  { name: "Structural alerts", value: chem.structuralAlerts.length, unit: "", provenance: "cheminfo" },
+  { measured: true, name: "Structural alerts", value: chem.structuralAlerts.length, unit: "", provenance: "cheminfo" },
 ];
 
 /**

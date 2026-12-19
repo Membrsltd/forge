@@ -117,8 +117,8 @@ import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
 import type { SimLabProposal, SimLabProposer } from "./simlab/runner.js";
-import type { SimLabNotMeasured } from "./simlab/types.js";
-import type { SimLabCascadeStageRun } from "./simlab/cascade.js";
+import type { SimLabMeasurement, SimLabNotMeasured } from "./simlab/types.js";
+import type { SimLabCascadeStageRun, SimLabStageOutcome } from "./simlab/cascade.js";
 import { seedSimLabTargets } from "./simlab/seed.js";
 import { createStageRun } from "./simlab/stages.js";
 import {
@@ -3363,7 +3363,20 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
         return [...out, ...modelProposals];
       };
 
-      const labStageRun: SimLabCascadeStageRun = async (stage, context) => {
+      /*
+       * The return type is written out, not inferred.
+       *
+       * The web build compiles this file against an Electron shim with strict
+       * off, where `null` widens to `any`: the measurement literals below stop
+       * matching their discriminated union, the inferred function type stops
+       * being assignable, and the whole thing fails there while passing the
+       * desktop typecheck. Annotating it checks each return against the target
+       * directly, which is correct under both settings.
+       */
+      const labStageRun: SimLabCascadeStageRun = async (
+        stage,
+        context
+      ): Promise<SimLabStageOutcome> => {
         const assembled = generated.get(context.change);
         if (assembled) {
           if (stage !== "rdkit") {
@@ -3455,14 +3468,21 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             const measured = await fetchChemblPotencyAgainst(molecule.chemblId, offTargetGene.chemblId);
             offTarget = { name: offTargetGene.name, potencyNm: measured?.potencyNm ?? null };
           }
-          const measurements = measureMolecule(molecule, chem, moleculeTargetName ?? "the target", offTarget).map(
-            (m) =>
-              m.value === null
-                  // value: null spelled out, not left off. The type asks for
-                  // null here, and an omitted field is undefined, which is a
-                  // different thing and would not say "nobody measured this".
-                ? { measured: false as const, name: m.name, value: null, unit: m.unit, provenance: m.provenance }
-                : { measured: true as const, name: m.name, value: m.value, unit: m.unit, provenance: m.provenance }
+          /*
+           * Passed straight through, with no rebuilding.
+           *
+           * A molecule measurement now carries the same `measured` flag the
+           * lab's own type does, so the two line up and the copy that used to
+           * sit here was only an opportunity to get it wrong — which it duly
+           * took: it rebuilt each object behind a `value === null` test, and
+           * the web build compiles this file with strict off, where that test
+           * narrows nothing and every provenance kept its full union.
+           */
+          const measurements: SimLabMeasurement[] = measureMolecule(
+            molecule,
+            chem,
+            moleculeTargetName ?? "the target",
+            offTarget
           );
           /*
            * No prose here. A stage outcome carries measurements, and the one

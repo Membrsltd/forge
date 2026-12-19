@@ -61,7 +61,13 @@ describe("searching real chemistry for a target", () => {
     it("files potency under the assay that produced it, and the rest under cheminfo", () => {
       const out = measureMolecule(candidate(), chem(), "COX-2");
       const potency = out.find((m) => m.name === "IC50 against COX-2");
-      expect(potency).toEqual({ name: "IC50 against COX-2", value: 0.02, unit: "nM", provenance: "bioactivity" });
+      expect(potency).toEqual({
+        measured: true,
+        name: "IC50 against COX-2",
+        value: 0.02,
+        unit: "nM",
+        provenance: "bioactivity",
+      });
       // Everything else follows from the structure, and must not claim to be
       // an observation: molecular weight is arithmetic, logBB is a prediction.
       for (const m of out.filter((x) => x !== potency)) expect(m.provenance).toBe("cheminfo");
@@ -127,6 +133,7 @@ describe("what a molecule also hits", () => {
     const out = measureMolecule(candidate(), chem(), "COX-2", cox1(null));
     const selectivity = out.find((m) => m.name === "Selectivity over COX-1");
     expect(selectivity).toEqual({
+      measured: false,
       name: "Selectivity over COX-1",
       value: null,
       unit: "fold",
@@ -137,6 +144,7 @@ describe("what a molecule also hits", () => {
   it("reports the fold when both figures exist", () => {
     const out = measureMolecule(candidate(), chem(), "COX-2", cox1(20));
     expect(out.find((m) => m.name === "Selectivity over COX-1")).toEqual({
+      measured: true,
       name: "Selectivity over COX-1",
       value: 1000,
       unit: "fold",
