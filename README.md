@@ -11,7 +11,7 @@ Any idea. Any human. Any domain. Tested with real tools against reality — loca
 
 ![Forge demo: typing a migraine-drug idea, starting the analysis, the 11 stages running live with real tools, then a Hold verdict of 24/100 with the top candidate from 6 approaches tried](docs/screenshots/demo.gif)
 
-*A real run of the idea "A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8", sped up (about 8 minutes shown in under 30 seconds).*
+*A real run of the idea "A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8", sped up (about 8 minutes shown in under 30 seconds). **[Watch the 2-minute video with the Simulator Lab](https://github.com/Membrsltd/forge/releases/download/v0.4.4/Forge-demo.mp4)** (narrated, with captions).*
 
 Describe anything — a new drug, a boost converter, a solar sail, a SaaS product,
 a steel bridge, a maths claim — and Forge runs it through real simulations
@@ -100,7 +100,7 @@ nothing has ever been measured on them.
 A Hold or a No-go is not the end. The Simulator Lab keeps working on the idea,
 looking for a design that would meet the report's own targets.
 
-![The Simulator Lab: distance to each target falling, six molecules drawn with the atoms that changed picked out, and the archive filling cell by cell](docs/screenshots/simulator-lab.png)
+![The Simulator Lab running: distance to each target falling, six molecules drawn with the atoms that changed picked out, and the archive filling cell by cell, then the run ending and saying that no way was found to meet every target](docs/screenshots/simulator-lab.gif)
 
 *A real run on the migraine idea above. Distance to each target, the molecules
 it is trying (the atoms that differ from the parent are highlighted), and the
@@ -126,6 +126,13 @@ What it does that is unusual is **refuse**:
 It finds candidates worth testing. It does not find cures. On the migraine
 example the 90% interval on a predicted potency is a factor of thirty or more
 either way, which is triage, not precision.
+
+**Not cures, not yet.** Nothing Forge produces is a drug, and nothing it builds
+has been made or tested. The direction is to make that triage sharper, with more
+measured data behind each prediction, docking where AutoDock Vina is installed,
+and a clearer line between "predicted" and "measured". A cure is something that
+has been through a real trial. Forge's job is to help decide what is worth taking
+to one, and to say so plainly when nothing is.
 
 ---
 
