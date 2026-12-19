@@ -126,6 +126,12 @@ export const distancesFor = (
     // No measurement means no distance. Scoring an unmeasured target would be
     // inventing the number the whole lab exists to avoid inventing.
     if (!m || !isMeasured(m)) continue;
+    // A number that is not a number has no distance. The cascade already turns
+    // these into absences before they get here; this is the second line, for
+    // any caller that reaches the function directly. Without it NaN gave a
+    // distance of NaN beside met: false, and negative infinity was reported as
+    // meeting a "<=" target.
+    if (!Number.isFinite(m.value)) continue;
     const gap =
       target.comparator === "<="
         ? m.value - target.value
