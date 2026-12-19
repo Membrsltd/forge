@@ -9,6 +9,27 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-19
+
+**In plain words:** 0.4.3 was built but never published, so this is the first
+public release since 0.4.2 and it includes everything in 0.4.3 below. The lab no
+longer gives up on a slow ChEMBL and quietly runs without molecules, and on top
+of that two things on its screen are now right: the setup line says what it is
+actually doing, and the page no longer scrolls sideways.
+
+### Fixed
+
+- **The Simulator Lab's setup line now describes what it is doing.** Two steps
+  never announced themselves, so for up to two minutes the screen kept saying
+  "Reading the measured potency range" while it was actually building new
+  molecules and checking each against ChEMBL. It now says "Building new
+  molecules from 10 measured ones" and then counts through the checks.
+- **The Simulator Lab no longer makes the whole window scroll sideways.** Its
+  archive table gets a column for every mechanism a run tries, and with long
+  names that was about 4,500px in a 960px panel, which dragged the page along
+  with it, so a horizontal scrollbar ran along the foot of the screen even when
+  the table was out of sight. The table now scrolls inside its own box.
+
 ## [0.4.3] - 2026-12-19
 
 **In plain words:** the Simulator Lab used to give up on ChEMBL after fifteen

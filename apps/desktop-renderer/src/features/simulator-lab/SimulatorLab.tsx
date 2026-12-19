@@ -450,6 +450,15 @@ const ArchiveGrid = ({ status }: { status: SimLabStatus }) => {
           <p className="simlab__archive-filled">
             Archive cells filled: {measured} of {blockers.length * columns.length}
           </p>
+          {/*
+            Scrolls inside its own box. With long mechanism names a run builds
+            dozens of columns, 172px each, and this table was about 4,500px wide
+            in a 960px panel — which dragged the whole page sideways, so a
+            horizontal scrollbar ran along the foot of the screen even when the
+            table itself was nowhere in view. A region that scrolls has to be
+            reachable by keyboard and named, or it is its own accessibility fault.
+          */}
+          <div className="simlab__grid-scroll" role="region" aria-label="Archive table, scrolls sideways" tabIndex={0}>
           <table className="simlab__grid">
             <caption>
               Archive: {plural(blockers.length, "blocker", "blockers")} by {plural(columns.length, one, many)}
@@ -475,6 +484,7 @@ const ArchiveGrid = ({ status }: { status: SimLabStatus }) => {
               ))}
             </tbody>
           </table>
+          </div>
         </>
       )}
       <Legend />
