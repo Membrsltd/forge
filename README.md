@@ -95,6 +95,40 @@ nothing has ever been measured on them.
 
 ---
 
+### The Simulator Lab: what happens after "Hold"
+
+A Hold or a No-go is not the end. The Simulator Lab keeps working on the idea,
+looking for a design that would meet the report's own targets.
+
+![The Simulator Lab: distance to each target falling, six molecules drawn with the atoms that changed picked out, and the archive filling cell by cell](docs/screenshots/simulator-lab.png)
+
+*A real run on the migraine idea above. Distance to each target, the molecules
+it is trying (the atoms that differ from the parent are highlighted), and the
+archive of where it has looked.*
+
+It searches three ways at once: the report's own numerical model, molecules that
+have actually been **measured** against the target in ChEMBL (with the assay and
+the paper behind each figure), and new molecules it builds itself by swapping
+fragments for others seen in the same chemical context. It is reproducible from
+a fixed seed, and you can pause, resume or stop it at any point.
+
+What it does that is unusual is **refuse**:
+
+- A target counts as met when 95% of trials meet it, not on the average.
+- It will not predict potency for a molecule with nothing measured near it.
+- It will not call a molecule good when its selectivity against the thing it
+  must avoid has never been published.
+- Every prediction carries a 90% interval, and where the model's error falls
+  below the noise in the data it learned from, Forge calls that a lower bound
+  rather than an accuracy.
+- Nothing it assembles has been made or tested, and every one says so.
+
+It finds candidates worth testing. It does not find cures. On the migraine
+example the 90% interval on a predicted potency is a factor of thirty or more
+either way, which is triage, not precision.
+
+---
+
 ## Try it in 60 seconds
 
 1. Download and open Forge.
@@ -192,6 +226,11 @@ none, it says so plainly and points at the fix rather than failing with a
 
 Everything else — the idea parsing, scoring, research and reports — works
 without Python.
+
+Each release ships the list of Python packages the labs were built and tested
+against, as `tools/lab-runner/requirements.txt`. If a tool is missing, Forge
+shows the command to install it from that file, so you get the versions that
+were tested rather than whatever is newest.
 
 ### GPU acceleration — nothing to install  *(experimental)*
 
