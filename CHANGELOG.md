@@ -9,6 +9,15 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-19
+
+**In plain words:** the Simulator Lab used to give up on ChEMBL after fifteen
+seconds and carry on without any molecules, which looked exactly like "this
+target has no data". ChEMBL is sometimes slow, so on a bad afternoon the lab
+quietly became a much weaker tool and said nothing. It now waits as long as the
+question needs, keeps a saved copy of the last good answer, and tells you
+plainly what happened.
+
 ### Fixed
 
 - **The Simulator Lab no longer quietly runs without molecules when ChEMBL is
