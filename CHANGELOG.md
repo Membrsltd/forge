@@ -9,6 +9,68 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-19
+
+**In plain words:** when a report comes back "Hold" or "No-go", Forge can now
+keep working on it. The Simulator Lab searches for a design that would meet
+the targets — and for a drug idea it searches real chemistry, not a
+description of it: molecules that have actually been measured against the
+target, and new ones built from their fragments. It says what each of its own
+numbers is worth, refuses to guess where it has no evidence, and shows the
+search as it happens rather than only describing it afterwards.
+
+### Added
+
+- **The Simulator Lab.** After a Hold or a No-go, the lab hunts for a design
+  that meets the report's own targets. It searches three ways at once: the
+  report's numerical model, molecules measured against the target in ChEMBL,
+  and molecules it builds itself. Pause, resume and stop at any point; the run
+  is reproducible from a fixed seed.
+- **It aims at confidence, not averages.** A target counts as met when 95% of
+  trials meet it. Judging on the median is a coin flip, and the lab used to
+  call a design "met" that missed in nearly half the runs.
+- **Real chemistry.** Where a report names a protein, the lab reads what has
+  actually been measured against it, with the assay and the paper behind every
+  figure, and puts each molecule through the cheminformatics toolkit.
+- **New molecules.** CReM swaps fragments for others seen in the same chemical
+  context across ChEMBL, giving roughly ten times the scaffold variety of
+  fragment reassembly. Every structure is checked against ChEMBL: known means
+  the lab rediscovered real chemistry, unknown means nobody has tested it.
+- **Predictions that carry their own error.** Potency is predicted from the
+  target's own measurements, with the neighbour count chosen inside the
+  validation rather than on the same data, and a distribution-free interval
+  beside it: "nine times in ten the real figure would fall between x and y".
+- **The run, seen.** Distance to each target falling as the search closes,
+  molecules drawn with the atoms that changed picked out, and the archive
+  lighting cell by cell. The first two work for any domain; only the
+  structures are chemistry.
+- **A list of the science tools, shipped.** `tools/lab-runner/requirements.txt`
+  travels inside every build, so a missing toolkit names the remedy and the
+  versions a release was tested against are the versions a person installs.
+
+### Honest limits
+
+- The lab refuses to predict for a molecule with nothing measured near it, and
+  says that rather than producing a number anyway.
+- Where a molecule's selectivity against the thing it must avoid has never
+  been published, the lab says so and will not call the molecule good.
+- The potency model's error on this target sits near the measurement noise of
+  public assay data, and the lab reports that as a lower bound rather than an
+  accuracy.
+- Nothing the lab assembles has been synthesised or assayed. These are
+  candidates to test, and every one says so.
+- Molecular docking still needs AutoDock Vina, which publishes no Windows
+  build; it degrades by name rather than guessing.
+
+### Fixed
+
+- `npm run native:node` had never worked on Windows, which made the main test
+  suite unrunnable there and left the native module built for neither runtime.
+- The Python test dependencies pinned a numpy that RDKit's wheels cannot load,
+  which resolved cleanly and then failed at import.
+- The Simulator Lab panel could be dragged sideways by its own content.
+
+
 ## [0.4.0] - 2026-12-18
 
 **In plain words:** Forge no longer stops at "the best idea it found". It now
