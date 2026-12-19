@@ -440,3 +440,32 @@ export type SimLabStatus = {
   /** Set once the job has stopped. */
   stopReason: SimLabStopReason | null;
 };
+
+/**
+ * A measurement whose value is not a number becomes an honest absence.
+ *
+ * NaN and the infinities are what arithmetic returns when it has nothing to
+ * say: ln of a non-positive draw, nought over nought. They are not
+ * measurements, and the lab's premise is that it never invents one. Left
+ * alone they did real damage. NaN gave a distance of NaN while reporting met
+ * false; negative infinity was reported as meeting a "<=" target; and over IPC
+ * NaN serialises to null, so the panel received an object that matched no
+ * variant of its type: a lab's name beside no value and no reason.
+ *
+ * This is applied where measurements enter the cascade rather than inside
+ * isMeasured, because that is a type guard, and one that returned false for a
+ * "measured: true" object would narrow it into the not-measured branch and
+ * make the type lie.
+ */
+export const refuseNonFinite = (m: SimLabMeasurement): SimLabMeasurement =>
+  m.measured && !Number.isFinite(m.value)
+    ? {
+        measured: false,
+        name: m.name,
+        value: null,
+        unit: m.unit,
+        provenance: `not measured: the calculation gave ${
+          Number.isNaN(m.value) ? "no number (NaN)" : "an infinite value"
+        }, which is not a measurement` as SimLabNotMeasured,
+      }
+    : m;

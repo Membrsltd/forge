@@ -289,4 +289,47 @@ describe("the screening cascade", () => {
       expect(JSON.stringify({ targets, cell })).toBe(before);
     });
   });
+
+  /*
+   * A number that is not a number must never arrive as a measurement.
+   *
+   * ln of a non-positive draw and nought over nought both happen in the
+   * Monte-Carlo formulas, which a language model writes. Before this, NaN gave
+   * a distance of NaN beside met: false, negative infinity was reported as
+   * meeting a "<=" target, and over IPC NaN serialised to null, so the panel
+   * received a lab's name beside no value and no reason.
+   */
+  describe("a value that is not a finite number", () => {
+    const measuring = (value: number): SimLabCascadeStageRun => async (stage) =>
+      stage === "monte-carlo"
+        ? {
+            stage,
+            verdict: "pass",
+            measurements: [
+              { measured: true, name: "Hold time", value, unit: "h", provenance: "monte-carlo" },
+            ],
+          }
+        : passes(stage);
+
+    const run = (value: number) =>
+      runScreeningCascade({ change: "c", cell, targets: [holdTime], run: measuring(value) });
+
+    it.each([
+      ["NaN", Number.NaN, "no number (NaN)"],
+      ["infinity", Number.POSITIVE_INFINITY, "an infinite value"],
+      ["negative infinity", Number.NEGATIVE_INFINITY, "an infinite value"],
+    ])("becomes an absence with its reason: %s", async (_label, value, words) => {
+      const result = await run(value);
+      const [m] = result.measurements;
+      expect(m).toMatchObject({ measured: false, name: "Hold time", value: null });
+      expect(m && !m.measured ? m.provenance : "").toContain(words);
+    });
+
+    it("leaves a real figure alone, zero included", async () => {
+      for (const value of [0, 95, -3.5]) {
+        const [m] = (await run(value)).measurements;
+        expect(m).toMatchObject({ measured: true, value });
+      }
+    });
+  });
 });

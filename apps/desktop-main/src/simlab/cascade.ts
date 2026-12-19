@@ -19,6 +19,7 @@ import type {
   SimLabMeasurement,
   SimLabTarget,
 } from "./types.js";
+import { refuseNonFinite } from "./types.js";
 
 /**
  * The stages in the order they are allowed to spend effort, cheapest first:
@@ -194,7 +195,7 @@ export const runScreeningCascade = async (input: {
     stagesRun.push(stage);
     // Kept even when the stage went on to reject: what it measured on the way
     // is the evidence for the rejection.
-    measurements.push(...outcome.measurements);
+    measurements.push(...outcome.measurements.map(refuseNonFinite));
 
     if (outcome.verdict === "unavailable") {
       // Not a verdict on the change, so the cascade carries on. The stage is
