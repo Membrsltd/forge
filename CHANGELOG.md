@@ -9,6 +9,35 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-19
+
+**In plain words:** this is the first public release with the Simulator Lab.
+0.4.1 was built and tagged but never published, because a probe of the lab's
+own arithmetic found that a result that was not a number could be reported as a
+measurement. 0.4.2 is 0.4.1 with that fixed, so everything described under
+0.4.1 below ships here.
+
+### Fixed
+
+- **A result that is not a number is no longer reported as a measurement.** The
+  Monte-Carlo formulas are written by a language model, and a logarithm of a
+  non-positive draw or nought divided by nought gives NaN or an infinity. These
+  produced a distance of NaN beside "not met", negative infinity was reported
+  as meeting a "no more than" target, and over the app's internal channel NaN
+  arrived as a lab's name beside no value and no reason. Such a value now
+  becomes an absence that says why: "the calculation gave no number (NaN),
+  which is not a measurement".
+
+### Added
+
+- **Property tests for the lab's arithmetic.** Thousands of generated cases
+  check that "met" holds exactly when the distance is zero, that a distance is
+  never negative or NaN, that a target never gets closer when its measurement
+  moves the wrong way, and that the lab's grading of its own predictions
+  behaves under any ordering. Each was confirmed able to fail by planting a bug
+  and checking it was caught.
+
+
 ## [0.4.1] - 2026-12-19
 
 **In plain words:** when a report comes back "Hold" or "No-go", Forge can now
