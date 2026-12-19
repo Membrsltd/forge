@@ -16,6 +16,11 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
   "Reading the measured potency range" while it was actually building new
   molecules and checking each against ChEMBL. It now says "Building new
   molecules from 10 measured ones" and then counts through the checks.
+- **The Simulator Lab no longer makes the whole window scroll sideways.** Its
+  archive table gets a column for every mechanism a run tries, and with long
+  names that was about 4,500px in a 960px panel, which dragged the page along
+  with it, so a horizontal scrollbar ran along the foot of the screen even when
+  the table was out of sight. The table now scrolls inside its own box.
 
 ## [0.4.3] - 2026-12-19
 
