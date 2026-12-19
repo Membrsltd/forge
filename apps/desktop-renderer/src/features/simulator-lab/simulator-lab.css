@@ -349,9 +349,9 @@
  * the run: a cell's delay is the attempt that took it, a line's length is the
  * distance that fell. Nothing here moves on a timer of its own.
  *
- * All of it stops under prefers-reduced-motion and when the run has ended,
- * for the same reason the rest of the panel does: motion on a finished run
- * suggests work that is not happening.
+ * All of it stops under prefers-reduced-motion. A run that has ended still
+ * plays its entrance once, as a replay of the order things were found in; only
+ * the pulse on a met target, which never stops, is switched off when it ends.
  */
 /*
  * Atmosphere, and only that.
@@ -448,6 +448,13 @@
   width: 100%;
   height: 100%;
   display: block;
+  /* The lines draw in, left to right, in the order the search ran. */
+  animation: simlab-stage-reveal 1.2s ease-out backwards;
+}
+
+@keyframes simlab-stage-reveal {
+  from { clip-path: inset(0 100% 0 0); }
+  to   { clip-path: inset(0 0 0 0); }
 }
 
 .simlab-stage__trace-line {
@@ -476,6 +483,13 @@
   border-radius: 50%;
   background: var(--color-accent);
   pointer-events: none;
+  /* After the line has reached it. */
+  animation: simlab-stage-head 420ms ease-out 1s backwards;
+}
+
+@keyframes simlab-stage-head {
+  from { opacity: 0; transform: scale(0.3); }
+  to   { opacity: 1; transform: none; }
 }
 
 .simlab-stage__head[data-met="true"]::after {
@@ -581,15 +595,27 @@
   font-size: 0.85rem;
 }
 
-/* A finished run holds still. */
-.simlab-stage[data-running="false"] .simlab-stage__cell,
-.simlab-stage[data-running="false"] .simlab-stage__head::after,
-.simlab-stage[data-running="false"] .simlab-stage__ticker {
+/*
+ * A finished run still shows how it unfolded, once, and then holds still.
+ *
+ * This used to switch every animation off for a finished run, on the grounds
+ * that motion suggests work that is not happening. But setup takes longer than
+ * the run does, so the panel almost always opens on a run that has already
+ * ended, and the rule meant the stage never moved at all: nine seconds of
+ * footage in which nothing on the screen changed. The entrance is a replay of
+ * the order things were found in, which is true of a finished run too.
+ *
+ * What stays off is the one animation that never stops. The ring pulsing on a
+ * met target would go on forever, and that does suggest work being done.
+ */
+.simlab-stage[data-running="false"] .simlab-stage__head::after {
   animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .simlab-stage__cell,
+  .simlab-stage__chart,
+  .simlab-stage__head,
   .simlab-stage__head::after,
   .simlab-stage__ticker {
     animation: none !important;
@@ -632,10 +658,6 @@
 @keyframes simlab-stage-draw {
   from { opacity: 0; transform: scale(0.94); }
   to   { opacity: 1; transform: none; }
-}
-
-.simlab-stage[data-running="false"] .simlab-stage__structure {
-  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -19,6 +19,17 @@
 /** How long one public-database lookup may take, reply included. */
 export const LAB_LOOKUP_TIMEOUT_MS = 15_000;
 
+/**
+ * For the lookups that make a service sort a large table before answering.
+ *
+ * ChEMBL's ordered activity queries are quick on a good day and take a minute
+ * or two on a bad one: the same query answered in 6 seconds one morning and 56
+ * to 120 seconds the same afternoon. At fifteen seconds those were abandoned
+ * silently and the lab ran without any molecules, which looked identical to
+ * "this target has no data".
+ */
+export const LAB_HEAVY_LOOKUP_TIMEOUT_MS = 90_000;
+
 export type LabResponse = {
   ok: boolean;
   status: number;
@@ -33,8 +44,12 @@ export type LabFetch = (
 
 /** The fetch to use: the caller's, else the one in place at the moment of the call. */
 export const labFetch =
-  (fetchImpl?: LabFetch | ((url: string, init?: never) => Promise<unknown>)): LabFetch =>
+  (
+    fetchImpl?: LabFetch | ((url: string, init?: never) => Promise<unknown>),
+    options?: { timeoutMs?: number }
+  ): LabFetch =>
   async (url, init = {}) => {
+    const timeoutMs = options?.timeoutMs ?? LAB_LOOKUP_TIMEOUT_MS;
     // Cancelled already (say, between two lookups of one search): send nothing.
     if (init.signal?.aborted) throw new DOMException("The lookup was stopped.", "AbortError");
     const impl = (fetchImpl ?? ((u: string, i?: RequestInit) => globalThis.fetch(u, i))) as (
@@ -43,14 +58,29 @@ export const labFetch =
     ) => Promise<{ ok: boolean; status: number; text?: () => Promise<string>; json?: () => Promise<unknown> }>;
     const controller = new AbortController();
     const outer = init.signal;
+    let timedOut = false;
     const stop = () => controller.abort();
     if (outer?.aborted) stop();
     outer?.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(stop, LAB_LOOKUP_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, timeoutMs);
     // Ends the moment the request is cancelled or runs out of time, even when
     // the response itself does not listen to the signal.
     const aborted = new Promise<never>((_resolve, reject) => {
-      const fail = () => reject(new DOMException("The lookup was stopped.", "AbortError"));
+      /*
+       * Running out of time and being cancelled are different events and the
+       * caller needs to tell them apart: a cancel is somebody's choice and is
+       * not reported, a timeout is the service being slow and is. Both used to
+       * read "The lookup was stopped.", so a slow service looked like nothing.
+       */
+      const fail = () =>
+        reject(
+          timedOut
+            ? new DOMException(`The service took longer than ${Math.round(timeoutMs / 1000)} seconds to answer.`, "TimeoutError")
+            : new DOMException("The lookup was stopped.", "AbortError")
+        );
       if (controller.signal.aborted) fail();
       controller.signal.addEventListener("abort", fail, { once: true });
     });

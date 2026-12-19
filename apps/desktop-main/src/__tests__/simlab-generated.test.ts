@@ -63,6 +63,7 @@ describe("a molecule the lab assembled itself", () => {
       expect(rediscoveryRate([rediscovered(), untested(), untested(), untested()])).toEqual({
         rediscovered: 1,
         proposed: 4,
+        unchecked: 0,
         share: 25,
       });
     });
@@ -70,7 +71,7 @@ describe("a molecule the lab assembled itself", () => {
     it("gives no share at all when it proposed nothing, rather than reporting nought", () => {
       // Nothing was proposed, so nothing was missed; 0% would read as a
       // failure that never happened.
-      expect(rediscoveryRate([])).toEqual({ rediscovered: 0, proposed: 0, share: null });
+      expect(rediscoveryRate([])).toEqual({ rediscovered: 0, proposed: 0, unchecked: 0, share: null });
     });
   });
 
@@ -197,6 +198,52 @@ describe("a molecule the lab assembled itself", () => {
 
     it("still describes the shared core when BRICS ran", () => {
       expect(describeReach(core, 8, "brics")).toContain("11 atoms all of them share");
+    });
+  });
+
+  /*
+   * A failed lookup returns the same nothing as a lookup that found no record,
+   * so a timeout used to be written up as "not in ChEMBL: nobody has made or
+   * tested it". That is a claim about the world made on the strength of a
+   * service being slow.
+   */
+  describe("a molecule ChEMBL could not be asked about", () => {
+    const unchecked = (over: Partial<GeneratedMolecule> = {}): AssessedMolecule => ({
+      molecule: molecule(over),
+      verdict: { kind: "unchecked", reason: "ChEMBL did not answer in time." },
+    });
+
+    it("does not say that nobody has made it", () => {
+      const words = describeGenerated(unchecked());
+      expect(words).not.toContain("not in ChEMBL");
+      expect(words).not.toContain("nobody has made or tested it");
+      expect(words).toContain("Whether anyone has made it is not known");
+      expect(words).toContain("ChEMBL did not answer in time.");
+    });
+
+    it("still says its activity is unknown", () => {
+      expect(describeGenerated(unchecked())).toContain("Its activity is unknown either way");
+    });
+
+    it("is left out of the rediscovery rate, not counted as a miss", () => {
+      // Counting it as a miss would make a slow afternoon look like a
+      // generator that had stopped finding real chemistry.
+      const out = rediscoveryRate([rediscovered(), untested(), unchecked(), unchecked(), unchecked()]);
+      expect(out).toEqual({ rediscovered: 1, proposed: 2, unchecked: 3, share: 50 });
+    });
+
+    it("gives no rate at all when every lookup failed", () => {
+      expect(rediscoveryRate([unchecked(), unchecked()])).toEqual({
+        rediscovered: 0,
+        proposed: 0,
+        unchecked: 2,
+        share: null,
+      });
+    });
+
+    it("ranks below a rediscovered molecule, like any untested one", () => {
+      const ranked = rankGenerated([unchecked({ similarityToNearestSeed: 0.99 }), rediscovered()]);
+      expect(ranked[0]?.verdict.kind).toBe("rediscovered");
     });
   });
 });

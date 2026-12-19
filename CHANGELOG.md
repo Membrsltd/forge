@@ -9,6 +9,36 @@ Each released version is source-available (FSL-1.1, converts to MIT after two ye
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Simulator Lab no longer quietly runs without molecules when ChEMBL is
+  slow.** ChEMBL's sorted queries answer in a few seconds on a good day and a
+  minute or two on a bad one. The lab gave each lookup 15 seconds, abandoned
+  the slow ones without a word, and ran with no molecules at all, which looked
+  identical to "this target has no data". Lookups now get time that fits the
+  query, one retry for failures that might pass, and the three potency bands
+  are fetched together instead of one after another.
+- **A saved copy of the last good answer.** A copy under a week old is used
+  directly, which is also kinder to a free public service; if ChEMBL cannot be
+  reached, an older copy is used instead of nothing. Either way the panel names
+  it: "Measured bioactivity (ChEMBL, saved copy from 19 Dec 2026)".
+- **The panel says what actually happened.** "ChEMBL returned no measurement,
+  or could not be reached" was one sentence for two situations whose remedies
+  are opposite. It now says whether ChEMBL timed out, asked us to slow down,
+  could not be reached, or genuinely holds nothing for the target, and says so
+  when no potency can be predicted because the measured range could not be read.
+- **A built molecule is no longer called "not in ChEMBL" when ChEMBL was never
+  asked successfully.** A failed lookup returns the same nothing as a lookup
+  that finds no record, so a timeout used to be written up as "nobody has made
+  or tested it". A molecule that could not be checked now says so, and is left
+  out of the rediscovery rate instead of counted as a miss.
+- **The stage animates on a finished run.** It switched every animation off once
+  a run ended, but setup takes longer than the run, so the panel almost always
+  opens on a finished one and nothing on it ever moved. It now plays its entrance
+  once, the falling lines draw in, and only the endlessly pulsing marker on a met
+  target is switched off when the run ends.
+- A new run no longer opens on the previous run's last setup message.
+
 ## [0.4.2] - 2026-12-19
 
 **In plain words:** this is the first public release with the Simulator Lab.

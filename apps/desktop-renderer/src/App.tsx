@@ -638,6 +638,10 @@ export const App = () => {
                   }
                   setSimlabSource(null);
                   setSimlabError(null);
+                  // Cleared with the rest. It was kept from the run before, so
+                  // a new one opened on that run's last line — "Drawing the
+                  // structures" — before its own first message arrived.
+                  setSimlabSetupStep(null);
                   setView("simlab");
                   void (async () => {
                     try {

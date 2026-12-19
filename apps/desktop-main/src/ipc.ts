@@ -113,6 +113,9 @@ import type { ActivityModel, SimilarityRanking } from "./labs/lab-runner.js";
 import { auditPoint, summariseAudit } from "./simlab/self-audit.js";
 import type { AuditPoint } from "./simlab/self-audit.js";
 import { describeGenerated, describePrediction, describeReach } from "./simlab/generated.js";
+import { createFileCache } from "./labs/chembl-cache.js";
+import { describeChemblStanding, problemFrom } from "./simlab/chembl-status.js";
+import type { SourceFailure } from "./labs/source-failure.js";
 import type { AssessedMolecule } from "./simlab/generated.js";
 import type { ChemblCandidate } from "./labs/biomed.js";
 import { runSimLabJob } from "./simlab/runner.js";
@@ -2720,14 +2723,35 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
    * over the network, and a run that could not reach it has no business
    * claiming it as a source.
    */
-  const labsAvailable = (c: { canCheminfo: boolean; canDock: boolean; chemblAnswered?: boolean }) =>
+  type ChemblPanelState = {
+    chemblAsked?: boolean;
+    chemblAnswered?: boolean;
+    /** "saved copy from 18 Dec 2026", when the answer was not live. */
+    chemblCopyNote?: string | null;
+    /** Why ChEMBL could not be used. */
+    chemblProblem?: string;
+    /** Set when molecules were found but no potency model could be fitted. */
+    potencyProblem?: string | null;
+  };
+  const labsAvailable = (c: { canCheminfo: boolean; canDock: boolean } & ChemblPanelState) =>
     [
       { id: "monte-carlo", name: "Monte-Carlo" },
       ...(c.canCheminfo ? [{ id: "cheminfo", name: "Cheminformatics (RDKit)" }] : []),
-      ...(c.chemblAnswered ? [{ id: "bioactivity", name: "Measured bioactivity (ChEMBL)" }] : []),
+      ...(c.chemblAnswered
+        ? [
+            {
+              id: "bioactivity",
+              // A saved answer is named as one. Nothing on this screen should
+              // let a copy pass for what ChEMBL said today.
+              name: c.chemblCopyNote
+                ? `Measured bioactivity (ChEMBL, ${c.chemblCopyNote})`
+                : "Measured bioactivity (ChEMBL)",
+            },
+          ]
+        : []),
       ...(c.canDock ? [{ id: "docking", name: "Molecular docking" }] : []),
     ];
-  const labsMissing = (c: { canCheminfo: boolean; canDock: boolean; chemblAsked?: boolean; chemblAnswered?: boolean }) =>
+  const labsMissing = (c: { canCheminfo: boolean; canDock: boolean } & ChemblPanelState) =>
     [
       ...(c.canCheminfo
         ? []
@@ -2745,9 +2769,15 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             {
               id: "bioactivity",
               name: "Measured bioactivity (ChEMBL)",
-              reason: "ChEMBL returned no measurement for this target, or could not be reached",
+              // Worded for what happened. "No measurement, or could not be
+              // reached" was one sentence for two situations whose remedies
+              // are opposite.
+              reason: c.chemblProblem ?? "ChEMBL holds no measurements for this target.",
             },
           ]
+        : []),
+      ...(c.potencyProblem
+        ? [{ id: "potency-model", name: "Potency prediction", reason: c.potencyProblem }]
         : []),
       ...(c.canDock ? [] : [{ id: "docking", name: "Molecular docking", reason: "AutoDock Vina is not installed" }]),
     ];
@@ -2936,9 +2966,26 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
       let resolvedTargetChemblId: string | null = null;
       let offTargetGene: { gene: string; name: string; chemblId?: string } | null = null;
       let candidates: ChemblCandidate[] = [];
+      /*
+       * What ChEMBL did, collected as it happens.
+       *
+       * Its sorted queries answered in 6 seconds one morning and in 56 to 120
+       * the same afternoon, and at fifteen seconds a lookup the lab gave up in
+       * silence and ran with no molecules, indistinguishable on screen from a
+       * target with no data. Failures and the origin of each answer (live, or a
+       * saved copy and from when) are gathered here so the panel can say which.
+       */
+      const chemblFailures: SourceFailure[] = [];
+      const chemblOrigins = new Map<string, import("./labs/biomed.js").ChemblOrigin>();
+      const chemblLookup = {
+        cache: createFileCache(path.join(app.getPath("userData"), "lab-data", "chembl-cache")),
+        onFailure: (failure: SourceFailure) => chemblFailures.push(failure),
+        onOrigin: (what: string, origin: import("./labs/biomed.js").ChemblOrigin) => chemblOrigins.set(what, origin),
+      };
+
       if (gene && capabilities.canCheminfo) {
         emitSimLabSetup(jobId, `Looking up ${gene} in ChEMBL`);
-        const resolved = await fetchChemblTarget(gene);
+        const resolved = await fetchChemblTarget(gene, chemblLookup);
         if (resolved) {
           moleculeTargetName = resolved.name;
           resolvedTargetChemblId = resolved.targetChemblId;
@@ -2952,12 +2999,13 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
            */
           emitSimLabSetup(jobId, `Reading measured inhibitors of ${resolved.name}`);
           candidates = await fetchChemblCandidates(resolved.targetChemblId, {
+            ...chemblLookup,
             minPchembl: 8,
             limit: PRESET_SEARCH[preset].seeds,
           });
           const off = OFF_TARGET_OF[gene.toUpperCase()];
           if (off) {
-            const offResolved = await fetchChemblTarget(off.gene);
+            const offResolved = await fetchChemblTarget(off.gene, chemblLookup);
             offTargetGene = offResolved ? { ...off, chemblId: offResolved.targetChemblId } : off;
           }
         }
@@ -3010,9 +3058,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
        */
       let potencySpread: { smiles: string; pchembl: number }[] = [];
       if (resolvedTargetChemblId && candidates.length > 1) {
-        emitSimLabSetup(jobId, "Reading the measured potency range");
+        emitSimLabSetup(jobId, "Reading the measured potency range (ChEMBL can be slow; this may take a minute or two)");
         try {
-          potencySpread = await fetchChemblPotencySpread(resolvedTargetChemblId);
+          potencySpread = await fetchChemblPotencySpread(resolvedTargetChemblId, chemblLookup);
         } catch {
           // Without it there is no model and no benchmark, and the run says so
           // where those figures would have been.
@@ -3059,14 +3107,52 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
             cremRadius: PRESET_SEARCH[preset].cremRadius,
           });
           searchReach = describeReach(built.derivedCore, built.seeds, built.method, built.cremRadius);
+          /*
+           * Whether each is already known, asked one at a time.
+           *
+           * A lookup that fails returns the same nothing as one that finds no
+           * record, so a timeout used to be written up as "not in ChEMBL:
+           * nobody has made or tested it". Failures now have their own verdict.
+           * After three in a row it stops asking: a service that is struggling
+           * is not helped by two dozen more questions, and the rest are said to
+           * be unchecked rather than guessed.
+           */
+          let consecutiveFailures = 0;
           for (const molecule of built.molecules) {
-            const known = await fetchChemblByStructure(molecule.smiles);
-            assessedGenerated.push({
-              molecule,
-              verdict: known
-                ? { kind: "rediscovered", chemblId: known.chemblId, url: known.url, maxPhase: known.maxPhase }
-                : { kind: "untested" },
+            if (consecutiveFailures >= 3) {
+              assessedGenerated.push({
+                molecule,
+                verdict: {
+                  kind: "unchecked",
+                  reason: "ChEMBL had stopped answering, so it was not asked about this one.",
+                },
+              });
+              continue;
+            }
+            // Typed in full: it is assigned inside a callback, which flow analysis cannot see.
+            let lookupFailure = null as SourceFailure | null;
+            const known = await fetchChemblByStructure(molecule.smiles, {
+              onFailure: (failure) => {
+                lookupFailure = failure;
+                chemblFailures.push(failure);
+              },
             });
+            if (known) {
+              consecutiveFailures = 0;
+              assessedGenerated.push({
+                molecule,
+                verdict: { kind: "rediscovered", chemblId: known.chemblId, url: known.url, maxPhase: known.maxPhase },
+              });
+            } else if (lookupFailure) {
+              consecutiveFailures += 1;
+              assessedGenerated.push({
+                molecule,
+                verdict: { kind: "unchecked", reason: `${problemFrom([lookupFailure])}` },
+              });
+            } else {
+              consecutiveFailures = 0;
+              assessedGenerated.push({ molecule, verdict: { kind: "untested" } });
+            }
           }
 
           const spread = potencySpread;
@@ -3156,10 +3242,22 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
        * What the panel is told about its sources: the toolkits from the
        * capability check, and ChEMBL from whether it actually answered.
        */
+      const chemblStanding = describeChemblStanding({ failures: chemblFailures, origins: chemblOrigins });
       const labState = {
         ...capabilities,
         chemblAsked: Boolean(gene && capabilities.canCheminfo),
         chemblAnswered: candidates.length > 0,
+        chemblCopyNote: chemblStanding.copyNote,
+        chemblProblem: chemblStanding.problem,
+        /*
+         * Molecules were found but there is nothing to fit a potency model on.
+         * Without this line the prediction simply vanished from every molecule
+         * and nothing said why.
+         */
+        potencyProblem:
+          candidates.length > 1 && potencySpread.length === 0
+            ? `The measured potency range could not be read, so no potency is predicted. ${problemFrom(chemblFailures)}`
+            : null,
       };
 
       /*
@@ -3296,7 +3394,9 @@ If a field cannot be inferred from the text, use an empty string. Do not invent 
                   mechanism:
                     assembled.verdict.kind === "rediscovered"
                       ? `assembled, already known as ${assembled.verdict.chemblId}`
-                      : "assembled, untested",
+                      : assembled.verdict.kind === "unchecked"
+                        ? "assembled, not checked"
+                        : "assembled, untested",
                   costBand: "high" as const,
                 },
               });

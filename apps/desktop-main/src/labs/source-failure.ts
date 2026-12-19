@@ -16,6 +16,11 @@ export type SourceFailure = {
   kind: "network" | "http" | "parse";
   /** Set for kind "http". */
   status?: number;
+  /**
+   * True when the service simply did not answer in time. A slow service and a
+   * missing one used to be indistinguishable: both came back as "no data".
+   */
+  timedOut?: boolean;
   message: string;
 };
 
@@ -32,6 +37,17 @@ export class HttpStatusError extends Error {
 const classify = (source: string, error: unknown): SourceFailure => {
   if (error instanceof HttpStatusError) return { source, kind: "http", status: error.status, message: error.message };
   const message = error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160);
+  /*
+   * By name, not by instanceof. A DOMException made in another realm (a worker,
+   * a frame, a test sandbox) is not an instance of this one's Error, so an
+   * instanceof check read a timeout as an ordinary network failure and the
+   * panel could not say the service was merely slow.
+   */
+  const name = typeof error === "object" && error !== null ? (error as { name?: unknown }).name : undefined;
+  if (name === "TimeoutError") {
+    const said = (error as { message?: unknown }).message;
+    return { source, kind: "network", timedOut: true, message: typeof said === "string" ? said.slice(0, 160) : message };
+  }
   // response.json() and JSON.parse throw SyntaxError on a body that is not JSON.
   return { source, kind: error instanceof SyntaxError ? "parse" : "network", message };
 };

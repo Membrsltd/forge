@@ -34,7 +34,16 @@ export type GeneratedVerdict =
       /** Clinical phase, when ChEMBL records one. */
       maxPhase: number | null;
     }
-  | { kind: "untested" };
+  | { kind: "untested" }
+  /**
+   * ChEMBL was asked and did not answer, so nobody knows whether this is known.
+   *
+   * A different thing from "untested", and it has to stay different. A failed
+   * lookup returns the same nothing as a lookup that found no record, so a
+   * timeout used to be described as "not in ChEMBL: nobody has made or tested
+   * it" — a claim about the world on the strength of a service being slow.
+   */
+  | { kind: "unchecked"; reason: string };
 
 export type AssessedMolecule = {
   molecule: GeneratedMolecule;
@@ -87,6 +96,12 @@ export const describeGenerated = (
     molecule.similarityToNearestSeed >= 0.99
       ? " Its shape score of 1.00 against a measured molecule most likely means it is a positional isomer of one, rather than new matter."
       : "";
+  if (verdict.kind === "unchecked") {
+    return (
+      `Assembled here. Whether anyone has made it is not known: ${verdict.reason} ` +
+      `Its activity is unknown either way. ${shape}.${isomer}${worth}`
+    );
+  }
   return `Assembled here and not in ChEMBL: nobody has made or tested it, so its activity is unknown. ${shape}.${isomer}${worth}`;
 };
 
@@ -100,12 +115,19 @@ export const describeGenerated = (
  */
 export const rediscoveryRate = (
   assessed: readonly AssessedMolecule[]
-): { rediscovered: number; proposed: number; share: number | null } => {
-  const proposed = assessed.length;
-  const rediscovered = assessed.filter((a) => a.verdict.kind === "rediscovered").length;
+): { rediscovered: number; proposed: number; unchecked: number; share: number | null } => {
+  /*
+   * Only the molecules that were actually looked up count. One whose lookup
+   * failed is neither a hit nor a miss, and counting it as a miss would make a
+   * slow afternoon look like a generator that had stopped finding real chemistry.
+   */
+  const checked = assessed.filter((a) => a.verdict.kind !== "unchecked");
+  const proposed = checked.length;
+  const rediscovered = checked.filter((a) => a.verdict.kind === "rediscovered").length;
   return {
     rediscovered,
     proposed,
+    unchecked: assessed.length - checked.length,
     // Null rather than 0 for an empty run: nothing was proposed, so nothing
     // was missed, and 0% would read as a failure that never happened.
     share: proposed === 0 ? null : (rediscovered / proposed) * 100,
