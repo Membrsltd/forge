@@ -138,14 +138,17 @@ to one, and to say so plainly when nothing is.
 
 ## Try it in 60 seconds
 
-1. Download and open Forge.
-2. Click **Claude sign-in** (or paste any OpenAI / Anthropic / OpenAI-compatible key).
-3. Type any idea. Examples that work right now:
-   - *"A new oral small-molecule for acute migraine targeting COX-2, delivered as a fast-dissolving tablet, onset under 20 minutes, UK NHS price under £8."*
-   - *"A 100 m² ultralight solar sail of 2 µm aluminised mylar for a 50 kg CubeSat probe. Target 1 mm/s² acceleration at 1 AU."*
-   - *"A UK SaaS for indie coffee shops managing inventory, loyalty, and online orders. £49/mo, 85% GM, £150 CAC."*
-   - *"A 6 m pedestrian footbridge in S275 steel I-beam, 5 kN/m pedestrian load, safety factor ≥ 10."*
-4. Watch 11 real stages run, each with live numbers.
+**Start with a circuit you can check by hand.** Forge is decision support, not legal, patent, medical or engineering certification. Its validation has limits: EGFR docking ranked inhibitors backwards (ρ = −0.253), and Boltz-2 affinity predictions were roughly 400× off measured values.
+
+1. [Download Forge](https://github.com/Membrsltd/forge/releases/latest) for your platform and open it.
+2. With Ollama or LM Studio already running, choose your model in **Settings → Local AI**. For an offline run, turn off online research. See [local AI setup](#use-your-own-ai-model-on-your-own-machine) if your model isn't detected.
+3. Paste this prompt:
+
+   > Model an ideal 5 V DC voltage divider with two 10 kΩ resistors in series and no load on the midpoint. Report the midpoint voltage and the current through the resistors. Show the circuit and assumptions so I can check them.
+
+The hand-calculated answer is **2.5 V at the midpoint and 0.25 mA through each resistor**. Check the reported circuit and solver output, not just the verdict. If the result differs, or you get stuck before the first run, [open an issue](https://github.com/Membrsltd/forge/issues) with your OS, model and what happened. Don't include credentials or private data.
+
+Prefer a hosted model? Use the supported sign-in or an OpenAI-compatible API key instead.
 
 ## Download
 
