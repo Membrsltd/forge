@@ -142,11 +142,12 @@ to one, and to say so plainly when nothing is.
 
 1. [Download Forge](https://github.com/Membrsltd/forge/releases/latest) for your platform and open it.
 2. With Ollama or LM Studio already running, choose your model in **Settings → Local AI**. For an offline run, turn off online research. See [local AI setup](#use-your-own-ai-model-on-your-own-machine) if your model isn't detected.
-3. Paste this prompt:
+3. **Circuit preflight:** make sure Python 3.10+ and NumPy are already available in the interpreter selected under **Settings → Python**. Check that interpreter can import NumPy before trying the example. Python is not bundled with Forge.
+4. Paste this prompt:
 
    > Model an ideal 5 V DC voltage divider with two 10 kΩ resistors in series and no load on the midpoint. Report the midpoint voltage and the current through the resistors. Show the circuit and assumptions so I can check them.
 
-The hand-calculated answer is **2.5 V at the midpoint and 0.25 mA through each resistor**. Check the reported circuit and solver output, not just the verdict. If the result differs, or you get stuck before the first run, [open an issue](https://github.com/Membrsltd/forge/issues) with your OS, model and what happened. Don't include credentials or private data.
+The hand-calculated answer is **2.5 V at the midpoint and 0.25 mA through each resistor**. Check the reported circuit and solver output, not just the verdict. For this first-run test, [report in Discussion #11](https://github.com/Membrsltd/forge/discussions/11) with your OS, model, whether it connected, whether the circuit solver ran and the solver output (or the first step where you got stuck). Please do not include credentials or private data.
 
 Prefer a hosted model? Use the supported sign-in or an OpenAI-compatible API key instead.
 
