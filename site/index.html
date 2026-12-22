@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forge — test any invention idea against reality, on your own machine</title>
+<title>Forge — local AI decision support for invention ideas</title>
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
-<meta name="description" content="A free, local-first desktop app. An AI proposes candidates for your idea and real tools test them: molecular docking, RDKit, circuit and physics solvers, Monte Carlo and live public data. Go, hold or no-go, with every number shown.">
+<meta name="description" content="A free desktop app for decision support. Try an educational circuit check with Ollama or LM Studio. See the results, assumptions and validation limits.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#121718">
-<meta property="og:title" content="Forge — test any invention idea against reality">
-<meta property="og:description" content="The AI proposes, real tools measure: docking, RDKit, circuit and physics solvers, Monte Carlo and live public data. Free, and runs on your machine, with a local model if you like.">
+<meta property="og:title" content="Forge — local AI decision support for invention ideas">
+<meta property="og:description" content="Try an educational circuit check with a local model. Free, with explicit validation limits. Decision support, not certification.">
 <meta property="og:type" content="website">
 <!--
   This page is ready to publish as it stands. Repository links, the support
@@ -207,12 +207,13 @@
     <div class="wrap">
       <p class="eyebrow">Local-first desktop app · Windows, macOS, Linux</p>
       <h1>Find out if your idea can be built, before you pay to find out.</h1>
-      <p class="lede">Forge is the private pre-patent, pre-prototype feasibility check for hardware and invention ideas. Your idea stays on your machine and goes only to the AI account you control.</p>
+      <p class="lede">Forge is a desktop decision-support tool. Try a simple voltage divider with Ollama or LM Studio and compare the reported circuit result with a hand calculation. Local processing depends on your configuration; see the <a href="#privacy">privacy notes</a>.</p>
       <div class="actions">
         <a class="btn btn-primary" href="https://github.com/Membrsltd/forge/releases/latest">Download free</a>
-        <a class="btn btn-secondary" href="#pricing">What it costs</a>
+        <a class="btn btn-secondary" href="https://github.com/Membrsltd/forge#try-it-in-60-seconds">Try the 2.5 V circuit test</a>
       </div>
-      <p class="hero-note">Free, with no limit on analyses. No account, no card.</p>
+      <p class="hero-note">Free and source-available (FSL-1.1, converts to MIT after two years). No competing hosted service. No account needed for local use. <a href="#pricing">What it costs</a>.</p>
+      <p class="hero-note">Decision support, not legal, patent, medical or engineering certification. Validation limits: EGFR docking ranked inhibitors backwards (ρ = −0.253); Boltz-2 affinities were roughly 400× off measured values. The 2.5 V circuit value is a hand-calculated expectation, not a verified app result. <a href="https://github.com/Membrsltd/forge/discussions/11">Share your circuit test or setup feedback</a>.</p>
       <ul class="verdicts" aria-label="Possible verdicts">
         <li class="v-go">Go</li>
         <li class="v-hold">Hold</li>
@@ -240,7 +241,7 @@
         <li>
           <img class="step-art" src="./media/step-test.webp" width="720" height="360" loading="lazy" alt="">
           <h3>Run the analysis</h3>
-          <p>Eight stages run in order while you watch. You can read the log for each stage and cancel at any point.</p>
+          <p>Analysis stages run in order while you watch. You can read the log for each stage and cancel at any point.</p>
         </li>
         <li>
           <img class="step-art" src="./media/step-verdict.webp" width="720" height="360" loading="lazy" alt="">
@@ -248,7 +249,7 @@
           <p>Go, hold or no-go, with the scores, assumptions and risks that produced it. Export the report when you are ready.</p>
         </li>
       </ol>
-      <p class="stages">The stages: parsing → evidence retrieval → technical reasoning → novelty check → scoring → prototype plan → 3D generation → simulation.</p>
+      <p class="stages">Read the <a href="https://github.com/Membrsltd/forge#try-it-in-60-seconds">circuit quick-start</a> for a reproducible example, including the Python 3.10+ and NumPy prerequisites.</p>
 
       <div class="shots">
         <figure class="shot">
@@ -320,22 +321,22 @@
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">Privacy</p>
-        <h2 id="privacy-title">We never see your idea. There is no server to send it to.</h2>
-        <p>Forge runs on your computer. The only places your idea can go are the services you choose yourself.</p>
+        <h2 id="privacy-title">Privacy depends on your configuration.</h2>
+        <p>Projects and reports are stored locally. Hosted AI, online research and optional integrations can make external requests according to your settings. See <a href="https://github.com/Membrsltd/forge#what-leaves-your-machine">what leaves your machine</a>, including the release-version check.</p>
       </div>
       <div class="privacy-cols">
         <ul class="flow" aria-label="Where each kind of data goes">
           <li><span>Projects and reports</span><span>A local SQLite database on your computer</span></li>
           <li><span>API keys</span><span>Stored locally, encrypted by your operating system where available</span></li>
-          <li><span>Idea text</span><span>Only the AI provider you select</span></li>
-          <li><span>Prior-art queries</span><span>Only a patent search service you configure, if any</span></li>
+          <li><span>Analysis prompts</span><span>The AI provider you select; other configured integrations may receive project data</span></li>
+          <li><span>Online research</span><span>Short search terms; configured patent search receives an idea summary</span></li>
           <li><span>Telemetry and analytics</span><span>None</span></li>
         </ul>
         <div>
           <h3>Three ways to keep it as private as you need</h3>
           <ul class="plain">
-            <li><strong>Demo mode</strong> sends nothing anywhere.</li>
-            <li><strong>A local model</strong> (Ollama, LM Studio or any OpenAI-compatible server on your machine) keeps the whole analysis on your computer.</li>
+            <li><strong>Demo mode</strong> uses built-in sample results rather than assessing your idea.</li>
+            <li><strong>A local model</strong> (Ollama or LM Studio) can process prompts on your computer. Disable online research and external integrations for a local analysis; these are separate settings.</li>
             <li><strong>Your own API account</strong> with OpenAI or Anthropic sends idea text to that provider under the terms you agreed with them.</li>
           </ul>
           <p class="note"><strong>Not filed yet?</strong> Text sent to an AI provider may count as disclosure before a patent filing. Prefer an API or business account with training on your data switched off, or a local model, and ask a patent attorney if you are unsure.</p>
@@ -380,8 +381,8 @@
       <div class="faq">
         <details>
           <summary>Is my idea private?</summary>
-          <p>Your projects and reports are stored only on your computer, and the app has no telemetry. We have no server that receives your idea, so we cannot see it.</p>
-          <p>When you run a real analysis, the idea text is sent to the AI provider you chose, under that provider's terms. If you want nothing to leave your machine, use a local model. If your invention is unfiled, read the disclosure note in the privacy section above first.</p>
+          <p>Your projects and reports are stored on your computer, and Forge has no analytics telemetry. External services may receive data depending on how you use the app.</p>
+          <p>When you run a real analysis, the AI provider receives prompts. Online research and separately configured services may receive data according to your settings. For local processing, select a local model and check that online research and external integrations are off. Read <a href="https://github.com/Membrsltd/forge#what-leaves-your-machine">the data-flow notes</a>. If your invention is unfiled, read the disclosure note in the privacy section above first.</p>
         </details>
         <details>
           <summary>Do I need an API key?</summary>
@@ -393,7 +394,7 @@
         </details>
         <details>
           <summary>Is this legal or patent advice?</summary>
-          <p>No. Forge is decision support. It is not legal advice, a patent search, a patentability or freedom-to-operate opinion, or engineering certification. The novelty check is a screening aid: finding nothing does not mean nothing exists. The simulation stage is AI-assisted scenario exploration, not validated physics, unless you connect an external engine. Use it to decide what to ask a professional, not to replace one.</p>
+          <p>No. Forge is decision support. It is not legal advice, a patent search, a patentability or freedom-to-operate opinion, or engineering certification. The novelty check is a screening aid: finding nothing does not mean nothing exists. Simulation results depend on the solver, inputs and assumptions; connecting an external engine does not certify the output. Use it to decide what to ask a professional, not to replace one.</p>
         </details>
         <details>
           <summary>Can I build from source?</summary>
@@ -401,7 +402,7 @@
         </details>
         <details>
           <summary>Windows says the installer is from an unknown publisher. Is that expected?</summary>
-          <p>Early Windows builds are not yet code-signed, so SmartScreen shows a warning. Choose "More info", then "Run anyway". Checksums are published with each release, and you can build from source instead if you prefer.</p>
+          <p>Early Windows builds are not yet code-signed, so SmartScreen may show a warning. Check the published checksums and provenance before installing, and follow your organisation’s security policy. You can also build from source.</p>
         </details>
       </div>
     </div>
