@@ -141,8 +141,8 @@ to one, and to say so plainly when nothing is.
 **Start with a circuit you can check by hand.** Forge is decision support, not legal, patent, medical or engineering certification. Its validation has limits: EGFR docking ranked inhibitors backwards (ρ = −0.253), and Boltz-2 affinity predictions were roughly 400× off measured values.
 
 1. [Download Forge](https://github.com/Membrsltd/forge/releases/latest) for your platform and open it.
-2. With Ollama or LM Studio already running, choose your model in **Settings → Local AI**. For an offline run, turn off online research. See [local AI setup](#use-your-own-ai-model-on-your-own-machine) if your model isn't detected.
-3. **Circuit preflight:** make sure Python 3.10+ and NumPy are already available in the interpreter selected under **Settings → Python**. Check that interpreter can import NumPy before trying the example. Python is not bundled with Forge.
+2. In **Settings → AI connection**, find **Local AI on this computer** and choose **Set up** (or **Change**). With Ollama or LM Studio already running, choose **Find models**, select your model, then **Save and use**. For this local test set **Online research** to **Off**. See [local AI setup](#use-your-own-ai-model-on-your-own-machine) if your model isn't detected.
+3. **Circuit preflight:** still in **AI connection**, scroll to **Lab packs (real-world simulations)**. The **Circuit simulation** row should show a NumPy version. If not, make NumPy available to Forge’s Python 3.10+ interpreter. Use **Python interpreter path (optional)** at the bottom of the card if Forge picked the wrong interpreter; save, and reopen settings or restart if needed. If the badge still says NumPy is missing, report that as the first blocker in Discussion #11. Python is not bundled with Forge.
 4. Paste this prompt:
 
    > Model an ideal 5 V DC voltage divider with two 10 kΩ resistors in series and no load on the midpoint. Report the midpoint voltage and the current through the resistors. Show the circuit and assumptions so I can check them.
@@ -198,7 +198,7 @@ it at any server that speaks the OpenAI chat format — **Ollama**, **LM Studio*
 **llama.cpp**, **vLLM**, **LocalAI**, **OmniRoute** or your own.
 
 Ollama and LM Studio are found automatically if they are already running when
-you first set Forge up. Otherwise, **Settings → Local AI → Set up**:
+you first set Forge up. Otherwise, go to **Settings → AI connection → Local AI on this computer → Set up** (or **Change**):
 
 1. Enter the address. Ollama is `http://127.0.0.1:11434/v1`, LM Studio is
    `http://127.0.0.1:1234/v1`. With or without the `/v1` both work.
