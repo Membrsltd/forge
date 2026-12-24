@@ -170,8 +170,8 @@ whichever suits the machine you are on.
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| Windows 10/11 (x64) | `Forge-<version>-setup.exe` | The normal installer. Early builds show SmartScreen "unknown publisher" until reputation builds. Click **More info → Run anyway**. |
-| Windows 10/11 (x64) | `Forge-<version>-win-x64.zip` | No installer and no administrator rights needed. Unzip and run `forge.exe`. Use this on a locked-down work machine, or to get past a SmartScreen block. |
+| Windows 10/11 (x64) | `Forge-<version>-setup.exe` | Standard installer. Early builds may trigger publisher or reputation warnings; verify the source and follow your organisation’s security policy. |
+| Windows 10/11 (x64) | `Forge-<version>-win-x64.zip` | Portable package format. Use only where permitted; it is not an exemption from operating-system or workplace security controls. |
 | macOS (Apple silicon) | `Forge-<version>-mac-arm64.dmg` | Open the DMG and drag the app to Applications. |
 | macOS (Intel) | `Forge-<version>-mac-x64.dmg` | Same, for pre-2020 Macs. Built on a genuine Intel runner, not cross-compiled. |
 | macOS (either) | `Forge-<version>-mac-<arch>.zip` | For anyone who prefers a zip to a disk image. |
@@ -181,18 +181,15 @@ whichever suits the machine you are on.
 Verify any download against `SHA256SUMS.txt`, which is attached to every release:
 `sha256sum -c SHA256SUMS.txt --ignore-missing`.
 
-### If macOS refuses to open it
+### If your operating system blocks Forge
 
-Until the builds are signed with an Apple Developer ID, macOS quarantines them
-and says Forge "is damaged and can't be opened". It is not damaged — that is
-what Gatekeeper says about any app without a signature it recognises. Either:
-
-- **Right-click the app → Open**, then confirm, or
-- clear the quarantine flag: `xattr -dr com.apple.quarantine /Applications/Forge.app`
-
-Releases are ad-hoc signed so they run on Apple silicon at all. Proper signing
-and notarisation switch on automatically once the certificate secrets are set;
-nothing else about the build changes.
+Download only from the official GitHub release. Compare the published checksums
+and verify provenance; a matching checksum is not publisher-signature evidence.
+Windows or macOS security controls may stop an early build. Leave protections in
+place and follow your organisation’s IT policy. If installation stops,
+[report your OS and where it stopped](https://github.com/Membrsltd/forge/discussions/11);
+an install block is useful first-run feedback. Please do not share passwords,
+credentials or private logs.
 
 ### Use your own AI model, on your own machine
 
