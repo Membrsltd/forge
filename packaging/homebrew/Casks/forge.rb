@@ -27,10 +27,10 @@ cask "forge" do
   ]
 
   caveats <<~EOS
-    Forge is not yet signed with an Apple Developer ID, so macOS will say it
-    "is damaged and can't be opened" the first time. It is not damaged. Clear
-    the quarantine flag once and it opens normally:
-
-      xattr -dr com.apple.quarantine /Applications/Forge.app
+    macOS may block early Forge builds. Use the official release and keep system
+    protections and workplace controls in place. If launch is blocked, report
+    your macOS version, Mac architecture and the point where it stopped at:
+    https://github.com/Membrsltd/forge/discussions/11
+    Please do not share credentials or private logs.
   EOS
 end
