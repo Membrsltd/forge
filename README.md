@@ -21,7 +21,7 @@ produced along the way.
 
 ![Forge home screen](docs/screenshots/home.png)
 
-> **What you need:** the installer for your platform, and an AI to talk to: Claude or ChatGPT sign-in, an API key, or a local model through Ollama or LM Studio. The science labs (docking, RDKit, symbolic maths) also need Python 3.10+ and one pip install line, [shown below](#optional-lab-packs-unlocks-the-classical-tools). Everything else works without Python.
+> **What you need:** the installer for your platform, and an AI to talk to: Claude or ChatGPT sign-in, an API key, or a local model through Ollama or LM Studio. For the first educational circuit test, you also need Python 3.10+ and NumPy ([circuit-only setup](#circuit-only-preflight)). Python is not bundled. Idea parsing, scoring, research and reports do not require Python.
 
 [Download](#download) · [What makes it different](#what-makes-it-different) · [Try it in 60 seconds](#try-it-in-60-seconds) · [What it costs](#what-it-costs) · [What leaves your machine](#what-leaves-your-machine) · [Build from source](#build-from-source) · [Contributing](#contributing)
 
@@ -142,7 +142,7 @@ to one, and to say so plainly when nothing is.
 
 1. [Download Forge](https://github.com/Membrsltd/forge/releases/latest) for your platform and open it.
 2. In **Settings → AI connection**, find **Local AI on this computer** and choose **Set up** (or **Change**). With Ollama or LM Studio already running, choose **Find models**, select your model, then **Save and use**. For this local test set **Online research** to **Off**. See [local AI setup](#use-your-own-ai-model-on-your-own-machine) if your model isn't detected.
-3. **Circuit preflight:** still in **AI connection**, scroll to **Lab packs (real-world simulations)**. The **Circuit simulation** row should show a NumPy version. If not, make NumPy available to Forge’s Python 3.10+ interpreter. Use **Python interpreter path (optional)** at the bottom of the card if Forge picked the wrong interpreter; save, and reopen settings or restart if needed. If the badge still says NumPy is missing, report that as the first blocker in Discussion #11. Python is not bundled with Forge.
+3. **Circuit preflight:** still in **AI connection**, scroll to **Lab packs (real-world simulations)**. The **Circuit simulation** row should show a NumPy version. If not, follow the [circuit-only Python setup](#circuit-only-preflight). Use **Python interpreter path (optional)** at the bottom of the card if Forge picked the wrong interpreter; save, and reopen settings or restart if needed. If the badge still says NumPy is missing, report that as the first blocker in Discussion #11. Python is not bundled with Forge.
 4. Paste this prompt:
 
    > Model an ideal 5 V DC voltage divider with two 10 kΩ resistors in series and no load on the midpoint. Report the midpoint voltage and the current through the resistors. Show the circuit and assumptions so I can check them.
@@ -282,6 +282,10 @@ Supported backends, picked automatically: **CUDA** (NVIDIA), **ROCm** (AMD on
 Linux), **Metal** (Apple silicon), **DirectML** (any GPU on Windows), **CPU**
 everywhere else. See [docs/lab-pack-hooks.md](docs/lab-pack-hooks.md) for what
 happens under the bonnet.
+
+### Circuit-only preflight
+
+For the simple voltage-divider test, NumPy is the only lab package needed. In **Settings → AI connection → Lab packs (real-world simulations)**, check the **Circuit simulation** row. If NumPy is missing, use the Python 3.10+ executable Forge will use, not necessarily the shell default. With that exact executable, run `-m pip install numpy` and confirm `-c "import numpy; print(numpy.__version__)"`. If your system Python is managed or you are unsure which interpreter Forge found, use a dedicated virtual environment and set **Python interpreter path (optional)** to its executable. Keep system and workplace security controls in place. Save, reopen Settings, and confirm the NumPy badge. If a step stops you, [report the first blocker](https://github.com/Membrsltd/forge/discussions/11).
 
 ### Optional lab packs (unlocks the classical tools)
 
